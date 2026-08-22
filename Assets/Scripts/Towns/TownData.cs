@@ -1,0 +1,238 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using UnityEngine;
+using HommClone.Creatures;
+using HommClone.World;
+
+namespace HommClone.Towns
+{
+    [Serializable]
+    public class DwellingReserveEntry
+    {
+        public int tier;
+        public bool isUpgraded;
+        public int availableCount;
+
+        public DwellingReserveEntry(int tier, bool isUpgraded, int count = 0)
+        {
+            this.tier = tier;
+            this.isUpgraded = isUpgraded;
+            this.availableCount = count;
+        }
+    }
+
+    [Serializable]
+    public class TownData
+    {
+        public string townId = "town_haven_1";
+        public string townName = "Haven Citadel";
+        public Faction faction = Faction.Haven;
+        public int ownerPlayerIndex = 1; // 1 = Player 1, 2 = Player 2, 0 = Neutral
+        public Vector2Int gridPosition = new Vector2Int(5, 5);
+
+        public List<string> builtBuildingIds = new List<string>();
+        public bool hasBuiltToday = false;
+
+        public List<ArmySlot> garrisonArmy = new List<ArmySlot>();
+        public List<DwellingReserveEntry> dwellingReserves = new List<DwellingReserveEntry>();
+
+        public TownData(string id, string name, Faction faction, int owner, Vector2Int pos)
+        {
+            this.townId = id;
+            this.townName = name;
+            this.faction = faction;
+            this.ownerPlayerIndex = owner;
+            this.gridPosition = pos;
+
+            // Default starter buildings
+            this.builtBuildingIds = new List<string> { "village_hall", "fort" };
+            this.hasBuiltToday = false;
+
+            // 7 garrison slots
+            this.garrisonArmy = new List<ArmySlot>();
+            for (int i = 0; i < 7; i++) this.garrisonArmy.Add(new ArmySlot(null, 0));
+
+            // Initialize reserves for Tiers 1-7 (Basic + Upgraded)
+            this.dwellingReserves = new List<DwellingReserveEntry>();
+            for (int t = 1; t <= 7; t++)
+            {
+                this.dwellingReserves.Add(new DwellingReserveEntry(t, false, 0));
+                this.dwellingReserves.Add(new DwellingReserveEntry(t, true, 0));
+            }
+        }
+
+        public int GetTownLevel()
+        {
+            // In HoMM V, Town Level corresponds to the total number of built buildings in the town!
+            if (builtBuildingIds == null) return 1;
+            return Mathf.Max(1, builtBuildingIds.Count);
+        }
+
+        public bool HasBuilding(string buildingId)
+        {
+            if (string.IsNullOrEmpty(buildingId) || builtBuildingIds == null) return false;
+            return builtBuildingIds.Contains(buildingId);
+        }
+
+        public bool CanBuildBuilding(TownBuildingDefinition def, PlayerResources playerRes, out string failReason)
+        {
+            failReason = "";
+            if (def == null)
+            {
+                failReason = "Invalid building.";
+                return false;
+            }
+
+            if (HasBuilding(def.buildingId))
+            {
+                failReason = "Already built";
+                return false;
+            }
+
+            if (hasBuiltToday)
+            {
+                failReason = "Already built a structure in this town today";
+                return false;
+            }
+
+            int currentLvl = GetTownLevel();
+            if (currentLvl < def.townLevelRequired)
+            {
+                failReason = $"Requires Town Level {def.townLevelRequired} (Current: {currentLvl})";
+                return false;
+            }
+
+            if (def.prerequisiteBuildingIds != null)
+            {
+                foreach (var prereqId in def.prerequisiteBuildingIds)
+                {
+                    if (!HasBuilding(prereqId))
+                    {
+                        var prereqDef = TownBuildingDatabase.GetBuildingById(prereqId);
+                        string prereqName = prereqDef != null ? prereqDef.buildingName : prereqId;
+                        failReason = $"Requires {prereqName}";
+                        return false;
+                    }
+                }
+            }
+
+            if (playerRes != null && !def.cost.IsAffordable(playerRes))
+            {
+                failReason = "Not enough resources";
+                return false;
+            }
+
+            return true;
+        }
+
+        public bool BuildBuilding(TownBuildingDefinition def, PlayerResources playerRes)
+        {
+            if (!CanBuildBuilding(def, playerRes, out string reason))
+            {
+                Debug.LogWarning($"[TownData] Cannot build '{def?.buildingName}' in '{townName}': {reason}");
+                return false;
+            }
+
+            if (playerRes != null)
+            {
+                def.cost.Deduct(playerRes);
+            }
+
+            if (builtBuildingIds == null) builtBuildingIds = new List<string>();
+            builtBuildingIds.Add(def.buildingId);
+            hasBuiltToday = true;
+
+            // If it's a dwelling, immediately grant the initial week's growth!
+            if (def.category == TownBuildingCategory.Dwelling && def.associatedCreatureTier > 0)
+            {
+                int growth = GetEffectiveDwellingGrowth(def);
+                AddDwellingReserve(def.associatedCreatureTier, def.isUpgradedDwelling, growth);
+            }
+
+            Debug.Log($"[TownData] Successfully built '{def.buildingName}' in '{townName}'! New Town Level: {GetTownLevel()}");
+            return true;
+        }
+
+        public int GetDailyIncome()
+        {
+            int totalIncome = 0;
+            if (builtBuildingIds != null)
+            {
+                foreach (var bId in builtBuildingIds)
+                {
+                    var def = TownBuildingDatabase.GetBuildingById(bId);
+                    if (def != null) totalIncome += def.dailyIncomeGold;
+                }
+            }
+            return totalIncome;
+        }
+
+        public float GetTotalGrowthMultiplier()
+        {
+            float mult = 1f;
+            if (HasBuilding("castle")) mult += 1.00f;       // Castle doubles (+100%)
+            else if (HasBuilding("citadel")) mult += 0.50f; // Citadel adds +50%
+            return mult;
+        }
+
+        public int GetEffectiveDwellingGrowth(TownBuildingDefinition dwellingDef)
+        {
+            if (dwellingDef == null || dwellingDef.baseWeeklyGrowth <= 0) return 0;
+            float mult = GetTotalGrowthMultiplier();
+            return Mathf.CeilToInt(dwellingDef.baseWeeklyGrowth * mult);
+        }
+
+        public int GetDwellingReserve(int tier, bool isUpgraded)
+        {
+            var entry = dwellingReserves?.FirstOrDefault(e => e.tier == tier && e.isUpgraded == isUpgraded);
+            return entry != null ? entry.availableCount : 0;
+        }
+
+        public void AddDwellingReserve(int tier, bool isUpgraded, int count)
+        {
+            if (dwellingReserves == null) dwellingReserves = new List<DwellingReserveEntry>();
+            var entry = dwellingReserves.FirstOrDefault(e => e.tier == tier && e.isUpgraded == isUpgraded);
+            if (entry != null)
+            {
+                entry.availableCount += count;
+            }
+            else
+            {
+                dwellingReserves.Add(new DwellingReserveEntry(tier, isUpgraded, count));
+            }
+        }
+
+        public bool DeductDwellingReserve(int tier, bool isUpgraded, int count)
+        {
+            var entry = dwellingReserves?.FirstOrDefault(e => e.tier == tier && e.isUpgraded == isUpgraded);
+            if (entry != null && entry.availableCount >= count)
+            {
+                entry.availableCount -= count;
+                return true;
+            }
+            return false;
+        }
+
+        public void ProcessDailyTurn()
+        {
+            hasBuiltToday = false;
+        }
+
+        public void ProcessWeeklyGrowth()
+        {
+            if (builtBuildingIds == null) return;
+
+            foreach (var bId in builtBuildingIds)
+            {
+                var def = TownBuildingDatabase.GetBuildingById(bId);
+                if (def != null && def.category == TownBuildingCategory.Dwelling && def.associatedCreatureTier > 0)
+                {
+                    int growth = GetEffectiveDwellingGrowth(def);
+                    AddDwellingReserve(def.associatedCreatureTier, def.isUpgradedDwelling, growth);
+                    Debug.Log($"[TownData] Weekly Growth: +{growth} Tier {def.associatedCreatureTier} (Upgraded: {def.isUpgradedDwelling}) added to '{townName}'");
+                }
+            }
+        }
+    }
+}

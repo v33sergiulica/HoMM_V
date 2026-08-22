@@ -50,6 +50,18 @@ namespace HommClone.Heroes
                 }
             }
 
+            // 3. Unlocked DAG Perks
+            if (hero.unlockedPerks != null)
+            {
+                mods.activeSpecialPerks.AddRange(hero.unlockedPerks);
+            }
+
+            // Retribution Perk Bonus: +1 attack per point of positive morale
+            if (mods.HasSpecialPerk("retribution") && mods.moraleBonus > 0)
+            {
+                mods.attackBonus += mods.moraleBonus;
+            }
+
             return mods;
         }
 

@@ -26,16 +26,19 @@ namespace HommClone.UI
 
         private void BuildUI()
         {
-            Canvas canvas = GetComponentInParent<Canvas>();
-            if (canvas == null)
-            {
-                canvas = FindFirstObjectByType<Canvas>();
-            }
+            if (_bannerObj != null) return;
 
-            if (canvas == null) return;
+            GameObject canvasObj = new GameObject("TurnAnnouncement_Canvas");
+            canvasObj.transform.SetParent(transform, false);
+
+            Canvas canvas = canvasObj.AddComponent<Canvas>();
+            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            canvas.sortingOrder = 80;
+            canvasObj.AddComponent<CanvasScaler>();
+            canvasObj.AddComponent<GraphicRaycaster>();
 
             _bannerObj = new GameObject("TurnAnnouncementBanner", typeof(RectTransform), typeof(Image), typeof(CanvasGroup));
-            _bannerObj.transform.SetParent(canvas.transform, false);
+            _bannerObj.transform.SetParent(canvasObj.transform, false);
 
             RectTransform bannerRect = _bannerObj.GetComponent<RectTransform>();
             bannerRect.anchorMin = new Vector2(0f, 0.7f);

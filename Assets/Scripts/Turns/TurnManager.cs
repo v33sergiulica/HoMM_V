@@ -419,13 +419,27 @@ namespace HommClone.Turns
                 if (Random.value < moraleChance)
                 {
                     activeStack.HasHadGoodMoraleExtraTurn = true;
-                    Debug.Log($"[Good Morale] {activeStack.gameObject.name} got Good Morale! ATB set to 50.");
                     activeStack.ATB = 50f;
+                    Debug.Log($"[Good Morale] {activeStack.gameObject.name} got Good Morale! ATB set to 50.");
+
+                    string text = "Good Morale!";
+                    if (activeStack.LastAction == CreatureStack.StackLastActionType.Attack && activeStack.HasHeroSpecialPerk("fervent_strike"))
+                    {
+                        activeStack.AddFerventAttackBonus(3);
+                        text += "\n<color=#ffaa33><size=75%>+3 Attack (Fervent Strike)</size></color>";
+                        Debug.Log($"[Fervent Strike] {activeStack.Name} gained +3 Attack until next turn!");
+                    }
+                    else if (activeStack.LastAction == CreatureStack.StackLastActionType.Move && activeStack.HasHeroSpecialPerk("momentum_of_victory"))
+                    {
+                        activeStack.AddMomentumSpeedBonus(2);
+                        text += "\n<color=#33ccff><size=75%>+2 Speed (Momentum of Victory)</size></color>";
+                        Debug.Log($"[Momentum of Victory] {activeStack.Name} gained +2 Speed until next turn!");
+                    }
 
                     var uiManager = FindFirstObjectByType<UI.BattleUIManager>();
                     if (uiManager != null)
                     {
-                        uiManager.SpawnDamageText(activeStack.transform.position + Vector3.up * 2.2f, "Good Morale!", new Color(0.2f, 1f, 0.2f));
+                        uiManager.SpawnDamageText(activeStack.transform.position + Vector3.up * 2.2f, text, new Color(0.2f, 1f, 0.2f));
                     }
 
                     AdvanceTimeToNextTurn();
@@ -457,6 +471,7 @@ namespace HommClone.Turns
 
             if (_activeParticipant is CreatureStack stack)
             {
+                stack.LastAction = CreatureStack.StackLastActionType.Defend;
                 stack.ApplyDefendBonus(defendBonusAmount);
 
                 if (stack.Morale > 0 && !stack.HasHadGoodMoraleExtraTurn)
@@ -465,13 +480,21 @@ namespace HommClone.Turns
                     if (Random.value < moraleChance)
                     {
                         stack.HasHadGoodMoraleExtraTurn = true;
-                        Debug.Log($"[Good Morale] {stack.gameObject.name} got Good Morale on Defend! ATB set to 50.");
                         stack.ATB = 50f;
+                        Debug.Log($"[Good Morale] {stack.gameObject.name} got Good Morale on Defend! ATB set to 50.");
+
+                        string text = "Good Morale!";
+                        if (stack.HasHeroSpecialPerk("rallying_defense"))
+                        {
+                            stack.AddRallyingDefenseBonus(6);
+                            text += "\n<color=#44ccff><size=75%>+6 Defense (Rallying Defense)</size></color>";
+                            Debug.Log($"[Rallying Defense] {stack.Name} gained +6 Defense until next turn!");
+                        }
 
                         var uiManager = FindFirstObjectByType<UI.BattleUIManager>();
                         if (uiManager != null)
                         {
-                            uiManager.SpawnDamageText(stack.transform.position + Vector3.up * 2.2f, "Good Morale!", new Color(0.2f, 1f, 0.2f));
+                            uiManager.SpawnDamageText(stack.transform.position + Vector3.up * 2.2f, text, new Color(0.2f, 1f, 0.2f));
                         }
 
                         AdvanceTimeToNextTurn();

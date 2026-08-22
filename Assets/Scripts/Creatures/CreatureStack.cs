@@ -90,19 +90,25 @@ namespace HommClone.Creatures
             CreateDynamicModel();
         }
 
-        public void ApplyHeroModifiers()
+        public void ApplyHeroModifiers(HeroData overrideHero = null)
         {
-            var manager = GameDataManager.Instance;
-            if (manager == null) return;
+            _attackBonus = 0;
+            _defenseBonus = 0;
+            _moraleModifier = 0;
+            _luckModifier = 0;
 
-            HeroData hero = null;
-            if (manager.isPvPBattle)
+            var manager = GameDataManager.Instance;
+            HeroData hero = overrideHero;
+            if (hero == null && manager != null)
             {
-                hero = (playerIndex == 1) ? manager.player1Hero : manager.player2Hero;
-            }
-            else
-            {
-                hero = (playerIndex == 1) ? manager.GetActiveHero() : null;
+                if (manager.isPvPBattle)
+                {
+                    hero = (playerIndex == 1) ? manager.player1Hero : manager.player2Hero;
+                }
+                else
+                {
+                    hero = (playerIndex == 1) ? manager.GetActiveHero() : null;
+                }
             }
 
             if (hero != null)
@@ -361,12 +367,40 @@ namespace HommClone.Creatures
             atb += amount;
         }
 
+        public int MinDamage
+        {
+            get
+            {
+                int baseMin = (creatureData != null ? creatureData.MinDamage : 1);
+                if (HasHeroSpecialPerk("frenzy")) baseMin += 1;
+                return baseMin;
+            }
+        }
+
+        public int MaxDamage
+        {
+            get
+            {
+                int baseMax = (creatureData != null ? creatureData.MaxDamage : 2);
+                if (HasHeroSpecialPerk("frenzy")) baseMax += 1;
+                return baseMax;
+            }
+        }
+
+        public bool HasHeroSpecialPerk(string perkId)
+        {
+            var manager = GameDataManager.Instance;
+            if (manager == null) return false;
+            HeroData hero = manager.isPvPBattle ? (playerIndex == 1 ? manager.player1Hero : manager.player2Hero) : (playerIndex == 1 ? manager.GetActiveHero() : null);
+            return hero != null && hero.HasUnlockedPerk(perkId);
+        }
+
         public int CalculateRawDamage()
         {
             if (creatureData == null || count <= 0) return 0;
 
-            // Roll a single random value for the entire stack between minDamage * count and maxDamage * count
-            int raw = Random.Range(creatureData.MinDamage * count, (creatureData.MaxDamage * count) + 1);
+            // Roll a single random value for the entire stack between MinDamage * count and MaxDamage * count
+            int raw = Random.Range(MinDamage * count, (MaxDamage * count) + 1);
 
             int luckScore = Luck;
             if (luckScore > 0)
@@ -401,11 +435,6 @@ namespace HommClone.Creatures
             return raw;
         }
 
-        /// <summary>
-        /// Calculates final damage using a piecewise Attack/Defense formula.
-        /// Prevents scaling issues at extreme stat differences.
-        /// </summary>
-        // Extra stat modifiers (e.g. from Rage, active buffs, or hero bonuses)
         private int _attackBonus = 0;
         private int _defenseBonus = 0;
         private int _speedModifier = 0;
@@ -426,10 +455,64 @@ namespace HommClone.Creatures
             set => _heroOwner = value;
         }
 
+        public enum StackLastActionType { None, Move, Attack, Defend, Retaliate }
+        private StackLastActionType _lastAction = StackLastActionType.None;
+        public StackLastActionType LastAction { get => _lastAction; set => _lastAction = value; }
+
+        private int _rallyingDefenseBonus = 0;
+        private int _ferventAttackBonus = 0;
+        private int _momentumSpeedBonus = 0;
+
+        private int _ferventTurnsRemaining = 0;
+        private int _momentumTurnsRemaining = 0;
+
+        public void AddRallyingDefenseBonus(int amount)
+        {
+            _rallyingDefenseBonus += amount;
+            AddDefenseBonus(amount);
+        }
+
+        public void AddFerventAttackBonus(int amount, int turns = 2)
+        {
+            _ferventAttackBonus += amount;
+            _ferventTurnsRemaining = turns;
+            AddAttackBonus(amount);
+        }
+
+        public void AddMomentumSpeedBonus(int amount, int turns = 2)
+        {
+            _momentumSpeedBonus += amount;
+            _momentumTurnsRemaining = turns;
+            AddSpeedModifier(amount);
+        }
+
+        public int GetFearMoralePenalty()
+        {
+            if (HasOpposingHeroSpecialPerk("fear"))
+            {
+                int baseVal = baseMorale + _moraleModifier;
+                if (baseVal > 0)
+                {
+                    return Mathf.Max(1, Mathf.CeilToInt(baseVal * 0.20f));
+                }
+                return 1;
+            }
+            return 0;
+        }
+
+        public bool HasOpposingHeroSpecialPerk(string perkId)
+        {
+            var manager = GameDataManager.Instance;
+            if (manager == null) return false;
+            int opposingPlayerIndex = (playerIndex == 1) ? 2 : 1;
+            HeroData hero = manager.isPvPBattle ? (opposingPlayerIndex == 1 ? manager.player1Hero : manager.player2Hero) : (opposingPlayerIndex == 1 ? manager.GetActiveHero() : null);
+            return hero != null && hero.HasUnlockedPerk(perkId);
+        }
+
         public int Attack => (creatureData != null ? creatureData.Attack : 0) + _attackBonus;
         public int Defense => (creatureData != null ? creatureData.Defense : 0) + _defenseBonus;
         public int Speed => Mathf.Max(1, (creatureData != null ? creatureData.Speed : 0) + _speedModifier);
-        public int Morale => baseMorale + _moraleModifier;
+        public int Morale => Mathf.Max(-3, baseMorale + _moraleModifier - GetFearMoralePenalty());
         public int Luck => baseLuck + _luckModifier;
         public bool HasHadGoodMoraleExtraTurn { get; set; } = false;
         public List<ActiveStatusEffect> ActiveEffects => activeEffects;
@@ -448,7 +531,12 @@ namespace HommClone.Creatures
             _luckModifier = 0;
             _initiativeModifier = 0f;
             _hasDefendedBonus = false;
+            _rallyingDefenseBonus = 0;
+            _ferventAttackBonus = 0;
+            _momentumSpeedBonus = 0;
         }
+
+        private int _defendBonusAmount = 0;
 
         /// <summary>
         /// Applies the defense bonus from a Defend action.
@@ -458,21 +546,9 @@ namespace HommClone.Creatures
             if (!_hasDefendedBonus)
             {
                 _hasDefendedBonus = true;
+                _defendBonusAmount = amount;
                 AddDefenseBonus(amount);
                 Debug.Log($"[CreatureStack] {gameObject.name} defends. Added +{amount} defense (Total: {Defense}).");
-            }
-        }
-
-        /// <summary>
-        /// Clears the defense bonus when starting a new turn.
-        /// </summary>
-        public void ClearDefendBonus(int amount)
-        {
-            if (_hasDefendedBonus)
-            {
-                _hasDefendedBonus = false;
-                AddDefenseBonus(-amount);
-                Debug.Log($"[CreatureStack] {gameObject.name} starts turn. Cleared defend bonus (Total: {Defense}).");
             }
         }
 
@@ -591,8 +667,35 @@ namespace HommClone.Creatures
             // Reset retaliation status
             ResetRetaliation();
 
-            // Clear any active Defend bonuses for the stack that is starting its turn
-            SendMessage("ClearDefendBonus", 3, SendMessageOptions.DontRequireReceiver); // default bonus is 3 defense
+            // Clear defend and Leadership perk bonuses
+            if (_hasDefendedBonus)
+            {
+                _hasDefendedBonus = false;
+                AddDefenseBonus(-_defendBonusAmount);
+            }
+            if (_rallyingDefenseBonus > 0)
+            {
+                AddDefenseBonus(-_rallyingDefenseBonus);
+                _rallyingDefenseBonus = 0;
+            }
+            if (_ferventAttackBonus > 0)
+            {
+                _ferventTurnsRemaining--;
+                if (_ferventTurnsRemaining <= 0)
+                {
+                    AddAttackBonus(-_ferventAttackBonus);
+                    _ferventAttackBonus = 0;
+                }
+            }
+            if (_momentumSpeedBonus > 0)
+            {
+                _momentumTurnsRemaining--;
+                if (_momentumTurnsRemaining <= 0)
+                {
+                    AddSpeedModifier(-_momentumSpeedBonus);
+                    _momentumSpeedBonus = 0;
+                }
+            }
             
             // Tick down status effects
             for (int i = activeEffects.Count - 1; i >= 0; i--)
@@ -874,6 +977,7 @@ namespace HommClone.Creatures
         }
 
         private bool hasRetaliatedThisRound = false;
+        private bool hasHadVanguardRetaliationThisRound = false;
         public bool HasRetaliatedThisRound => hasRetaliatedThisRound;
 
         /// <summary>
@@ -882,6 +986,7 @@ namespace HommClone.Creatures
         public void ResetRetaliation()
         {
             hasRetaliatedThisRound = false;
+            hasHadVanguardRetaliationThisRound = false;
             Debug.Log($"[CreatureStack] Retaliation reset for {gameObject.name}");
         }
 
@@ -1166,6 +1271,7 @@ namespace HommClone.Creatures
             if (attacker == null || attacker.IsDead || this.IsDead) return;
 
             hasRetaliatedThisRound = true;
+            _lastAction = StackLastActionType.Retaliate;
 
             if (HommClone.Audio.AudioManager.Instance != null)
             {
@@ -1180,6 +1286,35 @@ namespace HommClone.Creatures
 
             Debug.Log($"[Retaliation] {gameObject.name} strikes back at {attacker.gameObject.name} for {finalDamage} damage!");
             attacker.TakeDamage(finalDamage);
+
+            // Vanguard Valor Perk: Troops gain positive morale bonus on retaliation (+33 ATB)
+            if (Morale > 0 && HasHeroSpecialPerk("vanguard_valor") && !hasHadVanguardRetaliationThisRound)
+            {
+                float moraleChance = Mathf.Clamp(Morale * 0.1f, 0f, 1f);
+                float roll = Random.value;
+                Debug.Log($"[Vanguard Valor Check] {gameObject.name} (Morale: {Morale}) - Roll: {roll:F2} vs Chance: {moraleChance:F2}");
+
+                if (roll < moraleChance)
+                {
+                    hasHadVanguardRetaliationThisRound = true;
+                    this.atb += 33f;
+                    Debug.Log($"[Vanguard Valor] {gameObject.name} got Good Morale on Retaliation! ATB increased by +33 (Current ATB: {this.atb}).");
+
+                    string vText = "Vanguard Valor!\n<color=#44ff88><size=75%>+33 ATB</size></color>";
+                    if (HasHeroSpecialPerk("fervent_strike"))
+                    {
+                        AddFerventAttackBonus(3);
+                        vText += "\n<color=#ffaa33><size=75%>+3 Attack (Fervent Strike)</size></color>";
+                        Debug.Log($"[Vanguard Valor + Fervent Strike] {gameObject.name} gained +3 Attack on Retaliation Morale!");
+                    }
+
+                    var uiManager = FindFirstObjectByType<UI.BattleUIManager>();
+                    if (uiManager != null)
+                    {
+                        uiManager.SpawnDamageText(transform.position + Vector3.up * 2.2f, vText, new Color(0.2f, 1f, 0.4f));
+                    }
+                }
+            }
 
             // Restore default facing direction
             FaceDefaultDirection();

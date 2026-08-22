@@ -50,12 +50,14 @@ namespace HommClone.Heroes
         public int Luck => luck;
         public List<Spell> Spells => spells;
 
-        public void SetStats(int atk, int def, int sp, int knw, string hName = null, Sprite portrait = null, int pIndex = 1)
+        public void SetStats(int atk, int def, int sp, int knw, int mor = 0, int lck = 0, string hName = null, Sprite portrait = null, int pIndex = 1)
         {
             attack = atk;
             defense = def;
             spellPower = sp;
             knowledge = knw;
+            morale = mor;
+            luck = lck;
             playerIndex = pIndex;
             if (!string.IsNullOrEmpty(hName)) heroName = hName;
             if (portrait != null) icon = portrait;

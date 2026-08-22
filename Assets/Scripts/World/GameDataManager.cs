@@ -61,7 +61,13 @@ namespace HommClone.World
 
         public int adventureSkillTokens = 1; // Starts with 1 token for initial customization!
         public List<string> unlockedAdventureSkills = new List<string>();
+        public List<string> unlockedPerks = new List<string>();
         public List<HommClone.Spells.Spell> knownSpells = new List<HommClone.Spells.Spell>();
+
+        public bool HasUnlockedPerk(string perkId)
+        {
+            return unlockedPerks != null && unlockedPerks.Contains(perkId);
+        }
 
         public bool TeachSpell(HommClone.Spells.Spell spell)
         {
@@ -370,6 +376,32 @@ namespace HommClone.World
         }
 
         public List<SavedMineData> savedMines = new List<SavedMineData>();
+        public List<HommClone.Towns.TownData> worldTowns = new List<HommClone.Towns.TownData>();
+
+        public HommClone.Towns.TownData GetTownById(string id)
+        {
+            if (string.IsNullOrEmpty(id) || worldTowns == null) return null;
+            return worldTowns.Find(t => t.townId == id);
+        }
+
+        public HommClone.Towns.TownData GetTownAtPosition(Vector2Int pos)
+        {
+            if (worldTowns == null) return null;
+            return worldTowns.Find(t => t.gridPosition == pos);
+        }
+
+        public void InitializeDefaultTowns()
+        {
+            if (worldTowns == null) worldTowns = new List<HommClone.Towns.TownData>();
+            if (worldTowns.Count == 0)
+            {
+                var town1 = new HommClone.Towns.TownData("town_p1", "Haven Citadel", Creatures.Faction.Haven, 1, new Vector2Int(5, 5));
+                var town2 = new HommClone.Towns.TownData("town_p2", "Academy Spire", Creatures.Faction.Academy, 2, new Vector2Int(15, 15));
+                worldTowns.Add(town1);
+                worldTowns.Add(town2);
+                Debug.Log("[GameDataManager] Initialized default towns: Haven Citadel (P1) & Academy Spire (P2)");
+            }
+        }
 
         public void SaveMineOwner(Vector2Int pos, int ownerIndex)
         {
@@ -392,6 +424,7 @@ namespace HommClone.World
 
         public void ProcessDailyIncome()
         {
+            // 1. Mines Income
             WorldMine[] mines = FindObjectsByType<WorldMine>(FindObjectsSortMode.None);
             foreach (var mine in mines)
             {
@@ -414,6 +447,25 @@ namespace HommClone.World
                     Debug.Log($"[GameDataManager] Daily Income: Player {owner} received +{finalIncome} {mine.Type} from mine at {mine.GridPosition}!");
                 }
             }
+
+            // 2. Towns Income (Town Hall, City Hall, Capitol)
+            if (worldTowns != null)
+            {
+                foreach (var town in worldTowns)
+                {
+                    if (town == null || town.ownerPlayerIndex <= 0) continue;
+                    PlayerResources targetRes = (town.ownerPlayerIndex == 1) ? player1Resources : player2Resources;
+                    if (targetRes != null)
+                    {
+                        int townIncome = town.GetDailyIncome();
+                        if (townIncome > 0)
+                        {
+                            targetRes.gold += townIncome;
+                            Debug.Log($"[GameDataManager] Town Daily Income: Player {town.ownerPlayerIndex} received +{townIncome} Gold from '{town.townName}'!");
+                        }
+                    }
+                }
+            }
         }
 
         private void Awake()
@@ -427,6 +479,7 @@ namespace HommClone.World
             Instance = this;
             DontDestroyOnLoad(gameObject);
             InitializeStarterArmies();
+            InitializeDefaultTowns();
         }
 
         public static GameDataManager GetOrCreateInstance()
@@ -444,7 +497,11 @@ namespace HommClone.World
                     Instance = obj.AddComponent<GameDataManager>();
                 }
             }
-            if (Instance != null) Instance.InitializeStarterArmies();
+            if (Instance != null)
+            {
+                Instance.InitializeStarterArmies();
+                Instance.InitializeDefaultTowns();
+            }
             return Instance;
         }
 
@@ -481,17 +538,17 @@ namespace HommClone.World
             {
                 player1Hero.EquipArtifact(HommClone.Artifacts.ArtifactCatalog.GetArtifactById("sword_might"));
                 player1Hero.EquipArtifact(HommClone.Artifacts.ArtifactCatalog.GetArtifactById("shield_dead"));
+                player1Hero.EquipArtifact(HommClone.Artifacts.ArtifactCatalog.GetArtifactById("lion_helm")); // Equip Helm (+2 Morale) directly to test artifact morale!
                 player1Hero.backpack.Add(HommClone.Artifacts.ArtifactCatalog.GetArtifactById("boots_speed"));
                 player1Hero.backpack.Add(HommClone.Artifacts.ArtifactCatalog.GetArtifactById("lion_blade"));
                 player1Hero.backpack.Add(HommClone.Artifacts.ArtifactCatalog.GetArtifactById("lion_armor"));
-                player1Hero.backpack.Add(HommClone.Artifacts.ArtifactCatalog.GetArtifactById("lion_helm"));
             }
 
             if (player2Hero.backpack.Count == 0 && player2Hero.equippedArtifacts.Count == 0)
             {
                 player2Hero.EquipArtifact(HommClone.Artifacts.ArtifactCatalog.GetArtifactById("staff_magius"));
                 player2Hero.EquipArtifact(HommClone.Artifacts.ArtifactCatalog.GetArtifactById("crown_knowledge"));
-                player2Hero.backpack.Add(HommClone.Artifacts.ArtifactCatalog.GetArtifactById("amulet_life"));
+                player2Hero.EquipArtifact(HommClone.Artifacts.ArtifactCatalog.GetArtifactById("amulet_life")); // Equip Amulet (+1 Morale) directly
             }
 
             // Only initialize default army if army list is completely empty
@@ -548,8 +605,23 @@ namespace HommClone.World
             currentWeek = ((currentDay - 1) / 7) + 1;
             currentMonth = ((currentDay - 1) / 28) + 1;
 
-            // Award daily production from all owned mines for all players
+            // Award daily production from all owned mines and towns for all players
             ProcessDailyIncome();
+
+            // Reset town daily construction limit and process weekly growth
+            if (worldTowns != null)
+            {
+                foreach (var town in worldTowns)
+                {
+                    if (town == null) continue;
+                    town.ProcessDailyTurn();
+                    // Day 1 of new week (e.g. Day 8, Day 15, Day 22)
+                    if ((currentDay - 1) % 7 == 0)
+                    {
+                        town.ProcessWeeklyGrowth();
+                    }
+                }
+            }
 
             // Reset Hero Movement Points for all heroes on Day Skip!
             ResetHeroMovement(player1Hero);

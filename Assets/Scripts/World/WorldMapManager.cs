@@ -3,6 +3,7 @@ using UnityEngine;
 using UnityEngine.UI;
 using UnityEngine.InputSystem;
 using TMPro;
+using HommClone.Towns;
 
 namespace HommClone.World
 {
@@ -69,10 +70,33 @@ namespace HommClone.World
             }
 
             EnsurePlayerHeroesExist();
+            EnsureTownsExist();
             FocusCameraOnActiveHero();
             UpdateUI();
 
             CheckPostBattleCleanup();
+        }
+
+        private void EnsureTownsExist()
+        {
+            var manager = GameDataManager.GetOrCreateInstance();
+            if (manager != null) manager.InitializeDefaultTowns();
+
+            WorldTown[] towns = FindObjectsByType<WorldTown>(FindObjectsSortMode.None);
+            if (towns == null || towns.Length == 0)
+            {
+                // Spawn Town 1 (Haven) at (5, 5)
+                GameObject t1Obj = new GameObject("WorldTown_Haven_P1");
+                var t1 = t1Obj.AddComponent<WorldTown>();
+                t1.SetPositionAndOwner(new Vector2Int(5, 5), 1, "town_p1", "Haven Citadel", Creatures.Faction.Haven);
+
+                // Spawn Town 2 (Academy) at (15, 15)
+                GameObject t2Obj = new GameObject("WorldTown_Academy_P2");
+                var t2 = t2Obj.AddComponent<WorldTown>();
+                t2.SetPositionAndOwner(new Vector2Int(15, 15), 2, "town_p2", "Academy Spire", Creatures.Faction.Academy);
+
+                Debug.Log("[WorldMapManager] Auto-spawned WorldTown instances for Player 1 (5,5) and Player 2 (15,15)!");
+            }
         }
 
         private void EnsurePlayerHeroesExist()
@@ -294,6 +318,7 @@ namespace HommClone.World
                     WorldTreasureChest targetChest = hit.collider.GetComponentInParent<WorldTreasureChest>() ?? hit.collider.GetComponent<WorldTreasureChest>();
                     WorldResourcePickable targetPickable = hit.collider.GetComponentInParent<WorldResourcePickable>() ?? hit.collider.GetComponent<WorldResourcePickable>();
                     WorldMine targetMine = hit.collider.GetComponentInParent<WorldMine>() ?? hit.collider.GetComponent<WorldMine>();
+                    WorldTown targetTown = hit.collider.GetComponentInParent<WorldTown>() ?? hit.collider.GetComponent<WorldTown>();
 
                     Vector2Int targetPos = new Vector2Int(-1, -1);
                     if (targetMonster != null) targetPos = targetMonster.GridPosition;
@@ -301,6 +326,7 @@ namespace HommClone.World
                     else if (targetChest != null) targetPos = targetChest.GridPosition;
                     else if (targetPickable != null) targetPos = targetPickable.GridPosition;
                     else if (targetMine != null) targetPos = targetMine.GridPosition;
+                    else if (targetTown != null) targetPos = targetTown.EntrancePosition;
                     else if (tile != null) targetPos = tile.GridPosition;
                     else if (_gridManager != null)
                     {
@@ -313,6 +339,10 @@ namespace HommClone.World
 
                     if (targetPos != new Vector2Int(-1, -1) && targetPos != _activeHero.GridPosition)
                     {
+                        // Dismiss right-click tooltip if active
+                        var infoUI = UI.WorldObjectInfoUI.Instance;
+                        if (infoUI != null && infoUI.IsShowing) infoUI.HideInfo();
+
                         // 2nd Click on SAME target tile -> CONFIRM & EXECUTE MOVEMENT!
                         if (targetPos == _selectedTargetPos && _selectedPath != null && _selectedPath.Count > 1)
                         {
@@ -339,6 +369,28 @@ namespace HommClone.World
                         ClearPathHighlight();
                         _selectedTargetPos = new Vector2Int(-1, -1);
                         _selectedPath = null;
+
+                        var infoUI = UI.WorldObjectInfoUI.Instance;
+                        if (infoUI != null && infoUI.IsShowing) infoUI.HideInfo();
+                    }
+                }
+            }
+            // Right-Click for World Object Description Modal (HoMM Classic Style!)
+            else if (Mouse.current.rightButton.wasPressedThisFrame)
+            {
+                var infoUI = UI.WorldObjectInfoUI.GetOrCreateInstance();
+                if (infoUI != null && infoUI.IsShowing)
+                {
+                    infoUI.HideInfo();
+                }
+                else if (Physics.Raycast(ray, out RaycastHit hit))
+                {
+                    GameObject hitObj = hit.collider.gameObject;
+                    WorldObjectInfo.GetObjectInfo(hitObj, out string title, out string desc, out Sprite icon, out Color accentColor);
+
+                    if (infoUI != null)
+                    {
+                        infoUI.ShowInfo(title, desc, icon, accentColor);
                     }
                 }
             }
@@ -534,7 +586,40 @@ namespace HommClone.World
                 }
             }
 
+            // 6. Check Towns (Must step on town entrance tile directly below the town or town tile)
+            WorldTown[] towns = FindObjectsByType<WorldTown>(FindObjectsSortMode.None);
+            foreach (var town in towns)
+            {
+                if (town != null && (town.EntrancePosition == heroPos || town.GridPosition == heroPos))
+                {
+                    HeroData heroData = _activeHero != null ? _activeHero.Data : (manager != null ? manager.GetActiveHero() : null);
+                    town.Interact(heroData);
+                    return true; // Town entered -> stop movement at this tile!
+                }
+            }
+
             return false;
+        }
+
+        private System.Action _onCustomBattleWonCallback = null;
+
+        public void TriggerCustomBattle(List<ArmySlot> enemyArmy, Vector2Int pos, System.Action onWin)
+        {
+            if (enemyArmy == null || enemyArmy.Count == 0)
+            {
+                onWin?.Invoke();
+                return;
+            }
+            var manager = GameDataManager.GetOrCreateInstance();
+            if (manager == null) return;
+
+            _onCustomBattleWonCallback = onWin;
+            manager.isPvPBattle = false;
+            manager.pendingBattleEnemyArmy = new List<ArmySlot>(enemyArmy);
+            manager.pendingBattleMonsterPosition = pos;
+
+            Debug.Log($"[WorldMapManager] Triggering Custom Battle at {pos}!");
+            UnityEngine.SceneManagement.SceneManager.LoadScene(battleSceneName);
         }
 
         public void TriggerBattleEncounter(WorldMonsterStack monster)

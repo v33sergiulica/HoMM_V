@@ -877,6 +877,13 @@ namespace HommClone.UI
                 // 2. Spell Info Label (Right side)
                 SpellMastery mastery = heroData != null ? heroData.GetSchoolMastery(spell.School) : SpellMastery.Basic;
                 string schoolHex = ColorUtility.ToHtmlStringRGB(schoolColor);
+                string schoolIcon = spell.School switch
+                {
+                    Spells.MagicSchool.Destructive => "🔥",
+                    Spells.MagicSchool.Dark => "💀",
+                    Spells.MagicSchool.Light => "☀️",
+                    _ => "🔮"
+                };
 
                 GameObject lblObj = new GameObject("Label");
                 lblObj.transform.SetParent(btnObj.transform, false);
@@ -884,7 +891,7 @@ namespace HommClone.UI
                 lbl.alignment = TextAlignmentOptions.Left;
                 lbl.fontSize = 11;
                 lbl.color = Color.white;
-                lbl.text = $"<b>{spell.SpellName}</b> <color=#{schoolHex}><size=80%>[{spell.School}]</size></color>\n<size=85%>Cost: <color=#55CCFF><b>{spell.ManaCost} MP</b></color> | Rank: <color=#FFCC00>{mastery}</color></size>";
+                lbl.text = $"<b>{spell.SpellName}</b> <color=#{schoolHex}><size=80%>[{schoolIcon} {spell.School}]</size></color>\n<size=85%>💧 Cost: <color=#55CCFF><b>{spell.ManaCost} MP</b></color> | ⭐ Rank: <color=#FFCC00>{mastery}</color></size>";
 
                 RectTransform lblRect = lblObj.GetComponent<RectTransform>();
                 lblRect.anchorMin = Vector2.zero;
@@ -1020,10 +1027,15 @@ namespace HommClone.UI
             string defStr = stack.Defense != stack.Data.Defense ? $"{stack.Defense} <size=80%>(Base: {stack.Data.Defense})</size>" : $"{stack.Data.Defense}";
             string speedStr = stack.Speed != stack.Data.Speed ? $"{stack.Speed} <size=80%>(Base: {stack.Data.Speed})</size>" : $"{stack.Data.Speed}";
 
+            string dmgStr = (stack.MinDamage != stack.Data.MinDamage || stack.MaxDamage != stack.Data.MaxDamage)
+                ? $"{stack.MinDamage}-{stack.MaxDamage} <size=80%>(Base: {stack.Data.MinDamage}-{stack.Data.MaxDamage})</size>"
+                : $"{stack.MinDamage}-{stack.MaxDamage}";
+
             // Piece together details VERTICALLY (each attribute with distinct professional colors)
             string infoString = "";
             infoString += $"<color=#FFD700><b>Count:</b></color> <color=#FFF0A0><b>{stack.Count}</b></color>\n";
             infoString += $"<color=#55FF66><b>HP (Top Unit):</b></color> <color=#AAFFAA>{stack.CurrentHealth}/{stack.Data.MaxHealth}</color>\n";
+            infoString += $"<color=#FF55FF><b>Damage:</b></color> <color=#FF88FF><b>{dmgStr}</b></color>\n";
             infoString += $"<color=#FF5555><b>Attack:</b></color> <color=#FF9999>{atkStr}</color>\n";
             infoString += $"<color=#44AAFF><b>Defense:</b></color> <color=#99CCFF>{defStr}</color>\n";
             infoString += $"<color=#FF8844><b>Speed:</b></color> <color=#FFBB99>{speedStr}</color>\n";

@@ -1097,35 +1097,52 @@ namespace HommClone.Turns
             }
         }
 
+        public int GetAllowedDeploymentRows(int playerIndex)
+        {
+            var gameData = GameDataManager.GetOrCreateInstance();
+            if (gameData == null) return 2;
+
+            bool p1HasTactics = gameData.player1Hero != null && gameData.player1Hero.HasUnlockedPerk("tactics");
+            bool p2HasTactics = gameData.player2Hero != null && gameData.player2Hero.HasUnlockedPerk("tactics");
+
+            // Tactics rule: If BOTH heroes have Tactics, both effects are cancelled!
+            if (p1HasTactics && p2HasTactics) return 2;
+
+            if (playerIndex == 1 && p1HasTactics) return 3;
+            if (playerIndex == 2 && p2HasTactics) return 3;
+
+            return 2;
+        }
+
         private bool IsValidStartingTile(Vector2Int pos, int playerIndex)
         {
             if (_gridManager == null) return false;
             int width = _gridManager.Width;
             int height = _gridManager.Height;
+            int allowedRows = GetAllowedDeploymentRows(playerIndex);
 
-            // If Player 1 is on the left/bottom: P1 gets cols/rows 0, 1; P2 gets width-2, width-1 / height-2, height-1.
             bool checkLow = (playerIndex == 1) ? _p1IsAtLowIndex : !_p1IsAtLowIndex;
 
             if (_isVerticalLayout)
             {
                 if (checkLow)
                 {
-                    return pos.y == 0 || pos.y == 1;
+                    return pos.y >= 0 && pos.y < allowedRows;
                 }
                 else
                 {
-                    return pos.y == height - 1 || pos.y == height - 2;
+                    return pos.y >= (height - allowedRows) && pos.y < height;
                 }
             }
             else
             {
                 if (checkLow)
                 {
-                    return pos.x == 0 || pos.x == 1;
+                    return pos.x >= 0 && pos.x < allowedRows;
                 }
                 else
                 {
-                    return pos.x == width - 1 || pos.x == width - 2;
+                    return pos.x >= (width - allowedRows) && pos.x < width;
                 }
             }
         }
@@ -1145,47 +1162,17 @@ namespace HommClone.Turns
                 tile.ResetColor();
             }
 
-            // Highlight current player starting columns/rows in transparent light blue
             Color deploymentHighlightColor = new Color(0.2f, 0.6f, 1f, 0.4f);
-            bool highlightLow = (activePlayer == 1) ? _p1IsAtLowIndex : !_p1IsAtLowIndex;
 
-            if (_isVerticalLayout)
-            {
-                for (int x = 0; x < width; x++)
-                {
-                    if (highlightLow)
-                    {
-                        var t0 = _gridManager.GetTileAt(new Vector2Int(x, 0));
-                        if (t0 != null) t0.SetColor(deploymentHighlightColor);
-                        var t1 = _gridManager.GetTileAt(new Vector2Int(x, 1));
-                        if (t1 != null) t1.SetColor(deploymentHighlightColor);
-                    }
-                    else
-                    {
-                        var t0 = _gridManager.GetTileAt(new Vector2Int(x, height - 1));
-                        if (t0 != null) t0.SetColor(deploymentHighlightColor);
-                        var t1 = _gridManager.GetTileAt(new Vector2Int(x, height - 2));
-                        if (t1 != null) t1.SetColor(deploymentHighlightColor);
-                    }
-                }
-            }
-            else
+            for (int x = 0; x < width; x++)
             {
                 for (int y = 0; y < height; y++)
                 {
-                    if (highlightLow)
+                    Vector2Int pos = new Vector2Int(x, y);
+                    if (IsValidStartingTile(pos, activePlayer))
                     {
-                        var t0 = _gridManager.GetTileAt(new Vector2Int(0, y));
-                        if (t0 != null) t0.SetColor(deploymentHighlightColor);
-                        var t1 = _gridManager.GetTileAt(new Vector2Int(1, y));
-                        if (t1 != null) t1.SetColor(deploymentHighlightColor);
-                    }
-                    else
-                    {
-                        var t0 = _gridManager.GetTileAt(new Vector2Int(width - 1, y));
-                        if (t0 != null) t0.SetColor(deploymentHighlightColor);
-                        var t1 = _gridManager.GetTileAt(new Vector2Int(width - 2, y));
-                        if (t1 != null) t1.SetColor(deploymentHighlightColor);
+                        var t = _gridManager.GetTileAt(pos);
+                        if (t != null) t.SetColor(deploymentHighlightColor);
                     }
                 }
             }
@@ -1401,12 +1388,14 @@ namespace HommClone.Turns
                 view.SetupHeroVisual(customPrefab, lookRight: true);
             }
 
+            HeroData rightHeroData = (gameData != null) ? gameData.player2Hero : null;
+
             // Set Left Hero stats from leftHeroData (including Artifacts & Set Bonuses)
             if (leftHeroData != null)
             {
-                p1Hero.SetStats(leftHeroData.GetTotalAttack(), leftHeroData.GetTotalDefense(), leftHeroData.GetTotalSpellPower(), leftHeroData.GetTotalKnowledge(), leftHeroData.heroName, leftHeroData.heroPortrait, 1);
+                p1Hero.SetStats(leftHeroData.GetTotalAttack(), leftHeroData.GetTotalDefense(), leftHeroData.GetTotalSpellPower(), leftHeroData.GetTotalKnowledge(), leftHeroData.GetTotalMorale(), leftHeroData.GetTotalLuck(), leftHeroData.heroName, leftHeroData.heroPortrait, 1);
                 p1Hero.SyncSpellsFromData(leftHeroData);
-                Debug.Log($"[Hero Stats Applied] Left Sideline Hero '{p1Hero.Name}' stats set from '{leftHeroData.heroName}' (with Artifacts) -> Attack: {p1Hero.Attack}, Defense: {p1Hero.Defense}, SpellPower: {p1Hero.SpellPower}, Knowledge: {p1Hero.Knowledge}, Known Spells: {p1Hero.Spells.Count}");
+                Debug.Log($"[Hero Stats Applied] Left Sideline Hero '{p1Hero.Name}' stats set from '{leftHeroData.heroName}' (with Artifacts) -> Attack: {p1Hero.Attack}, Defense: {p1Hero.Defense}, Morale: {p1Hero.Morale}, Luck: {p1Hero.Luck}, Known Spells: {p1Hero.Spells.Count}");
             }
 
             // Spawn Player 2 Hero 3D Object at Sideline Right ONLY in PVP mode
@@ -1416,19 +1405,20 @@ namespace HommClone.Turns
                 p2Obj.transform.position = new Vector3(11.8f, 0f, 5.5f);
                 p2Hero = p2Obj.AddComponent<Heroes.Hero>();
 
-                var data = (gameData != null) ? gameData.player2Hero : null;
-                int att = data != null ? data.GetTotalAttack() : 5;
-                int def = data != null ? data.GetTotalDefense() : 5;
-                int sp = data != null ? data.GetTotalSpellPower() : 5;
-                int kn = data != null ? data.GetTotalKnowledge() : 5;
-                string hName = data != null ? data.heroName : "Player 2 Hero";
-                Sprite portrait = data != null ? data.heroPortrait : null;
+                int att = rightHeroData != null ? rightHeroData.GetTotalAttack() : 5;
+                int def = rightHeroData != null ? rightHeroData.GetTotalDefense() : 5;
+                int sp = rightHeroData != null ? rightHeroData.GetTotalSpellPower() : 5;
+                int kn = rightHeroData != null ? rightHeroData.GetTotalKnowledge() : 5;
+                int mor = rightHeroData != null ? rightHeroData.GetTotalMorale() : 0;
+                int lck = rightHeroData != null ? rightHeroData.GetTotalLuck() : 0;
+                string hName = rightHeroData != null ? rightHeroData.heroName : "Player 2 Hero";
+                Sprite portrait = rightHeroData != null ? rightHeroData.heroPortrait : null;
 
-                p2Hero.SetStats(att, def, sp, kn, hName, portrait, 2);
-                if (data != null) p2Hero.SyncSpellsFromData(data);
+                p2Hero.SetStats(att, def, sp, kn, mor, lck, hName, portrait, 2);
+                if (rightHeroData != null) p2Hero.SyncSpellsFromData(rightHeroData);
 
                 var view = p2Obj.AddComponent<Heroes.Hero3DView>();
-                GameObject customPrefab = data != null ? data.heroPrefab : null;
+                GameObject customPrefab = rightHeroData != null ? rightHeroData.heroPrefab : null;
                 view.SetupHeroVisual(customPrefab, lookRight: false);
             }
 
@@ -1440,10 +1430,12 @@ namespace HommClone.Turns
                 if (stack.PlayerIndex == 1)
                 {
                     stack.HeroOwner = p1Hero;
+                    stack.ApplyHeroModifiers(leftHeroData);
                 }
-                else if (stack.PlayerIndex == 2 && p2Hero != null)
+                else if (stack.PlayerIndex == 2)
                 {
-                    stack.HeroOwner = p2Hero;
+                    if (p2Hero != null) stack.HeroOwner = p2Hero;
+                    stack.ApplyHeroModifiers(rightHeroData);
                 }
             }
         }

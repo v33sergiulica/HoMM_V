@@ -449,6 +449,7 @@ namespace HommClone.Interaction
                             ClearHighlights();
                             if (_uiManager != null) _uiManager.HideHoverTooltip();
 
+                            activeStack.LastAction = CreatureStack.StackLastActionType.Attack;
                             StartCoroutine(activeStack.RangedAttackCoroutine(hitStack, () =>
                             {
                                 EndTurn();
@@ -589,6 +590,7 @@ namespace HommClone.Interaction
                                 ClearHighlights();
                                 if (_uiManager != null) _uiManager.HideHoverTooltip();
 
+                                activeStack.LastAction = CreatureStack.StackLastActionType.Attack;
                                 if (path.Count > 0)
                                 {
                                     StartCoroutine(activeStack.MoveAlongPathCoroutine(path, () =>
@@ -680,6 +682,7 @@ namespace HommClone.Interaction
                         {
                             _isBusy = true;
                             ClearHighlights();
+                            activeStack.LastAction = CreatureStack.StackLastActionType.Move;
                             StartCoroutine(activeStack.MoveAlongPathCoroutine(path, () =>
                             {
                                 EndTurn();

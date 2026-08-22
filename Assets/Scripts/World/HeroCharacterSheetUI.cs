@@ -144,16 +144,16 @@ namespace HommClone.World
                 string moraleColor = morale > 0 ? "#44FF44" : (morale < 0 ? "#FF4444" : "#FFFFFF");
                 string luckColor = luck > 0 ? "#FFFF44" : (luck < 0 ? "#FF4444" : "#FFFFFF");
 
-                _statsText.text = $"<color=#FFD700><b>Level {data.level}</b></color>  |  XP: <b>{data.currentXP} / {data.xpToNextLevel}</b>\n\n" +
-                                  $"<color=#FF5555><b>Attack:</b></color> {atkStr}         <color=#44AAFF><b>Defense:</b></color> {defStr}\n" +
-                                  $"<color=#CC66FF><b>Spell Power:</b></color> {spStr}    <color=#FFCC00><b>Knowledge:</b></color> {knwStr}\n" +
-                                  $"<color=#44FF44><b>Morale:</b></color> <color={moraleColor}>+{morale}</color>       <color=#FFFF44><b>Luck:</b></color> <color={luckColor}>+{luck}</color>\n" +
+                _statsText.text = $"<color=#FFD700><b>👑 Level {data.level}</b></color>  |  XP: <b>{data.currentXP} / {data.xpToNextLevel}</b>\n\n" +
+                                  $"<color=#FF5555><b>⚔️ Attack:</b></color> {atkStr}         <color=#44AAFF><b>🛡️ Defense:</b></color> {defStr}\n" +
+                                  $"<color=#CC66FF><b>✨ Spell Power:</b></color> {spStr}    <color=#FFCC00><b>📜 Knowledge:</b></color> {knwStr}\n" +
+                                  $"<color=#44FF44><b>🕊️ Morale:</b></color> <color={moraleColor}>+{morale}</color>       <color=#FFFF44><b>🍀 Luck:</b></color> <color={luckColor}>+{luck}</color>\n" +
                                   $"<color=#FFFF88><b>Secondary Skills:</b></color> {secSkillsFormatted}";
             }
 
             if (_mpText != null)
             {
-                _mpText.text = $"Movement: <b>{data.currentMovementPoints:F1} / {data.maxMovementPoints:F1} MP</b>";
+                _mpText.text = $"🏃 Movement: <b>{data.currentMovementPoints:F1} / {data.maxMovementPoints:F1} MP</b>";
             }
 
             if (_mpBarFill != null && data.maxMovementPoints > 0)
@@ -395,7 +395,7 @@ namespace HommClone.World
                 if (_cachedHeroData != null)
                 {
                     HideWindow();
-                    UI.AdventureSkillTreeUI.GetOrCreateInstance().Show(_cachedHeroData);
+                    UI.HeroSkillsAbilitiesUI.GetOrCreateInstance().Show(_cachedHeroData);
                 }
             });
 

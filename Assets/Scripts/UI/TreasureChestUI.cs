@@ -35,17 +35,20 @@ namespace HommClone.UI
 
         private void BuildUI()
         {
-            Canvas canvas = GetComponentInParent<Canvas>();
-            if (canvas == null)
-            {
-                canvas = FindFirstObjectByType<Canvas>();
-            }
+            if (_panel != null) return;
 
-            if (canvas == null) return;
+            GameObject canvasObj = new GameObject("TreasureChest_Canvas");
+            canvasObj.transform.SetParent(transform, false);
+
+            Canvas canvas = canvasObj.AddComponent<Canvas>();
+            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            canvas.sortingOrder = 85;
+            canvasObj.AddComponent<CanvasScaler>();
+            canvasObj.AddComponent<GraphicRaycaster>();
 
             // Main Background Panel
             _panel = new GameObject("TreasureChestPanel", typeof(RectTransform), typeof(Image));
-            _panel.transform.SetParent(canvas.transform, false);
+            _panel.transform.SetParent(canvasObj.transform, false);
 
             RectTransform panelRect = _panel.GetComponent<RectTransform>();
             panelRect.anchorMin = new Vector2(0.5f, 0.5f);

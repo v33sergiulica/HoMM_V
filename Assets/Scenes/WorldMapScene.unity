@@ -11403,6 +11403,7 @@ MonoBehaviour:
   buttonClickSound: {fileID: 0}
   victorySound: {fileID: 8300000, guid: 447829d5f77285a4ca8f0628e55cad18, type: 3}
   defeatSound: {fileID: 8300000, guid: a522b82b50c4bf8409e0db2c38a78f24, type: 3}
+  pickupNotificationSound: {fileID: 0}
   meleeSoundDelay: 0
   rangedSoundDelay: -1
   retaliationSoundDelay: 0
@@ -35225,15 +35226,35 @@ MonoBehaviour:
     worldPosition: {x: 2, y: 2}
     army:
     - creatureData: {fileID: 11400000, guid: 01672a620ddaf0946b6a035c0b13bfac, type: 2}
-      count: 5
-    secondarySkills: []
+      count: 10
+    secondarySkills:
+    - type: 1
+      rank: 3
+    - type: 3
+      rank: 3
     adventureSkillTokens: 1
     unlockedAdventureSkills: []
+    unlockedPerks: []
     knownSpells:
     - {fileID: 11400000, guid: bf56b2b062218464db6b848bac656d0b, type: 2}
     - {fileID: 11400000, guid: f6364bf76a8d4f04ab33e81c4dcf579b, type: 2}
     - {fileID: 11400000, guid: 9bcff22cf8bf5534cbd820b7dec6abf8, type: 2}
-    equippedArtifacts: []
+    equippedArtifacts:
+    - id: 3
+      name: vfvf
+      description: 
+      iconSymbol: 
+      iconSprite: {fileID: 0}
+      slotType: 0
+      rarity: 0
+      attackBonus: 0
+      defenseBonus: 0
+      spellPowerBonus: 0
+      knowledgeBonus: 0
+      moraleBonus: 5
+      luckBonus: 0
+      movementPointsBonus: 0
+      setId: 
     backpack: []
     pendingLevelUpInfos: []
   player2Hero:
@@ -35256,6 +35277,7 @@ MonoBehaviour:
     secondarySkills: []
     adventureSkillTokens: 1
     unlockedAdventureSkills: []
+    unlockedPerks: []
     knownSpells: []
     equippedArtifacts: []
     backpack: []
@@ -74382,7 +74404,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   gridPosition: {x: 5, y: 5}
   goldAmount: 2000
-  xpAmount: 5000
+  xpAmount: 20000
 --- !u!1 &1014541887
 GameObject:
   m_ObjectHideFlags: 0
@@ -129097,7 +129119,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   creatureData: {fileID: 11400000, guid: c85bfade15032b346a938802f1cb9bef, type: 2}
-  count: 200
+  count: 2000
   gridPosition: {x: 10, y: 7}
   heightOffset: 0.4
 --- !u!21 &1786405846

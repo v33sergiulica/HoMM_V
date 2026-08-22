@@ -442,13 +442,13 @@ namespace HommClone.UI
             if (item == null || _tooltipObj == null) return;
 
             List<string> bonuses = new List<string>();
-            if (item.attackBonus != 0) bonuses.Add($"Attack: +{item.attackBonus}");
-            if (item.defenseBonus != 0) bonuses.Add($"Defense: +{item.defenseBonus}");
-            if (item.spellPowerBonus != 0) bonuses.Add($"Spell Power: +{item.spellPowerBonus}");
-            if (item.knowledgeBonus != 0) bonuses.Add($"Knowledge: +{item.knowledgeBonus}");
-            if (item.moraleBonus != 0) bonuses.Add($"Morale: +{item.moraleBonus}");
-            if (item.luckBonus != 0) bonuses.Add($"Luck: +{item.luckBonus}");
-            if (item.movementPointsBonus != 0) bonuses.Add($"Movement: +{item.movementPointsBonus} MP");
+            if (item.attackBonus != 0) bonuses.Add($"⚔️ Attack: +{item.attackBonus}");
+            if (item.defenseBonus != 0) bonuses.Add($"🛡️ Defense: +{item.defenseBonus}");
+            if (item.spellPowerBonus != 0) bonuses.Add($"✨ Spell Power: +{item.spellPowerBonus}");
+            if (item.knowledgeBonus != 0) bonuses.Add($"📜 Knowledge: +{item.knowledgeBonus}");
+            if (item.moraleBonus != 0) bonuses.Add($"🕊️ Morale: +{item.moraleBonus}");
+            if (item.luckBonus != 0) bonuses.Add($"🍀 Luck: +{item.luckBonus}");
+            if (item.movementPointsBonus != 0) bonuses.Add($"🏃 Movement: +{item.movementPointsBonus} MP");
 
             string setStatus = "";
             if (!string.IsNullOrEmpty(item.setId))
