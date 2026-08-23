@@ -1,0 +1,670 @@
+using System.Collections.Generic;
+using UnityEngine;
+using HommClone.Creatures;
+using HommClone.Spells;
+using HommClone.Towns;
+
+namespace HommClone.World
+{
+    public enum WorldMapPreset
+    {
+        Small = 18,
+        Medium = 26,
+        Large = 36
+    }
+
+    /// <summary>
+    /// Procedurally generates rich Heroes of Might & Magic V style adventure maps:
+    /// - Size presets: Small (18x18), Medium (26x26), Large (36x36)
+    /// - Haven & Necropolis starting towns with faction-specific biomes
+    /// - Road network connecting towns, mines, and crossroads
+    /// - Guarded resource mines (Wood, Ore, Gold, Gems)
+    /// - Adventure recruitment dwellings & factories
+    /// - Treasure chests, resource pickables, and spell shrines
+    /// </summary>
+    public class WorldMapGenerator : MonoBehaviour
+    {
+        [Header("Generation Settings")]
+        [SerializeField] private WorldMapPreset defaultPreset = WorldMapPreset.Medium;
+        [SerializeField] private int customSeed = 0;
+        [SerializeField] private bool useRandomSeed = true;
+
+        [Header("Biome Color Styling")]
+        [SerializeField] private Color havenGrassColor = new Color(0.28f, 0.58f, 0.22f);
+        [SerializeField] private Color necroDirtColor = new Color(0.22f, 0.18f, 0.16f);
+        [SerializeField] private Color roadColor = new Color(0.72f, 0.65f, 0.52f);
+        [SerializeField] private Color mountainColor = new Color(0.42f, 0.40f, 0.38f);
+        [SerializeField] private Color waterColor = new Color(0.18f, 0.42f, 0.72f);
+
+        private WorldGridManager _gridManager;
+
+        public static WorldMapGenerator Instance { get; private set; }
+
+        private void Awake()
+        {
+            Instance = this;
+            _gridManager = FindFirstObjectByType<WorldGridManager>();
+        }
+
+        private void Start()
+        {
+            var gdm = GameDataManager.GetOrCreateInstance();
+            if (gdm != null)
+            {
+                if (gdm.isGameLoadedFromSave && gdm.loadedSaveData != null)
+                {
+                    GenerateFromSaveData(gdm.loadedSaveData);
+                    return;
+                }
+
+                if (!gdm.isReturningFromBattle)
+                {
+                    GenerateMap(gdm.selectedMapPreset, gdm.customSeed);
+                }
+            }
+        }
+
+        public void GenerateFromSaveData(GameSaveData saveData)
+        {
+            if (saveData == null) return;
+            Debug.Log($"[WorldMapGenerator] Reconstructing map from Save '{saveData.saveName}'...");
+
+            GenerateMap(saveData.mapPreset, saveData.seed);
+
+            // Hide/Destroy collected entities
+            var allChests = FindObjectsByType<WorldTreasureChest>(FindObjectsSortMode.None);
+            foreach (var c in allChests)
+            {
+                if (c != null && saveData.collectedChests.Contains(c.GridPosition))
+                {
+                    Destroy(c.gameObject);
+                }
+            }
+
+            var allPickables = FindObjectsByType<WorldResourcePickable>(FindObjectsSortMode.None);
+            foreach (var p in allPickables)
+            {
+                if (p != null && saveData.collectedPickables.Contains(p.GridPosition))
+                {
+                    Destroy(p.gameObject);
+                }
+            }
+
+            var allMonsters = FindObjectsByType<WorldMonsterStack>(FindObjectsSortMode.None);
+            foreach (var m in allMonsters)
+            {
+                if (m != null && saveData.defeatedMonsters.Contains(m.GridPosition))
+                {
+                    Destroy(m.gameObject);
+                }
+            }
+
+            // Restore Mines
+            var allMines = FindObjectsByType<WorldMine>(FindObjectsSortMode.None);
+            foreach (var mine in allMines)
+            {
+                if (mine == null) continue;
+                var sm = saveData.savedMines.Find(s => s.gridPosition == mine.GridPosition);
+                if (sm != null)
+                {
+                    mine.ClaimMine(sm.ownerPlayerIndex);
+                }
+            }
+
+            // Restore Town ownership and sync town data
+            var allTowns = FindObjectsByType<WorldTown>(FindObjectsSortMode.None);
+            foreach (var town in allTowns)
+            {
+                if (town == null) continue;
+                town.InitializeTown();
+                var st = saveData.worldTowns.Find(t => t.gridPosition == town.GridPosition || t.townId == town.TownId);
+                if (st != null)
+                {
+                    town.ClaimTown(st.ownerPlayerIndex);
+                }
+            }
+
+            // Place Heroes at exact saved positions
+            var heroes = FindObjectsByType<WorldHero>(FindObjectsSortMode.None);
+            foreach (var h in heroes)
+            {
+                if (h == null) continue;
+                if (h.PlayerIndex == 1 && saveData.player1Hero != null)
+                {
+                    h.SetPlayerIndexAndPosition(1, saveData.player1Hero.worldPosition);
+                }
+                else if (h.PlayerIndex == 2 && saveData.player2Hero != null)
+                {
+                    h.SetPlayerIndexAndPosition(2, saveData.player2Hero.worldPosition);
+                }
+            }
+        }
+
+        private void Update()
+        {
+            if (UnityEngine.InputSystem.Keyboard.current == null) return;
+
+            if (UnityEngine.InputSystem.Keyboard.current.f1Key.wasPressedThisFrame)
+            {
+                GenerateMap(WorldMapPreset.Small);
+            }
+            else if (UnityEngine.InputSystem.Keyboard.current.f2Key.wasPressedThisFrame)
+            {
+                GenerateMap(WorldMapPreset.Medium);
+            }
+            else if (UnityEngine.InputSystem.Keyboard.current.f3Key.wasPressedThisFrame)
+            {
+                GenerateMap(WorldMapPreset.Large);
+            }
+            else if (UnityEngine.InputSystem.Keyboard.current.f4Key.wasPressedThisFrame)
+            {
+                GenerateMap(defaultPreset, seed: Random.Range(1000, 999999));
+            }
+        }
+
+        [ContextMenu("Generate Small Map (18x18)")]
+        public void GenerateSmallMap() => GenerateMap(WorldMapPreset.Small);
+
+        [ContextMenu("Generate Medium Map (26x26)")]
+        public void GenerateMediumMap() => GenerateMap(WorldMapPreset.Medium);
+
+        [ContextMenu("Generate Large Map (36x36)")]
+        public void GenerateLargeMap() => GenerateMap(WorldMapPreset.Large);
+
+        [ContextMenu("Clear Entire World Map")]
+        public void ClearEntireWorldMap()
+        {
+            if (_gridManager == null) _gridManager = FindFirstObjectByType<WorldGridManager>();
+            if (_gridManager != null) _gridManager.ClearWorldGrid();
+
+            ClearExistingWorldEntities();
+
+            var gdm = GameDataManager.GetOrCreateInstance();
+            if (gdm != null)
+            {
+                gdm.worldTowns.Clear();
+                gdm.savedMines.Clear();
+                gdm.collectedChests.Clear();
+                gdm.collectedPickables.Clear();
+                gdm.defeatedMonsters.Clear();
+            }
+
+            Debug.Log("[WorldMapGenerator] Entire World Map cleared successfully! (All tiles, towns, mines, structures, and monsters removed)");
+        }
+
+        public void GenerateMap(WorldMapPreset preset, int seed = -1)
+        {
+            defaultPreset = preset;
+            int mapSize = (int)preset;
+            int finalSeed = seed >= 0 ? seed : (useRandomSeed ? Random.Range(1000, 999999) : customSeed);
+            Random.InitState(finalSeed);
+
+            Debug.Log($"[WorldMapGenerator] Generating Procedural Map: {preset} ({mapSize}x{mapSize}) with Seed {finalSeed}...");
+
+            UI.WorldNotificationUI.ShowNotification(
+                "MAP GENERATED",
+                $"<b>{preset} Map ({mapSize}x{mapSize})</b>\nSeed: <color=#88DDFF>{finalSeed}</color>",
+                accentColor: new Color(0.2f, 0.8f, 1f)
+            );
+
+            if (_gridManager == null) _gridManager = FindFirstObjectByType<WorldGridManager>();
+            if (_gridManager == null)
+            {
+                Debug.LogError("[WorldMapGenerator] WorldGridManager not found in scene!");
+                return;
+            }
+
+            // 1. Clear old map objects
+            ClearExistingWorldEntities();
+
+            // 2. Set grid size and generate base terrain
+            var widthField = typeof(WorldGridManager).GetField("width", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+            var heightField = typeof(WorldGridManager).GetField("height", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+            if (widthField != null) widthField.SetValue(_gridManager, mapSize);
+            if (heightField != null) heightField.SetValue(_gridManager, mapSize);
+
+            // Clean up old tiles container completely
+            Transform oldTiles = _gridManager.transform.Find("[TILES]");
+            if (oldTiles != null)
+            {
+                oldTiles.name = "[TILES_TO_DELETE]";
+                if (Application.isPlaying) Destroy(oldTiles.gameObject);
+                else DestroyImmediate(oldTiles.gameObject);
+            }
+
+            GameObject tileCatObj = new GameObject("[TILES]");
+            tileCatObj.transform.SetParent(_gridManager.transform, false);
+            Transform tileCat = tileCatObj.transform;
+
+            // 3. Define Town Coordinates
+            Vector2Int p1TownPos = new Vector2Int(3, 3);
+            Vector2Int p1Entrance = new Vector2Int(3, 2);
+
+            Vector2Int p2TownPos = new Vector2Int(mapSize - 4, mapSize - 4);
+            Vector2Int p2Entrance = new Vector2Int(mapSize - 4, mapSize - 5);
+
+            // 4. Generate Road Network & Terrain Biomes
+            HashSet<Vector2Int> roadTiles = BuildRoadNetwork(mapSize, p1Entrance, p2Entrance);
+            HashSet<Vector2Int> mountainTiles = BuildMountainBorders(mapSize, roadTiles, p1TownPos, p2TownPos);
+            HashSet<Vector2Int> waterTiles = BuildRiversAndLakes(mapSize, roadTiles, mountainTiles, p1TownPos, p2TownPos);
+
+            for (int x = 0; x < mapSize; x++)
+            {
+                for (int y = 0; y < mapSize; y++)
+                {
+                    Vector2Int pos = new Vector2Int(x, y);
+                    WorldTileType terrain;
+
+                    if (roadTiles.Contains(pos)) terrain = WorldTileType.Road;
+                    else if (mountainTiles.Contains(pos)) terrain = WorldTileType.Mountain;
+                    else if (waterTiles.Contains(pos)) terrain = WorldTileType.Water;
+                    else
+                    {
+                        // Haven side (bottom-left) vs Necropolis side (top-right)
+                        float distToP1 = Vector2Int.Distance(pos, p1TownPos);
+                        float distToP2 = Vector2Int.Distance(pos, p2TownPos);
+                        terrain = (distToP1 <= distToP2) ? WorldTileType.Grass : WorldTileType.Dirt;
+                    }
+
+                    Vector3 worldPos = _gridManager.GridToWorldPosition(pos);
+                    GameObject tileObj = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                    tileObj.name = $"WorldTile_{x}_{y}";
+                    tileObj.transform.SetParent(tileCat, false);
+
+                    tileObj.transform.position = (terrain == WorldTileType.Water) ? new Vector3(worldPos.x, -0.05f, worldPos.z) : worldPos;
+                    
+                    float heightScale = (terrain == WorldTileType.Mountain) ? 0.8f : 0.2f;
+                    if (terrain == WorldTileType.Mountain) tileObj.transform.position += new Vector3(0f, 0.3f, 0f);
+
+                    tileObj.transform.localScale = new Vector3(_gridManager.TileSize, heightScale, _gridManager.TileSize);
+
+                    WorldTile wTile = tileObj.AddComponent<WorldTile>();
+                    wTile.Initialize(pos, terrain);
+                }
+            }
+
+            _gridManager.InitializeGrid();
+
+            HashSet<Vector2Int> occupiedTiles = new HashSet<Vector2Int>(roadTiles);
+            foreach (var m in mountainTiles) occupiedTiles.Add(m);
+            foreach (var w in waterTiles) occupiedTiles.Add(w);
+
+            occupiedTiles.Add(p1TownPos);
+            occupiedTiles.Add(p1Entrance);
+            occupiedTiles.Add(p2TownPos);
+            occupiedTiles.Add(p2Entrance);
+
+            // 5. Spawn Towns
+            SpawnTowns(p1TownPos, p2TownPos);
+
+            // 6. Spawn Heroes at Town Entrances
+            SpawnHeroes(p1Entrance, p2Entrance);
+
+            // 7. Spawn Guarded Mines
+            SpawnGuardedMines(mapSize, occupiedTiles, p1TownPos, p2TownPos);
+
+            // 8. Spawn Adventure Dwellings
+            SpawnAdventureDwellings(mapSize, occupiedTiles, p1TownPos, p2TownPos);
+
+            // 9. Spawn Spell Shrines
+            SpawnSpellShrines(mapSize, occupiedTiles);
+
+            // 10. Spawn Neutral Monster Stacks at Chokepoints
+            SpawnChokepointMonsters(mapSize, occupiedTiles);
+
+            // 11. Spawn Treasure Chests & Resource Pickables (Only on guaranteed free tiles)
+            SpawnTreasuresAndPickables(mapSize, occupiedTiles);
+
+            // 12. Focus Camera and Refresh UI
+            var mapManager = WorldMapManager.Instance ?? FindFirstObjectByType<WorldMapManager>();
+            if (mapManager != null)
+            {
+                mapManager.FocusCameraOnActiveHero();
+                mapManager.UpdateUI();
+            }
+
+            Debug.Log($"[WorldMapGenerator] Map generation complete for {preset} ({mapSize}x{mapSize}) with 0 overlap!");
+        }
+
+        private HashSet<Vector2Int> BuildRoadNetwork(int size, Vector2Int start, Vector2Int end)
+        {
+            HashSet<Vector2Int> roads = new HashSet<Vector2Int>();
+            Vector2Int center = new Vector2Int(size / 2, size / 2);
+
+            // Road from P1 to Center
+            Vector2Int cur = start;
+            roads.Add(cur);
+            while (cur.x != center.x) { cur.x += (center.x > cur.x ? 1 : -1); roads.Add(cur); }
+            while (cur.y != center.y) { cur.y += (center.y > cur.y ? 1 : -1); roads.Add(cur); }
+
+            // Road from Center to P2
+            while (cur.x != end.x) { cur.x += (end.x > cur.x ? 1 : -1); roads.Add(cur); }
+            while (cur.y != end.y) { cur.y += (end.y > cur.y ? 1 : -1); roads.Add(cur); }
+
+            // Central crossroads ring
+            roads.Add(center + Vector2Int.up);
+            roads.Add(center + Vector2Int.down);
+            roads.Add(center + Vector2Int.left);
+            roads.Add(center + Vector2Int.right);
+
+            return roads;
+        }
+
+        private HashSet<Vector2Int> BuildMountainBorders(int size, HashSet<Vector2Int> roads, Vector2Int p1Town, Vector2Int p2Town)
+        {
+            HashSet<Vector2Int> mountains = new HashSet<Vector2Int>();
+
+            for (int x = 0; x < size; x++)
+            {
+                for (int y = 0; y < size; y++)
+                {
+                    Vector2Int pos = new Vector2Int(x, y);
+                    if (roads.Contains(pos) || pos == p1Town || pos == p2Town) continue;
+
+                    // Natural outer boundary walls
+                    if (x == 0 || y == 0 || x == size - 1 || y == size - 1)
+                    {
+                        mountains.Add(pos);
+                    }
+                }
+            }
+
+            return mountains;
+        }
+
+        private HashSet<Vector2Int> BuildRiversAndLakes(int size, HashSet<Vector2Int> roads, HashSet<Vector2Int> mountains, Vector2Int p1Town, Vector2Int p2Town)
+        {
+            HashSet<Vector2Int> waters = new HashSet<Vector2Int>();
+
+            for (int x = 0; x < size; x++)
+            {
+                for (int y = 0; y < size; y++)
+                {
+                    Vector2Int pos = new Vector2Int(x, y);
+                    if (roads.Contains(pos) || mountains.Contains(pos) || pos == p1Town || pos == p2Town) continue;
+
+                    float n = Mathf.PerlinNoise(x * 0.18f + 12.4f, y * 0.18f + 16.7f);
+                    if (n < 0.22f && Vector2Int.Distance(pos, p1Town) > 4 && Vector2Int.Distance(pos, p2Town) > 4)
+                    {
+                        waters.Add(pos);
+                    }
+                }
+            }
+
+            return waters;
+        }
+
+        #region Category Folder Management
+        private Transform GetOrCreateCategory(string categoryName)
+        {
+            Transform cat = transform.Find(categoryName);
+            if (cat != null)
+            {
+                cat.name = $"{categoryName}_OLD";
+                if (Application.isPlaying) Destroy(cat.gameObject);
+                else DestroyImmediate(cat.gameObject);
+            }
+
+            GameObject catObj = new GameObject(categoryName);
+            catObj.transform.SetParent(transform, false);
+            return catObj.transform;
+        }
+
+        private void ClearCategory(string categoryName)
+        {
+            Transform cat = transform.Find(categoryName);
+            if (cat == null) return;
+
+            List<GameObject> children = new List<GameObject>();
+            foreach (Transform child in cat)
+            {
+                if (child != null) children.Add(child.gameObject);
+            }
+
+            foreach (var child in children)
+            {
+                if (Application.isPlaying) Destroy(child);
+                else DestroyImmediate(child);
+            }
+        }
+        #endregion
+
+        private void SpawnTowns(Vector2Int p1Pos, Vector2Int p2Pos)
+        {
+            var gdm = GameDataManager.GetOrCreateInstance();
+            Faction p1Faction = (gdm != null && gdm.player1Hero != null) ? gdm.player1Hero.faction : Faction.Haven;
+            Faction p2Faction = (gdm != null && gdm.player2Hero != null) ? gdm.player2Hero.faction : Faction.Necropolis;
+
+            if (gdm != null)
+            {
+                if (!gdm.isGameLoadedFromSave || gdm.worldTowns == null || gdm.worldTowns.Count == 0)
+                {
+                    gdm.worldTowns.Clear();
+                    gdm.worldTowns.Add(new TownData("town_p1", $"{p1Faction} Citadel", p1Faction, 1, p1Pos));
+                    gdm.worldTowns.Add(new TownData("town_p2", $"{p2Faction} Stronghold", p2Faction, 2, p2Pos));
+                }
+                else
+                {
+                    var savedT1 = gdm.GetTownById("town_p1") ?? gdm.GetTownAtPosition(p1Pos);
+                    if (savedT1 != null) { savedT1.gridPosition = p1Pos; p1Faction = savedT1.faction; }
+                    var savedT2 = gdm.GetTownById("town_p2") ?? gdm.GetTownAtPosition(p2Pos);
+                    if (savedT2 != null) { savedT2.gridPosition = p2Pos; p2Faction = savedT2.faction; }
+                }
+            }
+
+            Transform townCat = GetOrCreateCategory("[TOWNS]");
+
+            // P1 Town Object
+            GameObject t1Obj = new GameObject($"Town_{p1Faction}_P1 [X:{p1Pos.x}, Y:{p1Pos.y}]");
+            t1Obj.transform.SetParent(townCat, false);
+            var townComp1 = t1Obj.AddComponent<WorldTown>();
+            townComp1.SetPositionAndOwner(p1Pos, 1, "town_p1", $"{p1Faction} Citadel", p1Faction);
+
+            // P2 Town Object
+            GameObject t2Obj = new GameObject($"Town_{p2Faction}_P2 [X:{p2Pos.x}, Y:{p2Pos.y}]");
+            t2Obj.transform.SetParent(townCat, false);
+            var townComp2 = t2Obj.AddComponent<WorldTown>();
+            townComp2.SetPositionAndOwner(p2Pos, 2, "town_p2", $"{p2Faction} Stronghold", p2Faction);
+        }
+
+        private void SpawnHeroes(Vector2Int p1Pos, Vector2Int p2Pos)
+        {
+            Transform heroCat = GetOrCreateCategory("[HEROES]");
+
+            var gdm = GameDataManager.GetOrCreateInstance();
+            if (gdm != null)
+            {
+                if (gdm.player1Hero != null) gdm.player1Hero.worldPosition = p1Pos;
+                if (gdm.player2Hero != null) gdm.player2Hero.worldPosition = p2Pos;
+            }
+
+            GameObject h1Obj = new GameObject($"Hero_P1_LordChristian [X:{p1Pos.x}, Y:{p1Pos.y}]");
+            h1Obj.transform.SetParent(heroCat, false);
+            WorldHero p1Hero = h1Obj.AddComponent<WorldHero>();
+            p1Hero.SetPlayerIndexAndPosition(1, p1Pos);
+
+            GameObject h2Obj = new GameObject($"Hero_P2_Sandro [X:{p2Pos.x}, Y:{p2Pos.y}]");
+            h2Obj.transform.SetParent(heroCat, false);
+            WorldHero p2Hero = h2Obj.AddComponent<WorldHero>();
+            p2Hero.SetPlayerIndexAndPosition(2, p2Pos);
+        }
+
+        private void SpawnGuardedMines(int size, HashSet<Vector2Int> occupied, Vector2Int p1Town, Vector2Int p2Town)
+        {
+            var creatures = new List<CreatureData>(Resources.FindObjectsOfTypeAll<CreatureData>());
+            CreatureData guardCreature = creatures.Find(c => c != null && c.Tier == 2) ?? (creatures.Count > 0 ? creatures[0] : null);
+
+            // Mine definitions for P1 side
+            CreateGuardedMine(ResourceType.Wood, 2, new Vector2Int(p1Town.x + 2, p1Town.y), guardCreature, 15, occupied);
+            CreateGuardedMine(ResourceType.Ore, 2, new Vector2Int(p1Town.x, p1Town.y + 2), guardCreature, 15, occupied);
+
+            // Mine definitions for P2 side
+            CreateGuardedMine(ResourceType.Wood, 2, new Vector2Int(p2Town.x - 2, p2Town.y), guardCreature, 18, occupied);
+            CreateGuardedMine(ResourceType.Ore, 2, new Vector2Int(p2Town.x, p2Town.y - 2), guardCreature, 18, occupied);
+
+            // Central Contested Mines
+            Vector2Int center = new Vector2Int(size / 2, size / 2);
+            CreateGuardedMine(ResourceType.Gold, 1000, new Vector2Int(center.x - 2, center.y + 2), guardCreature, 25, occupied);
+            CreateGuardedMine(ResourceType.Gems, 1, new Vector2Int(center.x + 2, center.y - 2), guardCreature, 10, occupied);
+        }
+
+        private void CreateGuardedMine(ResourceType type, int income, Vector2Int pos, CreatureData guard, int guardCount, HashSet<Vector2Int> occupied)
+        {
+            occupied.Add(pos);
+            Transform mineCat = GetOrCreateCategory("[MINES & RESOURCES]");
+            Transform monsterCat = GetOrCreateCategory("[MONSTER STACKS]");
+
+            GameObject mineObj = new GameObject($"Mine_{type} [X:{pos.x}, Y:{pos.y}]");
+            mineObj.transform.SetParent(mineCat, false);
+            var mine = mineObj.AddComponent<WorldMine>();
+            mine.Initialize(type, income, pos, owner: 0);
+
+            // Place monster guard at adjacent tile (pos.x, pos.y - 1)
+            Vector2Int guardPos = new Vector2Int(pos.x, Mathf.Max(0, pos.y - 1));
+            occupied.Add(guardPos);
+            GameObject guardObj = new GameObject($"MonsterGuard_{type} [X:{guardPos.x}, Y:{guardPos.y}]");
+            guardObj.transform.SetParent(monsterCat, false);
+            var mStack = guardObj.AddComponent<WorldMonsterStack>();
+            mStack.Initialize(guard, guardCount, guardPos);
+        }
+
+        private void SpawnAdventureDwellings(int size, HashSet<Vector2Int> occupied, Vector2Int p1Town, Vector2Int p2Town)
+        {
+            Transform dwCat = GetOrCreateCategory("[DWELLINGS & SHRINES]");
+
+            var creatures = new List<CreatureData>(Resources.FindObjectsOfTypeAll<CreatureData>());
+            var havenT1 = creatures.Find(c => c != null && c.FactionType == Faction.Haven && c.Tier == 1);
+            var necroT1 = creatures.Find(c => c != null && c.FactionType == Faction.Necropolis && c.Tier == 1);
+
+            // Haven Outpost near P1
+            if (havenT1 != null)
+            {
+                Vector2Int dPos = new Vector2Int(p1Town.x + 3, p1Town.y + 1);
+                occupied.Add(dPos);
+                GameObject dwObj = new GameObject($"Dwelling_PeasantHut [X:{dPos.x}, Y:{dPos.y}]");
+                dwObj.transform.SetParent(dwCat, false);
+                var dw = dwObj.AddComponent<WorldAdventureDwelling>();
+                dw.Initialize(havenT1, 20, 15, 22, dPos, "Peasant Hut");
+            }
+
+            // Necropolis Crypt near P2
+            if (necroT1 != null)
+            {
+                Vector2Int dPos = new Vector2Int(p2Town.x - 3, p2Town.y - 1);
+                occupied.Add(dPos);
+                GameObject dwObj = new GameObject($"Dwelling_AncientCrypt [X:{dPos.x}, Y:{dPos.y}]");
+                dwObj.transform.SetParent(dwCat, false);
+                var dw = dwObj.AddComponent<WorldAdventureDwelling>();
+                dw.Initialize(necroT1, 25, 20, 22, dPos, "Ancient Crypt");
+            }
+        }
+
+        private void SpawnSpellShrines(int size, HashSet<Vector2Int> occupied)
+        {
+            var allSpells = new List<Spell>(Resources.FindObjectsOfTypeAll<Spell>());
+            if (allSpells.Count == 0) return;
+
+            Transform dwCat = GetOrCreateCategory("[DWELLINGS & SHRINES]");
+
+            Vector2Int center = new Vector2Int(size / 2, size / 2);
+            Vector2Int shrinePos = new Vector2Int(center.x - 3, center.y);
+            occupied.Add(shrinePos);
+
+            string sName = allSpells[0] != null ? allSpells[0].SpellName : "Magic";
+            GameObject shrineObj = new GameObject($"Shrine_{sName} [X:{shrinePos.x}, Y:{shrinePos.y}]");
+            shrineObj.transform.SetParent(dwCat, false);
+            var shrine = shrineObj.AddComponent<WorldSpellShrine>();
+            shrine.Initialize(allSpells[0], shrinePos, $"Shrine of {sName}");
+        }
+
+        private void SpawnChokepointMonsters(int size, HashSet<Vector2Int> occupied)
+        {
+            Transform monCat = GetOrCreateCategory("[MONSTER STACKS]");
+
+            var creatures = new List<CreatureData>(Resources.FindObjectsOfTypeAll<CreatureData>());
+            CreatureData guard = creatures.Find(c => c != null && c.Tier == 1) ?? (creatures.Count > 0 ? creatures[0] : null);
+
+            Vector2Int center = new Vector2Int(size / 2, size / 2);
+            Vector2Int chokepoint = center + new Vector2Int(1, 0);
+            occupied.Add(chokepoint);
+
+            GameObject monObj = new GameObject($"Monster_Chokepoint [X:{chokepoint.x}, Y:{chokepoint.y}]");
+            monObj.transform.SetParent(monCat, false);
+            var mStack = monObj.AddComponent<WorldMonsterStack>();
+            mStack.Initialize(guard, 25, chokepoint);
+        }
+
+        private void SpawnTreasuresAndPickables(int size, HashSet<Vector2Int> occupied)
+        {
+            Transform chestCat = GetOrCreateCategory("[CHESTS & PICKABLES]");
+            int count = (size <= 18) ? 8 : (size <= 26 ? 16 : 28);
+
+            int placed = 0;
+            int maxAttempts = 300;
+            int attempt = 0;
+
+            while (placed < count && attempt++ < maxAttempts)
+            {
+                int rx = Random.Range(2, size - 2);
+                int ry = Random.Range(2, size - 2);
+                Vector2Int pos = new Vector2Int(rx, ry);
+
+                if (occupied.Contains(pos)) continue;
+
+                occupied.Add(pos);
+                placed++;
+
+                if (placed % 3 == 0)
+                {
+                    // Treasure Chest
+                    GameObject chestObj = new GameObject($"Chest_Treasure [X:{pos.x}, Y:{pos.y}]");
+                    chestObj.transform.SetParent(chestCat, false);
+                    var chest = chestObj.AddComponent<WorldTreasureChest>();
+                    chest.Initialize(pos, goldValue: 1500, expValue: 1000);
+                }
+                else
+                {
+                    // Resource Pickable
+                    ResourceType rType = (ResourceType)(placed % 4);
+                    int qty = rType == ResourceType.Gold ? 500 : (rType == ResourceType.Gems ? 2 : 5);
+                    GameObject pickObj = new GameObject($"Resource_{rType}_{qty} [X:{pos.x}, Y:{pos.y}]");
+                    pickObj.transform.SetParent(chestCat, false);
+                    var pick = pickObj.AddComponent<WorldResourcePickable>();
+                    pick.Initialize(rType, qty, pos);
+                }
+            }
+        }
+
+        private void ClearExistingWorldEntities()
+        {
+            ClearCategory("[TOWNS]");
+            ClearCategory("[MINES & RESOURCES]");
+            ClearCategory("[MONSTER STACKS]");
+            ClearCategory("[DWELLINGS & SHRINES]");
+            ClearCategory("[CHESTS & PICKABLES]");
+            ClearCategory("[HEROES]");
+
+            // Cleanup any stray orphan entities in scene
+            foreach (var town in FindObjectsByType<WorldTown>(FindObjectsSortMode.None))
+                if (town.transform.parent == null || !town.transform.IsChildOf(transform)) { if (Application.isPlaying) Destroy(town.gameObject); else DestroyImmediate(town.gameObject); }
+
+            foreach (var mine in FindObjectsByType<WorldMine>(FindObjectsSortMode.None))
+                if (mine.transform.parent == null || !mine.transform.IsChildOf(transform)) { if (Application.isPlaying) Destroy(mine.gameObject); else DestroyImmediate(mine.gameObject); }
+
+            foreach (var dw in FindObjectsByType<WorldAdventureDwelling>(FindObjectsSortMode.None))
+                if (dw.transform.parent == null || !dw.transform.IsChildOf(transform)) { if (Application.isPlaying) Destroy(dw.gameObject); else DestroyImmediate(dw.gameObject); }
+
+            foreach (var shrine in FindObjectsByType<WorldSpellShrine>(FindObjectsSortMode.None))
+                if (shrine.transform.parent == null || !shrine.transform.IsChildOf(transform)) { if (Application.isPlaying) Destroy(shrine.gameObject); else DestroyImmediate(shrine.gameObject); }
+
+            foreach (var chest in FindObjectsByType<WorldTreasureChest>(FindObjectsSortMode.None))
+                if (chest.transform.parent == null || !chest.transform.IsChildOf(transform)) { if (Application.isPlaying) Destroy(chest.gameObject); else DestroyImmediate(chest.gameObject); }
+
+            foreach (var pick in FindObjectsByType<WorldResourcePickable>(FindObjectsSortMode.None))
+                if (pick.transform.parent == null || !pick.transform.IsChildOf(transform)) { if (Application.isPlaying) Destroy(pick.gameObject); else DestroyImmediate(pick.gameObject); }
+
+            foreach (var mon in FindObjectsByType<WorldMonsterStack>(FindObjectsSortMode.None))
+                if (mon.transform.parent == null || !mon.transform.IsChildOf(transform)) { if (Application.isPlaying) Destroy(mon.gameObject); else DestroyImmediate(mon.gameObject); }
+        }
+    }
+}

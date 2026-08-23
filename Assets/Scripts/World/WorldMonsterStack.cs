@@ -26,6 +26,14 @@ namespace HommClone.World
 
         private void Start()
         {
+            var manager = GameDataManager.GetOrCreateInstance();
+            if (manager != null && manager.IsMonsterDefeated(gridPosition))
+            {
+                if (Application.isPlaying) Destroy(gameObject);
+                else DestroyImmediate(gameObject);
+                return;
+            }
+
             _gridManager = FindFirstObjectByType<WorldGridManager>();
             SnapToGridPosition(gridPosition);
             CreateMonsterVisuals();
@@ -36,6 +44,14 @@ namespace HommClone.World
             this.creatureData = data;
             this.count = count;
             this.gridPosition = pos;
+
+            var manager = GameDataManager.GetOrCreateInstance();
+            if (manager != null && manager.IsMonsterDefeated(pos))
+            {
+                if (Application.isPlaying) Destroy(gameObject);
+                else DestroyImmediate(gameObject);
+                return;
+            }
 
             SnapToGridPosition(pos);
             CreateMonsterVisuals();
@@ -83,6 +99,7 @@ namespace HommClone.World
                 prefabInstance.name = "MonsterPrefabModel";
                 prefabInstance.transform.localPosition = Vector3.zero;
                 prefabInstance.transform.localRotation = Quaternion.identity;
+                SetupFloatingBanner();
                 return;
             }
 
@@ -134,6 +151,34 @@ namespace HommClone.World
             if (r != null)
             {
                 MaterialUtils.SetRendererColor(r, factionColor);
+            }
+
+            SetupFloatingBanner();
+        }
+
+        private void SetupFloatingBanner()
+        {
+            Transform bannerTrans = transform.Find("MonsterFloatingBanner");
+            TMPro.TextMeshPro text = null;
+            if (bannerTrans == null)
+            {
+                GameObject bannerObj = new GameObject("MonsterFloatingBanner");
+                bannerObj.transform.SetParent(transform, false);
+                bannerObj.transform.localPosition = new Vector3(0f, 1.35f, 0f);
+                text = bannerObj.AddComponent<TMPro.TextMeshPro>();
+                text.fontSize = 2.2f;
+                text.alignment = TMPro.TextAlignmentOptions.Center;
+                text.color = Color.white;
+            }
+            else
+            {
+                text = bannerTrans.GetComponent<TMPro.TextMeshPro>();
+            }
+
+            if (text != null)
+            {
+                string mName = creatureData != null ? creatureData.CreatureName : "Enemy Stack";
+                text.text = $"<b><color=#FFAA44>{count}x {mName}</color></b>";
             }
         }
     }

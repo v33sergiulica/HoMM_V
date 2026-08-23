@@ -133,6 +133,7 @@ namespace HommClone.Towns
         public int associatedCreatureTier = 0;        // 1-7 for Dwellings
         public bool isUpgradedDwelling = false;
         public int baseWeeklyGrowth = 0;
+        public int weeklyGrowth => baseWeeklyGrowth;
 
         public TownBuildingDefinition(
             string id, 

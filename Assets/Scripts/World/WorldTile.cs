@@ -67,6 +67,24 @@ namespace HommClone.World
             }
         }
 
+        private void Awake()
+        {
+            EnsureComponents();
+            ApplyTerrainStyling();
+        }
+
+        private void Start()
+        {
+            EnsureComponents();
+            ApplyTerrainStyling();
+        }
+
+        private void OnValidate()
+        {
+            EnsureComponents();
+            ApplyTerrainStyling();
+        }
+
         public void Initialize(Vector2Int pos, WorldTileType type)
         {
             gridPosition = pos;
@@ -91,46 +109,42 @@ namespace HommClone.World
         public void ApplyTerrainStyling()
         {
             EnsureComponents();
-
-            switch (tileType)
+            if (_tileRenderer != null)
             {
-                case WorldTileType.Grass:
-                    _baseColor = new Color(0.28f, 0.58f, 0.22f, 1f);
-                    break;
-                case WorldTileType.Dirt:
-                    _baseColor = new Color(0.55f, 0.4f, 0.25f, 1f);
-                    break;
-                case WorldTileType.Road:
-                    _baseColor = new Color(0.7f, 0.65f, 0.48f, 1f);
-                    break;
-                case WorldTileType.Water:
-                    _baseColor = new Color(0.15f, 0.4f, 0.75f, 1f);
-                    break;
-                case WorldTileType.Mountain:
-                    _baseColor = new Color(0.45f, 0.45f, 0.48f, 1f);
-                    break;
-            }
+                Material terrainMat = MaterialUtils.GetTerrainMaterial(tileType);
+                _tileRenderer.sharedMaterial = terrainMat;
 
-            SetTileColor(_baseColor);
+                // Clear any leftover highlight property block
+                _tileRenderer.SetPropertyBlock(null);
+            }
         }
 
         public void HighlightAsPath(PathTileState state)
         {
             if (!IsPassable) return;
-            Color pathColor = Color.green;
+            Color pathColor = new Color(0.15f, 0.75f, 1f, 1f); // Vibrant Royal Cyan-Blue
             switch (state)
             {
                 case PathTileState.ReachableSafe:
-                    pathColor = new Color(0.2f, 0.9f, 0.2f, 1f); // Bright Green
+                    pathColor = new Color(0.15f, 0.75f, 1f, 1f); // Vibrant Royal Cyan-Blue
                     break;
                 case PathTileState.ReachableCombat:
-                    pathColor = new Color(0.95f, 0.2f, 0.2f, 1f); // Crimson Red
+                    pathColor = new Color(1.0f, 0.2f, 0.2f, 1f); // Crimson Flame Red
                     break;
                 case PathTileState.OutOfRange:
-                    pathColor = new Color(0.55f, 0.55f, 0.6f, 1f); // Neutral Slate Grey
+                    pathColor = new Color(0.45f, 0.48f, 0.55f, 1f); // Neutral Dim Slate
                     break;
             }
-            MaterialUtils.SetRendererColor(_tileRenderer, pathColor);
+
+            EnsureComponents();
+            if (_tileRenderer != null)
+            {
+                MaterialPropertyBlock block = new MaterialPropertyBlock();
+                _tileRenderer.GetPropertyBlock(block);
+                block.SetColor("_BaseColor", pathColor);
+                block.SetColor("_Color", pathColor);
+                _tileRenderer.SetPropertyBlock(block);
+            }
         }
 
         public void HighlightAsPath(bool inRange)
@@ -141,22 +155,22 @@ namespace HommClone.World
         public void HighlightHover(bool isValid)
         {
             if (!IsPassable) return;
-            Color hoverColor = isValid ? new Color(1f, 0.9f, 0.2f, 1f) : new Color(0.9f, 0.2f, 0.2f, 1f);
-            SetTileColor(hoverColor);
+            Color hoverColor = isValid ? new Color(0.2f, 0.85f, 1f, 1f) : new Color(1f, 0.25f, 0.25f, 1f);
+            
+            EnsureComponents();
+            if (_tileRenderer != null)
+            {
+                MaterialPropertyBlock block = new MaterialPropertyBlock();
+                _tileRenderer.GetPropertyBlock(block);
+                block.SetColor("_BaseColor", hoverColor);
+                block.SetColor("_Color", hoverColor);
+                _tileRenderer.SetPropertyBlock(block);
+            }
         }
 
         public void ResetHighlight()
         {
-            SetTileColor(_baseColor);
-        }
-
-        private void SetTileColor(Color color)
-        {
-            EnsureComponents();
-            if (_tileRenderer != null)
-            {
-                MaterialUtils.SetRendererColor(_tileRenderer, color);
-            }
+            ApplyTerrainStyling();
         }
     }
 }

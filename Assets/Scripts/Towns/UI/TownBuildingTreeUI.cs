@@ -78,22 +78,22 @@ namespace HommClone.Towns.UI
             selfRect.offsetMin = Vector2.zero;
             selfRect.offsetMax = Vector2.zero;
 
-            // Main Parchment Panel anchored strictly to Left Side of Screen below top header
+            // Main Parchment Panel anchored to fill entire screen width with margin for right-side action buttons
             _panelObj = new GameObject("ParchmentScrollPanel", typeof(RectTransform), typeof(Image));
             _panelObj.transform.SetParent(transform, false);
 
             RectTransform pRect = _panelObj.GetComponent<RectTransform>();
             pRect.anchorMin = new Vector2(0f, 0f);
-            pRect.anchorMax = new Vector2(0f, 1f);
+            pRect.anchorMax = new Vector2(1f, 1f);
             pRect.pivot = new Vector2(0f, 0.5f);
-            pRect.offsetMin = new Vector2(25f, 235f);
-            pRect.offsetMax = new Vector2(600f, -85f);
+            pRect.offsetMin = new Vector2(25f, 25f);
+            pRect.offsetMax = new Vector2(-280f, -25f);
 
             Image pImg = _panelObj.GetComponent<Image>();
-            pImg.color = new Color(0.13f, 0.10f, 0.07f, 1.0f); // Solid rich aged leather parchment tone
+            pImg.color = new Color(0.12f, 0.09f, 0.07f, 0.98f); // Solid rich aged leather parchment tone
 
             Outline pBorder = _panelObj.AddComponent<Outline>();
-            pBorder.effectColor = new Color(0.75f, 0.58f, 0.25f, 0.95f); // Gold filigree border
+            pBorder.effectColor = new Color(0.85f, 0.72f, 0.35f, 0.95f); // Gold filigree border
             pBorder.effectDistance = new Vector2(3.5f, -3.5f);
 
             // Top Header Parchment Rolled Edge Visual
@@ -105,7 +105,7 @@ namespace HommClone.Towns.UI
             tbRect.pivot = new Vector2(0.5f, 1f);
             tbRect.sizeDelta = new Vector2(0f, 65f);
             tbRect.anchoredPosition = Vector2.zero;
-            topBarObj.GetComponent<Image>().color = new Color(0.26f, 0.18f, 0.11f, 0.98f);
+            topBarObj.GetComponent<Image>().color = new Color(0.24f, 0.17f, 0.11f, 0.98f);
 
             // Town Level Title
             GameObject titleObj = new GameObject("TownLevelTitle", typeof(RectTransform), typeof(TextMeshProUGUI));
@@ -113,15 +113,16 @@ namespace HommClone.Towns.UI
             RectTransform tRect = titleObj.GetComponent<RectTransform>();
             tRect.anchorMin = Vector2.zero;
             tRect.anchorMax = Vector2.one;
-            tRect.offsetMin = new Vector2(15f, 0f);
-            tRect.offsetMax = new Vector2(-15f, 0f);
+            tRect.offsetMin = new Vector2(20f, 0f);
+            tRect.offsetMax = new Vector2(-260f, 0f);
 
             _townLevelText = titleObj.GetComponent<TextMeshProUGUI>();
-            _townLevelText.fontSize = 22;
+            _townLevelText.fontSize = 21;
             _townLevelText.fontStyle = FontStyles.Bold;
             _townLevelText.alignment = TextAlignmentOptions.MidlineLeft;
             _townLevelText.color = new Color(1f, 0.88f, 0.4f); // Golden Yellow
             _townLevelText.text = "Town Level: 1";
+            _townLevelText.raycastTarget = false;
 
             // Daily Build Status Sub-label
             GameObject limitObj = new GameObject("BuildLimitText", typeof(RectTransform), typeof(TextMeshProUGUI));
@@ -129,14 +130,41 @@ namespace HommClone.Towns.UI
             RectTransform lRect = limitObj.GetComponent<RectTransform>();
             lRect.anchorMin = Vector2.zero;
             lRect.anchorMax = Vector2.one;
-            lRect.offsetMin = new Vector2(15f, 0f);
-            lRect.offsetMax = new Vector2(-15f, 0f);
+            lRect.offsetMin = new Vector2(280f, 0f);
+            lRect.offsetMax = new Vector2(-60f, 0f);
 
             _buildLimitText = limitObj.GetComponent<TextMeshProUGUI>();
-            _buildLimitText.fontSize = 12.5f;
+            _buildLimitText.fontSize = 13.5f;
             _buildLimitText.alignment = TextAlignmentOptions.MidlineRight;
-            _buildLimitText.color = new Color(0.8f, 0.8f, 0.8f);
+            _buildLimitText.color = new Color(0.85f, 0.85f, 0.85f);
             _buildLimitText.text = "<color=#66FF66>1 Construction Available Today</color>";
+            _buildLimitText.raycastTarget = false;
+
+            // Close Button
+            GameObject closeBtnObj = new GameObject("CloseBtn", typeof(RectTransform), typeof(Image), typeof(Button));
+            closeBtnObj.transform.SetParent(topBarObj.transform, false);
+            RectTransform cRect = closeBtnObj.GetComponent<RectTransform>();
+            cRect.anchorMin = new Vector2(1f, 0.5f);
+            cRect.anchorMax = new Vector2(1f, 0.5f);
+            cRect.pivot = new Vector2(1f, 0.5f);
+            cRect.sizeDelta = new Vector2(36f, 36f);
+            cRect.anchoredPosition = new Vector2(-15f, 0f);
+
+            closeBtnObj.GetComponent<Image>().color = new Color(0.85f, 0.25f, 0.25f);
+            GameObject cTextObj = new GameObject("Text", typeof(RectTransform), typeof(TextMeshProUGUI));
+            cTextObj.transform.SetParent(closeBtnObj.transform, false);
+            RectTransform ctRect = cTextObj.GetComponent<RectTransform>();
+            ctRect.anchorMin = Vector2.zero;
+            ctRect.anchorMax = Vector2.one;
+            ctRect.offsetMin = Vector2.zero;
+            ctRect.offsetMax = Vector2.zero;
+            var cTxt = cTextObj.GetComponent<TextMeshProUGUI>();
+            cTxt.text = "✕";
+            cTxt.alignment = TextAlignmentOptions.Center;
+            cTxt.fontSize = 20;
+            cTxt.raycastTarget = false;
+
+            closeBtnObj.GetComponent<Button>().onClick.AddListener(Hide);
 
             // Scroll View for DAG Columns
             GameObject scrollObj = new GameObject("TreeScrollView", typeof(RectTransform), typeof(ScrollRect));
@@ -145,7 +173,7 @@ namespace HommClone.Towns.UI
             sRect.anchorMin = Vector2.zero;
             sRect.anchorMax = Vector2.one;
             sRect.offsetMin = new Vector2(15f, 15f);
-            sRect.offsetMax = new Vector2(-15f, -70f);
+            sRect.offsetMax = new Vector2(-15f, -75f);
 
             ScrollRect scrollRect = scrollObj.GetComponent<ScrollRect>();
             scrollRect.horizontal = true;
@@ -170,7 +198,7 @@ namespace HommClone.Towns.UI
             _treeContainer.anchorMin = new Vector2(0f, 1f);
             _treeContainer.anchorMax = new Vector2(0f, 1f);
             _treeContainer.pivot = new Vector2(0f, 1f);
-            _treeContainer.sizeDelta = new Vector2(1150f, 750f);
+            _treeContainer.sizeDelta = new Vector2(1600f, 850f);
             _treeContainer.anchoredPosition = Vector2.zero;
             scrollRect.content = _treeContainer;
 
@@ -257,12 +285,14 @@ namespace HommClone.Towns.UI
             var buildingTree = TownBuildingDatabase.GetBuildingTreeForFaction(_currentTown.faction);
             if (buildingTree == null) return;
 
-            var playerRes = GameDataManager.GetOrCreateInstance()?.GetActiveResources();
+            var gdm = GameDataManager.GetOrCreateInstance();
+            int townOwner = _currentTown != null ? _currentTown.ownerPlayerIndex : 1;
+            var playerRes = gdm?.GetResourcesForPlayer(townOwner);
 
-            float colSpacing = 115f;
-            float rowSpacing = 120f;
-            float xOffset = 20f;
-            float yOffset = -20f;
+            float colSpacing = 130f;
+            float rowSpacing = 135f;
+            float xOffset = 25f;
+            float yOffset = -25f;
 
             // Spawn Building Nodes
             foreach (var building in buildingTree)
@@ -274,7 +304,7 @@ namespace HommClone.Towns.UI
                 // If this building has prerequisites in the same column, spawn a downward connection arrow!
                 if (building.rowIndex > 0)
                 {
-                    SpawnConnectorArrow(new Vector2(nodePos.x + 35f, nodePos.y + 70f));
+                    SpawnConnectorArrow(new Vector2(nodePos.x + 41f, nodePos.y + 80f));
                 }
 
                 GameObject nodeObj = new GameObject($"Node_{building.buildingId}", typeof(RectTransform), typeof(Image), typeof(Button));
@@ -285,7 +315,7 @@ namespace HommClone.Towns.UI
                 nRect.anchorMin = new Vector2(0f, 1f);
                 nRect.anchorMax = new Vector2(0f, 1f);
                 nRect.pivot = new Vector2(0f, 1f);
-                nRect.sizeDelta = new Vector2(72f, 72f);
+                nRect.sizeDelta = new Vector2(82f, 82f);
                 nRect.anchoredPosition = nodePos;
 
                 Image nodeBg = nodeObj.GetComponent<Image>();
@@ -322,18 +352,18 @@ namespace HommClone.Towns.UI
                 RectTransform txRect = textObj.GetComponent<RectTransform>();
                 txRect.anchorMin = Vector2.zero;
                 txRect.anchorMax = Vector2.one;
-                txRect.offsetMin = new Vector2(2f, 2f);
-                txRect.offsetMax = new Vector2(-2f, -2f);
+                txRect.offsetMin = new Vector2(4f, 4f);
+                txRect.offsetMax = new Vector2(-4f, -4f);
 
                 TextMeshProUGUI label = textObj.GetComponent<TextMeshProUGUI>();
                 label.alignment = TextAlignmentOptions.Center;
-                label.fontSize = 11;
+                label.fontSize = 11f;
                 label.fontStyle = FontStyles.Bold;
+                label.textWrappingMode = TextWrappingModes.Normal;
                 label.raycastTarget = false;
 
                 string statusBadge = isBuilt ? "<color=#66FF66>✓</color> " : (canBuild ? "<color=#88DDFF>★</color> " : "<color=#888888>🔒</color> ");
-                string nameSnippet = building.buildingName.Length > 12 ? building.buildingName.Substring(0, 10) + ".." : building.buildingName;
-                label.text = $"{statusBadge}<size=16>{building.iconSymbol}</size>\n<size=9><b>{nameSnippet}</b></size>";
+                label.text = $"{statusBadge}<size=18>{building.iconSymbol}</size>\n<size=9.5><b>{building.buildingName}</b></size>";
 
                 // Click to Build Listener
                 Button nodeBtn = nodeObj.GetComponent<Button>();
@@ -372,7 +402,9 @@ namespace HommClone.Towns.UI
         private void OnBuildingNodeClicked(TownBuildingDefinition building)
         {
             if (_currentTown == null || building == null) return;
-            var playerRes = GameDataManager.GetOrCreateInstance()?.GetActiveResources();
+            var gdm = GameDataManager.GetOrCreateInstance();
+            int townOwner = _currentTown != null ? _currentTown.ownerPlayerIndex : 1;
+            var playerRes = gdm?.GetResourcesForPlayer(townOwner);
 
             if (_currentTown.BuildBuilding(building, playerRes))
             {

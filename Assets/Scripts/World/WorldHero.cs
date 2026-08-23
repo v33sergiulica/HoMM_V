@@ -44,14 +44,17 @@ namespace HommClone.World
         private void Start()
         {
             _gridManager = FindFirstObjectByType<WorldGridManager>();
-            if (Data != null)
+            if (Data != null && Data.worldPosition != Vector2Int.zero)
             {
                 gridPosition = Data.worldPosition;
                 if (heroPortrait != null) Data.heroPortrait = heroPortrait;
             }
 
             SnapToGridPosition(gridPosition);
-            CreateHeroVisuals();
+            if (transform.childCount == 0)
+            {
+                CreateHeroVisuals();
+            }
         }
 
         public void SetPlayerIndexAndPosition(int pIndex, Vector2Int pos)
@@ -80,16 +83,9 @@ namespace HommClone.World
 
         private void CreateHeroVisuals()
         {
-            // Clear old visual children if any
-            List<GameObject> childrenToDestroy = new List<GameObject>();
-            foreach (Transform child in transform)
+            if (transform.Find("HeroDynamicModel") != null || transform.Find("HeroPrefabModel") != null)
             {
-                childrenToDestroy.Add(child.gameObject);
-            }
-            foreach (var child in childrenToDestroy)
-            {
-                if (Application.isPlaying) Destroy(child);
-                else DestroyImmediate(child);
+                return;
             }
 
             // 1. If HeroData has a custom 3D Prefab, instantiate it!
@@ -102,12 +98,19 @@ namespace HommClone.World
                 return;
             }
 
-            // 2. Fallback: Low-Poly Hero Avatar model
+            // 2. Fallback: Low-Poly Hero Avatar model (Mounted Knight / Hero Figure)
             GameObject body = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
             body.name = "HeroDynamicModel";
             body.transform.SetParent(transform, false);
-            body.transform.localScale = new Vector3(0.6f, 0.6f, 0.6f);
-            body.transform.localPosition = new Vector3(0f, 0.3f, 0f);
+            body.transform.localScale = new Vector3(0.7f, 0.7f, 0.7f);
+            body.transform.localPosition = new Vector3(0f, 0.35f, 0f);
+
+            // Add head / banner for hero distinction
+            GameObject head = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            head.name = "HeroHead";
+            head.transform.SetParent(body.transform, false);
+            head.transform.localScale = new Vector3(0.75f, 0.75f, 0.75f);
+            head.transform.localPosition = new Vector3(0f, 1.2f, 0f);
 
             // Ensure root GameObject has a Collider for Raycasting!
             CapsuleCollider col = GetComponent<CapsuleCollider>();
@@ -116,15 +119,14 @@ namespace HommClone.World
                 col = gameObject.AddComponent<CapsuleCollider>();
             }
             col.center = new Vector3(0f, 0.8f, 0f);
-            col.radius = 0.5f;
-            col.height = 1.6f;
+            col.radius = 0.6f;
+            col.height = 1.8f;
 
-            Renderer r = body.GetComponent<Renderer>();
-            if (r != null)
-            {
-                Color heroColor = playerIndex == 1 ? new Color(0.2f, 0.5f, 0.95f) : new Color(0.95f, 0.2f, 0.2f);
-                MaterialUtils.SetRendererColor(r, heroColor);
-            }
+            Renderer rBody = body.GetComponent<Renderer>();
+            Renderer rHead = head.GetComponent<Renderer>();
+            Color heroColor = playerIndex == 1 ? new Color(0.2f, 0.55f, 0.95f) : new Color(0.95f, 0.25f, 0.25f);
+            if (rBody != null) MaterialUtils.SetRendererColor(rBody, heroColor);
+            if (rHead != null) MaterialUtils.SetRendererColor(rHead, new Color(0.95f, 0.85f, 0.3f));
         }
 
         private bool _stopMovementRequested = false;

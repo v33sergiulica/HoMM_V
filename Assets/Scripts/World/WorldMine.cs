@@ -96,8 +96,8 @@ namespace HommClone.World
                 accentColor: mineColor
             );
 
-            var ui = FindFirstObjectByType<UI.ResourceBarUI>();
-            if (ui != null) ui.UpdateUI();
+            UI.ResourceBarUI.GetOrCreateInstance().UpdateUI();
+            WorldMapManager.Instance?.UpdateUI();
         }
 
         public void UpdateFlagColor()
@@ -116,19 +116,69 @@ namespace HommClone.World
 
                 MaterialUtils.SetRendererColor(flagRenderer, c);
             }
+
+            SetupFloatingBanner();
+        }
+
+        private void SetupFloatingBanner()
+        {
+            Transform bannerTrans = transform.Find("MineFloatingBanner");
+            TMPro.TextMeshPro text = null;
+            if (bannerTrans == null)
+            {
+                GameObject bannerObj = new GameObject("MineFloatingBanner");
+                bannerObj.transform.SetParent(transform, false);
+                bannerObj.transform.localPosition = new Vector3(0f, 1.4f, 0f);
+                text = bannerObj.AddComponent<TMPro.TextMeshPro>();
+                text.fontSize = 2.2f;
+                text.alignment = TMPro.TextAlignmentOptions.Center;
+            }
+            else
+            {
+                text = bannerTrans.GetComponent<TMPro.TextMeshPro>();
+            }
+
+            if (text != null)
+            {
+                string mTitle = mineType == ResourceType.Wood ? "Sawmill" : (mineType == ResourceType.Ore ? "Ore Pit" : $"{mineType} Mine");
+                string ownerStr = ownerPlayerIndex == 1 ? "<color=#66AAFF>[P1]</color>" : (ownerPlayerIndex == 2 ? "<color=#FF6666>[P2]</color>" : "<color=#AAAAAA>[Neutral]</color>");
+                string incomeStr = mineType == ResourceType.Gold ? $"+{dailyIncome}g" : $"+{dailyIncome} {mineType}";
+                text.text = $"<b><color=#FFD700>{mTitle}</color></b> {ownerStr}\n<size=70%><color=#88FF88>({incomeStr}/day)</color></size>";
+            }
         }
 
         private void SetupMineVisuals()
         {
-            var existingRenderers = GetComponentsInChildren<Renderer>();
-            if (existingRenderers == null || existingRenderers.Length == 0)
+            Color bColor = mineType switch
             {
-                CreateFallbackMineModel();
-            }
-            else
+                ResourceType.Gold => new Color(0.9f, 0.75f, 0.2f),   // Gold Yellow
+                ResourceType.Wood => new Color(0.55f, 0.35f, 0.15f), // Brown Wood
+                ResourceType.Ore => new Color(0.45f, 0.45f, 0.5f),   // Steel Grey
+                ResourceType.Gems => new Color(0.2f, 0.8f, 0.75f),   // Cyan Crystal
+                _ => Color.gray
+            };
+
+            Transform bTrans = transform.Find("MineBuilding");
+            if (bTrans != null)
             {
+                var bRen = bTrans.GetComponent<Renderer>();
+                if (bRen != null) MaterialUtils.SetRendererColor(bRen, bColor);
+
+                Transform pole = transform.Find("FlagPole");
+                if (pole != null)
+                {
+                    var pRen = pole.GetComponent<Renderer>();
+                    if (pRen != null) MaterialUtils.SetRendererColor(pRen, new Color(0.4f, 0.4f, 0.4f));
+
+                    Transform flag = pole.Find("FlagTop");
+                    if (flag != null) flagRenderer = flag.GetComponent<Renderer>();
+                }
+
                 UpdateFlagColor();
+                return;
             }
+
+            CreateFallbackMineModel();
         }
 
         private void CreateFallbackMineModel()

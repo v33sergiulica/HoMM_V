@@ -98,6 +98,17 @@ namespace HommClone.World
                 return;
             }
 
+            WorldAdventureDwelling dw = obj.GetComponentInParent<WorldAdventureDwelling>() ?? obj.GetComponent<WorldAdventureDwelling>();
+            if (dw != null)
+            {
+                string cName = dw.CreatureData != null ? dw.CreatureData.CreatureName : "Troops";
+                outTitle = $"{dw.DwellingName}";
+                outDesc = $"A recruitment dwelling on the adventure map.\n\nAvailable: <b>{dw.AvailableCount} {cName}</b>\nCost: <b>{dw.CostPerUnit} Gold</b> each\nWeekly Growth: <b>+{dw.WeeklyGrowth}</b>";
+                outIcon = dw.CreatureData != null ? dw.CreatureData.Icon : null;
+                outHeaderColor = new Color(0.3f, 0.9f, 0.5f);
+                return;
+            }
+
             WorldMonsterStack monster = obj.GetComponentInParent<WorldMonsterStack>() ?? obj.GetComponent<WorldMonsterStack>();
             if (monster != null)
             {

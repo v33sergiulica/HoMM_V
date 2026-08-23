@@ -453,10 +453,13 @@ namespace HommClone.Towns.UI
             int lvl = _activeTown.GetTownLevel();
             _townTitleText.text = $"🏰 <b>{_activeTown.townName}</b> <size=70%><color=#88FF88>(Town Level: {lvl})</color></size>";
 
-            var res = GameDataManager.GetOrCreateInstance()?.GetActiveResources();
+            var gdm = GameDataManager.GetOrCreateInstance();
+            int ownerIndex = (_visitingHero != null && gdm != null) ? (_visitingHero == gdm.player2Hero ? 2 : 1) : (_activeTown != null ? _activeTown.ownerPlayerIndex : 1);
+            var res = gdm?.GetResourcesForPlayer(ownerIndex);
             if (res != null)
             {
-                _resourcesText.text = $"💰 <color=#FFD700><b>{res.gold}</b> Gold</color>   🌲 <color=#D2691E><b>{res.wood}</b> Wood</color>   ⛏️ <color=#A9A9A9><b>{res.ore}</b> Ore</color>   💎 <color=#00FFFF><b>{res.gems}</b> Gems</color>";
+                string ownerTag = ownerIndex == 2 ? "<color=#FF6666>[P2]</color> " : "<color=#66CCFF>[P1]</color> ";
+                _resourcesText.text = $"{ownerTag}💰 <color=#FFD700><b>{res.gold}</b> Gold</color>   🌲 <color=#D2691E><b>{res.wood}</b> Wood</color>   ⛏️ <color=#A9A9A9><b>{res.ore}</b> Ore</color>   💎 <color=#00FFFF><b>{res.gems}</b> Gems</color>";
             }
 
             // Render Garrison Army Slots

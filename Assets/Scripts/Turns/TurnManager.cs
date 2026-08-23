@@ -458,6 +458,17 @@ namespace HommClone.Turns
         {
             if (_activeParticipant == null) return;
 
+            if (_activeParticipant is CreatureStack stack)
+            {
+                var gdm = HommClone.World.GameDataManager.GetOrCreateInstance();
+                bool isPvP = gdm != null && gdm.isPvPBattle;
+                if (!isPvP && stack.PlayerIndex != 1)
+                {
+                    Debug.LogWarning("[TurnManager] Cannot Wait during opponent/AI's turn!");
+                    return;
+                }
+            }
+
             _activeParticipant.ATB = 50f;
             AdvanceTimeToNextTurn();
         }
@@ -471,6 +482,14 @@ namespace HommClone.Turns
 
             if (_activeParticipant is CreatureStack stack)
             {
+                var gdm = HommClone.World.GameDataManager.GetOrCreateInstance();
+                bool isPvP = gdm != null && gdm.isPvPBattle;
+                if (!isPvP && stack.PlayerIndex != 1)
+                {
+                    Debug.LogWarning("[TurnManager] Cannot Defend during opponent/AI's turn!");
+                    return;
+                }
+
                 stack.LastAction = CreatureStack.StackLastActionType.Defend;
                 stack.ApplyDefendBonus(defendBonusAmount);
 

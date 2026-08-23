@@ -45,8 +45,15 @@ namespace HommClone.Towns
             this.ownerPlayerIndex = owner;
             this.gridPosition = pos;
 
-            // Default starter buildings
-            this.builtBuildingIds = new List<string> { "village_hall", "fort" };
+            // Default starter buildings based on faction
+            if (this.faction == Faction.Necropolis)
+            {
+                this.builtBuildingIds = new List<string> { "necro_village_hall", "necro_fort" };
+            }
+            else
+            {
+                this.builtBuildingIds = new List<string> { "village_hall", "fort" };
+            }
             this.hasBuiltToday = false;
 
             // 7 garrison slots
@@ -171,8 +178,8 @@ namespace HommClone.Towns
         public float GetTotalGrowthMultiplier()
         {
             float mult = 1f;
-            if (HasBuilding("castle")) mult += 1.00f;       // Castle doubles (+100%)
-            else if (HasBuilding("citadel")) mult += 0.50f; // Citadel adds +50%
+            if (HasBuilding("castle") || HasBuilding("necro_castle")) mult += 1.00f;       // Castle doubles (+100%)
+            else if (HasBuilding("citadel") || HasBuilding("necro_citadel")) mult += 0.50f; // Citadel adds +50%
             return mult;
         }
 

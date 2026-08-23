@@ -75,18 +75,18 @@ namespace HommClone.Towns.UI
             mRect.offsetMax = Vector2.zero;
             _modalObj.GetComponent<Image>().color = new Color(0f, 0f, 0f, 0.6f);
 
-            // Left Parchment Panel
+            // Left Parchment Panel (Expanded Width & Height)
             GameObject panelObj = new GameObject("RecruitmentPanel", typeof(RectTransform), typeof(Image));
             panelObj.transform.SetParent(_modalObj.transform, false);
             RectTransform pRect = panelObj.GetComponent<RectTransform>();
             pRect.anchorMin = new Vector2(0f, 0f);
             pRect.anchorMax = new Vector2(0f, 1f);
             pRect.pivot = new Vector2(0f, 0.5f);
-            pRect.offsetMin = new Vector2(40f, 40f);
-            pRect.offsetMax = new Vector2(620f, -40f);
+            pRect.offsetMin = new Vector2(35f, 25f);
+            pRect.offsetMax = new Vector2(880f, -25f);
 
             Image pImg = panelObj.GetComponent<Image>();
-            pImg.color = new Color(0.12f, 0.10f, 0.08f, 0.98f); // Dark parchment leather
+            pImg.color = new Color(0.11f, 0.09f, 0.08f, 0.98f); // Dark parchment leather
 
             Outline pBorder = panelObj.AddComponent<Outline>();
             pBorder.effectColor = new Color(0.85f, 0.72f, 0.35f, 0.95f);
@@ -98,11 +98,11 @@ namespace HommClone.Towns.UI
             RectTransform tRect = titleObj.GetComponent<RectTransform>();
             tRect.anchorMin = new Vector2(0f, 1f);
             tRect.anchorMax = new Vector2(1f, 1f);
-            tRect.sizeDelta = new Vector2(0f, 50f);
-            tRect.anchoredPosition = new Vector2(0f, -25f);
+            tRect.sizeDelta = new Vector2(0f, 60f);
+            tRect.anchoredPosition = new Vector2(0f, -30f);
 
             TextMeshProUGUI titleTxt = titleObj.GetComponent<TextMeshProUGUI>();
-            titleTxt.text = "<color=#FFD700><b>🏰 Creature Recruitment Barracks</b></color>";
+            titleTxt.text = "<color=#FFD700><b>🏰 Creature Recruitment Barracks</b></color>\n<size=12><color=#CCCCCC>Right-click any creature row to inspect detailed stats and abilities</color></size>";
             titleTxt.fontSize = 20;
             titleTxt.alignment = TextAlignmentOptions.Center;
             titleTxt.raycastTarget = false;
@@ -114,10 +114,10 @@ namespace HommClone.Towns.UI
             cRect.anchorMin = new Vector2(1f, 1f);
             cRect.anchorMax = new Vector2(1f, 1f);
             cRect.pivot = new Vector2(1f, 1f);
-            cRect.sizeDelta = new Vector2(35f, 35f);
-            cRect.anchoredPosition = new Vector2(-12f, -12f);
+            cRect.sizeDelta = new Vector2(38f, 38f);
+            cRect.anchoredPosition = new Vector2(-15f, -15f);
 
-            closeBtnObj.GetComponent<Image>().color = new Color(0.8f, 0.2f, 0.2f);
+            closeBtnObj.GetComponent<Image>().color = new Color(0.85f, 0.25f, 0.25f);
             GameObject cTextObj = new GameObject("Text", typeof(RectTransform), typeof(TextMeshProUGUI));
             cTextObj.transform.SetParent(closeBtnObj.transform, false);
             RectTransform ctRect = cTextObj.GetComponent<RectTransform>();
@@ -128,7 +128,7 @@ namespace HommClone.Towns.UI
             var cTxt = cTextObj.GetComponent<TextMeshProUGUI>();
             cTxt.text = "✕";
             cTxt.alignment = TextAlignmentOptions.Center;
-            cTxt.fontSize = 18;
+            cTxt.fontSize = 20;
             cTxt.raycastTarget = false;
 
             closeBtnObj.GetComponent<Button>().onClick.AddListener(Hide);
@@ -139,8 +139,8 @@ namespace HommClone.Towns.UI
             RectTransform sRect = scrollObj.GetComponent<RectTransform>();
             sRect.anchorMin = Vector2.zero;
             sRect.anchorMax = Vector2.one;
-            sRect.offsetMin = new Vector2(15f, 15f);
-            sRect.offsetMax = new Vector2(-15f, -70f);
+            sRect.offsetMin = new Vector2(20f, 20f);
+            sRect.offsetMax = new Vector2(-20f, -80f);
 
             ScrollRect scrollRect = scrollObj.GetComponent<ScrollRect>();
             scrollRect.horizontal = false;
@@ -170,7 +170,7 @@ namespace HommClone.Towns.UI
             ctContentRect.sizeDelta = Vector2.zero;
 
             var layout = contentObj.GetComponent<VerticalLayoutGroup>();
-            layout.spacing = 10f;
+            layout.spacing = 12f;
             layout.childControlHeight = false;
             layout.childControlWidth = true;
             layout.childForceExpandWidth = true;
@@ -207,7 +207,9 @@ namespace HommClone.Towns.UI
 
             var allCreatures = new List<CreatureData>(Resources.FindObjectsOfTypeAll<CreatureData>());
             var buildingTree = TownBuildingDatabase.GetBuildingTreeForFaction(_currentTown.faction);
-            var playerRes = GameDataManager.GetOrCreateInstance()?.GetActiveResources();
+            var gdm = GameDataManager.GetOrCreateInstance();
+            int recruitOwner = (_visitingHero != null && gdm != null) ? (_visitingHero == gdm.player2Hero ? 2 : 1) : (_currentTown != null ? _currentTown.ownerPlayerIndex : 1);
+            var playerRes = gdm?.GetResourcesForPlayer(recruitOwner);
 
             int rowsCreated = 0;
             foreach (var building in buildingTree)
@@ -225,13 +227,13 @@ namespace HommClone.Towns.UI
                 _spawnedRowObjects.Add(rowObj);
 
                 RectTransform rRect = rowObj.GetComponent<RectTransform>();
-                rRect.sizeDelta = new Vector2(0f, 65f);
+                rRect.sizeDelta = new Vector2(0f, 80f);
 
                 Image rImg = rowObj.GetComponent<Image>();
-                rImg.color = new Color(0.18f, 0.16f, 0.14f, 0.95f);
+                rImg.color = new Color(0.18f, 0.15f, 0.13f, 0.95f);
 
                 Outline rBorder = rowObj.AddComponent<Outline>();
-                rBorder.effectColor = new Color(0.5f, 0.45f, 0.35f, 0.8f);
+                rBorder.effectColor = new Color(0.55f, 0.48f, 0.35f, 0.85f);
                 rBorder.effectDistance = new Vector2(1.5f, -1.5f);
 
                 // Creature Info Label
@@ -239,14 +241,16 @@ namespace HommClone.Towns.UI
                 infoObj.transform.SetParent(rowObj.transform, false);
                 RectTransform iRect = infoObj.GetComponent<RectTransform>();
                 iRect.anchorMin = new Vector2(0f, 0f);
-                iRect.anchorMax = new Vector2(0.55f, 1f);
-                iRect.offsetMin = new Vector2(15f, 0f);
+                iRect.anchorMax = new Vector2(0.58f, 1f);
+                iRect.offsetMin = new Vector2(18f, 0f);
+                iRect.offsetMax = new Vector2(0f, 0f);
 
                 TextMeshProUGUI infoTxt = infoObj.GetComponent<TextMeshProUGUI>();
                 string cName = creatureData != null ? creatureData.CreatureName : $"Tier {building.associatedCreatureTier} Unit";
-                infoTxt.text = $"<b>{building.iconSymbol} {cName}</b>\n" +
-                              $"<size=11><color=#FFD700>Cost: {costPerUnit} Gold</color>  |  <color=#88FF88>Available: <b>{availableCount}</b></color></size>";
-                infoTxt.fontSize = 14;
+                string tierLabel = $"Tier {building.associatedCreatureTier}" + (building.isUpgradedDwelling ? " Upgraded" : "");
+                infoTxt.text = $"<b>{building.iconSymbol} {cName}</b>  <size=12><color=#AAAAAA>[{tierLabel}]</color></size>\n" +
+                              $"<size=13><color=#FFD700>Cost: <b>{costPerUnit:N0} Gold</b></color>   |   <color=#88FF88>Available: <b>{availableCount:N0}</b></color>   |   <color=#88CCFF>Weekly: <b>+{building.baseWeeklyGrowth}</b></color></size>";
+                infoTxt.fontSize = 15;
                 infoTxt.alignment = TextAlignmentOptions.MidlineLeft;
                 infoTxt.raycastTarget = false;
 
@@ -285,14 +289,15 @@ namespace HommClone.Towns.UI
                 trigger.triggers.Add(pointerExit);
 
                 // Recruit 1 Button
-                GameObject recruit1Btn = CreateRecruitButton(rowObj.transform, "Recruit 1", new Vector2(360f, 0f), () =>
+                GameObject recruit1Btn = CreateRecruitButton(rowObj.transform, "Recruit 1", new Vector2(490f, 0f), () =>
                 {
                     RecruitUnits(building, creatureData, 1, costPerUnit, playerRes);
                 }, availableCount >= 1 && playerRes != null && playerRes.gold >= costPerUnit);
 
                 // Recruit Max Button
                 int maxAffordable = (costPerUnit > 0 && playerRes != null) ? Mathf.Min(availableCount, playerRes.gold / costPerUnit) : availableCount;
-                GameObject recruitMaxBtn = CreateRecruitButton(rowObj.transform, $"Recruit Max ({maxAffordable})", new Vector2(490f, 0f), () =>
+                string maxBtnLabel = (availableCount == 0) ? "Sold Out (0)" : (maxAffordable < availableCount ? $"Recruit ({maxAffordable}/{availableCount})" : $"Recruit All ({availableCount})");
+                GameObject recruitMaxBtn = CreateRecruitButton(rowObj.transform, maxBtnLabel, new Vector2(655f, 0f), () =>
                 {
                     RecruitUnits(building, creatureData, maxAffordable, costPerUnit, playerRes);
                 }, maxAffordable > 0);
@@ -323,11 +328,15 @@ namespace HommClone.Towns.UI
             bRect.anchorMin = new Vector2(0f, 0.5f);
             bRect.anchorMax = new Vector2(0f, 0.5f);
             bRect.pivot = new Vector2(0f, 0.5f);
-            bRect.sizeDelta = new Vector2(130f, 38f);
+            bRect.sizeDelta = new Vector2(150f, 44f);
             bRect.anchoredPosition = pos;
 
             Image bImg = btnObj.GetComponent<Image>();
-            bImg.color = interactable ? new Color(0.2f, 0.45f, 0.2f, 0.95f) : new Color(0.3f, 0.3f, 0.3f, 0.6f);
+            bImg.color = interactable ? new Color(0.22f, 0.50f, 0.22f, 0.95f) : new Color(0.30f, 0.30f, 0.30f, 0.6f);
+
+            Outline bOutline = btnObj.AddComponent<Outline>();
+            bOutline.effectColor = interactable ? new Color(0.4f, 0.8f, 0.4f, 0.8f) : new Color(0.2f, 0.2f, 0.2f, 0.4f);
+            bOutline.effectDistance = new Vector2(1f, -1f);
 
             GameObject txtObj = new GameObject("Text", typeof(RectTransform), typeof(TextMeshProUGUI));
             txtObj.transform.SetParent(btnObj.transform, false);
@@ -339,7 +348,7 @@ namespace HommClone.Towns.UI
 
             TextMeshProUGUI txt = txtObj.GetComponent<TextMeshProUGUI>();
             txt.text = $"<b>{label}</b>";
-            txt.fontSize = 12;
+            txt.fontSize = 13;
             txt.alignment = TextAlignmentOptions.Center;
             txt.color = interactable ? Color.white : new Color(0.7f, 0.7f, 0.7f);
             txt.raycastTarget = false;
@@ -428,17 +437,35 @@ namespace HommClone.Towns.UI
 
         private CreatureData FindCreatureForTier(List<CreatureData> pool, int tier, bool isUpgraded)
         {
+            Faction targetFaction = _currentTown != null ? _currentTown.faction : Faction.Haven;
+
             if (pool != null && pool.Count > 0)
             {
-                var match = pool.Find(c => c != null && c.Tier == tier);
+                // 1. Exact match by Faction and Tier
+                var match = pool.Find(c => c != null && c.FactionType == targetFaction && c.Tier == tier);
                 if (match != null) return match;
+
+                // 2. Name-based match for Tier 1 Necropolis (Skeleton) if FactionType was default
+                if (targetFaction == Faction.Necropolis && tier == 1)
+                {
+                    var skel = pool.Find(c => c != null && (c.CreatureName.ToLower().Contains("skeleton") || c.name.ToLower().Contains("skeleton")));
+                    if (skel != null) return skel;
+                }
+
+                // 3. Fallback to any creature with same Tier
+                var tierMatch = pool.Find(c => c != null && c.Tier == tier);
+                if (tierMatch != null) return tierMatch;
             }
 
             var gdm = GameDataManager.GetOrCreateInstance();
-            if (gdm != null && gdm.player1Hero != null && gdm.player1Hero.army != null)
+            if (gdm != null)
             {
-                var slot = gdm.player1Hero.army.Find(s => s != null && s.creatureData != null && s.creatureData.Tier == tier);
-                if (slot != null) return slot.creatureData;
+                var targetHero = (targetFaction == Faction.Necropolis) ? gdm.player2Hero : gdm.player1Hero;
+                if (targetHero != null && targetHero.army != null)
+                {
+                    var slot = targetHero.army.Find(s => s != null && s.creatureData != null && s.creatureData.Tier == tier);
+                    if (slot != null) return slot.creatureData;
+                }
             }
 
             return null;

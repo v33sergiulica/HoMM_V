@@ -197,6 +197,8 @@ namespace HommClone.UI
                 accentColor: new Color(1f, 0.85f, 0.3f)
             );
 
+            ResourceBarUI.GetOrCreateInstance().UpdateUI();
+
             _panel.SetActive(false);
             _onChoiceMade?.Invoke();
         }

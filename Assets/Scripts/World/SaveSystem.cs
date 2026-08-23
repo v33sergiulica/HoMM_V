@@ -1,0 +1,507 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+using HommClone.Creatures;
+using HommClone.Towns;
+
+namespace HommClone.World
+{
+    [Serializable]
+    public class ArmySlotSaveData
+    {
+        public string creatureName;
+        public int count;
+
+        public ArmySlotSaveData() { }
+        public ArmySlotSaveData(string name, int count)
+        {
+            this.creatureName = name;
+            this.count = count;
+        }
+    }
+
+    [Serializable]
+    public class SecondarySkillSaveData
+    {
+        public string skillType;
+        public int rank;
+    }
+
+    [Serializable]
+    public class HeroSaveData
+    {
+        public string heroName;
+        public Faction faction;
+        public string nativeTownId;
+        public float maxMovementPoints;
+        public float currentMovementPoints;
+        public int level;
+        public int currentXP;
+        public int attack;
+        public int defense;
+        public int spellPower;
+        public int knowledge;
+        public Vector2Int worldPosition;
+        public List<ArmySlotSaveData> army = new List<ArmySlotSaveData>();
+        public List<SecondarySkillSaveData> secondarySkills = new List<SecondarySkillSaveData>();
+        public List<string> unlockedAdventureSkills = new List<string>();
+        public List<string> unlockedPerks = new List<string>();
+        public List<string> knownSpells = new List<string>();
+        public List<string> equippedArtifactIds = new List<string>();
+    }
+
+    [Serializable]
+    public class TownSaveData
+    {
+        public string townId;
+        public string townName;
+        public Faction faction;
+        public int ownerPlayerIndex;
+        public Vector2Int gridPosition;
+        public bool hasBuiltToday;
+        public List<string> builtBuildingIds = new List<string>();
+        public List<DwellingReserveEntry> dwellingReserves = new List<DwellingReserveEntry>();
+        public List<ArmySlotSaveData> garrisonArmy = new List<ArmySlotSaveData>();
+    }
+
+    [Serializable]
+    public class TileSaveData
+    {
+        public int x;
+        public int y;
+        public WorldTileType terrainType;
+    }
+
+    [Serializable]
+    public class GameSaveData
+    {
+        public string saveName = "QuickSave";
+        public string timestamp = "";
+        public string gameMode = "Hotseat";
+        public int mapSize = 26;
+        public int seed = 12345;
+        public WorldMapPreset mapPreset = WorldMapPreset.Medium;
+
+        public int currentDay = 1;
+        public int currentWeek = 1;
+        public int currentMonth = 1;
+        public int activePlayerIndex = 1;
+
+        public HeroSaveData player1Hero = new HeroSaveData();
+        public HeroSaveData player2Hero = new HeroSaveData();
+        public PlayerResources player1Resources = new PlayerResources();
+        public PlayerResources player2Resources = new PlayerResources();
+
+        public List<TownSaveData> worldTowns = new List<TownSaveData>();
+        public List<GameDataManager.SavedMineData> savedMines = new List<GameDataManager.SavedMineData>();
+        public List<Vector2Int> collectedChests = new List<Vector2Int>();
+        public List<Vector2Int> collectedPickables = new List<Vector2Int>();
+        public List<Vector2Int> defeatedMonsters = new List<Vector2Int>();
+        public List<TileSaveData> tileDataList = new List<TileSaveData>();
+    }
+
+    [Serializable]
+    public class SaveMetadata
+    {
+        public string saveName;
+        public string fileName;
+        public string timestamp;
+        public string gameMode;
+        public int day;
+        public int week;
+        public int month;
+        public string p1HeroName;
+        public string p2HeroName;
+        public WorldMapPreset mapPreset;
+    }
+
+    /// <summary>
+    /// Handles full JSON serialization, loading, and file management for saved games.
+    /// </summary>
+    public static class SaveSystem
+    {
+        private static string SavesDirectoryPath => Path.Combine(Application.persistentDataPath, "Saves");
+
+        public static string EnsureSavesDirectory()
+        {
+            string dir = SavesDirectoryPath;
+            if (!Directory.Exists(dir))
+            {
+                Directory.CreateDirectory(dir);
+            }
+            return dir;
+        }
+
+        public static bool SaveGame(string saveName = "QuickSave")
+        {
+            try
+            {
+                EnsureSavesDirectory();
+                var gdm = GameDataManager.GetOrCreateInstance();
+                if (gdm == null) return false;
+
+                GameSaveData data = new GameSaveData
+                {
+                    saveName = saveName,
+                    timestamp = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"),
+                    gameMode = gdm.gameMode.ToString(),
+                    mapSize = gdm.selectedMapSize,
+                    seed = gdm.customSeed,
+                    mapPreset = gdm.selectedMapPreset,
+                    currentDay = gdm.currentDay,
+                    currentWeek = gdm.currentWeek,
+                    currentMonth = gdm.currentMonth,
+                    activePlayerIndex = gdm.activePlayerIndex,
+                    player1Resources = gdm.player1Resources,
+                    player2Resources = gdm.player2Resources,
+                    savedMines = new List<GameDataManager.SavedMineData>(gdm.savedMines),
+                    collectedChests = new List<Vector2Int>(gdm.collectedChests),
+                    collectedPickables = new List<Vector2Int>(gdm.collectedPickables),
+                    defeatedMonsters = new List<Vector2Int>(gdm.defeatedMonsters)
+                };
+
+                // Convert Heroes
+                data.player1Hero = ConvertHeroToSave(gdm.player1Hero);
+                data.player2Hero = ConvertHeroToSave(gdm.player2Hero);
+
+                // Convert Towns
+                data.worldTowns = new List<TownSaveData>();
+                foreach (var town in gdm.worldTowns)
+                {
+                    if (town == null) continue;
+                    TownSaveData tData = new TownSaveData
+                    {
+                        townId = town.townId,
+                        townName = town.townName,
+                        faction = town.faction,
+                        ownerPlayerIndex = town.ownerPlayerIndex,
+                        gridPosition = town.gridPosition,
+                        hasBuiltToday = town.hasBuiltToday,
+                        builtBuildingIds = new List<string>(town.builtBuildingIds ?? new List<string>()),
+                        dwellingReserves = new List<DwellingReserveEntry>(town.dwellingReserves ?? new List<DwellingReserveEntry>()),
+                        garrisonArmy = new List<ArmySlotSaveData>()
+                    };
+
+                    if (town.garrisonArmy != null)
+                    {
+                        foreach (var slot in town.garrisonArmy)
+                        {
+                            if (slot != null && slot.creatureData != null && slot.count > 0)
+                            {
+                                tData.garrisonArmy.Add(new ArmySlotSaveData(slot.creatureData.CreatureName, slot.count));
+                            }
+                            else
+                            {
+                                tData.garrisonArmy.Add(new ArmySlotSaveData("", 0));
+                            }
+                        }
+                    }
+
+                    data.worldTowns.Add(tData);
+                }
+
+                // Convert Grid Tiles if Grid exists in Scene
+                var grid = UnityEngine.Object.FindFirstObjectByType<WorldGridManager>();
+                if (grid != null)
+                {
+                    data.tileDataList = new List<TileSaveData>();
+                    for (int x = 0; x < grid.Width; x++)
+                    {
+                        for (int y = 0; y < grid.Height; y++)
+                        {
+                            var tile = grid.GetTileAt(new Vector2Int(x, y));
+                            if (tile != null)
+                            {
+                                data.tileDataList.Add(new TileSaveData { x = x, y = y, terrainType = tile.TileType });
+                            }
+                        }
+                    }
+                }
+
+                string json = JsonUtility.ToJson(data, true);
+                string filePath = Path.Combine(SavesDirectoryPath, $"{saveName}.json");
+                File.WriteAllText(filePath, json);
+
+                Debug.Log($"[SaveSystem] Successfully saved game '{saveName}' to {filePath}");
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Debug.LogError($"[SaveSystem] Error saving game '{saveName}': {ex.Message}");
+                return false;
+            }
+        }
+
+        public static bool LoadGame(string saveName)
+        {
+            try
+            {
+                string filePath = Path.Combine(SavesDirectoryPath, $"{saveName}.json");
+                if (!File.Exists(filePath))
+                {
+                    Debug.LogWarning($"[SaveSystem] Save file not found: {filePath}");
+                    return false;
+                }
+
+                string json = File.ReadAllText(filePath);
+                GameSaveData data = JsonUtility.FromJson<GameSaveData>(json);
+                if (data == null) return false;
+
+                var gdm = GameDataManager.GetOrCreateInstance();
+                if (gdm == null) return false;
+
+                // Load Settings
+                gdm.isGameLoadedFromSave = true;
+                gdm.loadedSaveData = data;
+                gdm.selectedMapPreset = data.mapPreset;
+                gdm.selectedMapSize = data.mapSize;
+                gdm.customSeed = data.seed;
+                gdm.currentDay = data.currentDay;
+                gdm.currentWeek = data.currentWeek;
+                gdm.currentMonth = data.currentMonth;
+                gdm.activePlayerIndex = data.activePlayerIndex;
+                gdm.player1Resources = data.player1Resources;
+                gdm.player2Resources = data.player2Resources;
+                gdm.savedMines = new List<GameDataManager.SavedMineData>(data.savedMines);
+                gdm.collectedChests = new List<Vector2Int>(data.collectedChests);
+                gdm.collectedPickables = new List<Vector2Int>(data.collectedPickables);
+                gdm.defeatedMonsters = new List<Vector2Int>(data.defeatedMonsters);
+
+                // Restore Heroes
+                RestoreHeroFromSave(gdm.player1Hero, data.player1Hero);
+                RestoreHeroFromSave(gdm.player2Hero, data.player2Hero);
+
+                // Restore Towns
+                gdm.worldTowns.Clear();
+                var allCreatures = GetAllCreatures();
+                foreach (var tData in data.worldTowns)
+                {
+                    TownData t = new TownData(tData.townId, tData.townName, tData.faction, tData.ownerPlayerIndex, tData.gridPosition)
+                    {
+                        hasBuiltToday = tData.hasBuiltToday,
+                        builtBuildingIds = new List<string>(tData.builtBuildingIds ?? new List<string>()),
+                        dwellingReserves = new List<DwellingReserveEntry>(tData.dwellingReserves ?? new List<DwellingReserveEntry>())
+                    };
+
+                    if (tData.garrisonArmy != null && tData.garrisonArmy.Count > 0)
+                    {
+                        t.garrisonArmy = new List<ArmySlot>();
+                        foreach (var gSlot in tData.garrisonArmy)
+                        {
+                            var cData = !string.IsNullOrEmpty(gSlot.creatureName) ? allCreatures.Find(c => c != null && c.CreatureName == gSlot.creatureName) : null;
+                            t.garrisonArmy.Add(new ArmySlot(cData, gSlot.count));
+                        }
+                    }
+
+                    gdm.worldTowns.Add(t);
+                }
+
+                Debug.Log($"[SaveSystem] Loaded save '{saveName}'. Transitioning to WorldMapScene...");
+                SceneManager.LoadScene("WorldMapScene");
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Debug.LogError($"[SaveSystem] Error loading game '{saveName}': {ex.Message}");
+                return false;
+            }
+        }
+
+        public static List<SaveMetadata> GetAvailableSaves()
+        {
+            List<SaveMetadata> list = new List<SaveMetadata>();
+            try
+            {
+                EnsureSavesDirectory();
+                string[] files = Directory.GetFiles(SavesDirectoryPath, "*.json");
+                foreach (var file in files)
+                {
+                    try
+                    {
+                        string json = File.ReadAllText(file);
+                        GameSaveData data = JsonUtility.FromJson<GameSaveData>(json);
+                        if (data != null)
+                        {
+                            list.Add(new SaveMetadata
+                            {
+                                saveName = data.saveName,
+                                fileName = Path.GetFileNameWithoutExtension(file),
+                                timestamp = data.timestamp,
+                                gameMode = data.gameMode,
+                                day = data.currentDay,
+                                week = data.currentWeek,
+                                month = data.currentMonth,
+                                p1HeroName = data.player1Hero != null ? data.player1Hero.heroName : "Knight",
+                                p2HeroName = data.player2Hero != null ? data.player2Hero.heroName : "Necromancer",
+                                mapPreset = data.mapPreset
+                            });
+                        }
+                    }
+                    catch { }
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.LogError($"[SaveSystem] Error getting saves: {ex.Message}");
+            }
+            return list;
+        }
+
+        public static bool DeleteSave(string saveName)
+        {
+            try
+            {
+                string filePath = Path.Combine(SavesDirectoryPath, $"{saveName}.json");
+                if (File.Exists(filePath))
+                {
+                    File.Delete(filePath);
+                    return true;
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.LogError($"[SaveSystem] Error deleting save: {ex.Message}");
+            }
+            return false;
+        }
+
+        public static void ClearQuickSave()
+        {
+            DeleteSave("QuickSave");
+        }
+
+        private static HeroSaveData ConvertHeroToSave(HeroData hero)
+        {
+            if (hero == null) return new HeroSaveData();
+            HeroSaveData s = new HeroSaveData
+            {
+                heroName = hero.heroName,
+                faction = hero.faction,
+                nativeTownId = hero.nativeTownId,
+                maxMovementPoints = hero.maxMovementPoints,
+                currentMovementPoints = hero.currentMovementPoints,
+                level = hero.level,
+                currentXP = hero.currentXP,
+                attack = hero.attack,
+                defense = hero.defense,
+                spellPower = hero.spellPower,
+                knowledge = hero.knowledge,
+                worldPosition = hero.worldPosition,
+                unlockedAdventureSkills = new List<string>(hero.unlockedAdventureSkills),
+                unlockedPerks = new List<string>(hero.unlockedPerks)
+            };
+
+            foreach (var slot in hero.army)
+            {
+                if (slot != null && slot.creatureData != null)
+                {
+                    s.army.Add(new ArmySlotSaveData(slot.creatureData.CreatureName, slot.count));
+                }
+            }
+
+            foreach (var skill in hero.secondarySkills)
+            {
+                if (skill != null)
+                {
+                    s.secondarySkills.Add(new SecondarySkillSaveData { skillType = skill.type.ToString(), rank = (int)skill.rank });
+                }
+            }
+
+            foreach (var spell in hero.knownSpells)
+            {
+                if (spell != null) s.knownSpells.Add(spell.SpellName);
+            }
+
+            foreach (var a in hero.equippedArtifacts)
+            {
+                if (a != null) s.equippedArtifactIds.Add(a.id);
+            }
+
+            return s;
+        }
+
+        public static List<CreatureData> GetAllCreatures()
+        {
+            List<CreatureData> list = new List<CreatureData>(Resources.LoadAll<CreatureData>(""));
+            if (list.Count == 0)
+            {
+                list.AddRange(Resources.FindObjectsOfTypeAll<CreatureData>());
+            }
+#if UNITY_EDITOR
+            if (list.Count == 0)
+            {
+                string[] guids = UnityEditor.AssetDatabase.FindAssets("t:CreatureData");
+                foreach (string guid in guids)
+                {
+                    string path = UnityEditor.AssetDatabase.GUIDToAssetPath(guid);
+                    CreatureData c = UnityEditor.AssetDatabase.LoadAssetAtPath<CreatureData>(path);
+                    if (c != null && !list.Contains(c)) list.Add(c);
+                }
+            }
+#endif
+            return list;
+        }
+
+        private static void RestoreHeroFromSave(HeroData hero, HeroSaveData s)
+        {
+            if (hero == null || s == null) return;
+            hero.heroName = s.heroName;
+            hero.faction = s.faction;
+            hero.nativeTownId = s.nativeTownId;
+            hero.maxMovementPoints = s.maxMovementPoints;
+            hero.currentMovementPoints = s.currentMovementPoints;
+            hero.level = s.level;
+            hero.currentXP = s.currentXP;
+            hero.attack = s.attack;
+            hero.defense = s.defense;
+            hero.spellPower = s.spellPower;
+            hero.knowledge = s.knowledge;
+            hero.worldPosition = s.worldPosition;
+            hero.unlockedAdventureSkills = new List<string>(s.unlockedAdventureSkills ?? new List<string>());
+            hero.unlockedPerks = new List<string>(s.unlockedPerks ?? new List<string>());
+
+            // Reconnect Creature Data ScriptableObjects
+            var allCreatures = GetAllCreatures();
+            hero.army.Clear();
+            foreach (var slotSave in s.army)
+            {
+                if (string.IsNullOrEmpty(slotSave.creatureName) || slotSave.count <= 0) continue;
+                var cData = allCreatures.Find(c => c != null && c.CreatureName == slotSave.creatureName);
+                if (cData != null)
+                {
+                    hero.army.Add(new ArmySlot(cData, slotSave.count));
+                }
+            }
+
+            // Restore Secondary Skills
+            hero.secondarySkills.Clear();
+            foreach (var skSave in s.secondarySkills)
+            {
+                if (Enum.TryParse<HommClone.Heroes.SecondarySkillType>(skSave.skillType, out var type))
+                {
+                    hero.secondarySkills.Add(new HommClone.Heroes.SecondarySkillSlot(type, (HommClone.Heroes.SkillRank)skSave.rank));
+                }
+            }
+
+            // Restore Spells
+            var allSpells = new List<HommClone.Spells.Spell>(Resources.FindObjectsOfTypeAll<HommClone.Spells.Spell>());
+            hero.knownSpells.Clear();
+            foreach (var spName in s.knownSpells)
+            {
+                var sp = allSpells.Find(s => s != null && s.SpellName == spName);
+                if (sp != null) hero.knownSpells.Add(sp);
+            }
+
+            // Restore Artifacts
+            var allArtifacts = HommClone.Artifacts.ArtifactCatalog.GetAllArtifacts();
+            hero.equippedArtifacts.Clear();
+            foreach (var aId in s.equippedArtifactIds)
+            {
+                var art = allArtifacts.Find(a => a != null && a.id == aId);
+                if (art != null) hero.equippedArtifacts.Add(art);
+            }
+        }
+    }
+}

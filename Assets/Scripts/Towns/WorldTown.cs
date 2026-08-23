@@ -24,6 +24,13 @@ namespace HommClone.Towns
         public Vector2Int EntrancePosition => new Vector2Int(gridPosition.x, Mathf.Max(0, gridPosition.y - 1));
         public TownData Data => _townData;
 
+        private void Awake()
+        {
+            InitializeTown();
+            SyncWorldPosition();
+            CreateVisuals();
+        }
+
         private void Start()
         {
             InitializeTown();
@@ -81,14 +88,54 @@ namespace HommClone.Towns
 
             SyncWorldPosition();
             InitializeTown();
+            CreateVisuals();
             UpdateBannerColor();
         }
 
         private void CreateVisuals()
         {
-            // If there is already a visual child or mesh renderer, keep it
-            if (GetComponentInChildren<MeshRenderer>() != null)
+            Color baseColor = faction switch
             {
+                Faction.Necropolis => new Color(0.18f, 0.16f, 0.20f), // Dark Obsidian
+                Faction.Academy => new Color(0.85f, 0.85f, 0.80f),    // Marble
+                _ => new Color(0.75f, 0.70f, 0.65f)                  // Haven Stone
+            };
+
+            Color towerColor = faction switch
+            {
+                Faction.Necropolis => new Color(0.25f, 0.22f, 0.26f),
+                Faction.Academy => new Color(0.75f, 0.75f, 0.70f),
+                _ => new Color(0.60f, 0.55f, 0.50f)
+            };
+
+            Color domeColor = faction switch
+            {
+                Faction.Necropolis => new Color(0.20f, 0.85f, 0.45f), // Toxic Necro Green
+                Faction.Academy => new Color(0.20f, 0.60f, 0.90f),    // Azure Sapphire
+                _ => new Color(0.90f, 0.80f, 0.30f)                  // Radiant Gold
+            };
+
+            // If visual children already exist, refresh their materials/colors
+            Transform baseTransform = transform.Find("CastleBase");
+            if (baseTransform != null)
+            {
+                var r = baseTransform.GetComponent<Renderer>();
+                if (r != null) MaterialUtils.SetRendererColor(r, baseColor);
+
+                foreach (Transform child in transform)
+                {
+                    if (child.name.StartsWith("Tower"))
+                    {
+                        var tr = child.GetComponent<Renderer>();
+                        if (tr != null) MaterialUtils.SetRendererColor(tr, towerColor);
+                    }
+                    else if (child.name == "CentralKeep")
+                    {
+                        var kr = child.GetComponent<Renderer>();
+                        if (kr != null) MaterialUtils.SetRendererColor(kr, domeColor);
+                    }
+                }
+
                 UpdateBannerColor();
                 return;
             }
@@ -103,7 +150,7 @@ namespace HommClone.Towns
             var cRenderer = castleModel.GetComponent<MeshRenderer>();
             if (cRenderer != null)
             {
-                cRenderer.material.color = new Color(0.75f, 0.7f, 0.65f); // Stone color
+                MaterialUtils.SetRendererColor(cRenderer, baseColor);
             }
 
             // 4 Corner Towers
@@ -126,7 +173,7 @@ namespace HommClone.Towns
                 var tRenderer = tower.GetComponent<MeshRenderer>();
                 if (tRenderer != null)
                 {
-                    tRenderer.material.color = new Color(0.6f, 0.55f, 0.5f);
+                    MaterialUtils.SetRendererColor(tRenderer, towerColor);
                 }
             }
 
@@ -139,7 +186,7 @@ namespace HommClone.Towns
             var dRenderer = dome.GetComponent<MeshRenderer>();
             if (dRenderer != null)
             {
-                dRenderer.material.color = faction == Faction.Academy ? new Color(0.2f, 0.6f, 0.9f) : new Color(0.85f, 0.75f, 0.3f);
+                MaterialUtils.SetRendererColor(dRenderer, domeColor);
             }
 
             // Player Flag Banner on Central Tower
@@ -160,13 +207,42 @@ namespace HommClone.Towns
 
         public void UpdateBannerColor()
         {
-            if (_flagBannerObj == null) return;
-            var fRenderer = _flagBannerObj.GetComponent<MeshRenderer>();
-            if (fRenderer != null)
+            if (_flagBannerObj != null)
             {
-                if (ownerPlayerIndex == 1) fRenderer.material.color = new Color(0.15f, 0.45f, 0.95f); // Player 1 Blue
-                else if (ownerPlayerIndex == 2) fRenderer.material.color = new Color(0.95f, 0.2f, 0.2f); // Player 2 Red
-                else fRenderer.material.color = new Color(0.5f, 0.5f, 0.5f); // Neutral Gray
+                var fRenderer = _flagBannerObj.GetComponent<MeshRenderer>();
+                if (fRenderer != null)
+                {
+                    Color flagCol = (ownerPlayerIndex == 1) ? new Color(0.15f, 0.45f, 0.95f) :
+                                    (ownerPlayerIndex == 2) ? new Color(0.95f, 0.2f, 0.2f) :
+                                                              new Color(0.5f, 0.5f, 0.5f);
+                    MaterialUtils.SetRendererColor(fRenderer, flagCol);
+                }
+            }
+            SetupFloatingBanner();
+        }
+
+        private void SetupFloatingBanner()
+        {
+            Transform bannerTrans = transform.Find("TownFloatingBanner");
+            TMPro.TextMeshPro text = null;
+            if (bannerTrans == null)
+            {
+                GameObject bannerObj = new GameObject("TownFloatingBanner");
+                bannerObj.transform.SetParent(transform, false);
+                bannerObj.transform.localPosition = new Vector3(0f, 2.7f, 0f);
+                text = bannerObj.AddComponent<TMPro.TextMeshPro>();
+                text.fontSize = 2.4f;
+                text.alignment = TMPro.TextAlignmentOptions.Center;
+            }
+            else
+            {
+                text = bannerTrans.GetComponent<TMPro.TextMeshPro>();
+            }
+
+            if (text != null)
+            {
+                string ownerStr = ownerPlayerIndex == 1 ? "<color=#66AAFF>[P1]</color>" : (ownerPlayerIndex == 2 ? "<color=#FF6666>[P2]</color>" : "<color=#AAAAAA>[Neutral]</color>");
+                text.text = $"<b><color=#FFD700>{TownName}</color></b>\n<size=70%>{ownerStr}</size>";
             }
         }
 

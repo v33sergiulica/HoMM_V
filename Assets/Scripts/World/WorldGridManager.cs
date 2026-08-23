@@ -70,7 +70,7 @@ namespace HommClone.World
                     {
                         tileObj = GameObject.CreatePrimitive(PrimitiveType.Cube);
                         tileObj.transform.position = worldPos;
-                        tileObj.transform.localScale = new Vector3(tileSize * 0.95f, 0.2f, tileSize * 0.95f);
+                        tileObj.transform.localScale = new Vector3(tileSize, 0.2f, tileSize);
                         tileObj.transform.SetParent(transform);
 
                         // Use URP or Standard shader fallback to prevent magenta error material

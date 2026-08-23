@@ -14,6 +14,8 @@ namespace HommClone.World
     /// </summary>
     public class WorldMapManager : MonoBehaviour
     {
+        public static WorldMapManager Instance { get; private set; }
+
         private WorldGridManager _gridManager;
         private WorldHero _activeHero;
         private List<Vector2Int> _currentPath = new List<Vector2Int>();
@@ -35,11 +37,19 @@ namespace HommClone.World
 
         private GameObject _uiCanvas;
 
+        private void Awake()
+        {
+            Instance = this;
+        }
+
         private void Start()
         {
             var audioManager = HommClone.Audio.AudioManager.GetOrCreateInstance();
-            if (audioManager != null) audioManager.PlayWorldMapMusic();
             _gridManager = FindFirstObjectByType<WorldGridManager>();
+            if (FindFirstObjectByType<WorldMapGenerator>() == null)
+            {
+                gameObject.AddComponent<WorldMapGenerator>();
+            }
 
             var manager = GameDataManager.GetOrCreateInstance();
             if (manager != null)
@@ -51,6 +61,7 @@ namespace HommClone.World
             }
 
             UI.ResourceBarUI.GetOrCreateInstance();
+            UI.WorldInGameMenuUI.GetOrCreateInstance();
 
             if (endTurnButton != null)
             {
@@ -79,10 +90,12 @@ namespace HommClone.World
 
         private void EnsureTownsExist()
         {
+            WorldTown[] towns = FindObjectsByType<WorldTown>(FindObjectsSortMode.None);
+            if (towns != null && towns.Length >= 2) return;
+
             var manager = GameDataManager.GetOrCreateInstance();
             if (manager != null) manager.InitializeDefaultTowns();
 
-            WorldTown[] towns = FindObjectsByType<WorldTown>(FindObjectsSortMode.None);
             if (towns == null || towns.Length == 0)
             {
                 // Spawn Town 1 (Haven) at (5, 5)
@@ -101,43 +114,48 @@ namespace HommClone.World
 
         private void EnsurePlayerHeroesExist()
         {
-            var manager = GameDataManager.GetOrCreateInstance();
             WorldHero[] heroes = FindObjectsByType<WorldHero>(FindObjectsSortMode.None);
+            if (heroes != null && heroes.Length >= 2) return;
 
-            WorldHero p1Hero = System.Array.Find(heroes, h => h != null && (h.PlayerIndex == 1 || h.gameObject.name.Contains("Player1")));
-            WorldHero p2Hero = System.Array.Find(heroes, h => h != null && (h.PlayerIndex == 2 || h.gameObject.name.Contains("Player2")));
+            var manager = GameDataManager.GetOrCreateInstance();
 
-            if (p1Hero == null && heroes != null && heroes.Length > 0)
+            WorldHero p1Hero = System.Array.Find(heroes, h => h != null && (h.PlayerIndex == 1 || h.gameObject.name.Contains("P1") || h.gameObject.name.Contains("Player1") || h.gameObject.name.Contains("LordChristian")));
+            WorldHero p2Hero = System.Array.Find(heroes, h => h != null && (h.PlayerIndex == 2 || h.gameObject.name.Contains("P2") || h.gameObject.name.Contains("Player2") || h.gameObject.name.Contains("Sandro")));
+
+            Vector2Int p1TargetPos = (manager != null && manager.player1Hero != null && manager.player1Hero.worldPosition != Vector2Int.zero)
+                ? manager.player1Hero.worldPosition
+                : (p1Hero != null ? p1Hero.GridPosition : new Vector2Int(3, 2));
+
+            Vector2Int p2TargetPos = (manager != null && manager.player2Hero != null && manager.player2Hero.worldPosition != Vector2Int.zero)
+                ? manager.player2Hero.worldPosition
+                : (p2Hero != null ? p2Hero.GridPosition : new Vector2Int(18, 18));
+
+            if (p1Hero != null)
             {
-                p1Hero = heroes[0];
-                p1Hero.SetPlayerIndexAndPosition(1, p1Hero.GridPosition != Vector2Int.zero ? p1Hero.GridPosition : new Vector2Int(2, 2));
+                p1Hero.SetPlayerIndexAndPosition(1, p1TargetPos);
             }
-            else if (p1Hero != null)
+            else
             {
-                p1Hero.SetPlayerIndexAndPosition(1, p1Hero.GridPosition != Vector2Int.zero ? p1Hero.GridPosition : new Vector2Int(2, 2));
+                GameObject obj = new GameObject("WorldHero_LordChristian");
+                p1Hero = obj.AddComponent<WorldHero>();
+                p1Hero.SetPlayerIndexAndPosition(1, p1TargetPos);
             }
 
-            if (p2Hero == null && heroes != null && heroes.Length >= 2 && heroes[1] != p1Hero)
+            if (p2Hero != null)
             {
-                p2Hero = heroes[1];
-                p2Hero.SetPlayerIndexAndPosition(2, p2Hero.GridPosition != Vector2Int.zero ? p2Hero.GridPosition : new Vector2Int(18, 18));
+                p2Hero.SetPlayerIndexAndPosition(2, p2TargetPos);
             }
-            else if (p2Hero != null)
+            else
             {
-                p2Hero.SetPlayerIndexAndPosition(2, p2Hero.GridPosition != Vector2Int.zero ? p2Hero.GridPosition : new Vector2Int(18, 18));
-            }
-
-            if (p2Hero == null)
-            {
-                GameObject obj = new GameObject("WorldHero_Player2");
+                GameObject obj = new GameObject("WorldHero_Sandro");
                 p2Hero = obj.AddComponent<WorldHero>();
-                p2Hero.SetPlayerIndexAndPosition(2, new Vector2Int(18, 18));
+                p2Hero.SetPlayerIndexAndPosition(2, p2TargetPos);
             }
 
             if (manager != null)
             {
-                if (p1Hero != null) manager.player1Hero.worldPosition = p1Hero.GridPosition;
-                if (p2Hero != null) manager.player2Hero.worldPosition = p2Hero.GridPosition;
+                if (manager.player1Hero != null) manager.player1Hero.worldPosition = p1Hero.GridPosition;
+                if (manager.player2Hero != null) manager.player2Hero.worldPosition = p2Hero.GridPosition;
             }
         }
 
@@ -165,6 +183,8 @@ namespace HommClone.World
                 if (manager.battleWon && manager.pendingBattleMonsterPosition != new Vector2Int(-1, -1))
                 {
                     Vector2Int monsterPos = manager.pendingBattleMonsterPosition;
+                    manager.MarkMonsterDefeated(monsterPos);
+
                     WorldMonsterStack[] monsters = FindObjectsByType<WorldMonsterStack>(FindObjectsSortMode.None);
                     foreach (var m in monsters)
                     {
@@ -229,10 +249,28 @@ namespace HommClone.World
 
         private void Update()
         {
-            if (Keyboard.current != null && Keyboard.current.escapeKey.wasPressedThisFrame)
+            if (Keyboard.current != null)
             {
-                QuitGame();
-                return;
+                if (Keyboard.current.f5Key.wasPressedThisFrame)
+                {
+                    bool saved = SaveSystem.SaveGame("QuickSave");
+                    if (saved)
+                    {
+                        UI.WorldNotificationUI.ShowNotification("GAME SAVED", "<b>QuickSave</b> created successfully (F5)", accentColor: new Color(0.2f, 0.9f, 0.4f));
+                    }
+                    return;
+                }
+                else if (Keyboard.current.f9Key.wasPressedThisFrame)
+                {
+                    UI.WorldNotificationUI.ShowNotification("LOADING...", "Loading <b>QuickSave</b> (F9)...", accentColor: new Color(0.2f, 0.7f, 1f));
+                    SaveSystem.LoadGame("QuickSave");
+                    return;
+                }
+                else if (Keyboard.current.escapeKey.wasPressedThisFrame)
+                {
+                    UnityEngine.SceneManagement.SceneManager.LoadScene(0); // Return to Main Menu
+                    return;
+                }
             }
 
             if (_gridManager == null) _gridManager = FindFirstObjectByType<WorldGridManager>();
@@ -319,6 +357,8 @@ namespace HommClone.World
                     WorldResourcePickable targetPickable = hit.collider.GetComponentInParent<WorldResourcePickable>() ?? hit.collider.GetComponent<WorldResourcePickable>();
                     WorldMine targetMine = hit.collider.GetComponentInParent<WorldMine>() ?? hit.collider.GetComponent<WorldMine>();
                     WorldTown targetTown = hit.collider.GetComponentInParent<WorldTown>() ?? hit.collider.GetComponent<WorldTown>();
+                    WorldAdventureDwelling targetDwelling = hit.collider.GetComponentInParent<WorldAdventureDwelling>() ?? hit.collider.GetComponent<WorldAdventureDwelling>();
+                    WorldSpellShrine targetShrine = hit.collider.GetComponentInParent<WorldSpellShrine>() ?? hit.collider.GetComponent<WorldSpellShrine>();
 
                     Vector2Int targetPos = new Vector2Int(-1, -1);
                     if (targetMonster != null) targetPos = targetMonster.GridPosition;
@@ -327,6 +367,8 @@ namespace HommClone.World
                     else if (targetPickable != null) targetPos = targetPickable.GridPosition;
                     else if (targetMine != null) targetPos = targetMine.GridPosition;
                     else if (targetTown != null) targetPos = targetTown.EntrancePosition;
+                    else if (targetDwelling != null) targetPos = targetDwelling.GridPosition;
+                    else if (targetShrine != null) targetPos = targetShrine.GridPosition;
                     else if (tile != null) targetPos = tile.GridPosition;
                     else if (_gridManager != null)
                     {
@@ -598,6 +640,41 @@ namespace HommClone.World
                 }
             }
 
+            // 7. Check Adventure Dwellings (Must step on dwelling tile)
+            WorldAdventureDwelling[] dwellings = FindObjectsByType<WorldAdventureDwelling>(FindObjectsSortMode.None);
+            foreach (var dw in dwellings)
+            {
+                if (dw != null && dw.GridPosition == heroPos)
+                {
+                    if (CheckGuardedInteraction(dw.GridPosition, out var guardMonster))
+                    {
+                        Debug.Log($"[WorldMapManager] Adventure Dwelling at {dw.GridPosition} is guarded by monster at {guardMonster.GridPosition}! Triggering battle!");
+                        TriggerBattleEncounter(guardMonster);
+                        return true;
+                    }
+                    else
+                    {
+                        HeroData heroData = _activeHero != null ? _activeHero.Data : (manager != null ? manager.GetActiveHero() : null);
+                        if (dw.AvailableCount > 0)
+                        {
+                            if (dw.Recruit(heroData, dw.AvailableCount, out string msg))
+                            {
+                                UI.WorldNotificationUI.ShowNotification("RECRUITMENT SUCCESS", msg, accentColor: new Color(0.3f, 0.9f, 0.4f));
+                            }
+                            else
+                            {
+                                UI.WorldNotificationUI.ShowNotification("DWELLING", msg, accentColor: new Color(0.9f, 0.4f, 0.3f));
+                            }
+                        }
+                        else
+                        {
+                            UI.WorldNotificationUI.ShowNotification("DWELLING EMPTY", $"No {dw.CreatureData?.CreatureName ?? "troops"} currently available. Returns next week!", accentColor: new Color(0.7f, 0.7f, 0.7f));
+                        }
+                        return true;
+                    }
+                }
+            }
+
             return false;
         }
 
@@ -627,6 +704,14 @@ namespace HommClone.World
             if (monster == null) return;
             var manager = GameDataManager.GetOrCreateInstance();
             if (manager == null) return;
+
+            if (_activeHero != null)
+            {
+                if (manager.activePlayerIndex == 1 && manager.player1Hero != null)
+                    manager.player1Hero.worldPosition = _activeHero.GridPosition;
+                else if (manager.activePlayerIndex == 2 && manager.player2Hero != null)
+                    manager.player2Hero.worldPosition = _activeHero.GridPosition;
+            }
 
             manager.isPvPBattle = false;
             manager.pendingBattleEnemyArmy.Clear();
@@ -758,6 +843,8 @@ namespace HommClone.World
                     resourceText.text = $"P{manager.activePlayerIndex} Gold: {r.gold} | Wood: {r.wood} | Ore: {r.ore} | Gems: {r.gems}";
                 }
 
+                UI.ResourceBarUI.GetOrCreateInstance().UpdateUI();
+
                 var h = manager.GetActiveHero();
                 if (heroInfoText != null && h != null)
                 {
@@ -835,6 +922,9 @@ namespace HommClone.World
             ClearPathHighlight();
             _selectedTargetPos = new Vector2Int(-1, -1);
             _selectedPath = null;
+
+            // Clear temporary QuickSave when turn ends/advances
+            SaveSystem.ClearQuickSave();
 
             var manager = GameDataManager.GetOrCreateInstance();
             if (manager == null) return;

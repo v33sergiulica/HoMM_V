@@ -118,11 +118,15 @@ namespace HommClone.UI
 
                     _activeUnitLabel.text = activeText;
                     
-                    _waitButton.interactable = true;
-                    _defendButton.interactable = true;
+                    var gdm = HommClone.World.GameDataManager.GetOrCreateInstance();
+                    bool isPvP = gdm != null && gdm.isPvPBattle;
+                    bool isHumanControlled = isPvP || (active != null && active.PlayerIndex == 1);
+
+                    _waitButton.interactable = isHumanControlled;
+                    _defendButton.interactable = isHumanControlled;
                     if (_spellsButton != null)
                     {
-                        _spellsButton.interactable = isCaster;
+                        _spellsButton.interactable = isHumanControlled && isCaster;
                     }
                 }
                 else
@@ -566,10 +570,14 @@ namespace HommClone.UI
             if (_waitButton != null) _waitButton.interactable = false;
             if (_defendButton != null) _defendButton.interactable = false;
             if (_spellsButton != null) _spellsButton.interactable = false;
+
+            SyncSurvivingArmyToGameData();
         }
 
         public void ReturnToWorldMap()
         {
+            SyncSurvivingArmyToGameData();
+
             var audioManager = HommClone.Audio.AudioManager.Instance;
             if (audioManager != null)
             {
@@ -618,6 +626,58 @@ namespace HommClone.UI
                 }
                 Debug.Log("[BattleUIManager] Returned to World Map view!");
             }
+        }
+
+        /// <summary>
+        /// Saves surviving army units back to the hero in GameDataManager.
+        /// If all units in a stack perished, the casualty is permanently saved.
+        /// If all stacks perished, the hero is left with 0 troops.
+        /// </summary>
+        public void SyncSurvivingArmyToGameData()
+        {
+            var manager = HommClone.World.GameDataManager.GetOrCreateInstance();
+            if (manager == null) return;
+
+            var allStacks = FindObjectsByType<CreatureStack>(FindObjectsSortMode.None);
+
+            if (manager.isPvPBattle)
+            {
+                if (manager.player1Hero != null)
+                {
+                    manager.player1Hero.army = GetSurvivingArmyForPlayer(allStacks, 1);
+                    Debug.Log($"[BattleUIManager] Saved surviving army for P1 ({manager.player1Hero.heroName}): {manager.player1Hero.army.Count} stacks left.");
+                }
+                if (manager.player2Hero != null)
+                {
+                    manager.player2Hero.army = GetSurvivingArmyForPlayer(allStacks, 2);
+                    Debug.Log($"[BattleUIManager] Saved surviving army for P2 ({manager.player2Hero.heroName}): {manager.player2Hero.army.Count} stacks left.");
+                }
+            }
+            else
+            {
+                var activeHero = manager.GetActiveHero();
+                if (activeHero != null)
+                {
+                    activeHero.army = GetSurvivingArmyForPlayer(allStacks, 1);
+                    Debug.Log($"[BattleUIManager] Saved surviving army for '{activeHero.heroName}': {activeHero.army.Count} stacks remaining.");
+                }
+            }
+        }
+
+        private List<World.ArmySlot> GetSurvivingArmyForPlayer(CreatureStack[] stacks, int playerIndex)
+        {
+            List<World.ArmySlot> result = new List<World.ArmySlot>();
+            if (stacks == null) return result;
+
+            foreach (var stack in stacks)
+            {
+                if (stack != null && stack.PlayerIndex == playerIndex && !stack.IsDead && stack.Count > 0 && stack.Data != null)
+                {
+                    result.Add(new World.ArmySlot(stack.Data, stack.Count));
+                }
+            }
+
+            return result;
         }
 
         public void ToggleSpellBook()

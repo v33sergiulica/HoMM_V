@@ -92,15 +92,33 @@ namespace HommClone.World
 
         private void SetupShrineVisuals()
         {
-            var renderers = GetComponentsInChildren<Renderer>();
-            if (renderers == null || renderers.Length == 0)
-            {
-                CreateFallbackShrineModel();
-            }
+            CreateFallbackShrineModel();
         }
 
         private void CreateFallbackShrineModel()
         {
+            Transform altarTrans = transform.Find("AltarBase");
+            if (altarTrans != null)
+            {
+                var aRen = altarTrans.GetComponent<Renderer>();
+                if (aRen != null) MaterialUtils.SetRendererColor(aRen, new Color(0.25f, 0.28f, 0.35f));
+
+                Transform orbTrans = transform.Find("MagicOrb");
+                if (orbTrans != null)
+                {
+                    var existingOrbRen = orbTrans.GetComponent<Renderer>();
+                    if (existingOrbRen != null)
+                    {
+                        Color schoolGlow = (spellToTeach != null) ?
+                            (spellToTeach.School == MagicSchool.Light ? new Color(1f, 0.9f, 0.3f) :
+                             spellToTeach.School == MagicSchool.Dark ? new Color(0.7f, 0.3f, 1f) : new Color(1f, 0.3f, 0.3f))
+                            : particleGlowColor;
+                        MaterialUtils.SetRendererColor(existingOrbRen, schoolGlow);
+                    }
+                }
+                return;
+            }
+
             // Base Altar Structure
             GameObject altar = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
             altar.name = "AltarBase";
@@ -136,7 +154,11 @@ namespace HommClone.World
             var childCols = GetComponentsInChildren<Collider>();
             foreach (var c in childCols)
             {
-                if (c.gameObject != gameObject) Destroy(c);
+                if (c.gameObject != gameObject)
+                {
+                    if (Application.isPlaying) Destroy(c);
+                    else DestroyImmediate(c);
+                }
             }
 
             // Add main collider on root object if missing
@@ -145,6 +167,34 @@ namespace HommClone.World
                 var box = gameObject.AddComponent<BoxCollider>();
                 box.center = new Vector3(0f, 0.8f, 0f);
                 box.size = new Vector3(1.2f, 1.6f, 1.2f);
+            }
+
+            SetupFloatingBanner();
+        }
+
+        private void SetupFloatingBanner()
+        {
+            Transform bannerTrans = transform.Find("ShrineFloatingBanner");
+            TMPro.TextMeshPro text = null;
+            if (bannerTrans == null)
+            {
+                GameObject bannerObj = new GameObject("ShrineFloatingBanner");
+                bannerObj.transform.SetParent(transform, false);
+                bannerObj.transform.localPosition = new Vector3(0f, 1.6f, 0f);
+                text = bannerObj.AddComponent<TMPro.TextMeshPro>();
+                text.fontSize = 2.2f;
+                text.alignment = TMPro.TextAlignmentOptions.Center;
+                text.color = Color.white;
+            }
+            else
+            {
+                text = bannerTrans.GetComponent<TMPro.TextMeshPro>();
+            }
+
+            if (text != null)
+            {
+                string sName = spellToTeach != null ? spellToTeach.SpellName : "Arcane Spell";
+                text.text = $"<b><color=#BB88FF>{shrineName}</color></b>\n<size=70%><color=#E0D0FF>({sName})</color></size>";
             }
         }
     }

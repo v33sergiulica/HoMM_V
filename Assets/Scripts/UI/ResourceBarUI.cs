@@ -88,12 +88,12 @@ namespace HommClone.UI
                 }
             }
 
-            string pLabel = $"P{activePlayer}";
-            if (_goldText != null) _goldText.text = $"<color=#FFDD44><b>💰 {pLabel} GOLD:</b></color> {res.gold} <size=80%>(+{(dailyGold > 0 ? dailyGold.ToString() : "0")}/day)</size>";
-            if (_woodText != null) _woodText.text = $"<color=#DDAA66><b>🌲 WOOD:</b></color> {res.wood} <size=80%>(+{(dailyWood > 0 ? dailyWood.ToString() : "0")}/day)</size>";
-            if (_oreText != null) _oreText.text = $"<color=#AABBCC><b>⛏️ ORE:</b></color> {res.ore} <size=80%>(+{(dailyOre > 0 ? dailyOre.ToString() : "0")}/day)</size>";
-            if (_gemsText != null) _gemsText.text = $"<color=#66EEEE><b>💎 GEMS:</b></color> {res.gems} <size=80%>(+{(dailyGems > 0 ? dailyGems.ToString() : "0")}/day)</size>";
-            if (_dayText != null) _dayText.text = $"<color=#FFCC00><b>📅 DAY:</b></color> {gameData.currentDay} <size=80%>(M{gameData.currentMonth} W{gameData.currentWeek})</size>";
+            string pTag = activePlayer == 1 ? "<color=#44AAFF><b>[ P1 HAVEN ]</b></color>" : "<color=#FF5555><b>[ P2 NECRO ]</b></color>";
+            if (_goldText != null) _goldText.text = $"{pTag} <color=#FFDD44><b>GOLD:</b></color> {res.gold:N0} <size=75%>(+{(dailyGold > 0 ? dailyGold.ToString() : "0")}/day)</size>";
+            if (_woodText != null) _woodText.text = $"<color=#DDAA66><b>WOOD:</b></color> {res.wood:N0} <size=75%>(+{(dailyWood > 0 ? dailyWood.ToString() : "0")}/day)</size>";
+            if (_oreText != null) _oreText.text = $"<color=#AABBCC><b>ORE:</b></color> {res.ore:N0} <size=75%>(+{(dailyOre > 0 ? dailyOre.ToString() : "0")}/day)</size>";
+            if (_gemsText != null) _gemsText.text = $"<color=#66EEEE><b>GEMS:</b></color> {res.gems:N0} <size=75%>(+{(dailyGems > 0 ? dailyGems.ToString() : "0")}/day)</size>";
+            if (_dayText != null) _dayText.text = $"<color=#FFCC00><b>DAY:</b></color> {gameData.currentDay} <size=75%>(M{gameData.currentMonth} W{gameData.currentWeek})</size>";
         }
 
         private void CreateHUD()
