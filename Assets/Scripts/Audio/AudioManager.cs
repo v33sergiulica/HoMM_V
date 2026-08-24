@@ -66,11 +66,13 @@ namespace HommClone.Audio
             Instance = this;
             DontDestroyOnLoad(gameObject);
 
+            EnsureClipsLoaded();
             EnsureAudioSources();
         }
 
         private void Start()
         {
+            EnsureClipsLoaded();
             if (bgmPlaylist.Count > 0 && (bgmSource != null && !bgmSource.isPlaying))
             {
                 StartBGMPlaylist();
@@ -200,6 +202,7 @@ namespace HommClone.Audio
         public void StopSFX()
         {
             if (sfxSource != null) sfxSource.Stop();
+            StopMoveSound();
         }
 
         public void PlayVictorySound()
@@ -318,6 +321,7 @@ namespace HommClone.Audio
 
         public void PlayWorldMapMusic()
         {
+            EnsureClipsLoaded();
             EnsureAudioSources();
             if (worldMapPlaylist != null && worldMapPlaylist.Count > 0)
             {
@@ -341,6 +345,7 @@ namespace HommClone.Audio
 
         public void PlayCombatMusic()
         {
+            EnsureClipsLoaded();
             EnsureAudioSources();
             if (combatPlaylist != null && combatPlaylist.Count > 0)
             {
@@ -407,6 +412,70 @@ namespace HommClone.Audio
         /// <summary>
         /// Helper to ensure an AudioManager instance exists in the current scene.
         /// </summary>
+        public void EnsureClipsLoaded()
+        {
+            if (worldMapMusic == null && (worldMapPlaylist == null || worldMapPlaylist.Count == 0))
+            {
+                var musicClips = Resources.LoadAll<AudioClip>("Audio/Music");
+                foreach (var clip in musicClips)
+                {
+                    if (clip == null) continue;
+                    string n = clip.name.ToLower();
+                    if (n.Contains("preserve") || n.Contains("nature") || n.Contains("world"))
+                    {
+                        worldMapMusic = clip;
+                        if (worldMapPlaylist == null) worldMapPlaylist = new List<AudioClip>();
+                        if (!worldMapPlaylist.Contains(clip)) worldMapPlaylist.Add(clip);
+                    }
+                    else if (n.Contains("battle") || n.Contains("combat") || n.Contains("soundtrack"))
+                    {
+                        combatMusic = clip;
+                        if (combatPlaylist == null) combatPlaylist = new List<AudioClip>();
+                        if (!combatPlaylist.Contains(clip)) combatPlaylist.Add(clip);
+                    }
+                    else if (n.Contains("win"))
+                    {
+                        victorySound = clip;
+                    }
+                    else if (n.Contains("lose"))
+                    {
+                        defeatSound = clip;
+                    }
+                }
+            }
+
+            if (moveSound == null || meleeSound == null || rangedSound == null)
+            {
+                var sfxClips = Resources.LoadAll<AudioClip>("Audio/SFX");
+                foreach (var clip in sfxClips)
+                {
+                    if (clip == null) continue;
+                    string n = clip.name.ToLower();
+                    if (n.Contains("walking") || n.Contains("grass") || n.Contains("move") || n.Contains("step"))
+                    {
+                        moveSound = clip;
+                    }
+                    else if (n.Contains("sword") || n.Contains("slash") || n.Contains("melee"))
+                    {
+                        meleeSound = clip;
+                    }
+                    else if (n.Contains("cut-through") || n.Contains("armor") || n.Contains("clang"))
+                    {
+                        retaliationSound = clip;
+                        if (hitSound == null) hitSound = clip;
+                    }
+                    else if (n.Contains("crossbow") || n.Contains("bow") || n.Contains("ranged"))
+                    {
+                        rangedSound = clip;
+                    }
+                    else if (n.Contains("lock-tap") || n.Contains("button") || n.Contains("click"))
+                    {
+                        buttonClickSound = clip;
+                    }
+                }
+            }
+        }
+
         public static AudioManager GetOrCreateInstance()
         {
             if (Instance == null)
@@ -431,6 +500,10 @@ namespace HommClone.Audio
                         Instance = audioObj.AddComponent<AudioManager>();
                     }
                 }
+            }
+            if (Instance != null)
+            {
+                Instance.EnsureClipsLoaded();
             }
             return Instance;
         }

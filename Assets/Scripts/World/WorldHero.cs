@@ -69,15 +69,54 @@ namespace HommClone.World
             CreateHeroVisuals();
         }
 
+        public void SetGridPosition(Vector2Int pos) => SnapToGridPosition(pos);
+
         public void SnapToGridPosition(Vector2Int pos)
         {
+            StopAllCoroutines();
+            if (_isMoving)
+            {
+                _isMoving = false;
+                if (HommClone.Audio.AudioManager.Instance != null)
+                {
+                    HommClone.Audio.AudioManager.Instance.StopMoveSound();
+                }
+            }
             gridPosition = pos;
+            if (Data != null)
+            {
+                Data.worldPosition = pos;
+            }
             if (_gridManager == null) _gridManager = FindFirstObjectByType<WorldGridManager>();
             if (_gridManager != null)
             {
                 Vector3 wPos = _gridManager.GridToWorldPosition(pos);
                 wPos.y += heightOffset;
                 transform.position = wPos;
+            }
+        }
+
+        private void OnDisable()
+        {
+            if (_isMoving)
+            {
+                _isMoving = false;
+                if (HommClone.Audio.AudioManager.Instance != null)
+                {
+                    HommClone.Audio.AudioManager.Instance.StopMoveSound();
+                }
+            }
+        }
+
+        private void OnDestroy()
+        {
+            if (_isMoving)
+            {
+                _isMoving = false;
+                if (HommClone.Audio.AudioManager.Instance != null)
+                {
+                    HommClone.Audio.AudioManager.Instance.StopMoveSound();
+                }
             }
         }
 
@@ -130,6 +169,19 @@ namespace HommClone.World
         }
 
         private bool _stopMovementRequested = false;
+
+        public void MoveTo(Vector2Int targetPos)
+        {
+            if (_gridManager == null) _gridManager = FindFirstObjectByType<WorldGridManager>();
+            if (_gridManager != null)
+            {
+                var path = _gridManager.FindPath(GridPosition, targetPos);
+                if (path != null && path.Count > 1)
+                {
+                    StartCoroutine(MoveAlongPathCoroutine(path, null));
+                }
+            }
+        }
 
         public void StopMovement()
         {
@@ -206,8 +258,15 @@ namespace HommClone.World
                 gridPosition = node;
                 if (data != null) data.worldPosition = node;
 
+                var fog = WorldFogOfWarManager.Instance;
+                if (fog != null) fog.RefreshFogOfWar();
+
+                var net = Network.GameNetManager.Instance;
+                bool isLocalTurn = net == null || net.IsMyTurn();
+                bool isMyHero = net == null || net.LocalPlayerIndex == PlayerIndex;
+
                 var mapManager = FindFirstObjectByType<WorldMapManager>();
-                if (mapManager != null && mapManager.CheckTileEncounter(node))
+                if (isLocalTurn && isMyHero && mapManager != null && mapManager.CheckTileEncounter(node))
                 {
                     Debug.Log($"[WorldHero] Battle encounter triggered at step {node}! Stopping hero movement immediately.");
                     if (HommClone.Audio.AudioManager.Instance != null)

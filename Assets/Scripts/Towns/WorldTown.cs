@@ -255,6 +255,12 @@ namespace HommClone.Towns
             }
             UpdateBannerColor();
             Debug.Log($"[WorldTown] '{TownName}' has been claimed by Player {newOwner}!");
+
+            var mapMan = FindFirstObjectByType<WorldMapManager>();
+            if (mapMan != null)
+            {
+                mapMan.CheckMatchVictoryDefeatConditions();
+            }
         }
 
         public void Interact(HeroData visitingHero)

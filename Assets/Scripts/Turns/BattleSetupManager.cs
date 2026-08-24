@@ -40,19 +40,30 @@ namespace HommClone.Turns
         private Grid.GridManager _gridManager;
         private UI.BattleUIManager _uiManager;
 
+        public static BattleSetupManager Instance { get; private set; }
+
         // UI GameObjects
         private GameObject _lobbyCanvas;
         private GameObject _deploymentHUD;
         private TextMeshProUGUI _deploymentTitleText;
         private Transform _reserveTrayContainer;
         private List<GameObject> _reserveButtons = new List<GameObject>();
+        private Button _readyButton;
+        private TextMeshProUGUI _readyButtonLabel;
         private bool _p1IsAtLowIndex = true;
         private bool _isVerticalLayout = false;
+        private Heroes.Hero _sidelineHeroP1;
+        private Heroes.Hero _sidelineHeroP2;
 
         public SetupState CurrentState => _currentState;
         public bool IsPVP => _isPVP;
         public bool IsDraftMode => _isDraftMode;
         public int CurrentBudget => _currentBudget;
+
+        private void Awake()
+        {
+            Instance = this;
+        }
 
         private void Start()
         {
@@ -146,6 +157,28 @@ namespace HommClone.Turns
                                 _p2DraftedCounts.Add(slot.count);
                             }
                         }
+
+                        // Fallback guarantee: if armies are still empty, spawn at least 1 Tier 1 starter troop for testing!
+                        var allCreatures = World.SaveSystem.GetAllCreatures();
+                        if (_p1DraftedTypes.Count == 0 && allCreatures != null && allCreatures.Count > 0)
+                        {
+                            var havenT1 = allCreatures.Find(c => c != null && (c.FactionType == HommClone.Creatures.Faction.Haven || c.CreatureName.ToLower().Contains("peasant"))) ?? allCreatures[0];
+                            if (havenT1 != null)
+                            {
+                                _p1DraftedTypes.Add(havenT1);
+                                _p1DraftedCounts.Add(20);
+                            }
+                        }
+
+                        if (_p2DraftedTypes.Count == 0 && allCreatures != null && allCreatures.Count > 0)
+                        {
+                            var necroT1 = allCreatures.Find(c => c != null && (c.FactionType == HommClone.Creatures.Faction.Necropolis || c.CreatureName.ToLower().Contains("skeleton"))) ?? allCreatures[0];
+                            if (necroT1 != null)
+                            {
+                                _p2DraftedTypes.Add(necroT1);
+                                _p2DraftedCounts.Add(20);
+                            }
+                        }
                     }
                     else
                     {
@@ -192,6 +225,21 @@ namespace HommClone.Turns
         {
             if (_currentState == SetupState.Lobby || _currentState == SetupState.Combat)
                 return;
+
+            var net = Network.GameNetManager.Instance;
+            if (net != null && net.IsConnected)
+            {
+                if (net.LocalPlayerIndex == 1)
+                {
+                    SetFactionVisibility(1, true);
+                    SetFactionVisibility(2, false);
+                }
+                else if (net.LocalPlayerIndex == 2)
+                {
+                    SetFactionVisibility(1, false);
+                    SetFactionVisibility(2, true);
+                }
+            }
 
             HandleDeploymentInput();
         }
@@ -686,30 +734,32 @@ namespace HommClone.Turns
                 Destroy(_lobbyCanvas);
             }
 
-            // If Preset mode, we gather all active stacks in the scene and partition them.
-            // Then we keep their coordinates, hide them, and allow repositioning.
-            if (!_isDraftMode)
+            // Gather active scene stacks ONLY if armies were not already populated by World Map / Hero Armies
+            var sceneStacks = FindObjectsByType<CreatureStack>(FindObjectsSortMode.None);
+            if (_p1DraftedTypes.Count == 0 && _p2DraftedTypes.Count == 0)
             {
-                _p1DraftedTypes.Clear();
-                _p1DraftedCounts.Clear();
-                _p2DraftedTypes.Clear();
-                _p2DraftedCounts.Clear();
-
-                var sceneStacks = FindObjectsByType<CreatureStack>(FindObjectsSortMode.None);
                 foreach (var stack in sceneStacks)
                 {
+                    if (stack == null || stack.Data == null) continue;
                     if (stack.PlayerIndex == 1)
                     {
                         _p1DraftedTypes.Add(stack.Data);
                         _p1DraftedCounts.Add(stack.Count);
-                        Destroy(stack.gameObject); // temporary wipe scene to redeploy
                     }
                     else
                     {
                         _p2DraftedTypes.Add(stack.Data);
                         _p2DraftedCounts.Add(stack.Count);
-                        Destroy(stack.gameObject); // temporary wipe scene to redeploy
                     }
+                    Destroy(stack.gameObject); // temporary wipe scene to redeploy
+                }
+            }
+            else
+            {
+                // Already have drafted armies from World Map -> destroy any scene placeholders
+                foreach (var stack in sceneStacks)
+                {
+                    if (stack != null) Destroy(stack.gameObject);
                 }
             }
 
@@ -725,12 +775,72 @@ namespace HommClone.Turns
             // Create deployment HUD overlays
             CreateDeploymentHUD();
 
-            // Transition to Player 1 Deployment
-            _currentState = SetupState.Player1Deployment;
+            var net = Network.GameNetManager.Instance;
+            if (net != null && net.IsConnected)
+            {
+                if (net.LocalPlayerIndex == 1)
+                {
+                    // Player 1 (Host) deploys first
+                    _currentState = SetupState.Player1Deployment;
+                    SelectFirstAvailableReserveIndex();
+                    SetFactionVisibility(1, true);
+                    SetFactionVisibility(2, false);
+                    _deploymentTitleText.text = "<b><color=#00D2FF>PLAYER 1 DEPLOYMENT PHASE (Your Turn)</color></b>";
+                    RefreshDeploymentTray();
+                    SetReadyButtonInteractable(true);
+                }
+                else
+                {
+                    // Player 2 (Client) waits for Player 1 to deploy
+                    _currentState = SetupState.Player1Deployment;
+                    _selectedReserveIndex = -1;
+                    SetFactionVisibility(1, false);
+                    SetFactionVisibility(2, false);
+                    _deploymentTitleText.text = "<b><color=#FFB703>WAITING FOR PLAYER 1 TO DEPLOY...</color></b>";
+                    ClearDeploymentTrayUI();
+                    SetReadyButtonInteractable(false);
+                }
+            }
+            else
+            {
+                // Transition to Player 1 Deployment (Hotseat / Singleplayer)
+                _currentState = SetupState.Player1Deployment;
+                SelectFirstAvailableReserveIndex();
+                SetFactionVisibility(1, true);
+                SetFactionVisibility(2, false);
+                RefreshDeploymentTray();
+            }
+        }
+
+        private void SelectFirstAvailableReserveIndex()
+        {
+            List<int> counts = (_currentState == SetupState.Player1Deployment) ? _p1DraftedCounts : _p2DraftedCounts;
+            for (int i = 0; i < counts.Count; i++)
+            {
+                if (counts[i] > 0)
+                {
+                    _selectedReserveIndex = i;
+                    return;
+                }
+            }
             _selectedReserveIndex = -1;
-            SetFactionVisibility(1, true);
-            SetFactionVisibility(2, false);
-            RefreshDeploymentTray();
+        }
+
+        public void SetReadyButtonInteractable(bool state)
+        {
+            if (_readyButton != null)
+            {
+                _readyButton.interactable = state;
+            }
+        }
+
+        public void ClearDeploymentTrayUI()
+        {
+            foreach (var btn in _reserveButtons)
+            {
+                if (btn != null) Destroy(btn);
+            }
+            _reserveButtons.Clear();
         }
 
         private void CreateDeploymentHUD()
@@ -752,7 +862,7 @@ namespace HommClone.Turns
             bannerRect.anchorMax = new Vector2(0.5f, 1f);
             bannerRect.pivot = new Vector2(0.5f, 1f);
             bannerRect.anchoredPosition = new Vector2(0f, -10f);
-            bannerRect.sizeDelta = new Vector2(400f, 40f);
+            bannerRect.sizeDelta = new Vector2(450f, 40f);
 
             GameObject titleObj = new GameObject("Text");
             titleObj.transform.SetParent(bannerObj.transform, false);
@@ -790,23 +900,23 @@ namespace HommClone.Turns
             readyRect.anchorMax = new Vector2(1f, 0f);
             readyRect.pivot = new Vector2(1f, 0f);
             readyRect.anchoredPosition = new Vector2(-20f, 20f);
-            readyRect.sizeDelta = new Vector2(130f, 45f);
+            readyRect.sizeDelta = new Vector2(150f, 45f);
 
             Image readyImg = readyBtnObj.AddComponent<Image>();
             readyImg.color = new Color(0.12f, 0.35f, 0.12f, 1f);
 
-            Button readyBtn = readyBtnObj.AddComponent<Button>();
-            readyBtn.onClick.AddListener(() => {
+            _readyButton = readyBtnObj.AddComponent<Button>();
+            _readyButton.onClick.AddListener(() => {
                 OnPlayerReady();
             });
 
             GameObject readyLblObj = new GameObject("Label");
             readyLblObj.transform.SetParent(readyBtnObj.transform, false);
-            TextMeshProUGUI readyLbl = readyLblObj.AddComponent<TextMeshProUGUI>();
-            readyLbl.text = "<b>CONFIRM PLACEMENT</b>";
-            readyLbl.fontSize = 10;
-            readyLbl.color = Color.white;
-            readyLbl.alignment = TextAlignmentOptions.Center;
+            _readyButtonLabel = readyLblObj.AddComponent<TextMeshProUGUI>();
+            _readyButtonLabel.text = "<b>CONFIRM PLACEMENT</b>";
+            _readyButtonLabel.fontSize = 10;
+            _readyButtonLabel.color = Color.white;
+            _readyButtonLabel.alignment = TextAlignmentOptions.Center;
 
             RectTransform readyLblRect = readyLblObj.GetComponent<RectTransform>();
             readyLblRect.anchorMin = Vector2.zero;
@@ -875,9 +985,45 @@ namespace HommClone.Turns
                 return;
             }
 
+            var net = Network.GameNetManager.Instance;
+
             if (_currentState == SetupState.Player1Deployment)
             {
-                // Transition to Player 2
+                if (net != null && net.IsConnected)
+                {
+                    // Broadcast Player 1's placed units to Client (Player 2)
+                    var sync = new Network.NetDeploymentSyncData { deployingPlayerIndex = 1 };
+                    foreach (var stack in _p1Placed)
+                    {
+                        if (stack != null && stack.Data != null)
+                        {
+                            sync.placedUnits.Add(new Network.NetPlacedUnit
+                            {
+                                creatureName = stack.Data.CreatureName,
+                                count = stack.Count,
+                                posX = stack.GridPosition.x,
+                                posY = stack.GridPosition.y,
+                                playerIndex = 1
+                            });
+                        }
+                    }
+                    net.BroadcastDeploymentSync(sync);
+
+                    // Host now waits for Player 2
+                    _currentState = SetupState.Player2Deployment;
+                    _selectedReserveIndex = -1;
+                    SetFactionVisibility(1, true);
+                    SetFactionVisibility(2, false);
+                    if (_deploymentTitleText != null)
+                    {
+                        _deploymentTitleText.text = "<b><color=#FFB703>WAITING FOR PLAYER 2 TO DEPLOY...</color></b>";
+                    }
+                    ClearDeploymentTrayUI();
+                    SetReadyButtonInteractable(false);
+                    return;
+                }
+
+                // Transition to Player 2 (Hotseat / PvE)
                 _currentState = SetupState.Player2Deployment;
                 _selectedReserveIndex = -1;
 
@@ -887,9 +1033,8 @@ namespace HommClone.Turns
 
                 if (!_isPVP)
                 {
-                    // Bot AI automatic placement
                     DeployBotAI();
-                    OnPlayerReady(); // Immediately skip to combat!
+                    OnPlayerReady();
                 }
                 else
                 {
@@ -899,61 +1044,172 @@ namespace HommClone.Turns
             }
             else if (_currentState == SetupState.Player2Deployment)
             {
-                // Both are deployed! Commencing Combat
-                _currentState = SetupState.Combat;
-
-                // Close deployment UI
-                if (_deploymentHUD != null)
+                if (net != null && net.IsConnected)
                 {
-                    Destroy(_deploymentHUD);
+                    // Broadcast Player 2's placed units to Host (Player 1)
+                    var sync = new Network.NetDeploymentSyncData { deployingPlayerIndex = 2 };
+                    foreach (var stack in _p2Placed)
+                    {
+                        if (stack != null && stack.Data != null)
+                        {
+                            sync.placedUnits.Add(new Network.NetPlacedUnit
+                            {
+                                creatureName = stack.Data.CreatureName,
+                                count = stack.Count,
+                                posX = stack.GridPosition.x,
+                                posY = stack.GridPosition.y,
+                                playerIndex = 2
+                            });
+                        }
+                    }
+                    net.BroadcastDeploymentSync(sync);
+
+                    // Start Combat on Client (Player 2)
+                    StartCombatPhase();
+                    return;
                 }
 
-                // Make all armies visible again
-                SetFactionVisibility(1, true);
+                // Hotseat / PvE combat start
+                StartCombatPhase();
+            }
+        }
+
+        public void ApplyRemoteDeployment(Network.NetDeploymentSyncData sync)
+        {
+            if (sync == null) return;
+            Debug.Log($"[BattleSetupManager] Applying Remote Deployment for Player {sync.deployingPlayerIndex} ({sync.placedUnits.Count} units).");
+
+            var allCreatures = World.SaveSystem.GetAllCreatures();
+
+            if (sync.deployingPlayerIndex == 1)
+            {
+                // Client (P2) receives P1's placement!
+                foreach (var st in _p1Placed)
+                {
+                    if (st != null) Destroy(st.gameObject);
+                }
+                _p1Placed.Clear();
+
+                foreach (var unit in sync.placedUnits)
+                {
+                    var cData = allCreatures.Find(c => c != null && c.CreatureName == unit.creatureName);
+                    if (cData != null)
+                    {
+                        SpawnStackAt(cData, unit.count, 1, new Vector2Int(unit.posX, unit.posY));
+                    }
+                }
+
+                // Guarantee Player 2 has units in reserve tray
+                if (_p2DraftedTypes.Count == 0)
+                {
+                    var necroT1 = allCreatures.Find(c => c != null && (c.FactionType == HommClone.Creatures.Faction.Necropolis || c.CreatureName.ToLower().Contains("skeleton"))) ?? (allCreatures.Count > 0 ? allCreatures[0] : null);
+                    if (necroT1 != null)
+                    {
+                        _p2DraftedTypes.Add(necroT1);
+                        _p2DraftedCounts.Add(20);
+                    }
+                }
+
+                // Now it is Player 2's turn to deploy!
+                _currentState = SetupState.Player2Deployment;
+                SelectFirstAvailableReserveIndex();
+                SetFactionVisibility(1, false);
                 SetFactionVisibility(2, true);
-
-                // Disable/Enable BattleAIManager based on PVP settings
-                var aiManager = FindFirstObjectByType<AI.BattleAIManager>();
-                if (aiManager != null)
+                if (_deploymentTitleText != null)
                 {
-                    var aiField = typeof(AI.BattleAIManager).GetField("aiEnabled", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-                    if (aiField != null)
+                    _deploymentTitleText.text = "<b><color=#FF0055>PLAYER 2 DEPLOYMENT PHASE (Your Turn)</color></b>";
+                }
+                RefreshDeploymentTray();
+                SetReadyButtonInteractable(true);
+            }
+            else if (sync.deployingPlayerIndex == 2)
+            {
+                // Host (P1) receives P2's placement!
+                foreach (var st in _p2Placed)
+                {
+                    if (st != null) Destroy(st.gameObject);
+                }
+                _p2Placed.Clear();
+
+                foreach (var unit in sync.placedUnits)
+                {
+                    var cData = allCreatures.Find(c => c != null && c.CreatureName == unit.creatureName);
+                    if (cData != null)
                     {
-                        aiField.SetValue(aiManager, !_isPVP);
+                        SpawnStackAt(cData, unit.count, 2, new Vector2Int(unit.posX, unit.posY));
                     }
                 }
 
-                // Register sidelined Heroes to the timeline if they exist in scene
-                var heroes = FindObjectsByType<Heroes.Hero>(FindObjectsSortMode.None);
-                foreach (var hero in heroes)
-                {
-                    if (hero != null && _turnManager != null)
-                    {
-                        _turnManager.RegisterParticipant(hero);
-                    }
-                }
+                // Both players are now deployed -> Commence Combat!
+                StartCombatPhase();
+            }
+        }
 
-                // Register all placed stacks
-                foreach (var stack in _p1Placed)
-                {
-                    if (stack != null && _turnManager != null)
-                    {
-                        _turnManager.RegisterParticipant(stack);
-                    }
-                }
-                foreach (var stack in _p2Placed)
-                {
-                    if (stack != null && _turnManager != null)
-                    {
-                        _turnManager.RegisterParticipant(stack);
-                    }
-                }
+        private void StartCombatPhase()
+        {
+            _currentState = SetupState.Combat;
 
-                // Trigger combat start
-                if (_turnManager != null)
+            // Close deployment UI
+            if (_deploymentHUD != null)
+            {
+                Destroy(_deploymentHUD);
+            }
+
+            // Make all armies visible again
+            SetFactionVisibility(1, true);
+            SetFactionVisibility(2, true);
+
+            // Disable/Enable BattleAIManager based on PVP settings
+            var aiManager = FindFirstObjectByType<AI.BattleAIManager>();
+            if (aiManager != null)
+            {
+                var aiField = typeof(AI.BattleAIManager).GetField("aiEnabled", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                if (aiField != null)
                 {
-                    _turnManager.StartBattle();
+                    aiField.SetValue(aiManager, !_isPVP);
                 }
+            }
+
+            // Clear and Register participants in exact order on both machines
+            if (_turnManager != null)
+            {
+                _turnManager.ClearParticipants();
+            }
+
+            // Sidelined Heroes (P1 and P2)
+            if (_sidelineHeroP1 != null)
+            {
+                _sidelineHeroP1.gameObject.SetActive(true);
+                if (_turnManager != null) _turnManager.RegisterParticipant(_sidelineHeroP1);
+            }
+            if (_sidelineHeroP2 != null && _isPVP)
+            {
+                _sidelineHeroP2.gameObject.SetActive(true);
+                if (_turnManager != null) _turnManager.RegisterParticipant(_sidelineHeroP2);
+            }
+
+            // Placed Creature Stacks
+            foreach (var stack in _p1Placed)
+            {
+                if (stack != null)
+                {
+                    stack.gameObject.SetActive(true);
+                    if (_turnManager != null) _turnManager.RegisterParticipant(stack);
+                }
+            }
+            foreach (var stack in _p2Placed)
+            {
+                if (stack != null)
+                {
+                    stack.gameObject.SetActive(true);
+                    if (_turnManager != null) _turnManager.RegisterParticipant(stack);
+                }
+            }
+
+            // Trigger combat start
+            if (_turnManager != null)
+            {
+                _turnManager.StartBattle();
             }
         }
 
@@ -1027,6 +1283,17 @@ namespace HommClone.Turns
             if (_gridManager == null || Camera.main == null || UnityEngine.InputSystem.Mouse.current == null)
                 return;
 
+            var net = Network.GameNetManager.Instance;
+            if (net != null && net.IsConnected)
+            {
+                int activePlayer = (_currentState == SetupState.Player1Deployment) ? 1 : 2;
+                if (net.LocalPlayerIndex != activePlayer)
+                {
+                    // Block placement/interaction during opponent's deployment in Multiplayer
+                    return;
+                }
+            }
+
             // Highlight valid starting columns in light blue
             HighlightValidStartingColumns();
 
@@ -1088,7 +1355,7 @@ namespace HommClone.Turns
                             {
                                 SpawnStackAt(selectedData, selectedCount, activePlayer, tile.GridPosition);
                                 counts[_selectedReserveIndex] = 0; // placed
-                                _selectedReserveIndex = -1; // reset selection
+                                SelectFirstAvailableReserveIndex();
                                 RefreshDeploymentTray();
                             }
                         }
@@ -1309,48 +1576,20 @@ namespace HommClone.Turns
         {
             List<CreatureStack> placed = (playerIndex == 1) ? _p1Placed : _p2Placed;
 
-            // Toggle Heroes if they exist
-            var existingHeroes = FindObjectsByType<Heroes.Hero>(FindObjectsSortMode.None);
-            foreach (var h in existingHeroes)
-            {
-                if (h.PlayerIndex == playerIndex)
-                {
-                    // Toggle mesh renderers for hero
-                    var hr = h.GetComponentsInChildren<Renderer>(true);
-                    foreach (var r in hr)
-                    {
-                        r.enabled = visible;
-                    }
-                }
-            }
-
             foreach (var stack in placed)
             {
                 if (stack == null) continue;
 
-                // Toggle mesh renderers in children (excluding the root placeholder mesh renderer)
-                var renderers = stack.GetComponentsInChildren<Renderer>(true);
-                foreach (var r in renderers)
+                stack.gameObject.SetActive(visible);
+
+                if (visible)
                 {
-                    if (r.gameObject == stack.gameObject)
+                    // Always ensure root placeholder renderer remains disabled (prevents pink box overlay)
+                    var rootRenderer = stack.GetComponent<MeshRenderer>();
+                    if (rootRenderer != null)
                     {
-                        continue;
+                        rootRenderer.enabled = false;
                     }
-                    r.enabled = visible;
-                }
-
-                // Toggle colliders to prevent hovering/clicking hidden units
-                var colliders = stack.GetComponentsInChildren<Collider>(true);
-                foreach (var col in colliders)
-                {
-                    col.enabled = visible;
-                }
-
-                // Toggle text labels
-                var texts = stack.GetComponentsInChildren<TextMeshPro>(true);
-                foreach (var t in texts)
-                {
-                    t.enabled = visible;
                 }
             }
         }
@@ -1417,10 +1656,17 @@ namespace HommClone.Turns
                 p2Hero.SetStats(att, def, sp, kn, mor, lck, hName, portrait, 2);
                 if (rightHeroData != null) p2Hero.SyncSpellsFromData(rightHeroData);
 
+                _sidelineHeroP2 = p2Hero;
                 var view = p2Obj.AddComponent<Heroes.Hero3DView>();
                 GameObject customPrefab = rightHeroData != null ? rightHeroData.heroPrefab : null;
                 view.SetupHeroVisual(customPrefab, lookRight: false);
             }
+            else
+            {
+                _sidelineHeroP2 = p2Hero;
+            }
+
+            _sidelineHeroP1 = p1Hero;
 
             // Assign HeroOwner to all placed & scene creature stacks
             var allSceneStacks = FindObjectsByType<CreatureStack>(FindObjectsSortMode.None);

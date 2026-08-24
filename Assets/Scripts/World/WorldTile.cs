@@ -28,6 +28,13 @@ namespace HommClone.World
         OutOfRange        // Grey: Beyond remaining MP
     }
 
+    public enum TileFogState
+    {
+        Unexplored, // Pitch black / shrouded
+        Explored,   // Dim / terrain known, dynamic enemy hidden
+        Visible     // Fully lit & in direct sight
+    }
+
     /// <summary>
     /// Represents a single tile node on the World Map grid.
     /// Manages terrain type, movement cost, path highlights, and world objects.
@@ -41,10 +48,12 @@ namespace HommClone.World
 
         private Renderer _tileRenderer;
         private Color _baseColor;
+        private TileFogState _fogState = TileFogState.Visible;
 
         public Vector2Int GridPosition => gridPosition;
         public WorldTileType TileType => tileType;
         public WorldObjectType ObjectType { get => objectType; set => objectType = value; }
+        public TileFogState FogState => _fogState;
 
         public bool IsPassable => tileType != WorldTileType.Water && tileType != WorldTileType.Mountain;
 
@@ -70,13 +79,12 @@ namespace HommClone.World
         private void Awake()
         {
             EnsureComponents();
-            ApplyTerrainStyling();
         }
 
         private void Start()
         {
             EnsureComponents();
-            ApplyTerrainStyling();
+            SetFogState(_fogState);
         }
 
         private void OnValidate()
@@ -113,9 +121,6 @@ namespace HommClone.World
             {
                 Material terrainMat = MaterialUtils.GetTerrainMaterial(tileType);
                 _tileRenderer.sharedMaterial = terrainMat;
-
-                // Clear any leftover highlight property block
-                _tileRenderer.SetPropertyBlock(null);
             }
         }
 
@@ -168,9 +173,32 @@ namespace HommClone.World
             }
         }
 
+        public void SetFogState(TileFogState state)
+        {
+            _fogState = state;
+            EnsureComponents();
+            if (_tileRenderer != null)
+            {
+                MaterialPropertyBlock block = new MaterialPropertyBlock();
+                _tileRenderer.GetPropertyBlock(block);
+
+                Color tint = state switch
+                {
+                    TileFogState.Unexplored => new Color(0.02f, 0.02f, 0.03f, 1f),
+                    TileFogState.Explored => new Color(0.85f, 0.85f, 0.88f, 1f),
+                    _ => Color.white
+                };
+
+                block.SetColor("_BaseColor", tint);
+                block.SetColor("_Color", tint);
+                _tileRenderer.SetPropertyBlock(block);
+            }
+        }
+
         public void ResetHighlight()
         {
             ApplyTerrainStyling();
+            SetFogState(_fogState);
         }
     }
 }

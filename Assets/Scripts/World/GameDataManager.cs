@@ -57,7 +57,8 @@ namespace HommClone.World
         public int defense = 2;
         public int spellPower = 1;
         public int knowledge = 1;
-        public Vector2Int worldPosition = new Vector2Int(2, 2);
+        public Vector2Int worldPosition = new Vector2Int(-1, -1);
+        public bool isDead = false;
         public List<ArmySlot> army = new List<ArmySlot>();
         public List<HommClone.Heroes.SecondarySkillSlot> secondarySkills = new List<HommClone.Heroes.SecondarySkillSlot>();
 
@@ -417,13 +418,25 @@ namespace HommClone.World
 
             player1Resources = new PlayerResources { gold = startingGold, wood = startingRes, ore = startingRes, gems = isHard ? 2 : 5 };
             player2Resources = new PlayerResources { gold = startingGold, wood = startingRes, ore = startingRes, gems = isHard ? 2 : 5 };
+        }
 
+        public int GetPlayerGold(int playerIndex)
+        {
+            var res = (playerIndex == 1) ? player1Resources : player2Resources;
+            return res != null ? res.gold : 0;
+        }
+
+        public void ResetSavedState()
+        {
             savedMines.Clear();
             worldTowns.Clear();
             collectedChests.Clear();
             collectedPickables.Clear();
             defeatedMonsters.Clear();
             pendingBattleEnemyArmy.Clear();
+
+            Faction p1Faction = player1Faction;
+            Faction p2Faction = player2Faction;
 
             // Setup Default Heroes
             player1Hero = new HeroData
@@ -438,7 +451,8 @@ namespace HommClone.World
                 spellPower = 1,
                 knowledge = 1,
                 currentMovementPoints = 15f,
-                maxMovementPoints = 15f
+                maxMovementPoints = 15f,
+                worldPosition = new Vector2Int(-1, -1)
             };
 
             player2Hero = new HeroData
@@ -453,7 +467,8 @@ namespace HommClone.World
                 spellPower = 1,
                 knowledge = 1,
                 currentMovementPoints = 15f,
-                maxMovementPoints = 15f
+                maxMovementPoints = 15f,
+                worldPosition = new Vector2Int(-1, -1)
             };
 
             PopulateStarterArmy(player1Hero, p1Faction);
@@ -703,7 +718,15 @@ namespace HommClone.World
 
             if (availableCreatures == null || availableCreatures.Count == 0)
             {
-                availableCreatures = new List<CreatureData>(Resources.FindObjectsOfTypeAll<CreatureData>());
+                availableCreatures = SaveSystem.GetAllCreatures();
+                if (availableCreatures == null || availableCreatures.Count == 0)
+                {
+                    availableCreatures = new List<CreatureData>(Resources.LoadAll<CreatureData>(""));
+                    if (availableCreatures.Count == 0)
+                    {
+                        availableCreatures.AddRange(Resources.FindObjectsOfTypeAll<CreatureData>());
+                    }
+                }
             }
 
             // Haven Starter Army (Player 1)
@@ -715,16 +738,7 @@ namespace HommClone.World
                 if (tier1Data == null) tier1Data = availableCreatures.FirstOrDefault(c => c != null && c.CreatureName.ToLower().Contains("peasant"));
                 if (tier1Data == null) tier1Data = availableCreatures[0];
 
-                CreatureData tier2Data = availableCreatures.FirstOrDefault(c => c != null && (
-                    c.FactionType == HommClone.Creatures.Faction.Haven && (c.Tier == 2 || c.CreatureName.ToLower().Contains("archer"))
-                ));
-                if (tier2Data == null) tier2Data = availableCreatures.FirstOrDefault(c => c != null && c != tier1Data && c.CreatureName.ToLower().Contains("archer"));
-
-                player1Hero.army.Add(new ArmySlot(tier1Data, 300));
-                if (tier2Data != null)
-                {
-                    player1Hero.army.Add(new ArmySlot(tier2Data, 100));
-                }
+                player1Hero.army.Add(new ArmySlot(tier1Data, 20));
             }
 
             // Necropolis Starter Army (Player 2)
@@ -736,7 +750,7 @@ namespace HommClone.World
                 if (necroT1 == null) necroT1 = availableCreatures.FirstOrDefault(c => c != null && c.name.ToLower().Contains("skeleton"));
                 if (necroT1 == null) necroT1 = availableCreatures[0];
 
-                player2Hero.army.Add(new ArmySlot(necroT1, 250));
+                player2Hero.army.Add(new ArmySlot(necroT1, 20));
             }
 
             if (player1Hero.knownSpells == null) player1Hero.knownSpells = new List<HommClone.Spells.Spell>();

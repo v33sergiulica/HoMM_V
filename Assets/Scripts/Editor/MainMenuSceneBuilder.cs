@@ -212,22 +212,26 @@ namespace HommClone.EditorTools
             multiPanel.GetComponent<Image>().color = new Color(0.10f, 0.13f, 0.19f, 0.98f);
             multiPanel.SetActive(false);
 
-            var mpTitle = CreateText("Title", multiPanel.transform, "<b>ONLINE MULTIPLAYER</b>", 32, new Vector2(0f, 210f), new Vector2(600, 50));
+            var mpTitle = CreateText("Title", multiPanel.transform, "<b>ONLINE & LAN MULTIPLAYER</b>", 30, new Vector2(0f, 210f), new Vector2(700, 50));
             mpTitle.alignment = TextAlignmentOptions.Center;
 
-            var btnHost = CreateButton("BtnHost", multiPanel.transform, "HOST GAME (LAN / SERVER)", new Color(0.2f, 0.6f, 0.5f), 65);
+            var btnHost = CreateButton("BtnHost", multiPanel.transform, "HOST GAME (AS PLAYER 1 - HAVEN)", new Color(0.18f, 0.58f, 0.35f), 60);
             var hRect = btnHost.GetComponent<RectTransform>();
-            hRect.anchoredPosition = new Vector2(0f, 80f);
-            hRect.sizeDelta = new Vector2(500, 65);
+            hRect.anchoredPosition = new Vector2(0f, 105f);
+            hRect.sizeDelta = new Vector2(560, 60);
 
-            var btnJoin = CreateButton("BtnJoin", multiPanel.transform, "JOIN GAME (DIRECT IP)", new Color(0.2f, 0.5f, 0.7f), 65);
+            CreateText("LblIp", multiPanel.transform, "Host IP Address:", 20, new Vector2(-150f, 25f), new Vector2(220, 45));
+            var inputIp = CreateInputField("InputJoinIp", multiPanel.transform, new Vector2(100f, 25f), new Vector2(300, 45));
+            inputIp.text = "127.0.0.1";
+
+            var btnJoin = CreateButton("BtnJoin", multiPanel.transform, "JOIN GAME (AS PLAYER 2 - NECRO)", new Color(0.20f, 0.55f, 0.85f), 60);
             var jRect = btnJoin.GetComponent<RectTransform>();
-            jRect.anchoredPosition = new Vector2(0f, -10f);
-            jRect.sizeDelta = new Vector2(500, 65);
+            jRect.anchoredPosition = new Vector2(0f, -55f);
+            jRect.sizeDelta = new Vector2(560, 60);
 
             var btnBackMulti = CreateButton("BtnBackMulti", multiPanel.transform, "BACK TO MENU", new Color(0.4f, 0.4f, 0.45f), 55);
             var bmRect = btnBackMulti.GetComponent<RectTransform>();
-            bmRect.anchoredPosition = new Vector2(0f, -190f);
+            bmRect.anchoredPosition = new Vector2(0f, -185f);
             bmRect.sizeDelta = new Vector2(260, 55);
 
             // F. Settings Panel (750x550)
@@ -302,6 +306,11 @@ namespace HommClone.EditorTools
             // Settings Controls
             so.FindProperty("masterVolumeSlider").objectReferenceValue = sliderVol;
             so.FindProperty("fullscreenToggle").objectReferenceValue = toggle;
+
+            // Multiplayer Controls
+            so.FindProperty("btnHost").objectReferenceValue = btnHost;
+            so.FindProperty("btnJoin").objectReferenceValue = btnJoin;
+            so.FindProperty("inputJoinIp").objectReferenceValue = inputIp;
             so.ApplyModifiedProperties();
 
             // Save Scene

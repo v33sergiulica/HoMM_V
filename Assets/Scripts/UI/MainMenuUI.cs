@@ -73,20 +73,49 @@ namespace HommClone.UI
         [SerializeField] private Slider sfxVolumeSlider;
         [SerializeField] private Toggle fullscreenToggle;
 
+        [Header("Multiplayer Controls")]
+        [SerializeField] private Button btnHost;
+        [SerializeField] private Button btnJoin;
+        [SerializeField] private TMP_InputField inputJoinIp;
+
         private string _selectedSaveFileName = "";
 
         private void Awake()
         {
             Instance = this;
+            EnsureEventSystem();
         }
 
         private void Start()
         {
+            EnsureEventSystem();
             BindAllButtons();
             ShowMainPanel();
             InitializeGameSetupDefaults();
             InitializeDuelPresets();
             InitializeSettingsDefaults();
+        }
+
+        private void EnsureEventSystem()
+        {
+            var es = FindFirstObjectByType<UnityEngine.EventSystems.EventSystem>();
+            if (es == null)
+            {
+                var esObj = new GameObject("EventSystem");
+                es = esObj.AddComponent<UnityEngine.EventSystems.EventSystem>();
+            }
+
+            var standalone = es.GetComponent<UnityEngine.EventSystems.StandaloneInputModule>();
+            if (standalone != null)
+            {
+                Destroy(standalone);
+            }
+
+            var newModule = es.GetComponent<UnityEngine.InputSystem.UI.InputSystemUIInputModule>();
+            if (newModule == null)
+            {
+                es.gameObject.AddComponent<UnityEngine.InputSystem.UI.InputSystemUIInputModule>();
+            }
         }
 
         private void BindAllButtons()
@@ -109,8 +138,88 @@ namespace HommClone.UI
             if (btnStartDuel != null) { btnStartDuel.onClick.RemoveAllListeners(); btnStartDuel.onClick.AddListener(StartQuickDuel); }
             if (btnBackDuel != null) { btnBackDuel.onClick.RemoveAllListeners(); btnBackDuel.onClick.AddListener(ShowMainPanel); }
 
+            // Auto-find multiplayer controls if unassigned
+            if (multiplayerPanel != null)
+            {
+                var btns = multiplayerPanel.GetComponentsInChildren<Button>(true);
+                if (btnHost == null) btnHost = System.Array.Find(btns, b => b != null && b.name.Contains("Host"));
+                if (btnJoin == null) btnJoin = System.Array.Find(btns, b => b != null && b.name.Contains("Join"));
+                if (inputJoinIp == null) inputJoinIp = multiplayerPanel.GetComponentInChildren<TMP_InputField>(true);
+            }
+
+            if (btnHost != null) { btnHost.onClick.RemoveAllListeners(); btnHost.onClick.AddListener(StartHostGame); }
+            if (btnJoin != null) { btnJoin.onClick.RemoveAllListeners(); btnJoin.onClick.AddListener(StartJoinGame); }
             if (btnBackMulti != null) { btnBackMulti.onClick.RemoveAllListeners(); btnBackMulti.onClick.AddListener(ShowMainPanel); }
             if (btnBackSet != null) { btnBackSet.onClick.RemoveAllListeners(); btnBackSet.onClick.AddListener(ShowMainPanel); }
+        }
+
+        public void StartHostGame()
+        {
+            try
+            {
+                int sizeIdx = mapSizeDropdown != null ? mapSizeDropdown.value : 1;
+                WorldMapPreset preset = sizeIdx == 0 ? WorldMapPreset.Small : (sizeIdx == 1 ? WorldMapPreset.Medium : WorldMapPreset.Large);
+
+                Faction p1 = p1FactionDropdown != null ? (Faction)p1FactionDropdown.value : Faction.Haven;
+                Faction p2 = p2FactionDropdown != null ? (Faction)p2FactionDropdown.value : Faction.Necropolis;
+
+                int seed = 12345;
+                if (seedInputField != null && int.TryParse(seedInputField.text, out int parsedSeed))
+                {
+                    seed = parsedSeed;
+                }
+
+                bool isHard = difficultyDropdown != null && difficultyDropdown.value == 1;
+
+                var gdm = GameDataManager.GetOrCreateInstance();
+                gdm.ResetToNewGame(preset, seed, p1, p2, GameDataManager.GameMode.OnlineLan, isHard);
+
+                Network.GameNetManager.GetOrCreateInstance().StartHostMode(7777);
+                Debug.Log($"[MainMenuUI] Starting Multiplayer HOST on port 7777 -> Loading WorldMapScene");
+            }
+            catch (Exception ex)
+            {
+                Debug.LogError($"[MainMenuUI] Error launching Host: {ex.Message}");
+            }
+
+            SceneManager.LoadScene("WorldMapScene");
+        }
+
+        public void StartJoinGame()
+        {
+            try
+            {
+                int sizeIdx = mapSizeDropdown != null ? mapSizeDropdown.value : 1;
+                WorldMapPreset preset = sizeIdx == 0 ? WorldMapPreset.Small : (sizeIdx == 1 ? WorldMapPreset.Medium : WorldMapPreset.Large);
+
+                Faction p1 = p1FactionDropdown != null ? (Faction)p1FactionDropdown.value : Faction.Haven;
+                Faction p2 = p2FactionDropdown != null ? (Faction)p2FactionDropdown.value : Faction.Necropolis;
+
+                int seed = 12345;
+                if (seedInputField != null && int.TryParse(seedInputField.text, out int parsedSeed))
+                {
+                    seed = parsedSeed;
+                }
+
+                bool isHard = difficultyDropdown != null && difficultyDropdown.value == 1;
+
+                string ip = (inputJoinIp != null && !string.IsNullOrWhiteSpace(inputJoinIp.text)) 
+                    ? inputJoinIp.text.Trim() 
+                    : PlayerPrefs.GetString("LastMultiplayerIp", "127.0.0.1");
+                if (string.IsNullOrWhiteSpace(ip)) ip = "127.0.0.1";
+
+                var gdm = GameDataManager.GetOrCreateInstance();
+                gdm.ResetToNewGame(preset, seed, p1, p2, GameDataManager.GameMode.OnlineLan, isHard);
+
+                Network.GameNetManager.GetOrCreateInstance().StartClientMode(ip, 7777);
+                Debug.Log($"[MainMenuUI] Starting Multiplayer CLIENT to {ip}:7777 -> Loading WorldMapScene");
+            }
+            catch (Exception ex)
+            {
+                Debug.LogError($"[MainMenuUI] Error launching Client: {ex.Message}");
+            }
+
+            SceneManager.LoadScene("WorldMapScene");
         }
 
         #region Navigation
@@ -144,7 +253,153 @@ namespace HommClone.UI
         public void ShowMultiplayerPanel()
         {
             HideAllPanels();
-            if (multiplayerPanel != null) multiplayerPanel.SetActive(true);
+            if (multiplayerPanel != null)
+            {
+                multiplayerPanel.SetActive(true);
+                EnsureMultiplayerUIElements();
+            }
+        }
+
+        private void EnsureMultiplayerUIElements()
+        {
+            if (multiplayerPanel == null) return;
+
+            var existingInput = multiplayerPanel.GetComponentInChildren<TMP_InputField>(true);
+            if (existingInput != null)
+            {
+                inputJoinIp = existingInput;
+                return;
+            }
+
+            // Create IP Input Field dynamically if not present
+            GameObject ipContainer = new GameObject("DynamicIpContainer");
+            ipContainer.transform.SetParent(multiplayerPanel.transform, false);
+            var rect = ipContainer.AddComponent<RectTransform>();
+            rect.anchorMin = new Vector2(0.5f, 0.5f);
+            rect.anchorMax = new Vector2(0.5f, 0.5f);
+            rect.anchoredPosition = new Vector2(0f, 20f);
+            rect.sizeDelta = new Vector2(520f, 48f);
+
+            // Label
+            GameObject lblObj = new GameObject("IpLabel");
+            lblObj.transform.SetParent(ipContainer.transform, false);
+            var lRect = lblObj.AddComponent<RectTransform>();
+            lRect.anchorMin = new Vector2(0f, 0f);
+            lRect.anchorMax = new Vector2(0.38f, 1f);
+            lRect.sizeDelta = Vector2.zero;
+            var lText = lblObj.AddComponent<TextMeshProUGUI>();
+            lText.text = "Host IP Address:";
+            lText.fontSize = 20;
+            lText.alignment = TextAlignmentOptions.MidlineLeft;
+            lText.color = Color.white;
+
+            // Input Field Box with proper TextArea Viewport & Mask
+            string savedIp = PlayerPrefs.GetString("LastMultiplayerIp", "127.0.0.1");
+
+            GameObject inputObj = new GameObject("IpInputField");
+            inputObj.transform.SetParent(ipContainer.transform, false);
+            var iRect = inputObj.AddComponent<RectTransform>();
+            iRect.anchorMin = new Vector2(0.38f, 0f);
+            iRect.anchorMax = new Vector2(1f, 1f);
+            iRect.sizeDelta = Vector2.zero;
+            var iImg = inputObj.AddComponent<Image>();
+            iImg.color = new Color(0.18f, 0.22f, 0.30f, 1f);
+
+            GameObject textAreaObj = new GameObject("TextArea");
+            textAreaObj.transform.SetParent(inputObj.transform, false);
+            var textAreaRect = textAreaObj.AddComponent<RectTransform>();
+            textAreaRect.anchorMin = Vector2.zero;
+            textAreaRect.anchorMax = Vector2.one;
+            textAreaRect.offsetMin = new Vector2(10, 4);
+            textAreaRect.offsetMax = new Vector2(-10, -4);
+            textAreaObj.AddComponent<RectMask2D>();
+
+            GameObject placeholderObj = new GameObject("Placeholder");
+            placeholderObj.transform.SetParent(textAreaObj.transform, false);
+            var phRect = placeholderObj.AddComponent<RectTransform>();
+            phRect.anchorMin = Vector2.zero;
+            phRect.anchorMax = Vector2.one;
+            phRect.sizeDelta = Vector2.zero;
+            var phText = placeholderObj.AddComponent<TextMeshProUGUI>();
+            phText.text = "e.g. 192.168.1.5";
+            phText.fontSize = 18;
+            phText.color = new Color(0.6f, 0.6f, 0.6f, 0.5f);
+            phText.alignment = TextAlignmentOptions.MidlineLeft;
+
+            GameObject textObj = new GameObject("Text");
+            textObj.transform.SetParent(textAreaObj.transform, false);
+            var tRect = textObj.AddComponent<RectTransform>();
+            tRect.anchorMin = Vector2.zero;
+            tRect.anchorMax = Vector2.one;
+            tRect.sizeDelta = Vector2.zero;
+            var tText = textObj.AddComponent<TextMeshProUGUI>();
+            tText.fontSize = 18;
+            tText.color = Color.white;
+            tText.alignment = TextAlignmentOptions.MidlineLeft;
+
+            var inputField = inputObj.AddComponent<TMP_InputField>();
+            inputField.textViewport = textAreaRect;
+            inputField.textComponent = tText;
+            inputField.placeholder = phText;
+            inputField.targetGraphic = iImg;
+            inputField.text = savedIp;
+            inputField.interactable = true;
+            inputField.onValueChanged.AddListener((val) => {
+                PlayerPrefs.SetString("LastMultiplayerIp", val.Trim());
+            });
+
+            inputJoinIp = inputField;
+
+            // Display Local LAN IP Hint for host (Wi-Fi or Ethernet)
+            string localIp = "127.0.0.1";
+            try
+            {
+                foreach (var netInterface in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces())
+                {
+                    if (netInterface.OperationalStatus == System.Net.NetworkInformation.OperationalStatus.Up &&
+                        (netInterface.NetworkInterfaceType == System.Net.NetworkInformation.NetworkInterfaceType.Wireless80211 ||
+                         netInterface.NetworkInterfaceType == System.Net.NetworkInformation.NetworkInterfaceType.Ethernet))
+                    {
+                        var ipProps = netInterface.GetIPProperties();
+                        foreach (var addr in ipProps.UnicastAddresses)
+                        {
+                            if (addr.Address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork &&
+                                !addr.Address.ToString().StartsWith("127.") &&
+                                !addr.Address.ToString().StartsWith("169.254."))
+                            {
+                                localIp = addr.Address.ToString();
+                                break;
+                            }
+                        }
+                        if (localIp != "127.0.0.1") break;
+                    }
+                }
+            }
+            catch {}
+
+            GameObject hintObj = new GameObject("LanIpHint");
+            hintObj.transform.SetParent(multiplayerPanel.transform, false);
+            var hintRect = hintObj.AddComponent<RectTransform>();
+            hintRect.anchorMin = new Vector2(0.5f, 0.5f);
+            hintRect.anchorMax = new Vector2(0.5f, 0.5f);
+            hintRect.anchoredPosition = new Vector2(0f, -20f);
+            hintRect.sizeDelta = new Vector2(520f, 30f);
+            var hintText = hintObj.AddComponent<TextMeshProUGUI>();
+            hintText.text = $"<color=#00D2FF>Your LAN IP (if Host): <b>{localIp}</b></color>";
+            hintText.fontSize = 15;
+            hintText.alignment = TextAlignmentOptions.Center;
+
+            // Adjust buttons positions
+            if (btnHost != null)
+            {
+                var hRect = btnHost.GetComponent<RectTransform>();
+                if (hRect != null) hRect.anchoredPosition = new Vector2(0f, 100f);
+            }
+            if (btnJoin != null)
+            {
+                var jRect = btnJoin.GetComponent<RectTransform>();
+                if (jRect != null) jRect.anchoredPosition = new Vector2(0f, -75f);
+            }
         }
 
         public void ShowSettingsPanel()

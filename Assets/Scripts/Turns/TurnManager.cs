@@ -34,6 +34,13 @@ namespace HommClone.Turns
 
         private void Start()
         {
+            var setup = FindFirstObjectByType<BattleSetupManager>();
+            if (setup != null)
+            {
+                // BattleSetupManager coordinates deployment and battle startup
+                return;
+            }
+
             // 1. Register inspector-assigned stacks
             foreach (var stack in activeStacks)
             {
@@ -372,8 +379,11 @@ namespace HommClone.Turns
                 // Step 3: Clamp the active participant to exactly 100 to prevent float precision drift
                 nextParticipant.ATB = 100f;
 
-                // --- BAD MORALE CHECK ---
-                if (nextParticipant is CreatureStack activeStack && activeStack.Morale < 0)
+                var gdm = HommClone.World.GameDataManager.Instance;
+                bool isPvP = gdm != null && gdm.isPvPBattle;
+
+                // --- BAD MORALE CHECK (PvE only to avoid multiplayer desync) ---
+                if (!isPvP && nextParticipant is CreatureStack activeStack && activeStack.Morale < 0)
                 {
                     float badMoraleChance = Mathf.Clamp(-activeStack.Morale * 0.1f, 0f, 1f);
                     if (Random.value < badMoraleChance)
@@ -413,7 +423,10 @@ namespace HommClone.Turns
         {
             if (_activeParticipant == null) return;
 
-            if (_activeParticipant is CreatureStack activeStack && activeStack.Morale > 0 && !activeStack.HasHadGoodMoraleExtraTurn)
+            var gdm = HommClone.World.GameDataManager.Instance;
+            bool isPvP = gdm != null && gdm.isPvPBattle;
+
+            if (!isPvP && _activeParticipant is CreatureStack activeStack && activeStack.Morale > 0 && !activeStack.HasHadGoodMoraleExtraTurn)
             {
                 float moraleChance = Mathf.Clamp(activeStack.Morale * 0.1f, 0f, 1f);
                 if (Random.value < moraleChance)

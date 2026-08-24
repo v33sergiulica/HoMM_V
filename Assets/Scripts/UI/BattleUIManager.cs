@@ -119,8 +119,22 @@ namespace HommClone.UI
                     _activeUnitLabel.text = activeText;
                     
                     var gdm = HommClone.World.GameDataManager.GetOrCreateInstance();
-                    bool isPvP = gdm != null && gdm.isPvPBattle;
-                    bool isHumanControlled = isPvP || (active != null && active.PlayerIndex == 1);
+                    var net = Network.GameNetManager.Instance;
+                    bool isHumanControlled = false;
+
+                    if (net != null && net.IsConnected)
+                    {
+                        isHumanControlled = (active != null && active.PlayerIndex == net.LocalPlayerIndex);
+                        if (!isHumanControlled)
+                        {
+                            _activeUnitLabel.text += " <color=#FF8800>(Opponent's Turn...)</color>";
+                        }
+                    }
+                    else
+                    {
+                        bool isPvP = gdm != null && gdm.isPvPBattle;
+                        isHumanControlled = isPvP || (active != null && active.PlayerIndex == 1);
+                    }
 
                     _waitButton.interactable = isHumanControlled;
                     _defendButton.interactable = isHumanControlled;
@@ -342,6 +356,11 @@ namespace HommClone.UI
             {
                 if (_turnManager != null)
                 {
+                    var net = Network.GameNetManager.Instance;
+                    if (net != null && net.IsConnected)
+                    {
+                        net.BroadcastBattleAction(new Network.NetBattleActionData { actionType = Network.NetBattleActionType.Wait });
+                    }
                     _turnManager.ExecuteWait();
                 }
             });
@@ -350,6 +369,11 @@ namespace HommClone.UI
             {
                 if (_turnManager != null)
                 {
+                    var net = Network.GameNetManager.Instance;
+                    if (net != null && net.IsConnected)
+                    {
+                        net.BroadcastBattleAction(new Network.NetBattleActionData { actionType = Network.NetBattleActionType.Defend });
+                    }
                     _turnManager.ExecuteDefend();
                 }
             });
@@ -578,6 +602,12 @@ namespace HommClone.UI
         {
             SyncSurvivingArmyToGameData();
 
+            var net = Network.GameNetManager.Instance;
+            if (net != null && net.IsConnected)
+            {
+                net.BroadcastBattleAction(new Network.NetBattleActionData { actionType = Network.NetBattleActionType.ReturnToWorld });
+            }
+
             var audioManager = HommClone.Audio.AudioManager.Instance;
             if (audioManager != null)
             {
@@ -645,12 +675,20 @@ namespace HommClone.UI
                 if (manager.player1Hero != null)
                 {
                     manager.player1Hero.army = GetSurvivingArmyForPlayer(allStacks, 1);
-                    Debug.Log($"[BattleUIManager] Saved surviving army for P1 ({manager.player1Hero.heroName}): {manager.player1Hero.army.Count} stacks left.");
+                    if (manager.player1Hero.army.Count == 0)
+                    {
+                        manager.player1Hero.isDead = true;
+                    }
+                    Debug.Log($"[BattleUIManager] Saved surviving army for P1 ({manager.player1Hero.heroName}): {manager.player1Hero.army.Count} stacks left. isDead: {manager.player1Hero.isDead}");
                 }
                 if (manager.player2Hero != null)
                 {
                     manager.player2Hero.army = GetSurvivingArmyForPlayer(allStacks, 2);
-                    Debug.Log($"[BattleUIManager] Saved surviving army for P2 ({manager.player2Hero.heroName}): {manager.player2Hero.army.Count} stacks left.");
+                    if (manager.player2Hero.army.Count == 0)
+                    {
+                        manager.player2Hero.isDead = true;
+                    }
+                    Debug.Log($"[BattleUIManager] Saved surviving army for P2 ({manager.player2Hero.heroName}): {manager.player2Hero.army.Count} stacks left. isDead: {manager.player2Hero.isDead}");
                 }
             }
             else
@@ -659,7 +697,11 @@ namespace HommClone.UI
                 if (activeHero != null)
                 {
                     activeHero.army = GetSurvivingArmyForPlayer(allStacks, 1);
-                    Debug.Log($"[BattleUIManager] Saved surviving army for '{activeHero.heroName}': {activeHero.army.Count} stacks remaining.");
+                    if (activeHero.army.Count == 0)
+                    {
+                        activeHero.isDead = true;
+                    }
+                    Debug.Log($"[BattleUIManager] Saved surviving army for '{activeHero.heroName}': {activeHero.army.Count} stacks remaining. isDead: {activeHero.isDead}");
                 }
             }
         }

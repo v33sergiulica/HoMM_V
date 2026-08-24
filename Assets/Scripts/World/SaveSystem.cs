@@ -100,6 +100,8 @@ namespace HommClone.World
         public List<Vector2Int> collectedPickables = new List<Vector2Int>();
         public List<Vector2Int> defeatedMonsters = new List<Vector2Int>();
         public List<TileSaveData> tileDataList = new List<TileSaveData>();
+        public string p1ExploredFog = "";
+        public string p2ExploredFog = "";
     }
 
     [Serializable]
@@ -134,91 +136,122 @@ namespace HommClone.World
             return dir;
         }
 
+        public static GameSaveData CreateSaveDataSnapshot(string saveName = "QuickSave")
+        {
+            var gdm = GameDataManager.GetOrCreateInstance();
+            if (gdm == null) return null;
+
+            // Update heroes positions from actual active scene instances before saving
+            WorldHero[] sceneHeroes = UnityEngine.Object.FindObjectsByType<WorldHero>(FindObjectsSortMode.None);
+            foreach (var h in sceneHeroes)
+            {
+                if (h == null) continue;
+                if (h.PlayerIndex == 1 && gdm.player1Hero != null && h.GridPosition != Vector2Int.zero)
+                {
+                    gdm.player1Hero.worldPosition = h.GridPosition;
+                }
+                else if (h.PlayerIndex == 2 && gdm.player2Hero != null && h.GridPosition != Vector2Int.zero)
+                {
+                    gdm.player2Hero.worldPosition = h.GridPosition;
+                }
+            }
+
+            GameSaveData data = new GameSaveData
+            {
+                saveName = saveName,
+                timestamp = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"),
+                gameMode = gdm.gameMode.ToString(),
+                mapSize = gdm.selectedMapSize,
+                seed = gdm.customSeed,
+                mapPreset = gdm.selectedMapPreset,
+                currentDay = gdm.currentDay,
+                currentWeek = gdm.currentWeek,
+                currentMonth = gdm.currentMonth,
+                activePlayerIndex = gdm.activePlayerIndex,
+                player1Resources = gdm.player1Resources,
+                player2Resources = gdm.player2Resources,
+                savedMines = new List<GameDataManager.SavedMineData>(gdm.savedMines),
+                collectedChests = new List<Vector2Int>(gdm.collectedChests),
+                collectedPickables = new List<Vector2Int>(gdm.collectedPickables),
+                defeatedMonsters = new List<Vector2Int>(gdm.defeatedMonsters)
+            };
+
+            // Save Fog of War
+            var fogManager = WorldFogOfWarManager.Instance;
+            if (fogManager != null)
+            {
+                data.p1ExploredFog = fogManager.GetExploredString(1);
+                data.p2ExploredFog = fogManager.GetExploredString(2);
+            }
+
+            // Convert Heroes
+            data.player1Hero = ConvertHeroToSave(gdm.player1Hero);
+            data.player2Hero = ConvertHeroToSave(gdm.player2Hero);
+
+            // Convert Towns
+            data.worldTowns = new List<TownSaveData>();
+            foreach (var town in gdm.worldTowns)
+            {
+                if (town == null) continue;
+                TownSaveData tData = new TownSaveData
+                {
+                    townId = town.townId,
+                    townName = town.townName,
+                    faction = town.faction,
+                    ownerPlayerIndex = town.ownerPlayerIndex,
+                    gridPosition = town.gridPosition,
+                    hasBuiltToday = town.hasBuiltToday,
+                    builtBuildingIds = new List<string>(town.builtBuildingIds ?? new List<string>()),
+                    dwellingReserves = new List<DwellingReserveEntry>(town.dwellingReserves ?? new List<DwellingReserveEntry>()),
+                    garrisonArmy = new List<ArmySlotSaveData>()
+                };
+
+                if (town.garrisonArmy != null)
+                {
+                    foreach (var slot in town.garrisonArmy)
+                    {
+                        if (slot != null && slot.creatureData != null && slot.count > 0)
+                        {
+                            tData.garrisonArmy.Add(new ArmySlotSaveData(slot.creatureData.CreatureName, slot.count));
+                        }
+                        else
+                        {
+                            tData.garrisonArmy.Add(new ArmySlotSaveData("", 0));
+                        }
+                    }
+                }
+
+                data.worldTowns.Add(tData);
+            }
+
+            // Convert Grid Tiles if Grid exists in Scene
+            var grid = UnityEngine.Object.FindFirstObjectByType<WorldGridManager>();
+            if (grid != null)
+            {
+                data.tileDataList = new List<TileSaveData>();
+                for (int x = 0; x < grid.Width; x++)
+                {
+                    for (int y = 0; y < grid.Height; y++)
+                    {
+                        var tile = grid.GetTileAt(new Vector2Int(x, y));
+                        if (tile != null)
+                        {
+                            data.tileDataList.Add(new TileSaveData { x = x, y = y, terrainType = tile.TileType });
+                        }
+                    }
+                }
+            }
+
+            return data;
+        }
+
         public static bool SaveGame(string saveName = "QuickSave")
         {
             try
             {
                 EnsureSavesDirectory();
-                var gdm = GameDataManager.GetOrCreateInstance();
-                if (gdm == null) return false;
-
-                GameSaveData data = new GameSaveData
-                {
-                    saveName = saveName,
-                    timestamp = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"),
-                    gameMode = gdm.gameMode.ToString(),
-                    mapSize = gdm.selectedMapSize,
-                    seed = gdm.customSeed,
-                    mapPreset = gdm.selectedMapPreset,
-                    currentDay = gdm.currentDay,
-                    currentWeek = gdm.currentWeek,
-                    currentMonth = gdm.currentMonth,
-                    activePlayerIndex = gdm.activePlayerIndex,
-                    player1Resources = gdm.player1Resources,
-                    player2Resources = gdm.player2Resources,
-                    savedMines = new List<GameDataManager.SavedMineData>(gdm.savedMines),
-                    collectedChests = new List<Vector2Int>(gdm.collectedChests),
-                    collectedPickables = new List<Vector2Int>(gdm.collectedPickables),
-                    defeatedMonsters = new List<Vector2Int>(gdm.defeatedMonsters)
-                };
-
-                // Convert Heroes
-                data.player1Hero = ConvertHeroToSave(gdm.player1Hero);
-                data.player2Hero = ConvertHeroToSave(gdm.player2Hero);
-
-                // Convert Towns
-                data.worldTowns = new List<TownSaveData>();
-                foreach (var town in gdm.worldTowns)
-                {
-                    if (town == null) continue;
-                    TownSaveData tData = new TownSaveData
-                    {
-                        townId = town.townId,
-                        townName = town.townName,
-                        faction = town.faction,
-                        ownerPlayerIndex = town.ownerPlayerIndex,
-                        gridPosition = town.gridPosition,
-                        hasBuiltToday = town.hasBuiltToday,
-                        builtBuildingIds = new List<string>(town.builtBuildingIds ?? new List<string>()),
-                        dwellingReserves = new List<DwellingReserveEntry>(town.dwellingReserves ?? new List<DwellingReserveEntry>()),
-                        garrisonArmy = new List<ArmySlotSaveData>()
-                    };
-
-                    if (town.garrisonArmy != null)
-                    {
-                        foreach (var slot in town.garrisonArmy)
-                        {
-                            if (slot != null && slot.creatureData != null && slot.count > 0)
-                            {
-                                tData.garrisonArmy.Add(new ArmySlotSaveData(slot.creatureData.CreatureName, slot.count));
-                            }
-                            else
-                            {
-                                tData.garrisonArmy.Add(new ArmySlotSaveData("", 0));
-                            }
-                        }
-                    }
-
-                    data.worldTowns.Add(tData);
-                }
-
-                // Convert Grid Tiles if Grid exists in Scene
-                var grid = UnityEngine.Object.FindFirstObjectByType<WorldGridManager>();
-                if (grid != null)
-                {
-                    data.tileDataList = new List<TileSaveData>();
-                    for (int x = 0; x < grid.Width; x++)
-                    {
-                        for (int y = 0; y < grid.Height; y++)
-                        {
-                            var tile = grid.GetTileAt(new Vector2Int(x, y));
-                            if (tile != null)
-                            {
-                                data.tileDataList.Add(new TileSaveData { x = x, y = y, terrainType = tile.TileType });
-                            }
-                        }
-                    }
-                }
+                GameSaveData data = CreateSaveDataSnapshot(saveName);
+                if (data == null) return false;
 
                 string json = JsonUtility.ToJson(data, true);
                 string filePath = Path.Combine(SavesDirectoryPath, $"{saveName}.json");
@@ -370,6 +403,187 @@ namespace HommClone.World
         public static void ClearQuickSave()
         {
             DeleteSave("QuickSave");
+        }
+
+        public static string GetCurrentGameStateJson()
+        {
+            try
+            {
+                GameSaveData snapshot = CreateSaveDataSnapshot("NetworkSync");
+                return JsonUtility.ToJson(snapshot);
+            }
+            catch (Exception ex)
+            {
+                Debug.LogError($"[SaveSystem] Error creating Game State JSON: {ex.Message}");
+                return "";
+            }
+        }
+
+        public static bool ApplyGameStateFromJson(string json)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(json)) return false;
+                GameSaveData data = JsonUtility.FromJson<GameSaveData>(json);
+                if (data == null) return false;
+
+                var gdm = GameDataManager.GetOrCreateInstance();
+                if (gdm == null) return false;
+
+                // Load Settings
+                gdm.selectedMapPreset = data.mapPreset;
+                gdm.selectedMapSize = data.mapSize;
+                gdm.customSeed = data.seed;
+                gdm.currentDay = data.currentDay;
+                gdm.currentWeek = data.currentWeek;
+                gdm.currentMonth = data.currentMonth;
+                gdm.activePlayerIndex = data.activePlayerIndex;
+                gdm.player1Resources = data.player1Resources;
+                gdm.player2Resources = data.player2Resources;
+                gdm.savedMines = new List<GameDataManager.SavedMineData>(data.savedMines ?? new List<GameDataManager.SavedMineData>());
+                gdm.collectedChests = new List<Vector2Int>(data.collectedChests ?? new List<Vector2Int>());
+                gdm.collectedPickables = new List<Vector2Int>(data.collectedPickables ?? new List<Vector2Int>());
+                gdm.defeatedMonsters = new List<Vector2Int>(data.defeatedMonsters ?? new List<Vector2Int>());
+
+                // Restore Heroes
+                RestoreHeroFromSave(gdm.player1Hero, data.player1Hero);
+                RestoreHeroFromSave(gdm.player2Hero, data.player2Hero);
+
+                // Restore Towns
+                gdm.worldTowns.Clear();
+                var allCreatures = GetAllCreatures();
+                if (data.worldTowns != null)
+                {
+                    foreach (var tData in data.worldTowns)
+                    {
+                        TownData t = new TownData(tData.townId, tData.townName, tData.faction, tData.ownerPlayerIndex, tData.gridPosition)
+                        {
+                            hasBuiltToday = tData.hasBuiltToday,
+                            builtBuildingIds = new List<string>(tData.builtBuildingIds ?? new List<string>()),
+                            dwellingReserves = new List<DwellingReserveEntry>(tData.dwellingReserves ?? new List<DwellingReserveEntry>())
+                        };
+
+                        if (tData.garrisonArmy != null && tData.garrisonArmy.Count > 0)
+                        {
+                            t.garrisonArmy = new List<ArmySlot>();
+                            foreach (var gSlot in tData.garrisonArmy)
+                            {
+                                var cData = !string.IsNullOrEmpty(gSlot.creatureName) ? allCreatures.Find(c => c != null && c.CreatureName == gSlot.creatureName) : null;
+                                t.garrisonArmy.Add(new ArmySlot(cData, gSlot.count));
+                            }
+                        }
+
+                        gdm.worldTowns.Add(t);
+                    }
+                }
+
+                // If map not generated or seed different, regenerate map with exact seed!
+                var mapGen = UnityEngine.Object.FindFirstObjectByType<WorldMapGenerator>();
+                if (mapGen != null && (mapGen.CurrentSeed != data.seed || mapGen.CurrentPreset != data.mapPreset))
+                {
+                    Debug.Log($"[SaveSystem] Regenerating map to match Host seed: {data.seed} (Preset: {data.mapPreset})");
+                    mapGen.GenerateMap(data.mapPreset, data.seed);
+                }
+
+                // Synchronize World Map Scene Entities (Mines, Chests, Pickables, Heroes)
+                SynchronizeWorldEntities(data);
+
+                var mapMan = UnityEngine.Object.FindFirstObjectByType<WorldMapManager>();
+                if (mapMan != null)
+                {
+                    mapMan.FocusCameraOnActiveHero();
+                    mapMan.UpdateUI();
+                }
+
+                Debug.Log($"[SaveSystem] Applied Game State JSON: Day {data.currentDay}, Active Player: {data.activePlayerIndex}");
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Debug.LogError($"[SaveSystem] Error applying game state from json: {ex.Message}");
+                return false;
+            }
+        }
+
+        private static void SynchronizeWorldEntities(GameSaveData data)
+        {
+            if (data == null) return;
+
+            // 1. Sync Heroes positions in scene
+            WorldHero[] allHeroes = UnityEngine.Object.FindObjectsByType<WorldHero>(FindObjectsSortMode.None);
+            foreach (var h in allHeroes)
+            {
+                if (h == null) continue;
+                if (h.PlayerIndex == 1 && data.player1Hero != null)
+                {
+                    h.SetGridPosition(data.player1Hero.worldPosition);
+                }
+                else if (h.PlayerIndex == 2 && data.player2Hero != null)
+                {
+                    h.SetGridPosition(data.player2Hero.worldPosition);
+                }
+            }
+
+            // 2. Sync Mines ownership
+            if (data.savedMines != null)
+            {
+                WorldMine[] allMines = UnityEngine.Object.FindObjectsByType<WorldMine>(FindObjectsSortMode.None);
+                foreach (var mine in allMines)
+                {
+                    if (mine == null) continue;
+                    var saved = data.savedMines.Find(m => m.gridPosition == mine.GridPosition);
+                    if (saved != null)
+                    {
+                        mine.SetOwner(saved.ownerPlayerIndex);
+                    }
+                }
+            }
+
+            // 3. Remove Collected Chests & Pickables
+            if (data.collectedChests != null)
+            {
+                WorldTreasureChest[] allChests = UnityEngine.Object.FindObjectsByType<WorldTreasureChest>(FindObjectsSortMode.None);
+                foreach (var chest in allChests)
+                {
+                    if (chest != null && data.collectedChests.Contains(chest.GridPosition))
+                    {
+                        UnityEngine.Object.Destroy(chest.gameObject);
+                    }
+                }
+            }
+
+            if (data.collectedPickables != null)
+            {
+                WorldResourcePickable[] allPickables = UnityEngine.Object.FindObjectsByType<WorldResourcePickable>(FindObjectsSortMode.None);
+                foreach (var pick in allPickables)
+                {
+                    if (pick != null && data.collectedPickables.Contains(pick.GridPosition))
+                    {
+                        UnityEngine.Object.Destroy(pick.gameObject);
+                    }
+                }
+            }
+
+            // 4. Remove Defeated Monster Stacks
+            if (data.defeatedMonsters != null)
+            {
+                WorldMonsterStack[] allMonsters = UnityEngine.Object.FindObjectsByType<WorldMonsterStack>(FindObjectsSortMode.None);
+                foreach (var mon in allMonsters)
+                {
+                    if (mon != null && data.defeatedMonsters.Contains(mon.GridPosition))
+                    {
+                        UnityEngine.Object.Destroy(mon.gameObject);
+                    }
+                }
+            }
+
+            // 5. Restore Fog of War
+            var fog = WorldFogOfWarManager.GetOrCreateInstance();
+            if (fog != null)
+            {
+                if (!string.IsNullOrEmpty(data.p1ExploredFog)) fog.LoadExploredString(1, data.p1ExploredFog);
+                if (!string.IsNullOrEmpty(data.p2ExploredFog)) fog.LoadExploredString(2, data.p2ExploredFog);
+            }
         }
 
         private static HeroSaveData ConvertHeroToSave(HeroData hero)

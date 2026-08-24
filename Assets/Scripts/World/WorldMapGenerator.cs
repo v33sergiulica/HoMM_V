@@ -40,6 +40,9 @@ namespace HommClone.World
 
         public static WorldMapGenerator Instance { get; private set; }
 
+        public WorldMapPreset CurrentPreset => defaultPreset;
+        public int CurrentSeed => customSeed;
+
         private void Awake()
         {
             Instance = this;
@@ -57,10 +60,7 @@ namespace HommClone.World
                     return;
                 }
 
-                if (!gdm.isReturningFromBattle)
-                {
-                    GenerateMap(gdm.selectedMapPreset, gdm.customSeed);
-                }
+                GenerateMap(gdm.selectedMapPreset, gdm.customSeed);
             }
         }
 
@@ -197,6 +197,7 @@ namespace HommClone.World
             defaultPreset = preset;
             int mapSize = (int)preset;
             int finalSeed = seed >= 0 ? seed : (useRandomSeed ? Random.Range(1000, 999999) : customSeed);
+            customSeed = finalSeed;
             Random.InitState(finalSeed);
 
             Debug.Log($"[WorldMapGenerator] Generating Procedural Map: {preset} ({mapSize}x{mapSize}) with Seed {finalSeed}...");
@@ -223,13 +224,16 @@ namespace HommClone.World
             if (widthField != null) widthField.SetValue(_gridManager, mapSize);
             if (heightField != null) heightField.SetValue(_gridManager, mapSize);
 
-            // Clean up old tiles container completely
-            Transform oldTiles = _gridManager.transform.Find("[TILES]");
-            if (oldTiles != null)
+            // Clean up ALL old tiles and children under WorldGridManager completely
+            List<GameObject> oldGridChildren = new List<GameObject>();
+            foreach (Transform child in _gridManager.transform)
             {
-                oldTiles.name = "[TILES_TO_DELETE]";
-                if (Application.isPlaying) Destroy(oldTiles.gameObject);
-                else DestroyImmediate(oldTiles.gameObject);
+                oldGridChildren.Add(child.gameObject);
+            }
+            foreach (var g in oldGridChildren)
+            {
+                if (Application.isPlaying) Destroy(g);
+                else DestroyImmediate(g);
             }
 
             GameObject tileCatObj = new GameObject("[TILES]");
@@ -315,12 +319,18 @@ namespace HommClone.World
             // 11. Spawn Treasure Chests & Resource Pickables (Only on guaranteed free tiles)
             SpawnTreasuresAndPickables(mapSize, occupiedTiles);
 
-            // 12. Focus Camera and Refresh UI
+            // 12. Focus Camera, Refresh UI, and Apply Fog of War
             var mapManager = WorldMapManager.Instance ?? FindFirstObjectByType<WorldMapManager>();
             if (mapManager != null)
             {
                 mapManager.FocusCameraOnActiveHero();
                 mapManager.UpdateUI();
+            }
+
+            var fog = WorldFogOfWarManager.GetOrCreateInstance();
+            if (fog != null)
+            {
+                fog.RefreshFogOfWar();
             }
 
             Debug.Log($"[WorldMapGenerator] Map generation complete for {preset} ({mapSize}x{mapSize}) with 0 overlap!");
@@ -472,21 +482,29 @@ namespace HommClone.World
             Transform heroCat = GetOrCreateCategory("[HEROES]");
 
             var gdm = GameDataManager.GetOrCreateInstance();
+            Vector2Int finalP1Pos = (gdm != null && gdm.player1Hero != null && gdm.player1Hero.worldPosition != Vector2Int.zero && gdm.player1Hero.worldPosition != new Vector2Int(-1, -1))
+                ? gdm.player1Hero.worldPosition
+                : p1Pos;
+
+            Vector2Int finalP2Pos = (gdm != null && gdm.player2Hero != null && gdm.player2Hero.worldPosition != Vector2Int.zero && gdm.player2Hero.worldPosition != new Vector2Int(-1, -1))
+                ? gdm.player2Hero.worldPosition
+                : p2Pos;
+
             if (gdm != null)
             {
-                if (gdm.player1Hero != null) gdm.player1Hero.worldPosition = p1Pos;
-                if (gdm.player2Hero != null) gdm.player2Hero.worldPosition = p2Pos;
+                if (gdm.player1Hero != null) gdm.player1Hero.worldPosition = finalP1Pos;
+                if (gdm.player2Hero != null) gdm.player2Hero.worldPosition = finalP2Pos;
             }
 
-            GameObject h1Obj = new GameObject($"Hero_P1_LordChristian [X:{p1Pos.x}, Y:{p1Pos.y}]");
+            GameObject h1Obj = new GameObject($"Hero_P1_LordChristian [X:{finalP1Pos.x}, Y:{finalP1Pos.y}]");
             h1Obj.transform.SetParent(heroCat, false);
             WorldHero p1Hero = h1Obj.AddComponent<WorldHero>();
-            p1Hero.SetPlayerIndexAndPosition(1, p1Pos);
+            p1Hero.SetPlayerIndexAndPosition(1, finalP1Pos);
 
-            GameObject h2Obj = new GameObject($"Hero_P2_Sandro [X:{p2Pos.x}, Y:{p2Pos.y}]");
+            GameObject h2Obj = new GameObject($"Hero_P2_Sandro [X:{finalP2Pos.x}, Y:{finalP2Pos.y}]");
             h2Obj.transform.SetParent(heroCat, false);
             WorldHero p2Hero = h2Obj.AddComponent<WorldHero>();
-            p2Hero.SetPlayerIndexAndPosition(2, p2Pos);
+            p2Hero.SetPlayerIndexAndPosition(2, finalP2Pos);
         }
 
         private void SpawnGuardedMines(int size, HashSet<Vector2Int> occupied, Vector2Int p1Town, Vector2Int p2Town)
@@ -665,6 +683,19 @@ namespace HommClone.World
 
             foreach (var mon in FindObjectsByType<WorldMonsterStack>(FindObjectsSortMode.None))
                 if (mon.transform.parent == null || !mon.transform.IsChildOf(transform)) { if (Application.isPlaying) Destroy(mon.gameObject); else DestroyImmediate(mon.gameObject); }
+
+            // Cleanup any stray orphan tiles in scene
+            if (_gridManager != null)
+            {
+                foreach (var tile in FindObjectsByType<WorldTile>(FindObjectsSortMode.None))
+                {
+                    if (tile != null && (tile.transform.parent == null || !tile.transform.IsChildOf(_gridManager.transform)))
+                    {
+                        if (Application.isPlaying) Destroy(tile.gameObject);
+                        else DestroyImmediate(tile.gameObject);
+                    }
+                }
+            }
         }
     }
 }

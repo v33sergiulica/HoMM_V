@@ -7816,6 +7816,9 @@ MonoBehaviour:
   musicVolumeSlider: {fileID: 0}
   sfxVolumeSlider: {fileID: 0}
   fullscreenToggle: {fileID: 1714831010}
+  btnHost: {fileID: 677681144}
+  btnJoin: {fileID: 508109354}
+  inputJoinIp: {fileID: 0}
 --- !u!114 &1153660317
 MonoBehaviour:
   m_ObjectHideFlags: 0

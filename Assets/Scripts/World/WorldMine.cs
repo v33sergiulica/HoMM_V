@@ -75,6 +75,12 @@ namespace HommClone.World
             UpdateFlagColor();
         }
 
+        public void SetOwner(int playerIndex)
+        {
+            ownerPlayerIndex = playerIndex;
+            UpdateFlagColor();
+        }
+
         public void ClaimMine(int playerIndex)
         {
             ownerPlayerIndex = playerIndex;

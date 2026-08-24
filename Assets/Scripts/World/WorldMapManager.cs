@@ -35,6 +35,7 @@ namespace HommClone.World
         [SerializeField] private string battleSceneName = "SampleScene"; // Name of your Battle Scene in Unity
         [SerializeField] private bool autoCreateFallbackUI = false;
 
+        public string BattleSceneName => battleSceneName;
         private GameObject _uiCanvas;
 
         private void Awake()
@@ -45,6 +46,10 @@ namespace HommClone.World
         private void Start()
         {
             var audioManager = HommClone.Audio.AudioManager.GetOrCreateInstance();
+            if (audioManager != null)
+            {
+                audioManager.PlayWorldMapMusic();
+            }
             _gridManager = FindFirstObjectByType<WorldGridManager>();
             if (FindFirstObjectByType<WorldMapGenerator>() == null)
             {
@@ -54,6 +59,7 @@ namespace HommClone.World
             var manager = GameDataManager.GetOrCreateInstance();
             if (manager != null)
             {
+                manager.InitializeStarterArmies();
                 if (!manager.isReturningFromBattle && manager.activePlayerIndex <= 0)
                 {
                     manager.activePlayerIndex = 1; // Start game on Player 1's turn if unassigned
@@ -86,6 +92,11 @@ namespace HommClone.World
             UpdateUI();
 
             CheckPostBattleCleanup();
+            WorldFogOfWarManager.GetOrCreateInstance().RefreshFogOfWar();
+            UI.MultiplayerChatUI.GetOrCreateInstance();
+
+            Network.GameNetManager.GetOrCreateInstance().NotifyClientSceneReady();
+            Network.GameNetManager.GetOrCreateInstance().UpdateTurnWaitingScreen();
         }
 
         private void EnsureTownsExist()
@@ -115,47 +126,57 @@ namespace HommClone.World
         private void EnsurePlayerHeroesExist()
         {
             WorldHero[] heroes = FindObjectsByType<WorldHero>(FindObjectsSortMode.None);
-            if (heroes != null && heroes.Length >= 2) return;
-
             var manager = GameDataManager.GetOrCreateInstance();
 
             WorldHero p1Hero = System.Array.Find(heroes, h => h != null && (h.PlayerIndex == 1 || h.gameObject.name.Contains("P1") || h.gameObject.name.Contains("Player1") || h.gameObject.name.Contains("LordChristian")));
             WorldHero p2Hero = System.Array.Find(heroes, h => h != null && (h.PlayerIndex == 2 || h.gameObject.name.Contains("P2") || h.gameObject.name.Contains("Player2") || h.gameObject.name.Contains("Sandro")));
 
-            Vector2Int p1TargetPos = (manager != null && manager.player1Hero != null && manager.player1Hero.worldPosition != Vector2Int.zero)
-                ? manager.player1Hero.worldPosition
-                : (p1Hero != null ? p1Hero.GridPosition : new Vector2Int(3, 2));
-
-            Vector2Int p2TargetPos = (manager != null && manager.player2Hero != null && manager.player2Hero.worldPosition != Vector2Int.zero)
-                ? manager.player2Hero.worldPosition
-                : (p2Hero != null ? p2Hero.GridPosition : new Vector2Int(18, 18));
-
-            if (p1Hero != null)
+            // If Player 1 is dead, ensure hero is removed
+            if (manager != null && manager.player1Hero != null && manager.player1Hero.isDead)
             {
-                p1Hero.SetPlayerIndexAndPosition(1, p1TargetPos);
+                if (p1Hero != null) Destroy(p1Hero.gameObject);
             }
             else
             {
-                GameObject obj = new GameObject("WorldHero_LordChristian");
-                p1Hero = obj.AddComponent<WorldHero>();
-                p1Hero.SetPlayerIndexAndPosition(1, p1TargetPos);
+                Vector2Int p1TargetPos = (manager != null && manager.player1Hero != null && manager.player1Hero.worldPosition != Vector2Int.zero && manager.player1Hero.worldPosition != new Vector2Int(-1, -1))
+                    ? manager.player1Hero.worldPosition
+                    : (p1Hero != null ? p1Hero.GridPosition : new Vector2Int(2, 2));
+
+                if (p1Hero != null)
+                {
+                    p1Hero.SetPlayerIndexAndPosition(1, p1TargetPos);
+                }
+                else
+                {
+                    GameObject obj = new GameObject("WorldHero_LordChristian");
+                    p1Hero = obj.AddComponent<WorldHero>();
+                    p1Hero.SetPlayerIndexAndPosition(1, p1TargetPos);
+                }
+                if (manager != null && manager.player1Hero != null) manager.player1Hero.worldPosition = p1Hero.GridPosition;
             }
 
-            if (p2Hero != null)
+            // If Player 2 is dead, ensure hero is removed
+            if (manager != null && manager.player2Hero != null && manager.player2Hero.isDead)
             {
-                p2Hero.SetPlayerIndexAndPosition(2, p2TargetPos);
+                if (p2Hero != null) Destroy(p2Hero.gameObject);
             }
             else
             {
-                GameObject obj = new GameObject("WorldHero_Sandro");
-                p2Hero = obj.AddComponent<WorldHero>();
-                p2Hero.SetPlayerIndexAndPosition(2, p2TargetPos);
-            }
+                Vector2Int p2TargetPos = (manager != null && manager.player2Hero != null && manager.player2Hero.worldPosition != Vector2Int.zero && manager.player2Hero.worldPosition != new Vector2Int(-1, -1))
+                    ? manager.player2Hero.worldPosition
+                    : (p2Hero != null ? p2Hero.GridPosition : new Vector2Int(23, 23));
 
-            if (manager != null)
-            {
-                if (manager.player1Hero != null) manager.player1Hero.worldPosition = p1Hero.GridPosition;
-                if (manager.player2Hero != null) manager.player2Hero.worldPosition = p2Hero.GridPosition;
+                if (p2Hero != null)
+                {
+                    p2Hero.SetPlayerIndexAndPosition(2, p2TargetPos);
+                }
+                else
+                {
+                    GameObject obj = new GameObject("WorldHero_Sandro");
+                    p2Hero = obj.AddComponent<WorldHero>();
+                    p2Hero.SetPlayerIndexAndPosition(2, p2TargetPos);
+                }
+                if (manager != null && manager.player2Hero != null) manager.player2Hero.worldPosition = p2Hero.GridPosition;
             }
         }
 
@@ -179,8 +200,10 @@ namespace HommClone.World
             if (manager != null && manager.isReturningFromBattle)
             {
                 manager.isReturningFromBattle = false;
+                bool isPvP = manager.isPvPBattle;
                 manager.isPvPBattle = false;
-                if (manager.battleWon && manager.pendingBattleMonsterPosition != new Vector2Int(-1, -1))
+
+                if (!isPvP && manager.battleWon && manager.pendingBattleMonsterPosition != new Vector2Int(-1, -1))
                 {
                     Vector2Int monsterPos = manager.pendingBattleMonsterPosition;
                     manager.MarkMonsterDefeated(monsterPos);
@@ -218,7 +241,7 @@ namespace HommClone.World
                     // Award Experience Points for winning the battle encounter to the active hero
                     int xpReward = 1200;
                     HeroData winnerHero = manager.GetActiveHero();
-                    if (winnerHero != null)
+                    if (winnerHero != null && !winnerHero.isDead)
                     {
                         bool leveledUp = winnerHero.GainXP(xpReward, out LevelUpInfo lvlInfo);
                         Debug.Log($"[WorldMapManager] Hero {winnerHero.heroName} gained {xpReward} XP! Current XP: {winnerHero.currentXP}/{winnerHero.xpToNextLevel} (Level {winnerHero.level})");
@@ -241,6 +264,107 @@ namespace HommClone.World
                         }
                     }
                 }
+
+                // Check Hero Casualties / Perma-death
+                WorldHero[] allHeroes = FindObjectsByType<WorldHero>(FindObjectsSortMode.None);
+
+                if (manager.player1Hero != null && (manager.player1Hero.isDead || manager.player1Hero.army == null || manager.player1Hero.army.Count == 0))
+                {
+                    manager.player1Hero.isDead = true;
+                    var p1HeroObj = System.Array.Find(allHeroes, h => h != null && h.PlayerIndex == 1);
+                    if (p1HeroObj != null)
+                    {
+                        Destroy(p1HeroObj.gameObject);
+                    }
+                    UI.WorldNotificationUI.ShowNotification(
+                        "HERO DEFEATED!",
+                        $"<b>{manager.player1Hero.heroName}</b> (Player 1) has perished in battle!",
+                        accentColor: new Color(1f, 0.3f, 0.3f)
+                    );
+                }
+
+                if (manager.player2Hero != null && (manager.player2Hero.isDead || manager.player2Hero.army == null || manager.player2Hero.army.Count == 0))
+                {
+                    manager.player2Hero.isDead = true;
+                    var p2HeroObj = System.Array.Find(allHeroes, h => h != null && h.PlayerIndex == 2);
+                    if (p2HeroObj != null)
+                    {
+                        Destroy(p2HeroObj.gameObject);
+                    }
+                    UI.WorldNotificationUI.ShowNotification(
+                        "HERO DEFEATED!",
+                        $"<b>{manager.player2Hero.heroName}</b> (Player 2) has perished in battle!",
+                        accentColor: new Color(1f, 0.3f, 0.3f)
+                    );
+                }
+
+                // Check overall match end state
+                CheckMatchVictoryDefeatConditions();
+            }
+        }
+
+        public void CheckMatchVictoryDefeatConditions()
+        {
+            var manager = GameDataManager.GetOrCreateInstance();
+            if (manager == null) return;
+
+            var resultUI = UI.MatchResultUI.GetOrCreateInstance();
+            if (resultUI != null && resultUI.IsShowing) return;
+
+            WorldTown[] towns = FindObjectsByType<WorldTown>(FindObjectsSortMode.None);
+
+            bool p1HasHero = (manager.player1Hero != null && !manager.player1Hero.isDead && manager.player1Hero.army != null && manager.player1Hero.army.Count > 0);
+            int p1TownsCount = 0;
+            if (towns != null)
+            {
+                foreach (var t in towns)
+                {
+                    if (t != null && t.OwnerPlayerIndex == 1) p1TownsCount++;
+                }
+            }
+            bool p1Alive = p1HasHero || p1TownsCount > 0;
+
+            bool p2HasHero = (manager.player2Hero != null && !manager.player2Hero.isDead && manager.player2Hero.army != null && manager.player2Hero.army.Count > 0);
+            int p2TownsCount = 0;
+            if (towns != null)
+            {
+                foreach (var t in towns)
+                {
+                    if (t != null && t.OwnerPlayerIndex == 2) p2TownsCount++;
+                }
+            }
+            bool p2Alive = p2HasHero || p2TownsCount > 0;
+
+            var net = Network.GameNetManager.Instance;
+            int localPlayer = (net != null && net.IsConnected) ? net.LocalPlayerIndex : manager.activePlayerIndex;
+
+            if (!p1Alive && p2Alive)
+            {
+                // Player 2 Won!
+                string reason = "Player 1 has lost all heroes and castles. Player 2 claims total victory!";
+                Debug.Log($"[WorldMapManager] Match Finished! Winner: Player 2. {reason}");
+
+                if (net != null && net.IsConnected && net.CurrentMode == Network.NetGameMode.Host)
+                {
+                    net.BroadcastMatchFinished(2, reason);
+                }
+
+                bool isLocalWin = (localPlayer == 2);
+                resultUI.ShowResult(isLocalWin, 2, reason);
+            }
+            else if (!p2Alive && p1Alive)
+            {
+                // Player 1 Won!
+                string reason = "Player 2 has lost all heroes and castles. Player 1 claims total victory!";
+                Debug.Log($"[WorldMapManager] Match Finished! Winner: Player 1. {reason}");
+
+                if (net != null && net.IsConnected && net.CurrentMode == Network.NetGameMode.Host)
+                {
+                    net.BroadcastMatchFinished(1, reason);
+                }
+
+                bool isLocalWin = (localPlayer == 1);
+                resultUI.ShowResult(isLocalWin, 1, reason);
             }
         }
 
@@ -249,6 +373,11 @@ namespace HommClone.World
 
         private void Update()
         {
+            if (UI.MultiplayerChatUI.Instance != null && UI.MultiplayerChatUI.Instance.IsChatFocused)
+            {
+                return;
+            }
+
             if (Keyboard.current != null)
             {
                 if (Keyboard.current.f5Key.wasPressedThisFrame)
@@ -277,6 +406,12 @@ namespace HommClone.World
             _activeHero = GetActiveWorldHero();
 
             UpdateUI();
+
+            // Block input if it is not the local player's turn in Multiplayer!
+            if (!Network.GameNetManager.GetOrCreateInstance().IsMyTurn())
+            {
+                return;
+            }
 
             if (Mouse.current == null || Camera.main == null) return;
 
@@ -397,6 +532,8 @@ namespace HommClone.World
                                 UpdateUI();
                                 CheckTileEncounter(_activeHero.GridPosition);
                             }));
+
+                            Network.GameNetManager.GetOrCreateInstance().BroadcastHeroMove(_activeHero.PlayerIndex, targetPos);
                         }
                         // 1st Click on NEW target tile -> PROJECT PATH PREVIEW!
                         else
@@ -519,6 +656,13 @@ namespace HommClone.World
 
         public bool CheckTileEncounter(Vector2Int heroPos)
         {
+            var net = Network.GameNetManager.Instance;
+            if (net != null && !net.IsMyTurn())
+            {
+                // In Multiplayer, remote players must not trigger encounters or scene transitions during opponent's turn
+                return false;
+            }
+
             var manager = GameDataManager.GetOrCreateInstance();
 
             // 0. Check PvP Hero vs Hero encounter
@@ -527,7 +671,7 @@ namespace HommClone.World
                 WorldHero[] heroes = FindObjectsByType<WorldHero>(FindObjectsSortMode.None);
                 foreach (var h in heroes)
                 {
-                    if (h != null && h.PlayerIndex != manager.activePlayerIndex && h.GridPosition == heroPos)
+                    if (h != null && h.PlayerIndex != manager.activePlayerIndex && (h.GridPosition == heroPos || (_selectedTargetPos == h.GridPosition && Vector2Int.Distance(h.GridPosition, heroPos) <= 1.5f)))
                     {
                         TriggerPvPBattleEncounter(h);
                         return true; // PvP Battle triggered!
@@ -761,6 +905,13 @@ namespace HommClone.World
 
             Debug.Log($"[WorldMapManager] Triggering PvP Battle Encounter: Player {manager.activePlayerIndex} Hero vs Player {enemyHero.PlayerIndex} Hero at {enemyHero.GridPosition}!");
 
+            // In Online Multiplayer, notify opponent to enter battle scene simultaneously
+            var net = Network.GameNetManager.Instance;
+            if (net != null && net.IsConnected)
+            {
+                net.BroadcastStartPvPBattle();
+            }
+
             string targetScene = !string.IsNullOrEmpty(battleSceneName) ? battleSceneName : "BattleScene";
             try
             {
@@ -926,6 +1077,13 @@ namespace HommClone.World
             // Clear temporary QuickSave when turn ends/advances
             SaveSystem.ClearQuickSave();
 
+            // In Multiplayer Client mode, request Host to process turn switch
+            if (Network.GameNetManager.GetOrCreateInstance().CurrentMode == Network.NetGameMode.Client)
+            {
+                Network.GameNetManager.GetOrCreateInstance().RequestEndTurn();
+                return;
+            }
+
             var manager = GameDataManager.GetOrCreateInstance();
             if (manager == null) return;
 
@@ -973,21 +1131,27 @@ namespace HommClone.World
 
                 Debug.Log($"[WorldMapManager] End Turn: Advanced to Day {manager.currentDay}! Switched turn to Player 1.");
             }
+
+            // Broadcast turn state to all network clients
+            Network.GameNetManager.GetOrCreateInstance().BroadcastTurnToAll();
         }
 
         public WorldHero GetActiveWorldHero()
         {
             var manager = GameDataManager.GetOrCreateInstance();
-            int activeIdx = manager != null ? manager.activePlayerIndex : 1;
+            var net = Network.GameNetManager.Instance;
+            int targetPlayer = (net != null && (net.IsConnected || net.CurrentMode == Network.NetGameMode.Client)) ? net.LocalPlayerIndex : (manager != null ? manager.activePlayerIndex : 1);
 
             WorldHero[] heroes = FindObjectsByType<WorldHero>(FindObjectsSortMode.None);
-            WorldHero target = System.Array.Find(heroes, h => h != null && h.PlayerIndex == activeIdx);
-
-            if (target != null)
+            foreach (var h in heroes)
             {
-                _activeHero = target;
+                if (h != null && h.PlayerIndex == targetPlayer)
+                {
+                    _activeHero = h;
+                    return _activeHero;
+                }
             }
-            else if (_activeHero == null && heroes.Length > 0)
+            if (_activeHero == null && heroes.Length > 0)
             {
                 _activeHero = heroes[0];
             }
@@ -999,10 +1163,13 @@ namespace HommClone.World
             var manager = GameDataManager.GetOrCreateInstance();
             if (manager == null) return;
 
+            var net = Network.GameNetManager.Instance;
+            int targetPlayer = (net != null && (net.IsConnected || net.CurrentMode == Network.NetGameMode.Client)) ? net.LocalPlayerIndex : manager.activePlayerIndex;
+
             WorldHero[] heroes = FindObjectsByType<WorldHero>(FindObjectsSortMode.None);
             foreach (var h in heroes)
             {
-                if (h != null && h.PlayerIndex == manager.activePlayerIndex)
+                if (h != null && h.PlayerIndex == targetPlayer)
                 {
                     _activeHero = h;
 
@@ -1018,7 +1185,7 @@ namespace HommClone.World
                         targetCam.z = h.transform.position.z - 6f; // Position camera view behind hero
                         Camera.main.transform.position = targetCam;
                     }
-                    Debug.Log($"[WorldMapManager] Camera focused on Player {manager.activePlayerIndex} Hero '{h.name}' at position {h.transform.position} (Grid: {h.GridPosition})!");
+                    Debug.Log($"[WorldMapManager] Camera focused on Player {targetPlayer} Hero '{h.name}' at position {h.transform.position} (Grid: {h.GridPosition})!");
                     break;
                 }
             }
