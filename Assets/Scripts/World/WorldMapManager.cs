@@ -391,13 +391,9 @@ namespace HommClone.World
                 }
                 else if (Keyboard.current.f9Key.wasPressedThisFrame)
                 {
+                    Network.GameNetManager.Instance?.SetModeHotseat();
                     UI.WorldNotificationUI.ShowNotification("LOADING...", "Loading <b>QuickSave</b> (F9)...", accentColor: new Color(0.2f, 0.7f, 1f));
                     SaveSystem.LoadGame("QuickSave");
-                    return;
-                }
-                else if (Keyboard.current.escapeKey.wasPressedThisFrame)
-                {
-                    UnityEngine.SceneManagement.SceneManager.LoadScene(0); // Return to Main Menu
                     return;
                 }
             }
@@ -1194,6 +1190,7 @@ namespace HommClone.World
         public void QuitGame()
         {
             Debug.Log("[WorldMapManager] Quitting application...");
+            Network.GameNetManager.Instance?.StopNetworking();
             #if UNITY_EDITOR
             UnityEditor.EditorApplication.isPlaying = false;
             #else

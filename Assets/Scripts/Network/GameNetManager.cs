@@ -12,6 +12,7 @@ using UnityEngine;
 using UnityEngine.SceneManagement;
 using HommClone.World;
 using HommClone.UI;
+using HommClone.Network.Framing;
 
 namespace HommClone.Network
 {
@@ -104,17 +105,38 @@ namespace HommClone.Network
         [SerializeField] private NetGameMode _currentMode = NetGameMode.Hotseat;
         [SerializeField] private int _localPlayerIndex = 1;
 
+        private readonly struct OutboundPacket
+        {
+            public readonly NetPacketType Type;
+            public readonly byte[] Frame;
+
+            public OutboundPacket(NetPacketType type, byte[] frame)
+            {
+                Type = type;
+                Frame = frame;
+            }
+        }
+
         public NetGameMode CurrentMode => _currentMode;
         public int LocalPlayerIndex => _localPlayerIndex;
-        public bool IsConnected { get; private set; } = false;
+        public bool IsConnected => _isConnected;
+        public string LastDisconnectReason { get; private set; } = string.Empty;
+        public event Action<string> OnDisconnected;
         public string TargetHostIp { get; private set; } = "127.0.0.1";
         public ushort TargetPort { get; private set; } = 7777;
 
         // TCP Networking
+        private readonly object _connectionLock = new object();
+        private volatile bool _isConnected = false;
+        private volatile int _activeSessionId = 0;
+        private bool _hasActivePeer = false;
         private TcpListener _serverListener;
         private TcpClient _socketClient;
         private NetworkStream _netStream;
         private CancellationTokenSource _cancelSource;
+        private CancellationTokenSource _peerCancelSource;
+        private ConcurrentQueue<OutboundPacket> _outboundQueue;
+        private SemaphoreSlim _sendSignal;
         private readonly ConcurrentQueue<Action> _mainThreadQueue = new ConcurrentQueue<Action>();
 
         public static GameNetManager GetOrCreateInstance()
@@ -163,7 +185,11 @@ namespace HommClone.Network
 
         private void OnDestroy()
         {
-            StopNetworking();
+            if (Instance == this)
+            {
+                StopNetworking();
+                Instance = null;
+            }
         }
 
         public bool IsMyTurn()
@@ -203,37 +229,77 @@ namespace HommClone.Network
             _currentMode = NetGameMode.Host;
             _localPlayerIndex = 1;
             TargetPort = port;
-            _cancelSource = new CancellationTokenSource();
+            LastDisconnectReason = string.Empty;
 
-            Task.Run(() => ServerListenLoop(port, _cancelSource.Token));
+            var modeCts = new CancellationTokenSource();
+            lock (_connectionLock)
+            {
+                _cancelSource = modeCts;
+            }
+
+            Task.Run(() => ServerListenLoop(port, modeCts.Token));
             Debug.Log($"[GameNetManager] Started TCP Server on port {port}. Waiting for Player 2...");
         }
 
         private async Task ServerListenLoop(ushort port, CancellationToken token)
         {
+            TcpListener listener = null;
             try
             {
-                _serverListener = new TcpListener(IPAddress.Any, port);
-                _serverListener.Start();
+                listener = new TcpListener(IPAddress.Any, port);
+                lock (_connectionLock)
+                {
+                    if (token.IsCancellationRequested)
+                    {
+                        return;
+                    }
+                    _serverListener = listener;
+                }
+
+                listener.Start();
 
                 while (!token.IsCancellationRequested)
                 {
-                    TcpClient client = await _serverListener.AcceptTcpClientAsync();
-                    Debug.Log($"[GameNetManager] Client connected from: {client.Client.RemoteEndPoint}");
+                    TcpClient client = await listener.AcceptTcpClientAsync();
+                    if (token.IsCancellationRequested)
+                    {
+                        try { client.Close(); } catch { }
+                        break;
+                    }
 
-                    _socketClient = client;
-                    _netStream = client.GetStream();
+                    string remoteEndpoint = client.Client?.RemoteEndPoint?.ToString() ?? "unknown";
+                    if (!TryAttachPeerConnection(
+                        client,
+                        token,
+                        out int sessionId,
+                        out NetworkStream stream,
+                        out ConcurrentQueue<OutboundPacket> queue,
+                        out SemaphoreSlim signal,
+                        out CancellationToken peerToken))
+                    {
+                        Debug.LogWarning($"[GameNetManager] Rejecting extra client connection from {remoteEndpoint}: a peer is already connected.");
+                        try { client.Close(); } catch { }
+                        continue;
+                    }
+
+                    Debug.Log($"[GameNetManager] Client connected from: {remoteEndpoint} (session {sessionId})");
 
                     _mainThreadQueue.Enqueue(() =>
                     {
-                        IsConnected = true;
+                        if (_activeSessionId != sessionId) return;
+                        LastDisconnectReason = string.Empty;
                         WorldNotificationUI.ShowNotification("MULTIPLAYER", "Player 2 (Necropolis) connected!", accentColor: new Color(0.2f, 0.9f, 0.4f));
                         UpdateTurnWaitingScreen();
                         BroadcastTurnToAll();
                     });
 
-                    _ = Task.Run(() => SocketReadLoop(_netStream, token));
+                    _ = Task.Run(() => SocketWriteLoop(sessionId, stream, queue, signal, peerToken));
+                    _ = Task.Run(() => SocketReadLoop(sessionId, stream, peerToken));
                 }
+            }
+            catch (ObjectDisposedException)
+            {
+                // Listener stopped cleanly via StopNetworking
             }
             catch (Exception ex)
             {
@@ -241,6 +307,10 @@ namespace HommClone.Network
                 {
                     Debug.LogWarning($"[GameNetManager] Server listen loop notice: {ex.Message}");
                 }
+            }
+            finally
+            {
+                try { listener?.Stop(); } catch { }
             }
         }
         #endregion
@@ -253,27 +323,35 @@ namespace HommClone.Network
             _localPlayerIndex = 2;
             TargetHostIp = string.IsNullOrWhiteSpace(ip) ? "127.0.0.1" : ip.Trim();
             TargetPort = port;
-            _cancelSource = new CancellationTokenSource();
+            LastDisconnectReason = string.Empty;
 
-            Task.Run(() => ClientConnectLoop(TargetHostIp, port, _cancelSource.Token));
+            var modeCts = new CancellationTokenSource();
+            lock (_connectionLock)
+            {
+                _cancelSource = modeCts;
+            }
+
+            Task.Run(() => ClientConnectLoop(TargetHostIp, port, modeCts.Token));
             Debug.Log($"[GameNetManager] Connecting to Host at {TargetHostIp}:{port} as Player 2...");
         }
 
         private async Task ClientConnectLoop(string ip, ushort port, CancellationToken token)
         {
             int attempts = 0;
+            bool connected = false;
             ip = ip.Trim();
             _mainThreadQueue.Enqueue(() =>
             {
                 WorldNotificationUI.ShowNotification("CONNECTING", $"Connecting to Host at {ip}:{port}...", accentColor: new Color(0.2f, 0.7f, 1f));
             });
 
-            while (!token.IsCancellationRequested && !IsConnected && attempts < 30)
+            while (!token.IsCancellationRequested && !connected && attempts < 30)
             {
                 attempts++;
+                TcpClient client = null;
                 try
                 {
-                    var client = new TcpClient();
+                    client = new TcpClient();
                     if (IPAddress.TryParse(ip, out IPAddress ipAddr))
                     {
                         await client.ConnectAsync(ipAddr, port);
@@ -283,23 +361,51 @@ namespace HommClone.Network
                         await client.ConnectAsync(ip, port);
                     }
 
-                    _socketClient = client;
-                    _netStream = client.GetStream();
+                    if (token.IsCancellationRequested)
+                    {
+                        try { client.Close(); } catch { }
+                        return;
+                    }
+
+                    if (!TryAttachPeerConnection(
+                        client,
+                        token,
+                        out int sessionId,
+                        out NetworkStream stream,
+                        out ConcurrentQueue<OutboundPacket> queue,
+                        out SemaphoreSlim signal,
+                        out CancellationToken peerToken))
+                    {
+                        try { client.Close(); } catch { }
+                        return;
+                    }
+
+                    connected = true;
 
                     _mainThreadQueue.Enqueue(() =>
                     {
-                        IsConnected = true;
+                        if (_activeSessionId != sessionId) return;
+                        LastDisconnectReason = string.Empty;
                         WorldNotificationUI.ShowNotification("CONNECTED", $"Connected to Host (Player 1) at {ip}:{port}!", accentColor: new Color(0.2f, 0.9f, 0.4f));
                         UpdateTurnWaitingScreen();
                         var fog = World.WorldFogOfWarManager.Instance;
                         if (fog != null) fog.RefreshFogOfWar();
                     });
 
-                    _ = Task.Run(() => SocketReadLoop(_netStream, token));
+                    _ = Task.Run(() => SocketWriteLoop(sessionId, stream, queue, signal, peerToken));
+                    _ = Task.Run(() => SocketReadLoop(sessionId, stream, peerToken));
+                    return;
+                }
+                catch (OperationCanceledException)
+                {
+                    try { client?.Close(); } catch { }
                     return;
                 }
                 catch (Exception ex)
                 {
+                    try { client?.Close(); } catch { }
+                    if (token.IsCancellationRequested) return;
+
                     if (attempts == 1 || attempts % 5 == 0)
                     {
                         string err = ex.Message;
@@ -308,11 +414,19 @@ namespace HommClone.Network
                             WorldNotificationUI.ShowNotification("RETRYING...", $"Attempt {attempts}/30 connecting to {ip}:{port}\n({err})", accentColor: new Color(1f, 0.7f, 0.2f));
                         });
                     }
-                    await Task.Delay(1000, token);
+
+                    try
+                    {
+                        await Task.Delay(1000, token);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        return;
+                    }
                 }
             }
 
-            if (!IsConnected)
+            if (!connected && !token.IsCancellationRequested)
             {
                 _mainThreadQueue.Enqueue(() =>
                 {
@@ -322,64 +436,159 @@ namespace HommClone.Network
         }
         #endregion
 
-        #region Socket Reading & Packet Processing
-        private async Task SocketReadLoop(NetworkStream stream, CancellationToken token)
+        private bool TryAttachPeerConnection(
+            TcpClient client,
+            CancellationToken modeToken,
+            out int sessionId,
+            out NetworkStream stream,
+            out ConcurrentQueue<OutboundPacket> queue,
+            out SemaphoreSlim signal,
+            out CancellationToken peerToken)
         {
-            byte[] headerBuffer = new byte[5]; // 1 byte packet type + 4 bytes length
+            sessionId = 0;
+            stream = null;
+            queue = null;
+            signal = null;
+            peerToken = CancellationToken.None;
+
+            lock (_connectionLock)
+            {
+                if (modeToken.IsCancellationRequested || _hasActivePeer)
+                {
+                    return false;
+                }
+
+                stream = client.GetStream();
+                queue = new ConcurrentQueue<OutboundPacket>();
+                signal = new SemaphoreSlim(0);
+                var peerCts = CancellationTokenSource.CreateLinkedTokenSource(modeToken);
+
+                _activeSessionId++;
+                sessionId = _activeSessionId;
+                _hasActivePeer = true;
+                _isConnected = true;
+                _socketClient = client;
+                _netStream = stream;
+                _peerCancelSource = peerCts;
+                _outboundQueue = queue;
+                _sendSignal = signal;
+                peerToken = peerCts.Token;
+                return true;
+            }
+        }
+
+        private void HandlePeerDisconnected(int sessionId, string reason, bool notifyUser)
+        {
+            NetworkStream streamToClose = null;
+            TcpClient clientToClose = null;
+            CancellationTokenSource peerCtsToDispose = null;
+            ConcurrentQueue<OutboundPacket> queueToDrain = null;
+            bool wasActiveSession = false;
+
+            lock (_connectionLock)
+            {
+                if (sessionId == _activeSessionId && _hasActivePeer)
+                {
+                    wasActiveSession = true;
+                    _hasActivePeer = false;
+                    _isConnected = false;
+
+                    streamToClose = _netStream;
+                    clientToClose = _socketClient;
+                    peerCtsToDispose = _peerCancelSource;
+                    queueToDrain = _outboundQueue;
+
+                    _netStream = null;
+                    _socketClient = null;
+                    _peerCancelSource = null;
+                    _outboundQueue = null;
+                    _sendSignal = null;
+                }
+            }
+
+            if (!wasActiveSession) return;
+
+            if (queueToDrain != null)
+            {
+                while (queueToDrain.TryDequeue(out _)) { }
+            }
+
+            try { peerCtsToDispose?.Cancel(); } catch { }
+            try { streamToClose?.Close(); } catch { }
+            try { clientToClose?.Close(); } catch { }
+            try { peerCtsToDispose?.Dispose(); } catch { }
+
+            string safeReason = string.IsNullOrEmpty(reason) ? "Disconnected." : reason;
+            _mainThreadQueue.Enqueue(() =>
+            {
+                if (_activeSessionId != sessionId) return;
+
+                LastDisconnectReason = safeReason;
+                UpdateTurnWaitingScreen();
+
+                if (notifyUser)
+                {
+                    WorldNotificationUI.ShowNotification(
+                        "DISCONNECTED",
+                        safeReason,
+                        accentColor: new Color(0.95f, 0.35f, 0.25f));
+                }
+
+                OnDisconnected?.Invoke(safeReason);
+            });
+        }
+
+        #region Socket Reading & Packet Processing
+        private async Task SocketReadLoop(int sessionId, NetworkStream stream, CancellationToken token)
+        {
+            string disconnectReason = "Peer closed the connection.";
+            bool unexpectedDisconnect = false;
 
             try
             {
                 while (!token.IsCancellationRequested && stream != null && stream.CanRead)
                 {
-                    // Read 5-byte header
-                    if (!await ReadExactBytesAsync(stream, headerBuffer, 5, token)) break;
-
-                    NetPacketType packetType = (NetPacketType)headerBuffer[0];
-                    int payloadLength = BitConverter.ToInt32(headerBuffer, 1);
-
-                    if (payloadLength < 0 || payloadLength > 10 * 1024 * 1024)
+                    NetFramedPacket? packet = await NetPacketFramer.ReadPacketAsync(stream, token);
+                    if (!packet.HasValue)
                     {
-                        Debug.LogError($"[GameNetManager] Invalid payload size received: {payloadLength}");
+                        if (!token.IsCancellationRequested)
+                        {
+                            disconnectReason = "Remote peer disconnected.";
+                            unexpectedDisconnect = true;
+                        }
                         break;
                     }
 
-                    byte[] payload = new byte[payloadLength];
-                    if (payloadLength > 0)
-                    {
-                        if (!await ReadExactBytesAsync(stream, payload, payloadLength, token)) break;
-                    }
-
-                    // Process Packet
-                    ProcessIncomingPacket(packetType, payload);
+                    ProcessIncomingPacket((NetPacketType)packet.Value.PacketType, packet.Value.Payload);
                 }
+            }
+            catch (OperationCanceledException)
+            {
+                // Clean cancellation on StopNetworking or write-side disconnect
+            }
+            catch (ObjectDisposedException)
+            {
+                // Stream closed cleanly
+            }
+            catch (InvalidDataException ex)
+            {
+                disconnectReason = ex.Message;
+                unexpectedDisconnect = !token.IsCancellationRequested;
+                Debug.LogError($"[GameNetManager] {ex.Message}");
             }
             catch (Exception ex)
             {
                 if (!token.IsCancellationRequested)
                 {
+                    disconnectReason = ex.Message;
+                    unexpectedDisconnect = true;
                     Debug.LogWarning($"[GameNetManager] Socket disconnect notice: {ex.Message}");
                 }
             }
             finally
             {
-                _mainThreadQueue.Enqueue(() =>
-                {
-                    IsConnected = false;
-                    UpdateTurnWaitingScreen();
-                });
+                HandlePeerDisconnected(sessionId, disconnectReason, notifyUser: unexpectedDisconnect);
             }
-        }
-
-        private async Task<bool> ReadExactBytesAsync(NetworkStream stream, byte[] buffer, int count, CancellationToken token)
-        {
-            int totalRead = 0;
-            while (totalRead < count)
-            {
-                int read = await stream.ReadAsync(buffer, totalRead, count - totalRead, token);
-                if (read == 0) return false;
-                totalRead += read;
-            }
-            return true;
         }
 
         private void ProcessIncomingPacket(NetPacketType type, byte[] payload)
@@ -562,49 +771,76 @@ namespace HommClone.Network
         #endregion
 
         #region Packet Sending
-        private readonly SemaphoreSlim _sendLock = new SemaphoreSlim(1, 1);
-
         private void SendPacket(NetPacketType type, byte[] payload = null)
         {
-            if (!IsConnected || _netStream == null || !_netStream.CanWrite)
+            if (!_isConnected)
             {
                 return;
             }
 
-            payload = payload ?? Array.Empty<byte>();
-            byte[] header = new byte[5];
-            header[0] = (byte)type;
-            byte[] lenBytes = BitConverter.GetBytes(payload.Length);
-            Array.Copy(lenBytes, 0, header, 1, 4);
+            byte[] fullPacket = NetPacketFramer.Encode((byte)type, payload);
 
-            byte[] fullPacket = new byte[5 + payload.Length];
-            Array.Copy(header, 0, fullPacket, 0, 5);
-            if (payload.Length > 0)
+            lock (_connectionLock)
             {
-                Array.Copy(payload, 0, fullPacket, 5, payload.Length);
-            }
-
-            Task.Run(async () =>
-            {
-                await _sendLock.WaitAsync();
-                try
+                if (!_hasActivePeer || _outboundQueue == null || _sendSignal == null || _netStream == null || !_netStream.CanWrite)
                 {
-                    if (_netStream != null && _netStream.CanWrite)
+                    return;
+                }
+
+                _outboundQueue.Enqueue(new OutboundPacket(type, fullPacket));
+                _sendSignal.Release();
+            }
+        }
+
+        private async Task SocketWriteLoop(
+            int sessionId,
+            NetworkStream stream,
+            ConcurrentQueue<OutboundPacket> queue,
+            SemaphoreSlim signal,
+            CancellationToken token)
+        {
+            string disconnectReason = null;
+
+            try
+            {
+                while (!token.IsCancellationRequested)
+                {
+                    await signal.WaitAsync(token);
+
+                    while (!token.IsCancellationRequested && queue.TryDequeue(out var packet))
                     {
-                        await _netStream.WriteAsync(fullPacket, 0, fullPacket.Length);
-                        await _netStream.FlushAsync();
-                        Debug.Log($"[GameNetManager] Successfully sent packet {type} ({fullPacket.Length} bytes).");
+                        await stream.WriteAsync(packet.Frame, 0, packet.Frame.Length, token);
+                        await stream.FlushAsync(token);
+                        Debug.Log($"[GameNetManager] Successfully sent packet {packet.Type} ({packet.Frame.Length} bytes).");
                     }
                 }
-                catch (Exception ex)
+            }
+            catch (OperationCanceledException)
+            {
+                // Clean cancellation on disconnect or StopNetworking
+            }
+            catch (ObjectDisposedException)
+            {
+                // Stream closed cleanly
+            }
+            catch (Exception ex)
+            {
+                if (!token.IsCancellationRequested)
                 {
-                    Debug.LogWarning($"[GameNetManager] Error sending packet {type}: {ex.Message}");
+                    disconnectReason = $"Send failed: {ex.Message}";
+                    Debug.LogWarning($"[GameNetManager] Error sending packet: {ex.Message}");
                 }
-                finally
+            }
+            finally
+            {
+                if (disconnectReason != null)
                 {
-                    _sendLock.Release();
+                    HandlePeerDisconnected(sessionId, disconnectReason, notifyUser: true);
                 }
-            });
+
+                while (queue.TryDequeue(out _)) { }
+                try { signal.Dispose(); } catch { }
+            }
         }
 
         public void BroadcastTurnToAll()
@@ -713,21 +949,56 @@ namespace HommClone.Network
 
         public void StopNetworking()
         {
-            try
+            CancellationTokenSource modeCts;
+            CancellationTokenSource peerCts;
+            NetworkStream stream;
+            TcpClient client;
+            TcpListener listener;
+            ConcurrentQueue<OutboundPacket> queue;
+            bool hadPeer;
+
+            lock (_connectionLock)
             {
-                IsConnected = false;
-                _cancelSource?.Cancel();
+                hadPeer = _hasActivePeer;
+                _activeSessionId++;
+                _hasActivePeer = false;
+                _isConnected = false;
 
-                _netStream?.Close();
-                _socketClient?.Close();
-                _serverListener?.Stop();
+                modeCts = _cancelSource;
+                peerCts = _peerCancelSource;
+                stream = _netStream;
+                client = _socketClient;
+                listener = _serverListener;
+                queue = _outboundQueue;
 
+                _cancelSource = null;
+                _peerCancelSource = null;
                 _netStream = null;
                 _socketClient = null;
                 _serverListener = null;
-                _cancelSource = null;
+                _outboundQueue = null;
+                _sendSignal = null;
             }
-            catch { }
+
+            if (queue != null)
+            {
+                while (queue.TryDequeue(out _)) { }
+            }
+
+            try { peerCts?.Cancel(); } catch { }
+            try { modeCts?.Cancel(); } catch { }
+            try { stream?.Close(); } catch { }
+            try { client?.Close(); } catch { }
+            try { listener?.Stop(); } catch { }
+            try { peerCts?.Dispose(); } catch { }
+            try { modeCts?.Dispose(); } catch { }
+
+            while (_mainThreadQueue.TryDequeue(out _)) { }
+
+            if (hadPeer)
+            {
+                LastDisconnectReason = "Networking stopped locally.";
+            }
         }
 
         public void UpdateTurnWaitingScreen()

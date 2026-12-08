@@ -7,6 +7,7 @@ using TMPro;
 using UnityEngine.InputSystem;
 using UnityEngine.SceneManagement;
 using HommClone.World;
+using HommClone.Network;
 
 namespace HommClone.UI
 {
@@ -488,6 +489,7 @@ namespace HommClone.UI
                     var lBtn = loadBtnObj.AddComponent<Button>();
                     lBtn.onClick.AddListener(() =>
                     {
+                        GameNetManager.Instance?.SetModeHotseat();
                         WorldNotificationUI.ShowNotification("LOADING...", $"Loading <b>{sName}</b>...", accentColor: new Color(0.2f, 0.7f, 1f));
                         CloseMenu();
                         SaveSystem.LoadGame(sName);
@@ -527,6 +529,7 @@ namespace HommClone.UI
         private void OnQuitToMainMenuClicked()
         {
             Debug.Log("[WorldInGameMenuUI] Returning to MainMenuScene...");
+            GameNetManager.Instance?.SetModeHotseat();
             SceneManager.LoadScene(0);
         }
         #endregion

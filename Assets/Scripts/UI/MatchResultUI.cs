@@ -6,6 +6,7 @@ using TMPro;
 using UnityEngine.SceneManagement;
 using HommClone.World;
 using HommClone.Audio;
+using HommClone.Network;
 
 namespace HommClone.UI
 {
@@ -278,6 +279,8 @@ namespace HommClone.UI
             _isShowing = false;
             if (_canvasObj != null) Destroy(_canvasObj);
 
+            GameNetManager.Instance?.SetModeHotseat();
+
             var manager = GameDataManager.GetOrCreateInstance();
             if (manager != null)
             {
@@ -297,6 +300,8 @@ namespace HommClone.UI
         {
             _isShowing = false;
             if (_canvasObj != null) Destroy(_canvasObj);
+
+            GameNetManager.Instance?.SetModeHotseat();
 
             var manager = GameDataManager.GetOrCreateInstance();
             if (manager != null)

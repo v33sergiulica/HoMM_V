@@ -1,0 +1,14 @@
+{
+    "name": "HommClone.Network.Framing",
+    "rootNamespace": "HommClone.Network.Framing",
+    "references": [],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": true
+}
