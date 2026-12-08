@@ -4,6 +4,7 @@ using HommClone.Grid;
 using HommClone.World;
 using TMPro;
 using HommClone.Spells;
+using HommClone.Combat.Sync;
 
 namespace HommClone.Creatures
 {
@@ -400,13 +401,13 @@ namespace HommClone.Creatures
             if (creatureData == null || count <= 0) return 0;
 
             // Roll a single random value for the entire stack between MinDamage * count and MaxDamage * count
-            int raw = Random.Range(MinDamage * count, (MaxDamage * count) + 1);
+            int raw = BattleRng.Shared.NextInt(MinDamage * count, (MaxDamage * count) + 1);
 
             int luckScore = Luck;
             if (luckScore > 0)
             {
                 float luckChance = Mathf.Clamp(luckScore * 0.1f, 0f, 1f);
-                if (Random.value < luckChance)
+                if (BattleRng.Shared.NextFloat() < luckChance)
                 {
                     raw *= 2;
                     Debug.Log($"[Good Luck] {gameObject.name} rolls Good Luck! Damage doubled: {raw}");
@@ -420,7 +421,7 @@ namespace HommClone.Creatures
             else if (luckScore < 0)
             {
                 float badLuckChance = Mathf.Clamp(-luckScore * 0.1f, 0f, 1f);
-                if (Random.value < badLuckChance)
+                if (BattleRng.Shared.NextFloat() < badLuckChance)
                 {
                     raw = Mathf.Max(1, raw / 2);
                     Debug.Log($"[Bad Luck] {gameObject.name} rolls Bad Luck! Damage halved: {raw}");
@@ -1291,7 +1292,7 @@ namespace HommClone.Creatures
             if (Morale > 0 && HasHeroSpecialPerk("vanguard_valor") && !hasHadVanguardRetaliationThisRound)
             {
                 float moraleChance = Mathf.Clamp(Morale * 0.1f, 0f, 1f);
-                float roll = Random.value;
+                float roll = BattleRng.Shared.NextFloat();
                 Debug.Log($"[Vanguard Valor Check] {gameObject.name} (Morale: {Morale}) - Roll: {roll:F2} vs Chance: {moraleChance:F2}");
 
                 if (roll < moraleChance)

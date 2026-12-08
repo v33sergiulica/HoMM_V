@@ -5,6 +5,7 @@ using TMPro;
 using HommClone.Creatures;
 using HommClone.Turns;
 using HommClone.World;
+using HommClone.Combat.Sync;
 
 namespace HommClone.Turns
 {
@@ -1223,6 +1224,23 @@ namespace HommClone.Turns
             }
 
             // Trigger combat start
+            Network.GameNetManager.Instance?.ResetBattleActionSequence();
+            Interaction.BattleInteractionManager.Instance?.ResetBattleSyncState();
+
+            var gameData = World.GameDataManager.Instance;
+            if (gameData != null && gameData.TryConsumePendingBattleRngSeed(out int syncedSeed))
+            {
+                BattleRng.InitializeShared(syncedSeed);
+                Debug.Log($"[BattleSetupManager] Seeded BattleRng with synchronized PvP seed: {syncedSeed}");
+            }
+            else
+            {
+                int localSeed = System.Guid.NewGuid().GetHashCode();
+                if (localSeed == 0) localSeed = 1;
+                BattleRng.InitializeShared(localSeed);
+                Debug.Log($"[BattleSetupManager] Seeded BattleRng with local seed: {localSeed}");
+            }
+
             if (_turnManager != null)
             {
                 _turnManager.StartBattle();

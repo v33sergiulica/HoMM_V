@@ -260,3 +260,104 @@
    - On the faster-loading Host (P1), immediately place troops and click **CONFIRM PLACEMENT** as fast as possible before/while Client finishes loading `SampleScene`: confirm Client does **not** drop `DeploymentSync` or get stuck on `WAITING FOR PLAYER 1 TO DEPLOY...`, sees P1 transition cleanly into **PLAYER 2 DEPLOYMENT PHASE**, deploys P2, and enters Combat cleanly on both peers.
    - Finish the PvP battle and click **Return to World Map**: confirm both peers transition cleanly back to `WorldMapScene`, exchange `SceneReady (WorldMap)` once (no duplicate `SceneReady` spam), and resume turn play without dropped moves.
 
+
+## Phase 2, Step 6 — Battle Sync, Deterministic Combat RNG & Action Validation
+- **Status:** Implemented; ready for user verification in Unity Editor & Play Mode (Phase 2 complete).
+- **Note:** `phase1_audit.md` is not present in the workspace root; all targets were verified directly against `GameNetManager.cs`, `BattleSetupManager.cs`, `BattleInteractionManager.cs`, `TurnManager.cs`, `CreatureStack.cs`, `GameDataManager.cs`, and `BattleUIManager.cs` (read-only check for `Wait`/`Defend`/`ReturnToWorld` action payloads).
+
+### Verified Findings (Direct File Inspection)
+1. **M4 — Unseeded Global `UnityEngine.Random` Desync in PvP Combat (`CreatureStack.cs`, `TurnManager.cs`, `GameNetManager.cs`, `BattleSetupManager.cs`, `GameDataManager.cs`):**
+   - `NetStartPvPBattleData` (`GameNetManager.cs`, lines 98–102) carries only `initiatorPlayerIndex` and `gameStateJson` with no `battleRngSeed`, and neither `GameDataManager` nor `BattleSetupManager.StartCombatPhase()` seeds an isolated combat RNG stream before `_turnManager.StartBattle()`.
+   - Because each peer replays `NetBattleActionData` locally (`MeleeAttackCoroutine`, `RangedAttackCoroutine`, `Retaliate`), Host and Client roll damage, Luck, and `vanguard_valor` retaliation morale independently against unsynchronized `UnityEngine.Random`, causing immediate HP/stack-count/ATB divergence in PvP.
+   - **Complete Inventory of `UnityEngine.Random` Call Sites in Combat Files:**
+     - `CreatureStack.cs:403` (`CalculateRawDamage`): `Random.Range(MinDamage * count, (MaxDamage * count) + 1)` — **Gameplay-affecting** (base stack damage roll) -> **route to `BattleRng`**.
+     - `CreatureStack.cs:409` (`CalculateRawDamage`): `Random.value < luckChance` — **Gameplay-affecting** (Good Luck 2x damage proc) -> **route to `BattleRng`**.
+     - `CreatureStack.cs:423` (`CalculateRawDamage`): `Random.value < badLuckChance` — **Gameplay-affecting** (Bad Luck 0.5x damage proc) -> **route to `BattleRng`**.
+     - `CreatureStack.cs:1059` (`MeleeAttackCoroutine`): `UnityEngine.Random.value < 0.5f` — **Cosmetic camera** (`_useCinematicCameraForCurrentAttack` when already adjacent) -> **keep on `UnityEngine.Random`**.
+     - `CreatureStack.cs:1192` (`RangedAttackCoroutine`): `UnityEngine.Random.value < 0.5f` — **Cosmetic camera** (`_useCinematicCameraForCurrentAttack`) -> **keep on `UnityEngine.Random`**.
+     - `CreatureStack.cs:1294` (`Retaliate`): `Random.value` vs `moraleChance` — **Gameplay-affecting** (`vanguard_valor` perk +33 ATB & `fervent_strike` +3 Attack proc on retaliation; active in PvP as well as PvE) -> **route to `BattleRng`**.
+     - `CreatureStack.cs:1369` (`MoveAlongPathCoroutine`): `UnityEngine.Random.value < 0.5f` — **Cosmetic camera** (`_useCinematicCameraForCurrentAttack` on move-and-attack) -> **keep on `UnityEngine.Random`**.
+     - `TurnManager.cs:389` (`AdvanceTimeToNextTurn`): `Random.value < badMoraleChance` — **Gameplay-affecting** (Bad Morale turn skip, gated by `!isPvP`) -> **route to `BattleRng`**.
+     - `TurnManager.cs:432` (`ExecuteAction`): `Random.value < moraleChance` — **Gameplay-affecting** (Good Morale extra-turn ATB=50 + perks, gated by `!isPvP`) -> **route to `BattleRng`**.
+     - `TurnManager.cs:512` (`ExecuteDefend`): `Random.value < moraleChance` — **Gameplay-affecting** (Good Morale on Defend ATB=50 + `rallying_defense`, **missing `!isPvP` gate**) -> **add `!isPvP` gate & route to `BattleRng`**.
+     - `BattleSetupManager.cs:1272` (`DeployBotAI`): `Random.Range(i, validTiles.Count)` — **PvE-only bot setup** (`if (!_isPVP)`), never runs in PvP -> **keep on `UnityEngine.Random`**.
+     - `BattleInteractionManager.cs`: **0** `Random` calls.
+     - `BattleUIManager.cs:454` (`SpawnDamageText`, read-only check): `Random.Range(...)` floating text offset — **Cosmetic UI** -> **keep on `UnityEngine.Random`**.
+2. **M12 — Unsequenced, Unvalidated Remote Battle Actions & Concurrent Execution While Busy (`GameNetManager.cs`, `BattleInteractionManager.cs`):**
+   - `NetBattleActionData` (`GameNetManager.cs`, lines 86–95) has no `sequenceId`.
+   - `BattleInteractionManager.ExecuteRemoteBattleAction` (lines 942–1118) executes immediately without checking `_isBusy`, sequence ordering, `action.sourcePlayerIndex != localPlayerIndex`, or `_turnManager.ActiveUnit.PlayerIndex == action.sourcePlayerIndex`. Because cosmetic cinematic camera rolls (`+0.8s` `WaitForSeconds` on `StopCinematicStrike`) can differ per peer, a peer that skipped the cinematic zoom can finish its turn and send the next `BattleAction` while the receiving peer is still `_isBusy == true` in its previous attack coroutine—causing concurrent coroutines and corrupted turn state.
+   - Fallback lookups in `ExecuteRemoteBattleAction` (`Move`/`MeleeAttack`/`RangedAttack` falling back to `_turnManager.ActiveUnit` when `unitPos` lookup fails, and `HeroAttack`/`CastSpell` calling `EndTurn()` when target/hero/spell is null on lines 1048 & 1085) allow invalid packets to mutate state or skip the active turn.
+   - Payload details confirmed via `BattleUIManager.cs` (read-only): `Wait` and `Defend` omit `unitPos` (relying on `_turnManager.ActiveUnit` + `sourcePlayerIndex`), and `ReturnToWorld` fires after victory (`_turnManager.ActiveUnit == null`, `!p1Alive || !p2Alive`) and currently re-broadcasts `ReturnToWorld` back to the sender when `ui.ReturnToWorldMap()` runs on the receiver.
+3. **M13 & Missing `ExecuteDefend` PvP Morale Gate (`TurnManager.cs`):**
+   - `TurnManager.Update()` (lines 99–142) listens unconditionally for `T` (`ExecuteAction`), `Y` (`ExecuteWait`), `U` (`ExecuteDefend`), and `P` (`HighlightActiveReachableTiles`) in all builds, during online PvP matches, and even while typing in chat/UI `TMP_InputField` / `InputField` controls.
+   - `TurnManager.ExecuteDefend()` computes `bool isPvP = gdm != null && gdm.isPvPBattle;` on line 499, but line 509 (`if (stack.Morale > 0 && !stack.HasHadGoodMoraleExtraTurn)`) omits `!isPvP &&`, unlike `AdvanceTimeToNextTurn()` (line 386) and `ExecuteAction()` (line 429).
+
+### Changes Applied
+- **Created `Assets/Scripts/Combat/Sync/HommClone.Combat.Sync.asmdef`** (`autoReferenced: true`, `noEngineReferences: true`), **`BattleRng.cs`**, and **`BattleActionStateMachine.cs`**:
+  - `BattleRng`: Pure `System.Random` wrapper (`BattleRng.Shared` + `InitializeShared(seed)` + instance `Reseed(seed)` / `Reset()` / `RollCount` / `CurrentSeed`), exact `[minInclusive, maxExclusive)` semantics matching `UnityEngine.Random.Range(int, int)`, strict `[0f, 1f)` 24-bit mantissa `NextFloat()`, and safe non-throwing `min >= max` / `maxExclusive <= 0` handling.
+  - `BattleActionStateMachine<TPayload>`: Monotonic outbound/inbound `sequenceId` tracking, immediate ingress rejection of invalid senders, non-positive IDs, duplicates/stale IDs, and out-of-order gaps, FIFO buffering while `IsBusy` is active, deferred domain validation at dequeue/execution time, re-entrancy-safe sequential draining that pauses whenever an async coroutine re-acquires `IsBusy`, and `Reset()` / `ClearPendingQueue()`.
+- **Updated `Assets/Tests/EditMode/HommClone.EditModeTests.asmdef`** to reference `HommClone.Combat.Sync` and created **`Assets/Tests/EditMode/CombatSyncTests.cs`** (7 NUnit EditMode tests covering `BattleRng` determinism, `Reset`/`Reseed`, `[min, max)` & degenerate `min >= max` safe bounds, in-order action execution, duplicate/stale/out-of-order/invalid-sender/wrong-turn rejection, FIFO busy-lock queuing & sequential drain, and battle-end/disconnect reset).
+- **Updated `Assets/Scripts/World/GameDataManager.cs`**:
+  - Added transient `[System.NonSerialized]` runtime handoff helpers (`SetPendingBattleRngSeed`, `TryConsumePendingBattleRngSeed`, `ClearPendingBattleRngSeed`) cleared in `ResetToNewGame()` and `ResetSavedState()`.
+- **Updated `Assets/Scripts/Network/GameNetManager.cs`**:
+  - Added `battleRngSeed` to `NetStartPvPBattleData` and `sequenceId` to `NetBattleActionData`.
+  - Generated and applied synchronized `battleRngSeed` in `BroadcastStartPvPBattle()` and `NetPacketType.StartPvPBattle` (supporting both Host-initiated and Client-initiated PvP) and reset `_outboundBattleSequenceId = 0`.
+  - Stamped monotonic `action.sequenceId = ++_outboundBattleSequenceId` in `BroadcastBattleAction`, reset on battle start/disconnect/`StopNetworking()`, and added `SetSuppressReturnToWorldBroadcast` to prevent `BattleUIManager.ReturnToWorldMap()` from echoing a redundant `ReturnToWorld` packet back to the sender.
+- **Updated `Assets/Scripts/Turns/BattleSetupManager.cs`**:
+  - In `StartCombatPhase()` (immediately before `_turnManager.StartBattle()`), reset battle action sequencing state and initialized `BattleRng.Shared` from `TryConsumePendingBattleRngSeed` so both peers start combat at roll 0 with the exact same seed.
+- **Updated `Assets/Scripts/Creatures/CreatureStack.cs`**:
+  - Routed the 4 gameplay-affecting rolls (`CalculateRawDamage` damage range, Good Luck, Bad Luck, and `Retaliate` `vanguard_valor` morale roll) through `BattleRng.Shared`, leaving the 3 cosmetic cinematic camera `UnityEngine.Random.value` rolls untouched on `UnityEngine.Random`.
+- **Updated `Assets/Scripts/Turns/TurnManager.cs`**:
+  - Routed the 3 morale rolls (`AdvanceTimeToNextTurn`, `ExecuteAction`, `ExecuteDefend`) through `BattleRng.Shared`.
+  - Added the missing `!isPvP &&` gate to `ExecuteDefend()`'s Good Morale check (matching `AdvanceTimeToNextTurn()` and `ExecuteAction()`).
+  - Gated debug hotkeys (`T`, `Y`, `U`, `P`) behind `#if UNITY_EDITOR`, disabled them whenever online networking is active (`CurrentMode != NetGameMode.Hotseat || IsConnected` or `GameMode.OnlineLan`), and blocked them whenever any `TMP_InputField` or `UnityEngine.UI.InputField` is focused.
+- **Updated `Assets/Scripts/Interaction/BattleInteractionManager.cs`**:
+  - Integrated `BattleActionStateMachine<NetBattleActionData>`, synchronizing `IsBusy` across all local and remote actions.
+  - Added full remote action validation before execution: `SetupState == Combat`, `ActiveUnit != null && !ActiveUnit.IsDead && ActiveUnit.PlayerIndex == action.sourcePlayerIndex` (`unitPos`-free validation for `Wait` and `Defend`), exact `unitPos` & destination footprint check for `Move`, living enemy target & `CanShoot()` checks for `MeleeAttack`/`RangedAttack`/`HeroAttack`, spell lookup + mana + buff/debuff target allegiance check for `CastSpell`, and post-combat completion check (`!p1Alive || !p2Alive || ActiveUnit == null`) for `ReturnToWorld`. Removed turn-skipping `EndTurn()` fallbacks on invalid `HeroAttack`/`CastSpell` packets.
+  - Wired FIFO queued remote-action draining across **all** turn/action completion paths: `EndTurn()` coroutine completion, `IsBusy` `true -> false` transitions, `TurnManager.OnTurnChanged` (covering `ExecuteWait`, `ExecuteDefend`, `ExecuteAction`, and `StartBattle`), and synchronous loop continuation inside `DrainReadyActions`.
+  - Cleared/reset the queue on combat start, `ReturnToWorld`, `GameNetManager.OnDisconnected`, and `OnDestroy()`.
+
+### Step 6 Verification Checklist (Manual in Unity)
+1. **Compile & All EditMode Tests (31/31):**
+   - Focus Unity Editor and confirm zero Console compile errors or warnings.
+   - Open **Window -> General -> Test Runner -> EditMode** and run **Run All**: confirm all 7 new tests in `CombatSyncTests` pass alongside `NetPacketFramerTests`, `TurnEconomyRulesTests`, `SaveSerializationTests`, and `WorldBattleSyncTests` (**31/31 green**).
+2. **M4 — Deterministic PvP Combat RNG (Damage, Luck & Retaliation):**
+   - Connect **Host (P1)** and **Client (P2)** (Editor + Standalone Build) and start a PvP battle (test once initiated by Host on P1's turn, and once initiated by Client on P2's turn).
+   - Check Console logs on both peers at battle start: confirm `[BattleSetupManager] Seeded BattleRng with synchronized PvP seed: <SEED>` logs the **exact same `<SEED>`** on both Host and Client.
+   - Exchange multiple Melee Attacks (with Retaliations), Ranged Attacks, Hero Strikes, and Spells (and equip Luck / `vanguard_valor` perks if available). Confirm after every single strike and retaliation that **exact damage numbers, Good/Bad Luck procs, top-unit remaining HP, and stack counts stay 100% identical** on both screens—even when one peer triggers a cinematic camera zoom and the other does not.
+3. **M12 — Sequencing, Busy-Lock FIFO Queuing & `Wait`/`Defend`/`ReturnToWorld` Sync:**
+   - During PvP combat, when one player has two back-to-back turns (e.g., high-initiative troop followed by Hero, or after a `WAIT` action), issue the second action immediately as fast as possible after the first finishes locally (while the remote peer may still be finishing a `+0.8s` cinematic camera zoom-out).
+   - Confirm the remote peer logs sequential `Executing remote BattleAction: ... (seq 1)`, `(seq 2)`, etc., **never** runs two animations concurrently, **never** drops the second action, and executes `WAIT` and `DEFEND` buttons cleanly on both peers.
+   - Finish the PvP battle and click **RETURN TO WORLD MAP** on either peer: confirm both peers return to `WorldMapScene` cleanly with identical surviving armies and no echoed duplicate `ReturnToWorld` warning.
+4. **M13 & `ExecuteDefend` PvP Morale Gate:**
+   - During an online PvP battle (in both Editor and Build), press `T`, `Y`, `U`, and `P` directly and also type `"test you up"` into the Multiplayer Chat input box: confirm **zero** debug turn skips/waits/defends/highlights trigger.
+   - Equip positive Morale artifacts (e.g., `lion_helm` `+2 Morale` / `amulet_life` `+1 Morale`) in an online PvP battle and click **DEFEND** repeatedly across turns: confirm `ExecuteDefend` applies the `+5` defense bonus and sets ATB to `0` deterministically on both peers without rolling unsynced PvE Good Morale extra turns.
+   - *(Editor Hotseat sanity check)*: Run a local non-networked Hotseat/PvE battle in Unity Editor with no input field focused -> confirm `T`/`Y`/`U`/`P` still work for Editor-only local testing and are blocked if an input field is focused.
+
+---
+
+## Full Phase 2 End-to-End Verification Checklist (Host + Client Master Pass)
+Run one complete two-instance session (**Unity Editor as Host P1** + **Standalone Build as Client P2**, then swap or test Client-initiated flows) through this end-to-end checklist before closing Phase 2:
+
+1. **EditMode Test Suite Gate:**
+   - Run all EditMode tests in Unity Test Runner -> confirm **31/31** pass (`NetPacketFramerTests`, `TurnEconomyRulesTests`, `SaveSerializationTests`, `WorldBattleSyncTests`, `CombatSyncTests`).
+2. **Lobby Connect, Map Sync & Extra-Client Rejection (Steps 1 & 3):**
+   - Host starts an Online match on port `7777` (e.g., Medium/Large map, custom seed); Client joins `127.0.0.1:7777` (even with different menu defaults).
+   - Confirm Client skips throwaway map generation, generates the map **once** from Host's authoritative `SyncGameState`, exchanges `SceneReady (WorldMap)`, and rejects any 3rd TCP connection attempt without disrupting Client.
+   - Send 3–4 rapid chat messages from each peer -> confirm strict FIFO arrival and that typing `T`/`Y`/`U`/`P`/`Esc` in chat causes no side effects.
+3. **World Movement, Fog Privacy & Mid-Path Interrupts (Step 4):**
+   - Move P1 along curved multi-tile paths, stop at MP limits or pickups/chests/mines, and right-click mid-walk to interrupt movement: confirm P2's fog of war never reveals around P1, and once P1 enters P2's sight radius, P1 follows the exact tiles and stops on the exact coordinate with matching MP.
+4. **Turn Authority, No Force-Pass & Single Daily Income (Step 2):**
+   - Verify the waiting overlay on the inactive peer has **no** `Claim Turn / Force Pass` button and `End Turn` is disabled when it is not your turn.
+   - Have P1 spend/collect resources, build in Haven town, equip/unequip backpack artifacts; End Turn to P2.
+   - Have P2 claim a mine/chest, build & partially recruit from a Necropolis town dwelling, swap artifacts; click End Turn -> confirm Client briefly displays pending confirmation until Host's authoritative `SyncGameState` advances to **Day 2 / P1** with **P1 untouched**, **P2 merged** (including backpack, tokens, XP threshold, dwelling reserves), and **exactly 1x** daily town + mine income awarded to each player.
+5. **PvE & Siege Persistence Mid-Multiplayer (Step 3):**
+   - Fight a neutral monster stack (and/or siege a garrisoned neutral/enemy town) and return to `WorldMapScene`: confirm map towns/mines/defeated monsters persist cleanly and winning a siege captures the town and clears its defeated garrison (while losing/retreating does not capture).
+6. **Pre-PvP Sync, Battle Handshake, Deterministic Combat & Return (Steps 5 & 6):**
+   - Mid-turn (after recruiting units or swapping artifacts without ending turn), attack the opposing hero to trigger PvP (test **Host-initiated** on P1's turn, and in a second match/turn **Client-initiated** on P2's turn).
+   - Confirm fast deployment confirmation on P1 never drops `DeploymentSync` while P2 loads `SampleScene`, both peers log identical `BattleRng` seeds, all attacks/luck/retaliations/spells/waits/defends stay 100% synchronized across rapid inputs and cinematic camera zooms, and clicking **RETURN TO WORLD MAP** returns both peers cleanly to `WorldMapScene` with matching casualties/winner state.
+7. **Clean Disconnect, Menu Teardown & Port Re-Host (Step 1):**
+   - Press `Esc` on Client -> **Quit to Main Menu**: confirm Host receives an immediate `DISCONNECTED` toast without exceptions.
+   - Press `Esc` on Host -> **Quit to Main Menu**, then immediately Host again on port `7777` (and test Save/Load `F5`/`F9` round-trip): confirm port `7777` rebinds cleanly with zero `Address already in use` errors or duplicate-singleton warnings.
+
+

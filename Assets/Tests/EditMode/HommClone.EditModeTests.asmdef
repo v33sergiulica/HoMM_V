@@ -7,7 +7,8 @@
         "HommClone.Network.Framing",
         "HommClone.World.TurnLogic",
         "HommClone.World.SaveSerialization",
-        "HommClone.Network.Sync"
+        "HommClone.Network.Sync",
+        "HommClone.Combat.Sync"
     ],
     "includePlatforms": [
         "Editor"

@@ -383,6 +383,37 @@ namespace HommClone.World
             pendingSiegeAttackerPlayerIndex = 0;
         }
 
+        [System.NonSerialized] private int _pendingBattleRngSeed = 0;
+        [System.NonSerialized] private bool _hasPendingBattleRngSeed = false;
+
+        public bool HasPendingBattleRngSeed => _hasPendingBattleRngSeed;
+
+        public void SetPendingBattleRngSeed(int seed)
+        {
+            _pendingBattleRngSeed = seed;
+            _hasPendingBattleRngSeed = true;
+        }
+
+        public bool TryConsumePendingBattleRngSeed(out int seed)
+        {
+            if (_hasPendingBattleRngSeed)
+            {
+                seed = _pendingBattleRngSeed;
+                _pendingBattleRngSeed = 0;
+                _hasPendingBattleRngSeed = false;
+                return true;
+            }
+
+            seed = 0;
+            return false;
+        }
+
+        public void ClearPendingBattleRngSeed()
+        {
+            _pendingBattleRngSeed = 0;
+            _hasPendingBattleRngSeed = false;
+        }
+
         [Header("Hotseat Multiplayer State")]
         public int activePlayerIndex = 1;
         public bool isPvPBattle = false;
@@ -426,6 +457,7 @@ namespace HommClone.World
             isReturningFromBattle = false;
             battleWon = false;
             ClearPendingSiege();
+            ClearPendingBattleRngSeed();
 
             int startingGold = isHard ? 1000 : 2500;
             int startingRes = isHard ? 10 : 20;
@@ -449,6 +481,7 @@ namespace HommClone.World
             defeatedMonsters.Clear();
             pendingBattleEnemyArmy.Clear();
             ClearPendingSiege();
+            ClearPendingBattleRngSeed();
 
             Faction p1Faction = player1Faction;
             Faction p2Faction = player2Faction;

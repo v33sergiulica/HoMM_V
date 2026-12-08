@@ -5,6 +5,7 @@ using HommClone.Grid;
 using HommClone.Creatures;
 using HommClone.Turns;
 using HommClone.Spells;
+using HommClone.Combat.Sync;
 
 namespace HommClone.Interaction
 {
@@ -20,11 +21,25 @@ namespace HommClone.Interaction
         private TurnManager _turnManager;
         private UI.BattleUIManager _uiManager;
 
+        private readonly BattleActionStateMachine<Network.NetBattleActionData> _remoteActionQueue =
+            new BattleActionStateMachine<Network.NetBattleActionData>();
         private bool _isBusy = false;
+        private bool _suppressAutoDrainOnBusyClear = false;
+        private Network.GameNetManager _subscribedNetManager = null;
+
         public bool IsBusy
         {
             get => _isBusy;
-            set => _isBusy = value;
+            set
+            {
+                bool wasBusy = _isBusy;
+                _isBusy = value;
+                _remoteActionQueue.SetBusy(value);
+                if (wasBusy && !value && !_suppressAutoDrainOnBusyClear)
+                {
+                    DrainPendingRemoteActions();
+                }
+            }
         }
 
         private CreatureStack _lastActiveStack = null;
@@ -49,16 +64,67 @@ namespace HommClone.Interaction
             _gridManager = FindFirstObjectByType<GridManager>();
             _turnManager = FindFirstObjectByType<TurnManager>();
             _uiManager = FindFirstObjectByType<UI.BattleUIManager>();
-            Network.GameNetManager.Instance?.NotifyBattleInteractionReady(this);
+
+            if (_turnManager != null)
+            {
+                _turnManager.OnTurnChanged += HandleTurnChanged;
+            }
+
+            _subscribedNetManager = Network.GameNetManager.Instance;
+            if (_subscribedNetManager != null)
+            {
+                _subscribedNetManager.OnDisconnected += HandlePeerDisconnected;
+                _subscribedNetManager.NotifyBattleInteractionReady(this);
+            }
         }
 
         private void OnDestroy()
         {
+            if (_turnManager != null)
+            {
+                _turnManager.OnTurnChanged -= HandleTurnChanged;
+            }
+
+            if (_subscribedNetManager != null)
+            {
+                _subscribedNetManager.OnDisconnected -= HandlePeerDisconnected;
+                _subscribedNetManager = null;
+            }
+
+            _remoteActionQueue.Reset();
+
             if (Instance == this)
             {
                 Network.GameNetManager.Instance?.NotifyBattleInteractionUnloaded(this);
                 Instance = null;
             }
+        }
+
+        public void ResetBattleSyncState()
+        {
+            _suppressAutoDrainOnBusyClear = true;
+            try
+            {
+                _isBusy = false;
+                _remoteActionQueue.Reset();
+            }
+            finally
+            {
+                _suppressAutoDrainOnBusyClear = false;
+            }
+        }
+
+        private void HandleTurnChanged()
+        {
+            if (!_isBusy && !_suppressAutoDrainOnBusyClear)
+            {
+                DrainPendingRemoteActions();
+            }
+        }
+
+        private void HandlePeerDisconnected(string reason)
+        {
+            _remoteActionQueue.ClearPendingQueue();
         }
 
         private void Update()
@@ -222,7 +288,7 @@ namespace HommClone.Interaction
 
                     if (Mouse.current.leftButton.wasPressedThisFrame)
                     {
-                        _isBusy = true;
+                        IsBusy = true;
                         ClearHighlights();
                         if (_uiManager != null) _uiManager.HideHoverTooltip();
 
@@ -404,7 +470,7 @@ namespace HommClone.Interaction
 
                         if (Mouse.current.leftButton.wasPressedThisFrame)
                         {
-                            _isBusy = true;
+                            IsBusy = true;
                             ClearHighlights();
                             if (_uiManager != null) _uiManager.HideHoverTooltip();
 
@@ -499,7 +565,7 @@ namespace HommClone.Interaction
 
                         if (Mouse.current.leftButton.wasPressedThisFrame)
                         {
-                            _isBusy = true;
+                            IsBusy = true;
                             ClearHighlights();
                             if (_uiManager != null) _uiManager.HideHoverTooltip();
 
@@ -650,7 +716,7 @@ namespace HommClone.Interaction
 
                             if (Mouse.current.leftButton.wasPressedThisFrame)
                             {
-                                _isBusy = true;
+                                IsBusy = true;
                                 ClearHighlights();
                                 if (_uiManager != null) _uiManager.HideHoverTooltip();
 
@@ -756,7 +822,7 @@ namespace HommClone.Interaction
 
                         if (Mouse.current.leftButton.wasPressedThisFrame)
                         {
-                            _isBusy = true;
+                            IsBusy = true;
                             ClearHighlights();
 
                             var net = Network.GameNetManager.Instance;
@@ -919,8 +985,34 @@ namespace HommClone.Interaction
 
         private void EndTurn()
         {
-            _isBusy = false;
-            _turnManager.ExecuteAction();
+            _suppressAutoDrainOnBusyClear = true;
+            try
+            {
+                IsBusy = false;
+                if (_turnManager != null)
+                {
+                    _turnManager.ExecuteAction();
+                }
+            }
+            finally
+            {
+                _suppressAutoDrainOnBusyClear = false;
+            }
+
+            DrainPendingRemoteActions();
+        }
+
+        private void DrainPendingRemoteActions()
+        {
+            if (_isBusy || _remoteActionQueue.PendingCount == 0)
+            {
+                return;
+            }
+
+            _remoteActionQueue.DrainReadyActions(
+                ValidateRemoteActionState,
+                ExecuteValidatedRemoteAction,
+                LogRejectedRemoteAction);
         }
         public void StartSpellTargeting(Spells.Spell spell)
         {
@@ -941,176 +1033,367 @@ namespace HommClone.Interaction
 
         public void ExecuteRemoteBattleAction(Network.NetBattleActionData action)
         {
-            if (action == null) return;
-            Debug.Log($"[BattleInteractionManager] Executing remote BattleAction: {action.actionType}");
+            var net = Network.GameNetManager.Instance;
+            if (net == null || net.CurrentMode == Network.NetGameMode.Hotseat)
+            {
+                return;
+            }
+
+            _remoteActionQueue.ReceiveRemoteAction(
+                action != null ? action.sequenceId : 0,
+                action != null ? action.sourcePlayerIndex : 0,
+                net.LocalPlayerIndex,
+                action,
+                ValidateRemoteActionState,
+                ExecuteValidatedRemoteAction,
+                LogRejectedRemoteAction);
+        }
+
+        private void LogRejectedRemoteAction(int sequenceId, Network.NetBattleActionData action, BattleActionRejectReason reason)
+        {
+            string actionLabel = action != null ? action.actionType.ToString() : "null";
+            int sender = action != null ? action.sourcePlayerIndex : 0;
+            Debug.LogWarning($"[BattleInteractionManager] Rejected remote BattleAction '{actionLabel}' (seq {sequenceId}, P{sender}): {reason}.");
+        }
+
+        private static Spells.Spell ResolveSpellByName(string spellName)
+        {
+            if (string.IsNullOrEmpty(spellName)) return null;
+
+            var allSpells = new List<Spells.Spell>(Resources.LoadAll<Spells.Spell>(""));
+            if (allSpells.Count == 0)
+            {
+                allSpells.AddRange(Resources.FindObjectsOfTypeAll<Spells.Spell>());
+            }
+
+            return allSpells.Find(s => s != null && s.SpellName == spellName);
+        }
+
+        private bool IsDestinationFootprintAvailable(CreatureStack movingStack, Vector2Int destination)
+        {
+            if (_gridManager == null || movingStack == null) return false;
+
+            int maxOffset = movingStack.IsLarge ? 1 : 0;
+            for (int dx = 0; dx <= maxOffset; dx++)
+            {
+                for (int dy = 0; dy <= maxOffset; dy++)
+                {
+                    Vector2Int checkPos = new Vector2Int(destination.x + dx, destination.y + dy);
+                    if (_gridManager.GetTileAt(checkPos) == null)
+                    {
+                        return false;
+                    }
+
+                    CreatureStack occupant = _gridManager.GetCreatureAt(checkPos);
+                    if (occupant != null && occupant != movingStack && !occupant.IsDead)
+                    {
+                        return false;
+                    }
+                }
+            }
+
+            return true;
+        }
+
+        private bool IsCombatFinished()
+        {
+            if (_turnManager == null) return false;
+            if (_turnManager.ActiveUnit == null) return true;
+
+            bool p1Alive = false;
+            bool p2Alive = false;
+            foreach (var stack in _turnManager.ActiveStacks)
+            {
+                if (stack == null || stack.IsDead) continue;
+                if (stack.PlayerIndex == 1) p1Alive = true;
+                else if (stack.PlayerIndex == 2) p2Alive = true;
+            }
+
+            return !p1Alive || !p2Alive;
+        }
+
+        private BattleActionRejectReason ValidateRemoteActionState(Network.NetBattleActionData action)
+        {
+            if (action == null) return BattleActionRejectReason.NullPayload;
+            if (_turnManager == null) return BattleActionRejectReason.NotInCombatPhase;
+
+            var setup = BattleSetupManager.Instance ?? FindFirstObjectByType<BattleSetupManager>();
+            if (setup != null && setup.CurrentState != BattleSetupManager.SetupState.Combat)
+            {
+                return BattleActionRejectReason.NotInCombatPhase;
+            }
+
+            if (action.actionType == Network.NetBattleActionType.ReturnToWorld)
+            {
+                return IsCombatFinished()
+                    ? BattleActionRejectReason.None
+                    : BattleActionRejectReason.InvalidActionState;
+            }
+
+            ITimelineParticipant activeUnit = _turnManager.ActiveUnit;
+            if (activeUnit == null || (activeUnit is MonoBehaviour mb && mb == null) || activeUnit.IsDead)
+            {
+                return BattleActionRejectReason.InvalidActor;
+            }
+
+            if (activeUnit.PlayerIndex != action.sourcePlayerIndex)
+            {
+                return BattleActionRejectReason.WrongTurn;
+            }
+
+            switch (action.actionType)
+            {
+                case Network.NetBattleActionType.Wait:
+                case Network.NetBattleActionType.Defend:
+                    return BattleActionRejectReason.None;
+
+                case Network.NetBattleActionType.Move:
+                {
+                    if (_gridManager == null) return BattleActionRejectReason.InvalidActionState;
+                    if (!(activeUnit is CreatureStack moveStack) || moveStack.IsDead || moveStack.GridPosition != action.unitPos)
+                    {
+                        return BattleActionRejectReason.InvalidActor;
+                    }
+                    if (action.path == null || action.path.Count == 0)
+                    {
+                        return BattleActionRejectReason.InvalidActionState;
+                    }
+                    Vector2Int dest = action.path[action.path.Count - 1];
+                    if (!IsDestinationFootprintAvailable(moveStack, dest))
+                    {
+                        return BattleActionRejectReason.InvalidTarget;
+                    }
+                    return BattleActionRejectReason.None;
+                }
+
+                case Network.NetBattleActionType.MeleeAttack:
+                {
+                    if (_gridManager == null) return BattleActionRejectReason.InvalidActionState;
+                    if (!(activeUnit is CreatureStack attacker) || attacker.IsDead || attacker.GridPosition != action.unitPos)
+                    {
+                        return BattleActionRejectReason.InvalidActor;
+                    }
+                    CreatureStack target = _gridManager.GetCreatureAt(action.targetPos);
+                    if (target == null || target.IsDead || target.IsHero || target.PlayerIndex == attacker.PlayerIndex)
+                    {
+                        return BattleActionRejectReason.InvalidTarget;
+                    }
+                    if (action.path != null && action.path.Count > 0)
+                    {
+                        Vector2Int stepDest = action.path[action.path.Count - 1];
+                        if (!IsDestinationFootprintAvailable(attacker, stepDest))
+                        {
+                            return BattleActionRejectReason.InvalidTarget;
+                        }
+                    }
+                    return BattleActionRejectReason.None;
+                }
+
+                case Network.NetBattleActionType.RangedAttack:
+                {
+                    if (_gridManager == null) return BattleActionRejectReason.InvalidActionState;
+                    if (!(activeUnit is CreatureStack attacker) || attacker.IsDead || attacker.GridPosition != action.unitPos)
+                    {
+                        return BattleActionRejectReason.InvalidActor;
+                    }
+                    if (!attacker.CanShoot())
+                    {
+                        return BattleActionRejectReason.InvalidActionState;
+                    }
+                    CreatureStack target = _gridManager.GetCreatureAt(action.targetPos);
+                    if (target == null || target.IsDead || target.IsHero || target.PlayerIndex == attacker.PlayerIndex)
+                    {
+                        return BattleActionRejectReason.InvalidTarget;
+                    }
+                    return BattleActionRejectReason.None;
+                }
+
+                case Network.NetBattleActionType.HeroAttack:
+                {
+                    if (_gridManager == null) return BattleActionRejectReason.InvalidActionState;
+                    if (!(activeUnit is Heroes.Hero hero) || hero.IsDead || hero.PlayerIndex != action.sourcePlayerIndex)
+                    {
+                        return BattleActionRejectReason.InvalidActor;
+                    }
+                    CreatureStack target = _gridManager.GetCreatureAt(action.targetPos);
+                    if (target == null || target.IsDead || target.IsHero || target.PlayerIndex == hero.PlayerIndex)
+                    {
+                        return BattleActionRejectReason.InvalidTarget;
+                    }
+                    return BattleActionRejectReason.None;
+                }
+
+                case Network.NetBattleActionType.CastSpell:
+                {
+                    if (_gridManager == null) return BattleActionRejectReason.InvalidActionState;
+                    int casterMana;
+                    if (activeUnit is Heroes.Hero heroCaster)
+                    {
+                        if (heroCaster.IsDead) return BattleActionRejectReason.InvalidActor;
+                        casterMana = heroCaster.CurrentMana;
+                    }
+                    else if (activeUnit is CreatureStack stackCaster)
+                    {
+                        if (stackCaster.IsDead || stackCaster.GridPosition != action.unitPos)
+                        {
+                            return BattleActionRejectReason.InvalidActor;
+                        }
+                        casterMana = stackCaster.CurrentMana;
+                    }
+                    else
+                    {
+                        return BattleActionRejectReason.InvalidActor;
+                    }
+
+                    Spells.Spell spell = ResolveSpellByName(action.spellName);
+                    if (spell == null || casterMana < spell.ManaCost)
+                    {
+                        return BattleActionRejectReason.InvalidActionState;
+                    }
+
+                    CreatureStack target = _gridManager.GetCreatureAt(action.targetPos);
+                    if (target == null || target.IsDead)
+                    {
+                        return BattleActionRejectReason.InvalidTarget;
+                    }
+
+                    bool isBuff = (spell.Type == Spells.SpellType.Buff);
+                    if (isBuff && target.PlayerIndex != activeUnit.PlayerIndex)
+                    {
+                        return BattleActionRejectReason.InvalidTarget;
+                    }
+                    if (!isBuff && target.PlayerIndex == activeUnit.PlayerIndex)
+                    {
+                        return BattleActionRejectReason.InvalidTarget;
+                    }
+
+                    return BattleActionRejectReason.None;
+                }
+
+                default:
+                    return BattleActionRejectReason.InvalidActionState;
+            }
+        }
+
+        private void ExecuteValidatedRemoteAction(Network.NetBattleActionData action)
+        {
+            Debug.Log($"[BattleInteractionManager] Executing remote BattleAction: {action.actionType} (seq {action.sequenceId})");
 
             switch (action.actionType)
             {
                 case Network.NetBattleActionType.Move:
                 {
-                    CreatureStack stack = _gridManager != null ? _gridManager.GetCreatureAt(action.unitPos) : null;
-                    if (stack == null && _turnManager != null && _turnManager.ActiveUnit is CreatureStack activeStack)
+                    CreatureStack stack = _turnManager.ActiveUnit as CreatureStack;
+                    IsBusy = true;
+                    stack.LastAction = CreatureStack.StackLastActionType.Move;
+                    StartCoroutine(stack.MoveAlongPathCoroutine(action.path, () =>
                     {
-                        stack = activeStack;
-                    }
-                    if (stack != null && action.path != null && action.path.Count > 0)
-                    {
-                        _isBusy = true;
-                        stack.LastAction = CreatureStack.StackLastActionType.Move;
-                        StartCoroutine(stack.MoveAlongPathCoroutine(action.path, () =>
-                        {
-                            EndTurn();
-                        }));
-                    }
+                        EndTurn();
+                    }));
                     break;
                 }
 
                 case Network.NetBattleActionType.MeleeAttack:
                 {
-                    CreatureStack attacker = _gridManager != null ? _gridManager.GetCreatureAt(action.unitPos) : null;
-                    if (attacker == null && _turnManager != null && _turnManager.ActiveUnit is CreatureStack activeStack)
+                    CreatureStack attacker = _turnManager.ActiveUnit as CreatureStack;
+                    CreatureStack target = _gridManager.GetCreatureAt(action.targetPos);
+                    IsBusy = true;
+                    attacker.LastAction = CreatureStack.StackLastActionType.Attack;
+                    if (action.path != null && action.path.Count > 0)
                     {
-                        attacker = activeStack;
-                    }
-                    CreatureStack target = _gridManager != null ? _gridManager.GetCreatureAt(action.targetPos) : null;
-
-                    if (attacker != null && target != null)
-                    {
-                        _isBusy = true;
-                        attacker.LastAction = CreatureStack.StackLastActionType.Attack;
-                        if (action.path != null && action.path.Count > 0)
-                        {
-                            StartCoroutine(attacker.MoveAlongPathCoroutine(action.path, () =>
-                            {
-                                StartCoroutine(attacker.MeleeAttackCoroutine(target, () =>
-                                {
-                                    EndTurn();
-                                }));
-                            }, target));
-                        }
-                        else
+                        StartCoroutine(attacker.MoveAlongPathCoroutine(action.path, () =>
                         {
                             StartCoroutine(attacker.MeleeAttackCoroutine(target, () =>
                             {
                                 EndTurn();
                             }));
-                        }
+                        }, target));
+                    }
+                    else
+                    {
+                        StartCoroutine(attacker.MeleeAttackCoroutine(target, () =>
+                        {
+                            EndTurn();
+                        }));
                     }
                     break;
                 }
 
                 case Network.NetBattleActionType.RangedAttack:
                 {
-                    CreatureStack attacker = _gridManager != null ? _gridManager.GetCreatureAt(action.unitPos) : null;
-                    if (attacker == null && _turnManager != null && _turnManager.ActiveUnit is CreatureStack activeStack)
+                    CreatureStack attacker = _turnManager.ActiveUnit as CreatureStack;
+                    CreatureStack target = _gridManager.GetCreatureAt(action.targetPos);
+                    IsBusy = true;
+                    attacker.LastAction = CreatureStack.StackLastActionType.Attack;
+                    StartCoroutine(attacker.RangedAttackCoroutine(target, () =>
                     {
-                        attacker = activeStack;
-                    }
-                    CreatureStack target = _gridManager != null ? _gridManager.GetCreatureAt(action.targetPos) : null;
-
-                    if (attacker != null && target != null)
-                    {
-                        _isBusy = true;
-                        attacker.LastAction = CreatureStack.StackLastActionType.Attack;
-                        StartCoroutine(attacker.RangedAttackCoroutine(target, () =>
-                        {
-                            EndTurn();
-                        }));
-                    }
+                        EndTurn();
+                    }));
                     break;
                 }
 
                 case Network.NetBattleActionType.HeroAttack:
                 {
-                    Heroes.Hero hero = null;
-                    var heroes = FindObjectsByType<Heroes.Hero>(FindObjectsSortMode.None);
-                    int pIndex = action.sourcePlayerIndex > 0 ? action.sourcePlayerIndex : (_turnManager != null && _turnManager.ActiveUnit is Heroes.Hero ah ? ah.PlayerIndex : 1);
-                    foreach (var h in heroes)
+                    Heroes.Hero hero = _turnManager.ActiveUnit as Heroes.Hero;
+                    CreatureStack target = _gridManager.GetCreatureAt(action.targetPos);
+                    IsBusy = true;
+                    StartCoroutine(hero.DirectAttackCoroutine(target, () =>
                     {
-                        if (h != null && h.PlayerIndex == pIndex)
-                        {
-                            hero = h;
-                            break;
-                        }
-                    }
-                    CreatureStack target = _gridManager != null ? _gridManager.GetCreatureAt(action.targetPos) : null;
-                    if (hero != null && target != null)
-                    {
-                        _isBusy = true;
-                        StartCoroutine(hero.DirectAttackCoroutine(target, () =>
-                        {
-                            EndTurn();
-                        }));
-                    }
-                    else
-                    {
-                        Debug.LogWarning($"[ExecuteRemoteBattleAction] HeroAttack target or hero was null (hero: {hero != null}, target: {target != null}) at {action.targetPos}. Advancing turn.");
                         EndTurn();
-                    }
+                    }));
                     break;
                 }
 
                 case Network.NetBattleActionType.CastSpell:
                 {
-                    var allSpells = new List<Spells.Spell>(Resources.LoadAll<Spells.Spell>(""));
-                    if (allSpells.Count == 0) allSpells.AddRange(Resources.FindObjectsOfTypeAll<Spells.Spell>());
-                    Spells.Spell spell = allSpells.Find(s => s != null && s.SpellName == action.spellName);
-
-                    CreatureStack target = _gridManager != null ? _gridManager.GetCreatureAt(action.targetPos) : null;
-                    if (spell != null && target != null)
+                    Spells.Spell spell = ResolveSpellByName(action.spellName);
+                    CreatureStack target = _gridManager.GetCreatureAt(action.targetPos);
+                    IsBusy = true;
+                    if (_turnManager.ActiveUnit is Heroes.Hero hero)
                     {
-                        _isBusy = true;
-                        if (_turnManager != null && _turnManager.ActiveUnit is Heroes.Hero hero)
-                        {
-                            StartCoroutine(hero.CastSpellCoroutine(spell, target, () =>
-                            {
-                                EndTurn();
-                            }));
-                        }
-                        else if (_turnManager != null && _turnManager.ActiveUnit is CreatureStack stack)
-                        {
-                            StartCoroutine(stack.CastSpellCoroutine(spell, target, () =>
-                            {
-                                EndTurn();
-                            }));
-                        }
-                        else
+                        StartCoroutine(hero.CastSpellCoroutine(spell, target, () =>
                         {
                             EndTurn();
-                        }
+                        }));
                     }
-                    else
+                    else if (_turnManager.ActiveUnit is CreatureStack stack)
                     {
-                        Debug.LogWarning($"[ExecuteRemoteBattleAction] CastSpell target or spell was null (spell: {spell != null}, target: {target != null}). Advancing turn.");
-                        EndTurn();
+                        StartCoroutine(stack.CastSpellCoroutine(spell, target, () =>
+                        {
+                            EndTurn();
+                        }));
                     }
                     break;
                 }
 
                 case Network.NetBattleActionType.Wait:
                 {
-                    if (_turnManager != null)
-                    {
-                        _turnManager.ExecuteWait();
-                    }
+                    _turnManager.ExecuteWait();
                     break;
                 }
 
                 case Network.NetBattleActionType.Defend:
                 {
-                    if (_turnManager != null)
-                    {
-                        _turnManager.ExecuteDefend();
-                    }
+                    _turnManager.ExecuteDefend();
                     break;
                 }
 
                 case Network.NetBattleActionType.ReturnToWorld:
                 {
-                    var ui = FindFirstObjectByType<UI.BattleUIManager>();
-                    if (ui != null)
+                    _remoteActionQueue.ClearPendingQueue();
+                    var net = Network.GameNetManager.Instance;
+                    if (net != null) net.SetSuppressReturnToWorldBroadcast(true);
+                    try
                     {
-                        ui.ReturnToWorldMap();
+                        var ui = _uiManager ?? FindFirstObjectByType<UI.BattleUIManager>();
+                        if (ui != null)
+                        {
+                            ui.ReturnToWorldMap();
+                        }
+                    }
+                    finally
+                    {
+                        if (net != null) net.SetSuppressReturnToWorldBroadcast(false);
                     }
                     break;
                 }

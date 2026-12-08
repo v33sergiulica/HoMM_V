@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Linq;
 using HommClone.Creatures;
 using HommClone.Grid;
+using HommClone.Combat.Sync;
 
 namespace HommClone.Turns
 {
@@ -98,47 +99,78 @@ namespace HommClone.Turns
 
         private void Update()
         {
-            if (Keyboard.current != null)
+#if UNITY_EDITOR
+            if (Keyboard.current == null)
+                return;
+
+            var net = HommClone.Network.GameNetManager.Instance;
+            if (net != null && (net.CurrentMode != HommClone.Network.NetGameMode.Hotseat || net.IsConnected))
+                return;
+
+            var gdm = HommClone.World.GameDataManager.Instance;
+            if (gdm != null && gdm.gameMode == HommClone.World.GameDataManager.GameMode.OnlineLan)
+                return;
+
+            if (IsAnyInputFieldFocused())
+                return;
+
+            // Press 'T' to simulate a standard Action -> Resets ATB to 0
+            if (Keyboard.current.tKey.wasPressedThisFrame)
             {
-                // Press 'T' to simulate a standard Action -> Resets ATB to 0
-                if (Keyboard.current.tKey.wasPressedThisFrame)
+                if (_activeParticipant != null)
                 {
-                    if (_activeParticipant != null)
-                    {
-                        Debug.Log($"[Test Input] {_activeParticipant.Name} performs Action. Ending turn.");
-                        ExecuteAction();
-                        PrintTimelinePrediction();
-                    }
-                }
-
-                // Press 'Y' to simulate a Wait Action -> Resets ATB to 50
-                if (Keyboard.current.yKey.wasPressedThisFrame)
-                {
-                    if (_activeParticipant != null)
-                    {
-                        Debug.Log($"[Test Input] {_activeParticipant.Name} WAITS. Ending turn.");
-                        ExecuteWait();
-                        PrintTimelinePrediction();
-                    }
-                }
-
-                // Press 'U' to simulate a Defend Action -> Resets ATB to 0 & adds defense
-                if (Keyboard.current.uKey.wasPressedThisFrame)
-                {
-                    if (_activeParticipant != null)
-                    {
-                        Debug.Log($"[Test Input] {_activeParticipant.Name} DEFENDS. Ending turn.");
-                        ExecuteDefend();
-                        PrintTimelinePrediction();
-                    }
-                }
-
-                // Press 'P' to highlight reachable tiles for the active stack (if it's a CreatureStack)
-                if (Keyboard.current.pKey.wasPressedThisFrame)
-                {
-                    HighlightActiveReachableTiles();
+                    Debug.Log($"[Test Input] {_activeParticipant.Name} performs Action. Ending turn.");
+                    ExecuteAction();
+                    PrintTimelinePrediction();
                 }
             }
+
+            // Press 'Y' to simulate a Wait Action -> Resets ATB to 50
+            if (Keyboard.current.yKey.wasPressedThisFrame)
+            {
+                if (_activeParticipant != null)
+                {
+                    Debug.Log($"[Test Input] {_activeParticipant.Name} WAITS. Ending turn.");
+                    ExecuteWait();
+                    PrintTimelinePrediction();
+                }
+            }
+
+            // Press 'U' to simulate a Defend Action -> Resets ATB to 0 & adds defense
+            if (Keyboard.current.uKey.wasPressedThisFrame)
+            {
+                if (_activeParticipant != null)
+                {
+                    Debug.Log($"[Test Input] {_activeParticipant.Name} DEFENDS. Ending turn.");
+                    ExecuteDefend();
+                    PrintTimelinePrediction();
+                }
+            }
+
+            // Press 'P' to highlight reachable tiles for the active stack (if it's a CreatureStack)
+            if (Keyboard.current.pKey.wasPressedThisFrame)
+            {
+                HighlightActiveReachableTiles();
+            }
+#endif
+        }
+
+#if UNITY_EDITOR
+        private static bool IsAnyInputFieldFocused()
+        {
+            var eventSystem = UnityEngine.EventSystems.EventSystem.current;
+            if (eventSystem == null) return false;
+
+            GameObject selected = eventSystem.currentSelectedGameObject;
+            if (selected == null) return false;
+
+            var tmpInput = selected.GetComponent<TMPro.TMP_InputField>() ?? selected.GetComponentInParent<TMPro.TMP_InputField>();
+            if (tmpInput != null && tmpInput.isFocused) return true;
+
+            var legacyInput = selected.GetComponent<UnityEngine.UI.InputField>() ?? selected.GetComponentInParent<UnityEngine.UI.InputField>();
+            if (legacyInput != null && legacyInput.isFocused) return true;
+
+            return false;
         }
 
         private void PrintTimelinePrediction()
@@ -224,6 +256,7 @@ namespace HommClone.Turns
 
             Debug.Log($"[Test Highlight] Highlighting {reachable.Count} reachable tiles for {activeStack.gameObject.name} (Speed: {activeStack.Data.Speed}, Flying: {activeStack.Data.IsFlying})");
         }
+#endif
 
         /// <summary>
         /// Registers a new stack in the turn engine (useful for dynamically spawned creatures).
@@ -386,7 +419,7 @@ namespace HommClone.Turns
                 if (!isPvP && nextParticipant is CreatureStack activeStack && activeStack.Morale < 0)
                 {
                     float badMoraleChance = Mathf.Clamp(-activeStack.Morale * 0.1f, 0f, 1f);
-                    if (Random.value < badMoraleChance)
+                    if (BattleRng.Shared.NextFloat() < badMoraleChance)
                     {
                         Debug.Log($"[Bad Morale] {activeStack.gameObject.name} got Bad Morale! Turn skipped, ATB set to 50.");
                         activeStack.ATB = 50f;
@@ -429,7 +462,7 @@ namespace HommClone.Turns
             if (!isPvP && _activeParticipant is CreatureStack activeStack && activeStack.Morale > 0 && !activeStack.HasHadGoodMoraleExtraTurn)
             {
                 float moraleChance = Mathf.Clamp(activeStack.Morale * 0.1f, 0f, 1f);
-                if (Random.value < moraleChance)
+                if (BattleRng.Shared.NextFloat() < moraleChance)
                 {
                     activeStack.HasHadGoodMoraleExtraTurn = true;
                     activeStack.ATB = 50f;
@@ -506,10 +539,10 @@ namespace HommClone.Turns
                 stack.LastAction = CreatureStack.StackLastActionType.Defend;
                 stack.ApplyDefendBonus(defendBonusAmount);
 
-                if (stack.Morale > 0 && !stack.HasHadGoodMoraleExtraTurn)
+                if (!isPvP && stack.Morale > 0 && !stack.HasHadGoodMoraleExtraTurn)
                 {
                     float moraleChance = Mathf.Clamp(stack.Morale * 0.1f, 0f, 1f);
-                    if (Random.value < moraleChance)
+                    if (BattleRng.Shared.NextFloat() < moraleChance)
                     {
                         stack.HasHadGoodMoraleExtraTurn = true;
                         stack.ATB = 50f;

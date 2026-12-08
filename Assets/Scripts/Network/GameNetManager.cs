@@ -14,6 +14,7 @@ using HommClone.World;
 using HommClone.UI;
 using HommClone.Network.Framing;
 using HommClone.Network.Sync;
+using HommClone.Combat.Sync;
 
 namespace HommClone.Network
 {
@@ -85,6 +86,7 @@ namespace HommClone.Network
     [System.Serializable]
     public class NetBattleActionData
     {
+        public int sequenceId;
         public NetBattleActionType actionType;
         public int sourcePlayerIndex;
         public Vector2Int unitPos;
@@ -98,6 +100,7 @@ namespace HommClone.Network
     public class NetStartPvPBattleData
     {
         public int initiatorPlayerIndex;
+        public int battleRngSeed;
         public string gameStateJson;
     }
 
@@ -171,8 +174,28 @@ namespace HommClone.Network
         private WorldMapManager _registeredWorldMap;
         private HommClone.Turns.BattleSetupManager _registeredBattleSetup;
         private HommClone.Interaction.BattleInteractionManager _registeredBattleInteraction;
+        private int _outboundBattleSequenceId = 0;
+        private bool _suppressReturnToWorldBroadcast = false;
 
         public NetSceneId RemotePeerReadyScene => _sceneHandshake.RemoteReadyScene;
+        public int LastOutboundBattleSequenceId => _outboundBattleSequenceId;
+
+        public void ResetBattleActionSequence()
+        {
+            _outboundBattleSequenceId = 0;
+            _suppressReturnToWorldBroadcast = false;
+        }
+
+        public void SetSuppressReturnToWorldBroadcast(bool suppress)
+        {
+            _suppressReturnToWorldBroadcast = suppress;
+        }
+
+        private static int GenerateNonZeroBattleSeed()
+        {
+            int seed = Guid.NewGuid().GetHashCode();
+            return seed != 0 ? seed : 1;
+        }
 
         // TCP Networking
         private readonly object _connectionLock = new object();
@@ -609,6 +632,7 @@ namespace HommClone.Network
                 if (_activeSessionId != sessionId) return;
 
                 _isEndTurnRequestPending = false;
+                ResetBattleActionSequence();
                 ResetSceneHandshakeRetainingLiveControllers();
                 LastDisconnectReason = safeReason;
                 UpdateTurnWaitingScreen(announceIfMyTurn: false);
@@ -789,6 +813,7 @@ namespace HommClone.Network
                         var gdm = GameDataManager.GetOrCreateInstance();
                         if (gdm == null) return;
 
+                        int syncedBattleSeed = 0;
                         if (!string.IsNullOrEmpty(pvpPayloadJson))
                         {
                             NetStartPvPBattleData pvpData = null;
@@ -808,6 +833,8 @@ namespace HommClone.Network
                                 return;
                             }
 
+                            syncedBattleSeed = pvpData.battleRngSeed;
+
                             if (!string.IsNullOrEmpty(pvpData.gameStateJson))
                             {
                                 bool isFromClient = (_currentMode == NetGameMode.Host);
@@ -820,7 +847,16 @@ namespace HommClone.Network
                             }
                         }
 
-                        Debug.Log("[GameNetManager] Received Start PvP Battle with pre-battle sync! Loading Battle Scene...");
+                        if (syncedBattleSeed == 0)
+                        {
+                            syncedBattleSeed = GenerateNonZeroBattleSeed();
+                        }
+
+                        gdm.SetPendingBattleRngSeed(syncedBattleSeed);
+                        BattleRng.InitializeShared(syncedBattleSeed);
+                        ResetBattleActionSequence();
+
+                        Debug.Log($"[GameNetManager] Received Start PvP Battle with pre-battle sync (RNG seed {syncedBattleSeed})! Loading Battle Scene...");
                         gdm.ClearPendingSiege();
                         gdm.isPvPBattle = true;
                         _sceneHandshake.BeginTransitionToBattle();
@@ -1097,10 +1133,20 @@ namespace HommClone.Network
                 return;
             }
 
+            int battleSeed = GenerateNonZeroBattleSeed();
+            var gdm = GameDataManager.GetOrCreateInstance();
+            if (gdm != null)
+            {
+                gdm.SetPendingBattleRngSeed(battleSeed);
+            }
+            BattleRng.InitializeShared(battleSeed);
+            ResetBattleActionSequence();
+
             string snapshotJson = SaveSystem.GetCurrentGameStateJson();
             var pvpData = new NetStartPvPBattleData
             {
                 initiatorPlayerIndex = _localPlayerIndex,
+                battleRngSeed = battleSeed,
                 gameStateJson = snapshotJson
             };
             string json = JsonUtility.ToJson(pvpData);
@@ -1108,13 +1154,20 @@ namespace HommClone.Network
 
             _sceneHandshake.BeginTransitionToBattle();
             SendPacket(NetPacketType.StartPvPBattle, payload);
-            Debug.Log($"[GameNetManager] Broadcasted Start PvP Battle with authoritative pre-battle state ({json.Length} chars) to opponent.");
+            Debug.Log($"[GameNetManager] Broadcasted Start PvP Battle with authoritative pre-battle state ({json.Length} chars, RNG seed {battleSeed}) to opponent.");
         }
 
         public void BroadcastBattleAction(NetBattleActionData action)
         {
             if (action == null) return;
+            if (action.actionType == NetBattleActionType.ReturnToWorld && _suppressReturnToWorldBroadcast)
+            {
+                _sceneHandshake.BeginTransitionToWorld();
+                return;
+            }
+
             action.sourcePlayerIndex = _localPlayerIndex;
+            action.sequenceId = ++_outboundBattleSequenceId;
             string json = JsonUtility.ToJson(action);
             byte[] payload = Encoding.UTF8.GetBytes(json);
             SendPacket(NetPacketType.BattleAction, payload);
@@ -1122,7 +1175,7 @@ namespace HommClone.Network
             {
                 _sceneHandshake.BeginTransitionToWorld();
             }
-            Debug.Log($"[GameNetManager] Broadcasted BattleAction '{action.actionType}' to opponent.");
+            Debug.Log($"[GameNetManager] Broadcasted BattleAction '{action.actionType}' (seq {action.sequenceId}) to opponent.");
         }
 
         public void BroadcastDeploymentSync(NetDeploymentSyncData data)
@@ -1364,6 +1417,7 @@ namespace HommClone.Network
             _isEndTurnRequestPending = false;
             _hasReceivedInitialHostSync = false;
             _pendingHostStateJson = null;
+            ResetBattleActionSequence();
             ResetSceneHandshakeRetainingLiveControllers();
 
             if (hadPeer)
