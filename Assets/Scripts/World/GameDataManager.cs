@@ -446,6 +446,8 @@ namespace HommClone.World
             customSeed = seed;
             isGameLoadedFromSave = false;
             loadedSaveData = null;
+            p1ExploredFog = "";
+            p2ExploredFog = "";
             player1Faction = p1Faction;
             player2Faction = p2Faction;
 
@@ -475,10 +477,13 @@ namespace HommClone.World
         public void ResetSavedState()
         {
             savedMines.Clear();
+            savedDwellings.Clear();
             worldTowns.Clear();
             collectedChests.Clear();
             collectedPickables.Clear();
             defeatedMonsters.Clear();
+            p1ExploredFog = "";
+            p2ExploredFog = "";
             pendingBattleEnemyArmy.Clear();
             ClearPendingSiege();
             ClearPendingBattleRngSeed();
@@ -541,7 +546,17 @@ namespace HommClone.World
             public int ownerPlayerIndex;
         }
 
+        [System.Serializable]
+        public class SavedDwellingData
+        {
+            public Vector2Int gridPosition;
+            public int availableCount;
+        }
+
         public List<SavedMineData> savedMines = new List<SavedMineData>();
+        public List<SavedDwellingData> savedDwellings = new List<SavedDwellingData>();
+        public string p1ExploredFog = "";
+        public string p2ExploredFog = "";
         public List<HommClone.Towns.TownData> worldTowns = new List<HommClone.Towns.TownData>();
         public List<Vector2Int> collectedChests = new List<Vector2Int>();
         public List<Vector2Int> collectedPickables = new List<Vector2Int>();
@@ -622,6 +637,21 @@ namespace HommClone.World
         {
             var existing = savedMines.Find(m => m.gridPosition == pos);
             return existing != null ? existing.ownerPlayerIndex : defaultOwner;
+        }
+
+        public void SaveDwellingCount(Vector2Int pos, int count)
+        {
+            int safeCount = Mathf.Max(0, count);
+            if (savedDwellings == null) savedDwellings = new List<SavedDwellingData>();
+            var existing = savedDwellings.Find(d => d != null && d.gridPosition == pos);
+            if (existing != null)
+            {
+                existing.availableCount = safeCount;
+            }
+            else
+            {
+                savedDwellings.Add(new SavedDwellingData { gridPosition = pos, availableCount = safeCount });
+            }
         }
 
         public void ProcessDailyIncome()

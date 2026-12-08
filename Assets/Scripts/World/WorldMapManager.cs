@@ -141,7 +141,9 @@ namespace HommClone.World
             CheckPostBattleCleanup();
             FocusCameraOnActiveHero();
             UpdateUI();
-            WorldFogOfWarManager.GetOrCreateInstance().RefreshFogOfWar();
+            var fog = WorldFogOfWarManager.GetOrCreateInstance();
+            fog.RevealInitialVisionForAllPlayers();
+            fog.RefreshFogOfWar();
 
             net.NotifyWorldSceneReady(this);
             net.UpdateTurnWaitingScreen();
@@ -630,6 +632,12 @@ namespace HommClone.World
                             if (executablePath.Count > 1)
                             {
                                 Network.GameNetManager.GetOrCreateInstance().BroadcastHeroMove(_activeHero.PlayerIndex, executablePath, plannedRemainingMp);
+
+                                var camController = FindFirstObjectByType<WorldCameraController>();
+                                if (camController != null)
+                                {
+                                    camController.FollowHeroSmooth(_activeHero.transform);
+                                }
 
                                 StartCoroutine(_activeHero.MoveAlongPathCoroutine(executablePath, () => {
                                     UpdateUI();
@@ -1359,6 +1367,7 @@ namespace HommClone.World
 
                 FocusCameraOnActiveHero();
                 UpdateUI();
+                WorldFogOfWarManager.GetOrCreateInstance().RefreshFogOfWar();
 
                 var announce = UI.TurnAnnouncementUI.Instance;
                 if (announce == null)
@@ -1382,6 +1391,7 @@ namespace HommClone.World
 
                 FocusCameraOnActiveHero();
                 UpdateUI();
+                WorldFogOfWarManager.GetOrCreateInstance().RefreshFogOfWar();
 
                 var announce = UI.TurnAnnouncementUI.Instance;
                 if (announce == null)
@@ -1441,9 +1451,13 @@ namespace HommClone.World
                     _activeHero = h;
 
                     WorldCameraController camController = FindFirstObjectByType<WorldCameraController>();
+                    if (camController == null && Camera.main != null)
+                    {
+                        camController = Camera.main.gameObject.AddComponent<WorldCameraController>();
+                    }
                     if (camController != null)
                     {
-                        camController.SetTargetHero(h.transform);
+                        camController.SetTargetHero(h.transform, snap: true);
                     }
                     else if (Camera.main != null)
                     {

@@ -101,6 +101,7 @@ namespace HommClone.World
 
         public List<TownSaveData> worldTowns = new List<TownSaveData>();
         public List<GameDataManager.SavedMineData> savedMines = new List<GameDataManager.SavedMineData>();
+        public List<GameDataManager.SavedDwellingData> savedDwellings = new List<GameDataManager.SavedDwellingData>();
         public List<Vector2Int> collectedChests = new List<Vector2Int>();
         public List<Vector2Int> collectedPickables = new List<Vector2Int>();
         public List<Vector2Int> defeatedMonsters = new List<Vector2Int>();
@@ -176,10 +177,33 @@ namespace HommClone.World
                 player1Resources = CloneResources(gdm.player1Resources),
                 player2Resources = CloneResources(gdm.player2Resources),
                 savedMines = new List<GameDataManager.SavedMineData>(gdm.savedMines ?? new List<GameDataManager.SavedMineData>()),
+                savedDwellings = CloneSavedDwellings(gdm.savedDwellings),
                 collectedChests = new List<Vector2Int>(gdm.collectedChests ?? new List<Vector2Int>()),
                 collectedPickables = new List<Vector2Int>(gdm.collectedPickables ?? new List<Vector2Int>()),
                 defeatedMonsters = new List<Vector2Int>(gdm.defeatedMonsters ?? new List<Vector2Int>())
             };
+
+            // Snapshot live scene adventure dwellings (syncs to both save snapshot and GameDataManager)
+            WorldAdventureDwelling[] sceneDwellings = UnityEngine.Object.FindObjectsByType<WorldAdventureDwelling>(FindObjectsSortMode.None);
+            foreach (var dw in sceneDwellings)
+            {
+                if (dw == null) continue;
+                int safeCount = Mathf.Max(0, dw.AvailableCount);
+                gdm.SaveDwellingCount(dw.GridPosition, safeCount);
+                var existing = data.savedDwellings.Find(d => d != null && d.gridPosition == dw.GridPosition);
+                if (existing != null)
+                {
+                    existing.availableCount = safeCount;
+                }
+                else
+                {
+                    data.savedDwellings.Add(new GameDataManager.SavedDwellingData
+                    {
+                        gridPosition = dw.GridPosition,
+                        availableCount = safeCount
+                    });
+                }
+            }
 
             // Save Fog of War
             var fogManager = WorldFogOfWarManager.Instance;
@@ -308,6 +332,7 @@ namespace HommClone.World
                 gdm.player1Resources = CloneResources(data.player1Resources);
                 gdm.player2Resources = CloneResources(data.player2Resources);
                 gdm.savedMines = new List<GameDataManager.SavedMineData>(data.savedMines ?? new List<GameDataManager.SavedMineData>());
+                gdm.savedDwellings = CloneSavedDwellings(data.savedDwellings);
                 gdm.collectedChests = new List<Vector2Int>(data.collectedChests ?? new List<Vector2Int>());
                 gdm.collectedPickables = new List<Vector2Int>(data.collectedPickables ?? new List<Vector2Int>());
                 gdm.defeatedMonsters = new List<Vector2Int>(data.defeatedMonsters ?? new List<Vector2Int>());
@@ -441,6 +466,7 @@ namespace HommClone.World
                 gdm.player1Resources = CloneResources(data.player1Resources);
                 gdm.player2Resources = CloneResources(data.player2Resources);
                 gdm.savedMines = new List<GameDataManager.SavedMineData>(data.savedMines ?? new List<GameDataManager.SavedMineData>());
+                gdm.savedDwellings = CloneSavedDwellings(data.savedDwellings);
                 gdm.collectedChests = new List<Vector2Int>(data.collectedChests ?? new List<Vector2Int>());
                 gdm.collectedPickables = new List<Vector2Int>(data.collectedPickables ?? new List<Vector2Int>());
                 gdm.defeatedMonsters = new List<Vector2Int>(data.defeatedMonsters ?? new List<Vector2Int>());
@@ -560,6 +586,7 @@ namespace HommClone.World
                 gdm.player1Resources = CloneResources(data.player1Resources);
                 gdm.player2Resources = CloneResources(data.player2Resources);
                 gdm.savedMines = new List<GameDataManager.SavedMineData>(data.savedMines ?? new List<GameDataManager.SavedMineData>());
+                gdm.savedDwellings = CloneSavedDwellings(data.savedDwellings);
                 gdm.collectedChests = new List<Vector2Int>(data.collectedChests ?? new List<Vector2Int>());
                 gdm.collectedPickables = new List<Vector2Int>(data.collectedPickables ?? new List<Vector2Int>());
                 gdm.defeatedMonsters = new List<Vector2Int>(data.defeatedMonsters ?? new List<Vector2Int>());
@@ -689,6 +716,29 @@ namespace HommClone.World
                     }
                 }
             }
+
+            if (data.savedDwellings != null)
+            {
+                if (gdm.savedDwellings == null) gdm.savedDwellings = new List<GameDataManager.SavedDwellingData>();
+                foreach (var dw in data.savedDwellings)
+                {
+                    if (dw == null) continue;
+                    int incomingCount = Mathf.Max(0, dw.availableCount);
+                    var existing = gdm.savedDwellings.Find(d => d != null && d.gridPosition == dw.gridPosition);
+                    if (existing != null)
+                    {
+                        existing.availableCount = Mathf.Min(Mathf.Max(0, existing.availableCount), incomingCount);
+                    }
+                    else
+                    {
+                        gdm.savedDwellings.Add(new GameDataManager.SavedDwellingData
+                        {
+                            gridPosition = dw.gridPosition,
+                            availableCount = incomingCount
+                        });
+                    }
+                }
+            }
         }
 
         private static void SynchronizeClientTurnEntities(GameSaveData data, GameDataManager gdm, int clientPlayerIndex)
@@ -740,6 +790,23 @@ namespace HommClone.World
                     }
                 }
                 UI.ResourceBarUI.Instance?.InvalidateMineCache();
+            }
+
+            // 2b. Sync adventure dwelling available counts monotonically (lowered when client recruited)
+            if (gdm.savedDwellings != null && gdm.savedDwellings.Count > 0)
+            {
+                WorldAdventureDwelling[] allDwellings = UnityEngine.Object.FindObjectsByType<WorldAdventureDwelling>(FindObjectsSortMode.None);
+                foreach (var dw in allDwellings)
+                {
+                    if (dw == null) continue;
+                    var saved = gdm.savedDwellings.Find(d => d != null && d.gridPosition == dw.GridPosition);
+                    if (saved != null)
+                    {
+                        int clamped = Mathf.Min(Mathf.Max(0, dw.AvailableCount), Mathf.Max(0, saved.availableCount));
+                        dw.SetAvailableCount(clamped);
+                        saved.availableCount = clamped;
+                    }
+                }
             }
 
             // 3. Remove newly collected chests, pickables, and defeated monsters
@@ -849,6 +916,21 @@ namespace HommClone.World
             }
             UI.ResourceBarUI.Instance?.InvalidateMineCache();
 
+            // 2b. Sync Adventure Dwellings available counts
+            if (data.savedDwellings != null && data.savedDwellings.Count > 0)
+            {
+                WorldAdventureDwelling[] allDwellings = UnityEngine.Object.FindObjectsByType<WorldAdventureDwelling>(FindObjectsSortMode.None);
+                foreach (var dw in allDwellings)
+                {
+                    if (dw == null) continue;
+                    var saved = data.savedDwellings.Find(d => d != null && d.gridPosition == dw.GridPosition);
+                    if (saved != null)
+                    {
+                        dw.SetAvailableCount(saved.availableCount);
+                    }
+                }
+            }
+
             // 3. Remove Collected Chests & Pickables
             if (data.collectedChests != null)
             {
@@ -895,6 +977,22 @@ namespace HommClone.World
                 if (!string.IsNullOrEmpty(data.p2ExploredFog)) fog.LoadExploredString(2, data.p2ExploredFog);
                 fog.RefreshFogOfWar();
             }
+        }
+
+        private static List<GameDataManager.SavedDwellingData> CloneSavedDwellings(List<GameDataManager.SavedDwellingData> source)
+        {
+            var result = new List<GameDataManager.SavedDwellingData>();
+            if (source == null) return result;
+            foreach (var d in source)
+            {
+                if (d == null) continue;
+                result.Add(new GameDataManager.SavedDwellingData
+                {
+                    gridPosition = d.gridPosition,
+                    availableCount = Mathf.Max(0, d.availableCount)
+                });
+            }
+            return result;
         }
 
         private static PlayerResources CloneResources(PlayerResources source)

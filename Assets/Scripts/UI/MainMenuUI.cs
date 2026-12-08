@@ -691,7 +691,7 @@ namespace HommClone.UI
         {
             int idx = duelPresetDropdown != null ? duelPresetDropdown.value : 0;
             var gdm = GameDataManager.GetOrCreateInstance();
-            var allCreatures = new List<CreatureData>(Resources.FindObjectsOfTypeAll<CreatureData>());
+            var allCreatures = SaveSystem.GetAllCreatures();
 
             gdm.gameMode = GameDataManager.GameMode.QuickDuel;
             gdm.isPvPBattle = true;
@@ -699,42 +699,90 @@ namespace HommClone.UI
             gdm.battleWon = false;
             gdm.activePlayerIndex = 1;
 
-            gdm.player1Hero = new HeroData { heroName = "Commander Christian", attack = 4, defense = 4, spellPower = 3, knowledge = 3, level = 5 };
-            gdm.player2Hero = new HeroData { heroName = "Arch-Lich Sandro", attack = 3, defense = 3, spellPower = 5, knowledge = 5, level = 5 };
+            gdm.player1Hero = new HeroData { heroName = "Commander Christian", faction = idx == 1 ? Faction.Academy : Faction.Haven, attack = 4, defense = 4, spellPower = 3, knowledge = 3, level = 5 };
+            gdm.player2Hero = new HeroData { heroName = "Arch-Lich Sandro", faction = idx == 1 ? Faction.Inferno : Faction.Necropolis, attack = 3, defense = 3, spellPower = 5, knowledge = 5, level = 5 };
 
             gdm.player1Hero.army.Clear();
+            gdm.player2Hero.army.Clear();
             gdm.pendingBattleEnemyArmy.Clear();
 
-            // Populate P1 and P2 armies
+            // Populate P1 and P2 armies according to selected duel preset
             if (idx == 0)
             {
-                AddArmyUnit(gdm.player1Hero.army, allCreatures, "Peasant", 25);
-                AddArmyUnit(gdm.player1Hero.army, allCreatures, "Archer", 15);
-                AddArmyUnit(gdm.player1Hero.army, allCreatures, "Footman", 8);
+                AddArmyUnit(gdm.player1Hero.army, allCreatures, "Peasant", 25, Faction.Haven, 1);
+                AddArmyUnit(gdm.player1Hero.army, allCreatures, "Archer", 15, Faction.Haven, 2);
+                AddArmyUnit(gdm.player1Hero.army, allCreatures, "Footman", 8, Faction.Haven, 3);
+                AddArmyUnit(gdm.player1Hero.army, allCreatures, "Griffin", 4, Faction.Haven, 4);
 
-                AddArmyUnit(gdm.pendingBattleEnemyArmy, allCreatures, "Skeleton", 30);
-                AddArmyUnit(gdm.pendingBattleEnemyArmy, allCreatures, "Zombie", 18);
-                AddArmyUnit(gdm.pendingBattleEnemyArmy, allCreatures, "Vampire", 6);
+                AddArmyUnit(gdm.pendingBattleEnemyArmy, allCreatures, "Skeleton", 30, Faction.Necropolis, 1);
+                AddArmyUnit(gdm.pendingBattleEnemyArmy, allCreatures, "Zombie", 18, Faction.Necropolis, 2);
+                AddArmyUnit(gdm.pendingBattleEnemyArmy, allCreatures, "Vampire", 6, Faction.Necropolis, 4);
+                AddArmyUnit(gdm.pendingBattleEnemyArmy, allCreatures, "Lich", 3, Faction.Necropolis, 5);
+            }
+            else if (idx == 1)
+            {
+                AddArmyUnit(gdm.player1Hero.army, allCreatures, "Gremlin", 20, Faction.Academy, 1);
+                AddArmyUnit(gdm.player1Hero.army, allCreatures, "Gargoyle", 12, Faction.Academy, 2);
+                AddArmyUnit(gdm.player1Hero.army, allCreatures, "Golem", 6, Faction.Academy, 3);
+                AddArmyUnit(gdm.player1Hero.army, allCreatures, "Mage", 4, Faction.Academy, 4);
+
+                AddArmyUnit(gdm.pendingBattleEnemyArmy, allCreatures, "Imp", 25, Faction.Inferno, 1);
+                AddArmyUnit(gdm.pendingBattleEnemyArmy, allCreatures, "Demon", 14, Faction.Inferno, 2);
+                AddArmyUnit(gdm.pendingBattleEnemyArmy, allCreatures, "Hellhound", 8, Faction.Inferno, 3);
+                AddArmyUnit(gdm.pendingBattleEnemyArmy, allCreatures, "Succubus", 3, Faction.Inferno, 4);
             }
             else
             {
-                AddArmyUnit(gdm.player1Hero.army, allCreatures, "Archer", 30);
-                AddArmyUnit(gdm.player1Hero.army, allCreatures, "Footman", 20);
+                AddArmyUnit(gdm.player1Hero.army, allCreatures, "Archangel", 3, Faction.Haven, 7);
+                AddArmyUnit(gdm.player1Hero.army, allCreatures, "Cavalier", 6, Faction.Haven, 6);
+                AddArmyUnit(gdm.player1Hero.army, allCreatures, "Priest", 15, Faction.Haven, 5);
 
-                AddArmyUnit(gdm.pendingBattleEnemyArmy, allCreatures, "Skeleton", 45);
-                AddArmyUnit(gdm.pendingBattleEnemyArmy, allCreatures, "Zombie", 25);
+                AddArmyUnit(gdm.pendingBattleEnemyArmy, allCreatures, "Bone Dragon", 4, Faction.Necropolis, 7);
+                AddArmyUnit(gdm.pendingBattleEnemyArmy, allCreatures, "Wraith", 8, Faction.Necropolis, 6);
+                AddArmyUnit(gdm.pendingBattleEnemyArmy, allCreatures, "Archlich", 12, Faction.Necropolis, 5);
             }
 
-            Debug.Log("[MainMenuUI] Starting Quick Duel -> Loading BattleScene (SampleScene)!");
+            // Guarantee non-empty armies even if a preset's specific creature assets are not present
+            EnsureFallbackArmy(gdm.player1Hero.army, allCreatures, gdm.player1Hero.faction, 20);
+            EnsureFallbackArmy(gdm.pendingBattleEnemyArmy, allCreatures, gdm.player2Hero.faction, 20);
+
+            foreach (var slot in gdm.pendingBattleEnemyArmy)
+            {
+                if (slot != null && slot.creatureData != null && slot.count > 0)
+                {
+                    gdm.player2Hero.army.Add(new ArmySlot(slot.creatureData, slot.count));
+                }
+            }
+
+            Debug.Log($"[MainMenuUI] Starting Quick Duel (Preset {idx}: P1 {gdm.player1Hero.army.Count} stacks vs P2 {gdm.pendingBattleEnemyArmy.Count} stacks) -> Loading BattleScene (SampleScene)!");
             SceneManager.LoadScene("SampleScene");
         }
 
-        private void AddArmyUnit(List<ArmySlot> armyList, List<CreatureData> allCreatures, string creatureName, int count)
+        private void AddArmyUnit(List<ArmySlot> armyList, List<CreatureData> allCreatures, string creatureName, int count, Faction fallbackFaction, int fallbackTier)
         {
-            var cData = allCreatures.Find(c => c != null && c.CreatureName.IndexOf(creatureName, StringComparison.OrdinalIgnoreCase) >= 0);
-            if (cData != null)
+            if (armyList == null || allCreatures == null || allCreatures.Count == 0) return;
+
+            var cData = allCreatures.Find(c => c != null && c.CreatureName.IndexOf(creatureName, StringComparison.OrdinalIgnoreCase) >= 0)
+                     ?? allCreatures.Find(c => c != null && c.FactionType == fallbackFaction && c.Tier == fallbackTier);
+
+            if (cData != null && !armyList.Exists(s => s != null && s.creatureData == cData))
             {
                 armyList.Add(new ArmySlot(cData, count));
+            }
+        }
+
+        private void EnsureFallbackArmy(List<ArmySlot> armyList, List<CreatureData> allCreatures, Faction preferredFaction, int defaultCount)
+        {
+            if (armyList == null || armyList.Count > 0 || allCreatures == null || allCreatures.Count == 0) return;
+
+            var factionUnits = allCreatures.FindAll(c => c != null && c.FactionType == preferredFaction);
+            var pool = factionUnits.Count > 0 ? factionUnits : allCreatures;
+            int added = 0;
+            foreach (var c in pool)
+            {
+                if (c == null) continue;
+                armyList.Add(new ArmySlot(c, Mathf.Max(4, defaultCount / Mathf.Max(1, c.Tier))));
+                if (++added >= 3) break;
             }
         }
         #endregion

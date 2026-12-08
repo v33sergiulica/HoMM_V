@@ -44,6 +44,19 @@ namespace HommClone.World
             Instance = this;
         }
 
+        private void OnDestroy()
+        {
+            if (GameDataManager.Instance != null && _p1Explored != null && _p2Explored != null)
+            {
+                GameDataManager.Instance.p1ExploredFog = GetExploredString(1);
+                GameDataManager.Instance.p2ExploredFog = GetExploredString(2);
+            }
+            if (Instance == this)
+            {
+                Instance = null;
+            }
+        }
+
         private int _initialFrames = 0;
         private int _lastPlayerIndex = -1;
 
@@ -53,10 +66,22 @@ namespace HommClone.World
             RefreshFogOfWar();
         }
 
-        private void LateUpdate()
+        private int GetLocalPlayerIndex()
         {
             var net = Network.GameNetManager.Instance;
-            int localPlayer = (net != null && net.CurrentMode != Network.NetGameMode.Hotseat) ? net.LocalPlayerIndex : 1;
+            if (net != null && net.CurrentMode != Network.NetGameMode.Hotseat)
+            {
+                return net.LocalPlayerIndex > 0 ? net.LocalPlayerIndex : 1;
+            }
+
+            var gdm = GameDataManager.GetOrCreateInstance();
+            int active = gdm != null ? gdm.activePlayerIndex : 1;
+            return active > 0 ? active : 1;
+        }
+
+        private void LateUpdate()
+        {
+            int localPlayer = GetLocalPlayerIndex();
 
             if (_initialFrames < 10 || _lastPlayerIndex != localPlayer)
             {
@@ -94,53 +119,109 @@ namespace HommClone.World
                 _gridHeight = grid.Height;
             }
 
+            bool allocated = false;
+
             if (_p1Explored == null || _p1Explored.GetLength(0) != _gridWidth || _p1Explored.GetLength(1) != _gridHeight)
             {
                 _p1Explored = new bool[_gridWidth, _gridHeight];
+                allocated = true;
             }
 
             if (_p2Explored == null || _p2Explored.GetLength(0) != _gridWidth || _p2Explored.GetLength(1) != _gridHeight)
             {
                 _p2Explored = new bool[_gridWidth, _gridHeight];
+                allocated = true;
+            }
+
+            if (allocated)
+            {
+                RestoreExploredFromGameData();
+            }
+        }
+
+        public void ResetFogData()
+        {
+            var grid = FindFirstObjectByType<WorldGridManager>();
+            if (grid != null)
+            {
+                _gridWidth = grid.Width;
+                _gridHeight = grid.Height;
+            }
+
+            _p1Explored = new bool[_gridWidth, _gridHeight];
+            _p2Explored = new bool[_gridWidth, _gridHeight];
+        }
+
+        public void SyncExploredToGameData()
+        {
+            var gdm = GameDataManager.Instance;
+            if (gdm == null || _p1Explored == null || _p2Explored == null) return;
+            gdm.p1ExploredFog = GetExploredString(1);
+            gdm.p2ExploredFog = GetExploredString(2);
+        }
+
+        public void RestoreExploredFromGameData()
+        {
+            var gdm = GameDataManager.Instance;
+            if (gdm == null) return;
+            int expectedLength = _gridWidth * _gridHeight;
+            if (!string.IsNullOrEmpty(gdm.p1ExploredFog) && gdm.p1ExploredFog.Length == expectedLength)
+            {
+                ApplyExploredString(_p1Explored, gdm.p1ExploredFog);
+            }
+            if (!string.IsNullOrEmpty(gdm.p2ExploredFog) && gdm.p2ExploredFog.Length == expectedLength)
+            {
+                ApplyExploredString(_p2Explored, gdm.p2ExploredFog);
+            }
+        }
+
+        private void ApplyExploredString(bool[,] grid, string data)
+        {
+            if (grid == null || string.IsNullOrEmpty(data)) return;
+            int idx = 0;
+            for (int x = 0; x < _gridWidth; x++)
+            {
+                for (int y = 0; y < _gridHeight; y++)
+                {
+                    if (idx < data.Length)
+                    {
+                        grid[x, y] = (data[idx] == '1');
+                        idx++;
+                    }
+                }
             }
         }
 
         /// <summary>
-        /// Recalculates field of view and updates tile and entity visibility
-        /// for the local player.
+        /// Seeds both Player 1 and Player 2 explored fog grids with their starting
+        /// heroes, owned towns, and owned mines so neither player starts under full fog.
         /// </summary>
-        public void RefreshFogOfWar()
+        public void RevealInitialVisionForAllPlayers()
         {
-            var grid = FindFirstObjectByType<WorldGridManager>();
-            if (grid == null) return;
-
             InitializeFogData();
+            RevealVisionIntoExplored(1, _p1Explored);
+            RevealVisionIntoExplored(2, _p2Explored);
+            SyncExploredToGameData();
+        }
 
-            var net = Network.GameNetManager.Instance;
-            var gdm = GameDataManager.GetOrCreateInstance();
-            int localPlayer = (net != null && net.CurrentMode != Network.NetGameMode.Hotseat) ? net.LocalPlayerIndex : (gdm != null ? gdm.activePlayerIndex : 1);
-            if (localPlayer <= 0) localPlayer = 1;
+        private bool[,] GetExploredGrid(int playerIndex)
+        {
+            if (playerIndex == 1) return _p1Explored;
+            if (playerIndex == 2) return _p2Explored;
+            return null;
+        }
 
-            bool[,] explored = (localPlayer == 1) ? _p1Explored : _p2Explored;
-
-            // If Fog of War is disabled, reveal entire map
-            if (!enableFogOfWar)
-            {
-                RevealAllMap(grid);
-                return;
-            }
-
-            // 1. Gather all Vision Sources for the local player
+        private List<(Vector2Int pos, int radius)> GatherVisionSources(int playerIndex)
+        {
             List<(Vector2Int pos, int radius)> visionSources = new List<(Vector2Int, int)>();
+            if (playerIndex != 1 && playerIndex != 2) return visionSources;
 
-            // Local Heroes
             var heroes = FindObjectsByType<WorldHero>(FindObjectsSortMode.None);
             foreach (var h in heroes)
             {
-                if (h != null && h.PlayerIndex == localPlayer && h.gameObject.activeInHierarchy)
+                if (h != null && h.PlayerIndex == playerIndex && h.gameObject.activeInHierarchy)
                 {
                     int sightRadius = baseHeroSightRadius;
-                    // Secondary skill bonus (Scouting)
                     var heroData = h.Data;
                     if (heroData != null && heroData.secondarySkills != null)
                     {
@@ -154,28 +235,33 @@ namespace HommClone.World
                 }
             }
 
-            // Owned Towns
             var towns = FindObjectsByType<WorldTown>(FindObjectsSortMode.None);
             foreach (var t in towns)
             {
-                if (t != null && t.OwnerPlayerIndex == localPlayer)
+                if (t != null && t.OwnerPlayerIndex == playerIndex && t.gameObject.activeInHierarchy)
                 {
                     visionSources.Add((t.GridPosition, townSightRadius));
                 }
             }
 
-            // Owned Mines
             var mines = FindObjectsByType<WorldMine>(FindObjectsSortMode.None);
             foreach (var m in mines)
             {
-                if (m != null && m.OwnerPlayerIndex == localPlayer)
+                if (m != null && m.OwnerPlayerIndex == playerIndex && m.gameObject.activeInHierarchy)
                 {
                     visionSources.Add((m.GridPosition, mineSightRadius));
                 }
             }
 
-            // 2. Mark directly visible tiles and update explored status
+            return visionSources;
+        }
+
+        private HashSet<Vector2Int> RevealVisionIntoExplored(int playerIndex, bool[,] explored)
+        {
             HashSet<Vector2Int> visibleTiles = new HashSet<Vector2Int>();
+            if (explored == null) return visibleTiles;
+
+            var visionSources = GatherVisionSources(playerIndex);
             foreach (var src in visionSources)
             {
                 int r = src.radius;
@@ -195,6 +281,36 @@ namespace HommClone.World
                     }
                 }
             }
+
+            return visibleTiles;
+        }
+
+        /// <summary>
+        /// Recalculates field of view and updates tile and entity visibility
+        /// for the local player.
+        /// </summary>
+        public void RefreshFogOfWar()
+        {
+            var grid = FindFirstObjectByType<WorldGridManager>();
+            if (grid == null) return;
+
+            InitializeFogData();
+
+            int localPlayer = GetLocalPlayerIndex();
+            _lastPlayerIndex = localPlayer;
+
+            bool[,] explored = GetExploredGrid(localPlayer);
+            if (explored == null) return;
+
+            // If Fog of War is disabled, reveal entire map
+            if (!enableFogOfWar)
+            {
+                RevealAllMap(grid);
+                return;
+            }
+
+            // 1 & 2. Gather vision sources, mark directly visible tiles, and update explored status
+            HashSet<Vector2Int> visibleTiles = RevealVisionIntoExplored(localPlayer, explored);
 
             // 3. Apply Fog state to all grid tiles
             for (int x = 0; x < _gridWidth; x++)
@@ -223,6 +339,9 @@ namespace HommClone.World
 
             // 4. Update visibility of Dynamic Map Objects
             UpdateEntitiesVisibility(visibleTiles, explored, localPlayer);
+
+            // 5. Persist explored fog to GameDataManager across scene transitions
+            SyncExploredToGameData();
         }
 
         /// <summary>
@@ -431,6 +550,11 @@ namespace HommClone.World
             {
                 if (col != null) col.enabled = enabled;
             }
+            var canvases = obj.GetComponentsInChildren<Canvas>(true);
+            foreach (var canvas in canvases)
+            {
+                if (canvas != null) canvas.enabled = enabled;
+            }
         }
 
         private void RevealAllMap(WorldGridManager grid)
@@ -454,7 +578,7 @@ namespace HommClone.World
 
         public string GetExploredString(int playerIndex)
         {
-            bool[,] grid = (playerIndex == 1) ? _p1Explored : _p2Explored;
+            bool[,] grid = GetExploredGrid(playerIndex);
             if (grid == null) return "";
             var sb = new System.Text.StringBuilder(_gridWidth * _gridHeight);
             for (int x = 0; x < _gridWidth; x++)
@@ -471,19 +595,10 @@ namespace HommClone.World
         {
             if (string.IsNullOrEmpty(data)) return;
             InitializeFogData();
-            bool[,] grid = (playerIndex == 1) ? _p1Explored : _p2Explored;
-            int idx = 0;
-            for (int x = 0; x < _gridWidth; x++)
-            {
-                for (int y = 0; y < _gridHeight; y++)
-                {
-                    if (idx < data.Length)
-                    {
-                        grid[x, y] = (data[idx] == '1');
-                        idx++;
-                    }
-                }
-            }
+            bool[,] grid = GetExploredGrid(playerIndex);
+            if (grid == null) return;
+            ApplyExploredString(grid, data);
+            SyncExploredToGameData();
             RefreshFogOfWar();
         }
     }

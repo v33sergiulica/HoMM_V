@@ -22,6 +22,8 @@ namespace HommClone.World
         [Header("Visuals")]
         [SerializeField] private float heightOffset = 0.3f;
 
+        private TextMeshPro _bannerText;
+
         public string DwellingName => dwellingName;
         public CreatureData CreatureData => creatureData;
         public int AvailableCount => availableCount;
@@ -61,9 +63,17 @@ namespace HommClone.World
             CreateDwellingVisuals();
         }
 
+        public void SetAvailableCount(int count)
+        {
+            availableCount = Mathf.Max(0, count);
+            UpdateBannerText();
+        }
+
         public void ProcessWeeklyGrowth()
         {
             availableCount += weeklyGrowth;
+            GameDataManager.GetOrCreateInstance()?.SaveDwellingCount(gridPosition, availableCount);
+            UpdateBannerText();
         }
 
         public bool Recruit(HeroData hero, int count, out string message)
@@ -99,7 +109,9 @@ namespace HommClone.World
 
             // Deduct Gold and available count
             playerRes.gold -= totalCost;
-            availableCount -= count;
+            availableCount = Mathf.Max(0, availableCount - count);
+            gdm?.SaveDwellingCount(gridPosition, availableCount);
+            UpdateBannerText();
 
             // Add troops to hero army
             AddUnitsToHero(hero, creatureData, count);
@@ -176,11 +188,18 @@ namespace HommClone.World
             bannerObj.transform.localPosition = new Vector3(0f, 1.1f, 0f);
 
             var text = bannerObj.AddComponent<TextMeshPro>();
-            string cName = creatureData != null ? creatureData.CreatureName : "Troops";
-            text.text = $"<b><color=#FFD700>{cName}</color></b>\n<size=65%><color=#88FF88>[{availableCount} Available]</color></size>";
+            _bannerText = text;
             text.fontSize = 2.2f;
             text.alignment = TextAlignmentOptions.Center;
             text.color = Color.white;
+            UpdateBannerText();
+        }
+
+        private void UpdateBannerText()
+        {
+            if (_bannerText == null) return;
+            string cName = creatureData != null ? creatureData.CreatureName : "Troops";
+            _bannerText.text = $"<b><color=#FFD700>{cName}</color></b>\n<size=65%><color=#88FF88>[{availableCount} Available]</color></size>";
         }
     }
 }

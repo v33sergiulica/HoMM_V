@@ -4,6 +4,7 @@ using UnityEngine;
 using UnityEngine.UI;
 using TMPro;
 using UnityEngine.InputSystem;
+using UnityEngine.SceneManagement;
 using HommClone.Network;
 
 namespace HommClone.UI
@@ -38,11 +39,27 @@ namespace HommClone.UI
             }
             Instance = this;
             DontDestroyOnLoad(gameObject);
+            SceneManager.sceneLoaded += OnSceneLoaded;
+        }
+
+        private void OnDestroy()
+        {
+            SceneManager.sceneLoaded -= OnSceneLoaded;
+            if (Instance == this)
+            {
+                Instance = null;
+            }
+        }
+
+        private void OnSceneLoaded(Scene scene, LoadSceneMode mode)
+        {
+            UpdateChatVisibility();
         }
 
         private void Start()
         {
             CreateChatUI();
+            UpdateChatVisibility();
         }
 
         public static MultiplayerChatUI GetOrCreateInstance()
@@ -63,8 +80,50 @@ namespace HommClone.UI
             return Instance;
         }
 
+        private bool ShouldShowChat()
+        {
+            string sceneName = SceneManager.GetActiveScene().name;
+            if (!string.IsNullOrEmpty(sceneName) && sceneName.IndexOf("MainMenu", System.StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                return false;
+            }
+
+            var net = GameNetManager.Instance;
+            if (net == null || net.CurrentMode == NetGameMode.Hotseat)
+            {
+                return false;
+            }
+
+            if (Towns.UI.TownScreenUI.Instance != null && Towns.UI.TownScreenUI.Instance.IsOpen)
+            {
+                return false;
+            }
+
+            if (Towns.UI.TownRecruitmentUI.Instance != null && Towns.UI.TownRecruitmentUI.Instance.IsOpen)
+            {
+                return false;
+            }
+
+            return true;
+        }
+
+        private void UpdateChatVisibility()
+        {
+            bool visible = ShouldShowChat();
+            if (_canvasObj != null && _canvasObj.activeSelf != visible)
+            {
+                if (!visible && _isOpen)
+                {
+                    CloseChat();
+                }
+                _canvasObj.SetActive(visible);
+            }
+        }
+
         private void Update()
         {
+            UpdateChatVisibility();
+            if (!ShouldShowChat()) return;
             if (Keyboard.current == null) return;
 
             // Press Enter to focus chat input
@@ -106,7 +165,7 @@ namespace HommClone.UI
 
             var canvas = _canvasObj.AddComponent<Canvas>();
             canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-            canvas.sortingOrder = 9000; // Above general UI, below MatchResult modal
+            canvas.sortingOrder = 50; // Above general HUD, below TownScreenUI (95) and modals
 
             var scaler = _canvasObj.AddComponent<CanvasScaler>();
             scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;

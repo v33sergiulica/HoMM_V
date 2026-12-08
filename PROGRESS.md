@@ -361,3 +361,86 @@ Run one complete two-instance session (**Unity Editor as Host P1** + **Standalon
    - Press `Esc` on Host -> **Quit to Main Menu**, then immediately Host again on port `7777` (and test Save/Load `F5`/`F9` round-trip): confirm port `7777` rebinds cleanly with zero `Address already in use` errors or duplicate-singleton warnings.
 
 
+
+
+## Phase 3 — World Map Visuals, Fog of War, Camera & QoL Bugfix Pass
+- **Status:** Implemented; ready for user verification in Unity Editor & Play Mode.
+
+### Verified Findings & Changes Applied
+1. **Uniform Fog of War Shroud & Border Pickable Hygiene (`MaterialUtils.cs`, `WorldTile.cs`, `WorldFogOfWarManager.cs`):**
+   - Added cached Unlit solid dark shroud material `MaterialUtils.GetUnexploredFogMaterial()` (`Universal Render Pipeline/Unlit` with fallback to `Unlit/Color` / `Sprites/Default`, no texture, uniform color `(0.03, 0.03, 0.05, 1)`).
+   - Updated `WorldTile.SetFogState`: `Unexplored` swaps to `GetUnexploredFogMaterial()` and clears `MaterialPropertyBlock` (eliminating road/grass albedo & lighting leaks); `Visible` restores the terrain material and clears `MaterialPropertyBlock`; `Explored` reads `_BaseColor` (fallback `_Color`) from `sharedMaterial` and multiplies by a clean dim factor `(0.55, 0.55, 0.62)`.
+   - Extended `WorldFogOfWarManager.SetObjectRenderersEnabled` to also toggle child `Canvas` components so entities on the fog border stay completely hidden until their tile is explored/visible.
+2. **Hotseat Player 2 Initial Vision & Turn-Switch Fog Refresh (`WorldFogOfWarManager.cs`, `WorldMapManager.cs`, `WorldMapGenerator.cs`):**
+   - Added `GetLocalPlayerIndex()` in `WorldFogOfWarManager` and fixed `LateUpdate()` so Hotseat tracks `GameDataManager.activePlayerIndex` instead of hardcoding Player 1.
+   - Added `RevealInitialVisionForAllPlayers()` to seed both Player 1 and Player 2 explored fog arrays from starting heroes, owned towns, and owned mines during `WorldMapGenerator.GenerateMap()` and `WorldMapManager.Start()`.
+   - Added `WorldFogOfWarManager.GetOrCreateInstance().RefreshFogOfWar()` on both P1 → P2 and P2 → P1 turn switches in `WorldMapManager.OnEndTurnClicked()`.
+3. **Dark Rocky Outer Border Walls (`MaterialUtils.cs`, `WorldTile.cs`):**
+   - Updated `MaterialUtils.GetTerrainMaterial(WorldTileType.Mountain)` to apply a dark matte stone tone `(0.26, 0.25, 0.28, 1)` with low smoothness (`0.1f`) and clear any inherited texture when no rock/dirt texture is found.
+   - Clearing `MaterialPropertyBlock` in `WorldTile.SetFogState(TileFogState.Visible)` prevents `Color.white` from overwriting `Mat_Terrain_Mountain`'s `_BaseColor`, while unexplored border walls swap to the uniform dark shroud.
+4. **World Camera Initial Snap, Turn Switch & Smooth Follow (`WorldCameraController.cs`, `WorldMapManager.cs`):**
+   - Tracked `_currentZoomHeight` in `WorldCameraController` so scroll zoom works cleanly both while following and while manually panned.
+   - Updated `SetTargetHero(Transform, bool snap = true)` to set both position and rotation (`Euler(55, 0, 0)`), and added `FollowHeroSmooth(Transform)` triggered when hero movement starts in `WorldMapManager` without locking out WASD pan or scroll zoom.
+   - Ensured `WorldMapManager.FocusCameraOnActiveHero()` attaches `WorldCameraController` to `Camera.main` if missing and snaps to the active hero at match start and on Hotseat turn switches.
+5. **QoL & Audit Leftovers (`MultiplayerChatUI.cs`, `TownRecruitmentUI.cs`, `MainMenuUI.cs`, `WorldAdventureDwelling.cs`, `GameDataManager.cs`, `SaveSystem.cs`, `WorldMapGenerator.cs`):**
+   - **Multiplayer Chat:** Lowered canvas `sortingOrder` from `9000` to `50` (below `TownScreenUI`'s `95`), subscribed/unsubscribed `SceneManager.sceneLoaded` (`OnDestroy`), and hid chat (and blocked Enter shortcut) on `MainMenu`, in Hotseat/offline mode, and while `TownScreenUI` or `TownRecruitmentUI` is open.
+   - **`TownRecruitmentUI` right-click crash:** Replaced legacy `Input.mousePosition` with `UnityEngine.InputSystem.Mouse.current.position.ReadValue()` (with `pData.position` fallback) and exposed `IsOpen`.
+   - **Quick Duel armies (`MainMenuUI.cs`):** Replaced `Resources.FindObjectsOfTypeAll<CreatureData>()` with `SaveSystem.GetAllCreatures()`, implemented all 3 duel presets with faction/tier fallbacks, and mirrored `pendingBattleEnemyArmy` into `player2Hero.army`.
+   - **`WorldAdventureDwelling.availableCount` persistence:** Added `SavedDwellingData` + `savedDwellings` to `GameDataManager` and `GameSaveData` (empty-list default = backward-compatible), added `SetAvailableCount` & live banner text refresh in `WorldAdventureDwelling`, wired save/load/battle-return/network sync in `SaveSystem` and `WorldMapGenerator`, and monotonically clamped/lowered synced counts (`>= 0`) in `MergeClientTurnDataOnly`.
+
+### Verification Checklist (Manual in Unity Play Mode)
+1. **Compile Check:**
+   - Focus Unity Editor and confirm zero Console compile errors or warnings.
+2. **Uniform Fog of War & Dark Border Walls:**
+   - Start a new Hotseat match from Main Menu and enter `WorldMapScene`.
+   - Confirm all unexplored tiles (grass, cobblestone roads, water, outer border walls) render as a single uniform dark shroud with **zero** road layout bleeding through.
+   - Confirm visible outer border walls render as dark matte stone/rock (not bright white), and border gold/resource pickables remain hidden until their tile is revealed.
+   - Move hero away from an explored area and confirm explored-but-out-of-sight tiles dim cleanly without leaking unexplored tiles.
+3. **Hotseat Player 2 Vision & Camera Snap/Follow:**
+   - Confirm the camera snaps directly onto Player 1's hero on entering `WorldMapScene` (before any input).
+   - Pan with `WASD`, zoom with Mouse Scroll, and command Player 1's hero to move — confirm camera smoothly follows hero movement while preserving zoom level, and `WASD` still pans freely.
+   - Click **End Turn** to switch to Player 2: confirm camera snaps to Player 2's hero AND Player 2's starting hero + town vision radius is immediately visible (no full-map fog).
+   - Click **End Turn** again to return to Player 1: confirm camera snaps back and Player 1's explored map is restored.
+4. **Multiplayer Chat Visibility & Layering:**
+   - On `MainMenuScene` and in Hotseat mode on `WorldMapScene`, confirm Multiplayer Chat is completely hidden and pressing `Enter` does not open it.
+   - Enter a Town and open Recruitment Barracks (and test in Online Host/Client mode too): confirm Chat hides while Town/Recruitment modals are open and never overlaps them.
+5. **Town Recruitment Right-Click Tooltip:**
+   - Enter a Town, open Recruitment Barracks, and **right-click** a creature row: confirm the creature stat tooltip displays cleanly with zero New Input System exceptions.
+6. **Quick Duel Army Presets:**
+   - From `MainMenuScene` -> **Quick Duel**, test each of the 3 presets and start the duel: confirm the battle spawns the selected preset armies (not 20 default Skeletons).
+7. **Adventure Dwelling Persistence:**
+   - Visit an adventure map dwelling (e.g., Peasant Hut / Ancient Crypt), recruit troops, and confirm its floating banner updates to `0 Available`.
+   - Press `F5` (QuickSave) and `F9` (QuickLoad) — or fight a battle and return to `WorldMapScene` — and confirm the dwelling remains at `0 Available`. Load an older save without `savedDwellings` and confirm it loads cleanly with default dwelling counts.
+
+
+## Phase 3b — Classic HoMM V Fog Shroud & Post-Battle Fog Persistence
+- **Status:** Implemented; ready for user verification in Unity Play Mode.
+
+### Changes Applied
+1. **Classic HoMM V Full-Brightness Explored Terrain (`WorldTile.cs`):**
+   - Updated `WorldTile.SetFogState` so both `TileFogState.Explored` and `TileFogState.Visible` restore `MaterialUtils.GetTerrainMaterial(tileType)` and clear `MaterialPropertyBlock` (`SetPropertyBlock(null)`), eliminating muddy darkening on visited tiles while keeping `TileFogState.Unexplored` on the uniform Unlit dark shroud.
+2. **Persist Explored Fog Across Battle Transitions & Save Loads (`GameDataManager.cs`, `WorldFogOfWarManager.cs`, `WorldMapGenerator.cs`):**
+   - Added `p1ExploredFog` and `p2ExploredFog` to `GameDataManager` (cleared in `ResetToNewGame`, `ResetSavedState`, and explicit `ClearEntireWorldMap`).
+   - Added `SyncExploredToGameData()`, `RestoreExploredFromGameData()`, `ResetFogData()`, and `OnDestroy()` (guarding `GameDataManager.Instance != null && _p1Explored != null && _p2Explored != null`) in `WorldFogOfWarManager`.
+   - Updated `WorldMapGenerator.GenerateMap` to only clear/reset persisted fog when `!preserveExistingTownData` (brand-new map), and to restore persisted fog when `preserveExistingTownData == true` (battle return / save load / sync). Also restored `saveData.p1ExploredFog` / `p2ExploredFog` in `GenerateFromSaveData`.
+
+### Verification Checklist (Manual in Unity Play Mode)
+1. **Visited Tiles Stay Full Brightness:** Move hero away from starting town/roads and confirm previously explored grass/roads remain full brightness (no dark brown dimming) while unexplored tiles remain a uniform dark shroud.
+2. **Post-Battle Fog Persistence:** Explore a path away from town, trigger and finish a battle (`SampleScene`), and return to `WorldMapScene` — confirm the entire previously explored path between town and hero remains revealed.
+3. **New Game & Save/Load Fog Hygiene:** Start a brand-new game from Main Menu (or regenerate with F1–F4) and confirm fog resets cleanly; QuickSave (`F5`) / QuickLoad (`F9`) and confirm explored fog is preserved.
+
+
+## Phase 3c — Fix Player 2 Disconnected Fog of War Leak
+- **Status:** Implemented; ready for user verification in Unity Play Mode.
+
+### Changes Applied
+1. **Immediate Deactivation & Orphan `WorldHero` Cleanup (`WorldMapGenerator.cs`):**
+   - Deactivated old category containers/children and stray orphan scene entities (`SetActive(false)`) before `Destroy(...)` in `GetOrCreateCategory`, `ClearCategory`, and `ClearExistingWorldEntities` so deferred end-of-frame `Destroy()` objects cannot be picked up by same-frame `FindObjectsByType` during `RevealInitialVisionForAllPlayers()`.
+   - Added missing orphan `WorldHero` cleanup to `ClearExistingWorldEntities()`.
+2. **Strict Player-Index & `activeInHierarchy` Vision Guards (`WorldFogOfWarManager.cs`):**
+   - Added `GetExploredGrid(int playerIndex)` returning `_p1Explored` only for `1`, `_p2Explored` only for `2`, and `null` otherwise (preventing neutral/invalid player indices from falling through to `_p2Explored` in `RefreshFogOfWar`, `GetExploredString`, and `LoadExploredString`).
+   - Required `playerIndex == 1 || playerIndex == 2` and `activeInHierarchy` on `WorldTown` and `WorldMine` (in addition to `WorldHero`) inside `GatherVisionSources`.
+
+### Verification Checklist (Manual in Unity Play Mode)
+1. Start a fresh Hotseat match (e.g., Medium 26×26 or Large 36×36), end Player 1's turn, and inspect Player 2's Day 1 map.
+2. Confirm Player 2 ONLY sees the vision radius around P2's Necropolis hero and P2's town, with **zero** disconnected circular patches of grass/road elsewhere on the map.

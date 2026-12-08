@@ -11,6 +11,7 @@ namespace HommClone.Towns.UI
     public class TownRecruitmentUI : MonoBehaviour
     {
         public static TownRecruitmentUI Instance { get; private set; }
+        public bool IsOpen => _modalObj != null && _modalObj.activeSelf;
 
         private GameObject _modalObj;
         private Transform _dwellingListContainer;
@@ -274,7 +275,13 @@ namespace HommClone.Towns.UI
                                           $"Dmg: <b>{creatureData.MinDamage}-{creatureData.MaxDamage}</b> | Spd: <b>{creatureData.Speed}</b> | Init: <b>{creatureData.Initiative}</b>\n\n" +
                                           $"<b>Abilities:</b> <color=#88CCFF>{abText}</color></size>";
                             var screenUI = TownScreenUI.Instance ?? Object.FindFirstObjectByType<TownScreenUI>();
-                            if (screenUI != null) screenUI.ShowTooltip(Input.mousePosition, info);
+                            if (screenUI != null)
+                            {
+                                Vector2 mousePos = UnityEngine.InputSystem.Mouse.current != null
+                                    ? UnityEngine.InputSystem.Mouse.current.position.ReadValue()
+                                    : pData.position;
+                                screenUI.ShowTooltip(mousePos, info);
+                            }
                         }
                     }
                 });
