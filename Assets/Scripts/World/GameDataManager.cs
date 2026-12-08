@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
 using HommClone.Creatures;
+using HommClone.World.TurnLogic;
 
 namespace HommClone.World
 {
@@ -578,48 +579,53 @@ namespace HommClone.World
 
         public void ProcessDailyIncome()
         {
-            // 1. Mines Income
+            var mineSources = new List<MineIncomeSource>();
             WorldMine[] mines = FindObjectsByType<WorldMine>(FindObjectsSortMode.None);
             foreach (var mine in mines)
             {
                 if (mine == null) continue;
                 int owner = GetSavedMineOwner(mine.GridPosition, mine.OwnerPlayerIndex);
-                if (owner == 0) continue;
+                if (owner <= 0) continue;
 
-                PlayerResources targetRes = (owner == 1) ? player1Resources : player2Resources;
-
-                if (targetRes != null)
+                TurnResourceKind kind;
+                switch (mine.Type)
                 {
-                    int finalIncome = mine.Income;
-                    switch (mine.Type)
-                    {
-                        case ResourceType.Gold: targetRes.gold += finalIncome; break;
-                        case ResourceType.Wood: targetRes.wood += finalIncome; break;
-                        case ResourceType.Ore: targetRes.ore += finalIncome; break;
-                        case ResourceType.Gems: targetRes.gems += finalIncome; break;
-                    }
-                    Debug.Log($"[GameDataManager] Daily Income: Player {owner} received +{finalIncome} {mine.Type} from mine at {mine.GridPosition}!");
+                    case ResourceType.Gold: kind = TurnResourceKind.Gold; break;
+                    case ResourceType.Wood: kind = TurnResourceKind.Wood; break;
+                    case ResourceType.Ore: kind = TurnResourceKind.Ore; break;
+                    case ResourceType.Gems: kind = TurnResourceKind.Gems; break;
+                    default: continue;
                 }
+
+                mineSources.Add(new MineIncomeSource(owner, kind, mine.Income));
             }
 
-            // 2. Towns Income (Town Hall, City Hall, Capitol)
+            var townSources = new List<TownIncomeSource>();
             if (worldTowns != null)
             {
                 foreach (var town in worldTowns)
                 {
                     if (town == null || town.ownerPlayerIndex <= 0) continue;
-                    PlayerResources targetRes = (town.ownerPlayerIndex == 1) ? player1Resources : player2Resources;
-                    if (targetRes != null)
-                    {
-                        int townIncome = town.GetDailyIncome();
-                        if (townIncome > 0)
-                        {
-                            targetRes.gold += townIncome;
-                            Debug.Log($"[GameDataManager] Town Daily Income: Player {town.ownerPlayerIndex} received +{townIncome} Gold from '{town.townName}'!");
-                        }
-                    }
+                    townSources.Add(new TownIncomeSource(town.ownerPlayerIndex, town.GetDailyIncome()));
                 }
             }
+
+            TurnEconomyRules.CalculateDailyIncome(mineSources, townSources, out ResourceAmounts p1Income, out ResourceAmounts p2Income);
+
+            ApplyIncomeDelta(player1Resources, p1Income, 1);
+            ApplyIncomeDelta(player2Resources, p2Income, 2);
+        }
+
+        private static void ApplyIncomeDelta(PlayerResources targetRes, ResourceAmounts delta, int playerIndex)
+        {
+            if (targetRes == null) return;
+            if (delta.Gold == 0 && delta.Wood == 0 && delta.Ore == 0 && delta.Gems == 0) return;
+
+            targetRes.gold += delta.Gold;
+            targetRes.wood += delta.Wood;
+            targetRes.ore += delta.Ore;
+            targetRes.gems += delta.Gems;
+            Debug.Log($"[GameDataManager] Daily Income: Player {playerIndex} received +{delta.Gold} Gold, +{delta.Wood} Wood, +{delta.Ore} Ore, +{delta.Gems} Gems.");
         }
 
         private void Awake()
@@ -759,9 +765,10 @@ namespace HommClone.World
 
         public void ProcessDaySkip()
         {
-            currentDay++;
-            currentWeek = ((currentDay - 1) / 7) + 1;
-            currentMonth = ((currentDay - 1) / 28) + 1;
+            CalendarState nextCalendar = TurnEconomyRules.AdvanceCalendar(currentDay);
+            currentDay = nextCalendar.Day;
+            currentWeek = nextCalendar.Week;
+            currentMonth = nextCalendar.Month;
 
             // Award daily production from all owned mines and towns for all players
             ProcessDailyIncome();
@@ -774,7 +781,7 @@ namespace HommClone.World
                     if (town == null) continue;
                     town.ProcessDailyTurn();
                     // Day 1 of new week (e.g. Day 8, Day 15, Day 22)
-                    if ((currentDay - 1) % 7 == 0)
+                    if (nextCalendar.IsNewWeek)
                     {
                         town.ProcessWeeklyGrowth();
                     }

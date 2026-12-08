@@ -4,7 +4,8 @@
     "references": [
         "UnityEngine.TestRunner",
         "UnityEditor.TestRunner",
-        "HommClone.Network.Framing"
+        "HommClone.Network.Framing",
+        "HommClone.World.TurnLogic"
     ],
     "includePlatforms": [
         "Editor"

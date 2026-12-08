@@ -403,8 +403,16 @@ namespace HommClone.World
 
             UpdateUI();
 
+            var net = Network.GameNetManager.GetOrCreateInstance();
+            bool isMyTurn = net == null || net.IsMyTurn();
+
+            if (endTurnButton != null)
+            {
+                endTurnButton.interactable = isMyTurn && (_activeHero == null || !_activeHero.IsMoving);
+            }
+
             // Block input if it is not the local player's turn in Multiplayer!
-            if (!Network.GameNetManager.GetOrCreateInstance().IsMyTurn())
+            if (!isMyTurn)
             {
                 return;
             }
@@ -466,12 +474,6 @@ namespace HommClone.World
                 ClearPathHighlight();
                 _selectedTargetPos = new Vector2Int(-1, -1);
                 _selectedPath = null;
-            }
-
-            // Disable End Turn button while hero is moving to prevent desync
-            if (endTurnButton != null && _activeHero != null)
-            {
-                endTurnButton.interactable = !_activeHero.IsMoving;
             }
 
             if (_activeHero == null || _activeHero.IsMoving || _gridManager == null) return;
@@ -1061,6 +1063,8 @@ namespace HommClone.World
         /// </summary>
         public void OnEndTurnClicked()
         {
+            var net = Network.GameNetManager.GetOrCreateInstance();
+            if (net != null && !net.IsMyTurn()) return;
             if (_activeHero != null && _activeHero.IsMoving) return; // Cannot skip day while hero is moving!
             if (Time.time - _lastEndTurnTime < 0.5f) return; // Debounce to prevent double-click skips!
             _lastEndTurnTime = Time.time;
@@ -1074,14 +1078,19 @@ namespace HommClone.World
             SaveSystem.ClearQuickSave();
 
             // In Multiplayer Client mode, request Host to process turn switch
-            if (Network.GameNetManager.GetOrCreateInstance().CurrentMode == Network.NetGameMode.Client)
+            if (net != null && net.CurrentMode == Network.NetGameMode.Client)
             {
-                Network.GameNetManager.GetOrCreateInstance().RequestEndTurn();
+                net.RequestEndTurn();
                 return;
             }
 
             var manager = GameDataManager.GetOrCreateInstance();
             if (manager == null) return;
+
+            if (net != null && net.CurrentMode == Network.NetGameMode.Host && manager.activePlayerIndex != 1)
+            {
+                return;
+            }
 
             if (manager.activePlayerIndex == 1)
             {
@@ -1105,9 +1114,8 @@ namespace HommClone.World
             }
             else
             {
-                // Advance Day & Process Daily Income for Both Players
+                // Advance Day & Process Daily Income (once, inside ProcessDaySkip) for Both Players
                 manager.ProcessDaySkip();
-                manager.ProcessDailyIncome();
 
                 // Switch to Player 1
                 manager.activePlayerIndex = 1;
@@ -1129,7 +1137,7 @@ namespace HommClone.World
             }
 
             // Broadcast turn state to all network clients
-            Network.GameNetManager.GetOrCreateInstance().BroadcastTurnToAll();
+            net?.BroadcastTurnToAll();
         }
 
         public WorldHero GetActiveWorldHero()

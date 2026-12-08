@@ -505,6 +505,199 @@ namespace HommClone.World
             }
         }
 
+        /// <summary>
+        /// Host-authoritative merge for a Client (Player 2) turn submission.
+        /// Merges ONLY Player 2's resources, hero, P2-owned towns, P2 fog, and monotonic world deltas
+        /// while preserving Host-owned calendar, map configuration, Player 1 hero/resources/towns/fog.
+        /// </summary>
+        public static bool MergeClientTurnStateFromJson(string json, int clientPlayerIndex = 2)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(json) || clientPlayerIndex != 2) return false;
+                GameSaveData data = JsonUtility.FromJson<GameSaveData>(json);
+                if (data == null) return false;
+
+                var gdm = GameDataManager.GetOrCreateInstance();
+                if (gdm == null) return false;
+
+                // 1. Merge Player 2 Resources only
+                if (data.player2Resources != null)
+                {
+                    if (gdm.player2Resources == null) gdm.player2Resources = new PlayerResources();
+                    gdm.player2Resources.gold = data.player2Resources.gold;
+                    gdm.player2Resources.wood = data.player2Resources.wood;
+                    gdm.player2Resources.ore = data.player2Resources.ore;
+                    gdm.player2Resources.gems = data.player2Resources.gems;
+                }
+
+                // 2. Merge Player 2 Hero only
+                if (data.player2Hero != null)
+                {
+                    RestoreHeroFromSave(gdm.player2Hero, data.player2Hero);
+                }
+
+                // 3. Merge Towns owned by Player 2 (or neutral towns claimed by Player 2); never overwrite Player 1 towns
+                if (data.worldTowns != null && gdm.worldTowns != null)
+                {
+                    var allCreatures = GetAllCreatures();
+                    foreach (var tData in data.worldTowns)
+                    {
+                        if (tData == null || string.IsNullOrEmpty(tData.townId)) continue;
+                        var existingTown = gdm.worldTowns.Find(t => t != null && t.townId == tData.townId);
+                        if (existingTown == null) continue;
+
+                        bool isClientOwned = existingTown.ownerPlayerIndex == clientPlayerIndex;
+                        bool isNeutralClaimedByClient = existingTown.ownerPlayerIndex == 0 && tData.ownerPlayerIndex == clientPlayerIndex;
+                        if (!isClientOwned && !isNeutralClaimedByClient) continue;
+
+                        existingTown.ownerPlayerIndex = clientPlayerIndex;
+                        existingTown.hasBuiltToday = tData.hasBuiltToday;
+                        existingTown.builtBuildingIds = new List<string>(tData.builtBuildingIds ?? new List<string>());
+                        existingTown.dwellingReserves = new List<DwellingReserveEntry>(tData.dwellingReserves ?? new List<DwellingReserveEntry>());
+
+                        if (tData.garrisonArmy != null && tData.garrisonArmy.Count > 0)
+                        {
+                            existingTown.garrisonArmy = new List<ArmySlot>();
+                            foreach (var gSlot in tData.garrisonArmy)
+                            {
+                                var cData = !string.IsNullOrEmpty(gSlot.creatureName)
+                                    ? allCreatures.Find(c => c != null && c.CreatureName == gSlot.creatureName)
+                                    : null;
+                                existingTown.garrisonArmy.Add(new ArmySlot(cData, gSlot.count));
+                            }
+                        }
+                    }
+                }
+
+                // 4. Merge world deltas monotonically (union removals; only accept mines claimed by Player 2)
+                if (data.collectedChests != null)
+                {
+                    foreach (var pos in data.collectedChests)
+                    {
+                        gdm.MarkChestCollected(pos);
+                    }
+                }
+
+                if (data.collectedPickables != null)
+                {
+                    foreach (var pos in data.collectedPickables)
+                    {
+                        gdm.MarkPickableCollected(pos);
+                    }
+                }
+
+                if (data.defeatedMonsters != null)
+                {
+                    foreach (var pos in data.defeatedMonsters)
+                    {
+                        gdm.MarkMonsterDefeated(pos);
+                    }
+                }
+
+                if (data.savedMines != null)
+                {
+                    foreach (var mine in data.savedMines)
+                    {
+                        if (mine != null && mine.ownerPlayerIndex == clientPlayerIndex)
+                        {
+                            gdm.SaveMineOwner(mine.gridPosition, clientPlayerIndex);
+                        }
+                    }
+                }
+
+                SynchronizeClientTurnEntities(data, gdm, clientPlayerIndex);
+
+                Debug.Log($"[SaveSystem] Merged Client (P{clientPlayerIndex}) turn state onto Host (Host Day {gdm.currentDay}, Active Player {gdm.activePlayerIndex}).");
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Debug.LogError($"[SaveSystem] Error merging client turn state from json: {ex.Message}");
+                return false;
+            }
+        }
+
+        private static void SynchronizeClientTurnEntities(GameSaveData data, GameDataManager gdm, int clientPlayerIndex)
+        {
+            if (data == null || gdm == null) return;
+
+            // 1. Sync only Player 2 hero position in scene
+            if (data.player2Hero != null && data.player2Hero.worldPosition != new Vector2Int(-1, -1))
+            {
+                WorldHero[] allHeroes = UnityEngine.Object.FindObjectsByType<WorldHero>(FindObjectsSortMode.None);
+                foreach (var h in allHeroes)
+                {
+                    if (h != null && h.PlayerIndex == clientPlayerIndex)
+                    {
+                        h.SetGridPosition(data.player2Hero.worldPosition);
+                    }
+                }
+            }
+
+            // 2. Sync only mines claimed by Player 2
+            if (data.savedMines != null)
+            {
+                WorldMine[] allMines = UnityEngine.Object.FindObjectsByType<WorldMine>(FindObjectsSortMode.None);
+                foreach (var mine in allMines)
+                {
+                    if (mine == null) continue;
+                    var saved = data.savedMines.Find(m => m != null && m.gridPosition == mine.GridPosition && m.ownerPlayerIndex == clientPlayerIndex);
+                    if (saved != null)
+                    {
+                        mine.SetOwner(clientPlayerIndex);
+                    }
+                }
+            }
+
+            // 3. Remove newly collected chests, pickables, and defeated monsters
+            if (gdm.collectedChests != null && gdm.collectedChests.Count > 0)
+            {
+                WorldTreasureChest[] allChests = UnityEngine.Object.FindObjectsByType<WorldTreasureChest>(FindObjectsSortMode.None);
+                foreach (var chest in allChests)
+                {
+                    if (chest != null && gdm.collectedChests.Contains(chest.GridPosition))
+                    {
+                        UnityEngine.Object.Destroy(chest.gameObject);
+                    }
+                }
+            }
+
+            if (gdm.collectedPickables != null && gdm.collectedPickables.Count > 0)
+            {
+                WorldResourcePickable[] allPickables = UnityEngine.Object.FindObjectsByType<WorldResourcePickable>(FindObjectsSortMode.None);
+                foreach (var pick in allPickables)
+                {
+                    if (pick != null && gdm.collectedPickables.Contains(pick.GridPosition))
+                    {
+                        UnityEngine.Object.Destroy(pick.gameObject);
+                    }
+                }
+            }
+
+            if (gdm.defeatedMonsters != null && gdm.defeatedMonsters.Count > 0)
+            {
+                WorldMonsterStack[] allMonsters = UnityEngine.Object.FindObjectsByType<WorldMonsterStack>(FindObjectsSortMode.None);
+                foreach (var mon in allMonsters)
+                {
+                    if (mon != null && gdm.defeatedMonsters.Contains(mon.GridPosition))
+                    {
+                        UnityEngine.Object.Destroy(mon.gameObject);
+                    }
+                }
+            }
+
+            // 4. Sync only Player 2 Fog of War
+            if (!string.IsNullOrEmpty(data.p2ExploredFog))
+            {
+                var fog = WorldFogOfWarManager.GetOrCreateInstance();
+                if (fog != null)
+                {
+                    fog.LoadExploredString(clientPlayerIndex, data.p2ExploredFog);
+                }
+            }
+        }
+
         private static void SynchronizeWorldEntities(GameSaveData data)
         {
             if (data == null) return;
@@ -679,42 +872,54 @@ namespace HommClone.World
             // Reconnect Creature Data ScriptableObjects
             var allCreatures = GetAllCreatures();
             hero.army.Clear();
-            foreach (var slotSave in s.army)
+            if (s.army != null)
             {
-                if (string.IsNullOrEmpty(slotSave.creatureName) || slotSave.count <= 0) continue;
-                var cData = allCreatures.Find(c => c != null && c.CreatureName == slotSave.creatureName);
-                if (cData != null)
+                foreach (var slotSave in s.army)
                 {
-                    hero.army.Add(new ArmySlot(cData, slotSave.count));
+                    if (slotSave == null || string.IsNullOrEmpty(slotSave.creatureName) || slotSave.count <= 0) continue;
+                    var cData = allCreatures.Find(c => c != null && c.CreatureName == slotSave.creatureName);
+                    if (cData != null)
+                    {
+                        hero.army.Add(new ArmySlot(cData, slotSave.count));
+                    }
                 }
             }
 
             // Restore Secondary Skills
             hero.secondarySkills.Clear();
-            foreach (var skSave in s.secondarySkills)
+            if (s.secondarySkills != null)
             {
-                if (Enum.TryParse<HommClone.Heroes.SecondarySkillType>(skSave.skillType, out var type))
+                foreach (var skSave in s.secondarySkills)
                 {
-                    hero.secondarySkills.Add(new HommClone.Heroes.SecondarySkillSlot(type, (HommClone.Heroes.SkillRank)skSave.rank));
+                    if (skSave != null && Enum.TryParse<HommClone.Heroes.SecondarySkillType>(skSave.skillType, out var type))
+                    {
+                        hero.secondarySkills.Add(new HommClone.Heroes.SecondarySkillSlot(type, (HommClone.Heroes.SkillRank)skSave.rank));
+                    }
                 }
             }
 
             // Restore Spells
             var allSpells = new List<HommClone.Spells.Spell>(Resources.FindObjectsOfTypeAll<HommClone.Spells.Spell>());
             hero.knownSpells.Clear();
-            foreach (var spName in s.knownSpells)
+            if (s.knownSpells != null)
             {
-                var sp = allSpells.Find(s => s != null && s.SpellName == spName);
-                if (sp != null) hero.knownSpells.Add(sp);
+                foreach (var spName in s.knownSpells)
+                {
+                    var sp = allSpells.Find(spell => spell != null && spell.SpellName == spName);
+                    if (sp != null) hero.knownSpells.Add(sp);
+                }
             }
 
             // Restore Artifacts
             var allArtifacts = HommClone.Artifacts.ArtifactCatalog.GetAllArtifacts();
             hero.equippedArtifacts.Clear();
-            foreach (var aId in s.equippedArtifactIds)
+            if (s.equippedArtifactIds != null)
             {
-                var art = allArtifacts.Find(a => a != null && a.id == aId);
-                if (art != null) hero.equippedArtifacts.Add(art);
+                foreach (var aId in s.equippedArtifactIds)
+                {
+                    var art = allArtifacts.Find(a => a != null && a.id == aId);
+                    if (art != null) hero.equippedArtifacts.Add(art);
+                }
             }
         }
     }

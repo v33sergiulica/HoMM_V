@@ -56,3 +56,64 @@
    - On Client, press `Esc` -> **Quit to Main Menu** (or close the Client window): confirm Host shows a **DISCONNECTED** notification cleanly and sets `IsConnected = false` without exceptions.
    - On Host, press `Esc` -> **Quit to Main Menu**, then immediately start **Host** on port `7777` again: confirm port `7777` was cleanly released (no `SocketException: Address already in use`) and no duplicate-singleton teardown warning occurs.
    - Also verify **Load Save** (in-game menu or `F9`) and **Match Result** Return to Main Menu / Restart cleanly tear down networking before loading.
+
+## Phase 2, Step 2 — Turn Authority & Income Fix
+- **Status:** Implemented; ready for user verification in Unity Editor & Play Mode.
+- **Note:** `phase1_audit.md` was not present in the workspace root; all targets were verified directly against the 5 targeted `.cs` files.
+
+### Verified Findings (Direct File Inspection)
+1. **M2 (Blind full-state overwrite on `RequestEndTurn`):**
+   - `Assets/Scripts/Network/GameNetManager.cs` (`ProcessIncomingPacket`, lines 608–642): `NetPacketType.RequestEndTurn` did not verify `_currentMode == NetGameMode.Host` or `gdm.activePlayerIndex == 2`, and called `SaveSystem.ApplyGameStateFromJson(clientJson)` which blindly overwrote P1 resources, P1 hero, P1 towns, P1 fog, map seed/preset, and calendar/turn state.
+   - `NetPacketType.SyncGameState` (lines 598–606) also lacked a `_currentMode == NetGameMode.Client` guard, and `BroadcastTurnToAll()` (lines 846–856) lacked a guard preventing Client from sending `SyncGameState`.
+2. **M3 ("Claim Turn / Force Pass" exploit):**
+   - `Assets/Scripts/UI/TurnWaitingOverlayUI.cs` (lines 27, 166–212): Created runtime button `BtnForceTurn` (`[ CLAIM TURN / FORCE PASS ]`) wired to `OnForcePassClicked()`, which set `gdm.activePlayerIndex = net.LocalPlayerIndex`, called `net.BroadcastTurnToAll()`, and hid the waiting overlay on either peer.
+3. **M10 (Double daily income):**
+   - `Assets/Scripts/World/GameDataManager.cs` (`ProcessDaySkip`, lines 760–791): Already called `ProcessDailyIncome()` on line 767.
+   - `Assets/Scripts/World/WorldMapManager.cs` (`OnEndTurnClicked`, lines 1109–1110) and `Assets/Scripts/Network/GameNetManager.cs` (`RequestEndTurn` handler, lines 622–623) both called `ProcessDaySkip()` followed immediately by a redundant `ProcessDailyIncome()`, doubling daily mine + town income every day transition.
+4. **Premature client turn flip & missing turn guard:**
+   - `Assets/Scripts/Network/GameNetManager.cs` (`RequestEndTurn`, lines 868–882): Client immediately set `gdm.activePlayerIndex = 1` and locked into `TurnWaitingOverlayUI` before Host confirmed via `SyncGameState`, with no connection check, duplicate-request guard, or timeout recovery.
+   - `Assets/Scripts/World/WorldMapManager.cs` (`OnEndTurnClicked`, lines 1062–1086): Missing `!net.IsMyTurn()` guard and `endTurnButton.interactable` was not disabled while waiting/pending confirmation.
+5. **Pure calendar & daily-income extraction:**
+   - `GameDataManager.ProcessDaySkip()` and `ProcessDailyIncome()` mixed pure day/week/month rollover and per-player resource aggregation with scene lookups.
+
+### Changes Applied
+- **Created `Assets/Scripts/World/TurnLogic/HommClone.World.TurnLogic.asmdef`** (`autoReferenced: true`, `noEngineReferences: true`) and **`Assets/Scripts/World/TurnLogic/TurnEconomyRules.cs`** (pure calendar advancement `AdvanceCalendar`, per-player `CalculateDailyIncome`, and single-application `AdvanceDayOnce`).
+- **Updated `Assets/Tests/EditMode/HommClone.EditModeTests.asmdef`** to reference `HommClone.World.TurnLogic` and created **`Assets/Tests/EditMode/TurnEconomyRulesTests.cs`** (6 NUnit EditMode tests covering single-day advance, Day 7 -> Day 8 week rollover, Day 28 -> Day 29 month rollover, owner-scoped mine/town income ignoring neutral, and no double-income regression).
+- **Updated `Assets/Scripts/World/GameDataManager.cs`**:
+  - Delegated `ProcessDaySkip()` calendar math & `IsNewWeek` check to `TurnEconomyRules.AdvanceCalendar(...)`.
+  - Delegated `ProcessDailyIncome()` resource aggregation to `TurnEconomyRules.CalculateDailyIncome(...)`.
+- **Updated `Assets/Scripts/World/SaveSystem.cs`**:
+  - Added `MergeClientTurnStateFromJson(string json, int clientPlayerIndex = 2)` + `SynchronizeClientTurnEntities(...)`: merges only P2 resources, P2 hero (+ P2 `WorldHero` position), P2-owned or P2-claimed neutral towns, P2 fog of war, and monotonic world deltas (union of collected chests/pickables/defeated monsters, and mines claimed by P2). Host calendar, map seed/preset, P1 resources, P1 hero, P1 towns, and P1 fog are never overwritten.
+  - Added null guards on `HeroSaveData` collection loops in `RestoreHeroFromSave`.
+- **Updated `Assets/Scripts/Network/GameNetManager.cs`**:
+  - **M2 + M10:** Guarded `RequestEndTurn` handler with `_currentMode == NetGameMode.Host` and `gdm.activePlayerIndex == 2` (out-of-turn requests are rejected and trigger an authoritative state re-sync without advancing the day); switched to `SaveSystem.MergeClientTurnStateFromJson(clientJson, 2)`; removed duplicate `gdm.ProcessDailyIncome()` call.
+  - Added role guards so Host ignores `SyncGameState` packets and Client cannot invoke `BroadcastTurnToAll()`.
+  - **Premature client turn flip fix:** Added `_isEndTurnRequestPending` (`IsEndTurnRequestPending`) with an 8-second unscaled timeout. Client `RequestEndTurn()` now validates connection, non-pending state, and `activePlayerIndex == 2`, sends `RequestEndTurn`, and waits for Host's `SyncGameState` without locally mutating `activePlayerIndex`. Clears pending state on `SyncGameState`, disconnect, `StopNetworking()`, mode switch, or timeout (restoring client control with a toast notification).
+- **Updated `Assets/Scripts/World/WorldMapManager.cs`**:
+  - **M10:** Removed duplicate `manager.ProcessDailyIncome()` call after `manager.ProcessDaySkip()` in `OnEndTurnClicked()`.
+  - Added `!net.IsMyTurn()` and Host `activePlayerIndex == 1` guards in `OnEndTurnClicked()`, and kept `endTurnButton.interactable` disabled whenever `!isMyTurn` or hero is moving.
+- **Updated `Assets/Scripts/UI/TurnWaitingOverlayUI.cs`**:
+  - **M3:** Removed `_btnForcePass`, `BtnForceTurn`, and `OnForcePassClicked()` cleanly.
+  - Added `ShowPendingTurnConfirmation(int day, int week, int month)` and ensured `ShowWaiting(...)` restores the `WAITING FOR OPPONENT` header.
+
+### Verification Checklist (Manual in Unity)
+1. **Compile & EditMode Tests:**
+   - Focus Unity Editor and verify zero Console compile errors/warnings.
+   - Open **Window -> General -> Test Runner -> EditMode** and run all tests — confirm all 6 tests in `TurnEconomyRulesTests` (plus existing `NetPacketFramerTests`) pass.
+2. **M10 (No Double Daily Income — Hotseat & Online):**
+   - Start a new match (Hotseat or Online Host+Client). Record P1 and P2 starting Gold/Wood/Ore/Gems and check each player's owned town daily income (e.g. Town Hall `+500` Gold) and any claimed mines.
+   - End Turn for P1, then End Turn for P2 to advance from Day 1 to Day 2.
+   - Confirm each player received **exactly 1x** their daily town + mine income (not 2x).
+   - Optionally advance to Day 8 (Week 2) and confirm weekly town creature growth triggers once on Day 8.
+3. **M3 (Force Pass / Claim Turn Exploit Removed):**
+   - In Online Host+Client Play Mode, inspect the waiting overlay on the inactive peer (Client during P1's turn, Host during P2's turn).
+   - Confirm the `[ CLAIM TURN / FORCE PASS ]` button is completely gone and neither peer can steal the turn.
+4. **M2 (Host-Authoritative P2 Merge):**
+   - On Host (P1's turn): spend/gain resources, move P1's hero, build in P1's town, then End Turn.
+   - On Client (P2's turn): move P2's hero, collect a pickable/chest or claim a mine, build in P2's town, then End Turn.
+   - Confirm Host advances to Day 2 / Player 1's turn with:
+     - **P1 intact:** P1's exact resources (+1x daily income), P1's hero position/stats, and P1's town buildings preserved.
+     - **P2 merged:** P2's hero new position, P2's updated resources (+1x daily income), P2's town buildings, and P2's collected pickup/claimed mine reflected on Host and synced back cleanly to Client.
+5. **Client Turn-Flip & Timeout Safety:**
+   - While it is P2's turn on Client, click End Turn and verify Client shows **ENDING TURN — Waiting for Host (Player 1) to confirm turn transition...** briefly, then transitions to **WAITING FOR OPPONENT** once Host's `SyncGameState` arrives (no premature flip or double-click).
+   - Disconnect test: while on P2's turn, stop Host (or close Host) before Client clicks End Turn -> clicking End Turn shows `NOT CONNECTED` toast and does not deadlock Client. If Host pauses/freezes mid-request (>8s without replying), Client shows `END TURN TIMEOUT` toast and unlocks control while staying on Day/P2.

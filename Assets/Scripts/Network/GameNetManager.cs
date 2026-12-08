@@ -120,10 +120,16 @@ namespace HommClone.Network
         public NetGameMode CurrentMode => _currentMode;
         public int LocalPlayerIndex => _localPlayerIndex;
         public bool IsConnected => _isConnected;
+        public bool IsEndTurnRequestPending => _isEndTurnRequestPending;
         public string LastDisconnectReason { get; private set; } = string.Empty;
         public event Action<string> OnDisconnected;
         public string TargetHostIp { get; private set; } = "127.0.0.1";
         public ushort TargetPort { get; private set; } = 7777;
+
+        // Client end-turn confirmation tracking
+        private bool _isEndTurnRequestPending = false;
+        private float _endTurnRequestSentTime = 0f;
+        private const float EndTurnRequestTimeoutSeconds = 8f;
 
         // TCP Networking
         private readonly object _connectionLock = new object();
@@ -181,6 +187,25 @@ namespace HommClone.Network
                     Debug.LogError($"[GameNetManager] Error executing network action on main thread: {ex.Message}");
                 }
             }
+
+            if (_isEndTurnRequestPending && _currentMode == NetGameMode.Client)
+            {
+                if (!_isConnected)
+                {
+                    _isEndTurnRequestPending = false;
+                    UpdateTurnWaitingScreen(announceIfMyTurn: false);
+                }
+                else if (Time.unscaledTime - _endTurnRequestSentTime >= EndTurnRequestTimeoutSeconds)
+                {
+                    _isEndTurnRequestPending = false;
+                    Debug.LogWarning("[GameNetManager] End Turn request timed out waiting for Host confirmation.");
+                    WorldNotificationUI.ShowNotification(
+                        "END TURN TIMEOUT",
+                        "Host did not confirm End Turn in time. Please try again.",
+                        accentColor: new Color(1f, 0.7f, 0.2f));
+                    UpdateTurnWaitingScreen(announceIfMyTurn: false);
+                }
+            }
         }
 
         private void OnDestroy()
@@ -209,7 +234,7 @@ namespace HommClone.Network
 
             if (_currentMode == NetGameMode.Client)
             {
-                return active == 2;
+                return active == 2 && !_isEndTurnRequestPending;
             }
 
             return true;
@@ -219,6 +244,7 @@ namespace HommClone.Network
         {
             _currentMode = NetGameMode.Hotseat;
             _localPlayerIndex = 1;
+            _isEndTurnRequestPending = false;
             StopNetworking();
         }
 
@@ -523,8 +549,9 @@ namespace HommClone.Network
             {
                 if (_activeSessionId != sessionId) return;
 
+                _isEndTurnRequestPending = false;
                 LastDisconnectReason = safeReason;
-                UpdateTurnWaitingScreen();
+                UpdateTurnWaitingScreen(announceIfMyTurn: false);
 
                 if (notifyUser)
                 {
@@ -599,6 +626,13 @@ namespace HommClone.Network
                     string stateJson = Encoding.UTF8.GetString(payload);
                     _mainThreadQueue.Enqueue(() =>
                     {
+                        if (_currentMode != NetGameMode.Client)
+                        {
+                            Debug.LogWarning("[GameNetManager] Ignoring SyncGameState packet because this peer is not a Client.");
+                            return;
+                        }
+
+                        _isEndTurnRequestPending = false;
                         Debug.Log($"[GameNetManager] Received Full Game State JSON ({stateJson.Length} chars). Applying...");
                         SaveSystem.ApplyGameStateFromJson(stateJson);
                         UpdateTurnWaitingScreen();
@@ -609,24 +643,35 @@ namespace HommClone.Network
                     string clientJson = Encoding.UTF8.GetString(payload);
                     _mainThreadQueue.Enqueue(() =>
                     {
-                        Debug.Log($"[GameNetManager] Server received Request End Turn from Client ({clientJson.Length} chars). Processing day advancement...");
-                        if (!string.IsNullOrEmpty(clientJson))
+                        if (_currentMode != NetGameMode.Host)
                         {
-                            SaveSystem.ApplyGameStateFromJson(clientJson);
+                            Debug.LogWarning("[GameNetManager] Ignoring RequestEndTurn packet because this peer is not the Host.");
+                            return;
                         }
 
                         var gdm = GameDataManager.GetOrCreateInstance();
-                        if (gdm != null)
+                        if (gdm == null) return;
+
+                        if (gdm.activePlayerIndex != 2)
                         {
-                            // Advance day, give income, and switch active player to Player 1
-                            gdm.ProcessDaySkip();
-                            gdm.ProcessDailyIncome();
-                            gdm.activePlayerIndex = 1;
-                            if (gdm.player1Hero != null)
-                            {
-                                gdm.player1Hero.maxMovementPoints = gdm.player1Hero.GetEffectiveMaxMovementPoints();
-                                gdm.player1Hero.currentMovementPoints = gdm.player1Hero.maxMovementPoints;
-                            }
+                            Debug.LogWarning($"[GameNetManager] Rejecting RequestEndTurn from Client: activePlayerIndex is {gdm.activePlayerIndex}, expected 2. Re-syncing authoritative state.");
+                            BroadcastTurnToAll();
+                            return;
+                        }
+
+                        Debug.Log($"[GameNetManager] Host received Request End Turn from Client ({clientJson.Length} chars). Merging P2 state and advancing day...");
+                        if (!string.IsNullOrEmpty(clientJson))
+                        {
+                            SaveSystem.MergeClientTurnStateFromJson(clientJson, 2);
+                        }
+
+                        // Advance day (includes single ProcessDailyIncome) and switch active player to Player 1
+                        gdm.ProcessDaySkip();
+                        gdm.activePlayerIndex = 1;
+                        if (gdm.player1Hero != null)
+                        {
+                            gdm.player1Hero.maxMovementPoints = gdm.player1Hero.GetEffectiveMaxMovementPoints();
+                            gdm.player1Hero.currentMovementPoints = gdm.player1Hero.maxMovementPoints;
                         }
 
                         var mapMan = WorldMapManager.Instance ?? FindFirstObjectByType<WorldMapManager>();
@@ -636,7 +681,7 @@ namespace HommClone.Network
                             mapMan.UpdateUI();
                         }
 
-                        // Broadcast new turn state to all clients!
+                        // Broadcast new authoritative turn state to Client
                         BroadcastTurnToAll();
                     });
                     break;
@@ -845,6 +890,12 @@ namespace HommClone.Network
 
         public void BroadcastTurnToAll()
         {
+            if (_currentMode == NetGameMode.Client)
+            {
+                Debug.LogWarning("[GameNetManager] Client cannot broadcast authoritative game state.");
+                return;
+            }
+
             string json = SaveSystem.GetCurrentGameStateJson();
             if (string.IsNullOrEmpty(json)) return;
 
@@ -867,18 +918,39 @@ namespace HommClone.Network
             }
             else if (_currentMode == NetGameMode.Client)
             {
+                if (!_isConnected)
+                {
+                    WorldNotificationUI.ShowNotification(
+                        "NOT CONNECTED",
+                        "Cannot end turn while disconnected from Host.",
+                        accentColor: new Color(0.95f, 0.35f, 0.25f));
+                    return;
+                }
+
+                if (_isEndTurnRequestPending)
+                {
+                    return;
+                }
+
+                var gdm = GameDataManager.GetOrCreateInstance();
+                if (gdm == null || gdm.activePlayerIndex != 2)
+                {
+                    Debug.LogWarning("[GameNetManager] Client cannot request End Turn when it is not Player 2's turn.");
+                    return;
+                }
+
                 string clientJson = SaveSystem.GetCurrentGameStateJson();
+                if (string.IsNullOrEmpty(clientJson)) return;
+
+                _isEndTurnRequestPending = true;
+                _endTurnRequestSentTime = Time.unscaledTime;
+
                 byte[] payload = Encoding.UTF8.GetBytes(clientJson);
                 SendPacket(NetPacketType.RequestEndTurn, payload);
 
-                // Immediately switch client local state to waiting mode for Player 1
-                var gdm = GameDataManager.GetOrCreateInstance();
-                if (gdm != null)
-                {
-                    gdm.activePlayerIndex = 1;
-                }
+                // Do not flip activePlayerIndex locally; wait for Host's authoritative SyncGameState
                 UpdateTurnWaitingScreen();
-                Debug.Log("[GameNetManager] Client sent Request End Turn packet to Host.");
+                Debug.Log("[GameNetManager] Client sent Request End Turn packet to Host; awaiting confirmation.");
             }
         }
 
@@ -994,6 +1066,7 @@ namespace HommClone.Network
             try { modeCts?.Dispose(); } catch { }
 
             while (_mainThreadQueue.TryDequeue(out _)) { }
+            _isEndTurnRequestPending = false;
 
             if (hadPeer)
             {
@@ -1001,7 +1074,7 @@ namespace HommClone.Network
             }
         }
 
-        public void UpdateTurnWaitingScreen()
+        public void UpdateTurnWaitingScreen(bool announceIfMyTurn = true)
         {
             var overlay = TurnWaitingOverlayUI.GetOrCreateInstance();
             var gdm = GameDataManager.GetOrCreateInstance();
@@ -1013,6 +1086,12 @@ namespace HommClone.Network
                 return;
             }
 
+            if (_currentMode == NetGameMode.Client && _isEndTurnRequestPending)
+            {
+                overlay.ShowPendingTurnConfirmation(gdm.currentDay, gdm.currentWeek, gdm.currentMonth);
+                return;
+            }
+
             if (!IsMyTurn())
             {
                 overlay.ShowWaiting(gdm.activePlayerIndex, gdm.currentDay, gdm.currentWeek, gdm.currentMonth);
@@ -1020,10 +1099,13 @@ namespace HommClone.Network
             else
             {
                 overlay.HideWaiting();
-                var announce = TurnAnnouncementUI.Instance ?? FindFirstObjectByType<TurnAnnouncementUI>();
-                if (announce != null)
+                if (announceIfMyTurn)
                 {
-                    announce.AnnounceTurn(gdm.activePlayerIndex, gdm.currentDay);
+                    var announce = TurnAnnouncementUI.Instance ?? FindFirstObjectByType<TurnAnnouncementUI>();
+                    if (announce != null)
+                    {
+                        announce.AnnounceTurn(gdm.activePlayerIndex, gdm.currentDay);
+                    }
                 }
             }
         }
