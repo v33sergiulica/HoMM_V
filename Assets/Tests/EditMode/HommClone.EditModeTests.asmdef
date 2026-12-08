@@ -5,7 +5,8 @@
         "UnityEngine.TestRunner",
         "UnityEditor.TestRunner",
         "HommClone.Network.Framing",
-        "HommClone.World.TurnLogic"
+        "HommClone.World.TurnLogic",
+        "HommClone.World.SaveSerialization"
     ],
     "includePlatforms": [
         "Editor"

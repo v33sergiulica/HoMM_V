@@ -38,9 +38,31 @@ namespace HommClone.World
         public string BattleSceneName => battleSceneName;
         private GameObject _uiCanvas;
 
+        // Cached UI state to avoid redundant per-frame UI/mine refreshes
+        private int _lastUiPlayer = -1;
+        private int _lastUiDay = -1;
+        private int _lastUiGold = int.MinValue;
+        private int _lastUiWood = int.MinValue;
+        private int _lastUiOre = int.MinValue;
+        private int _lastUiGems = int.MinValue;
+        private float _lastUiHeroMp = -1f;
+
         private void Awake()
         {
+            if (Instance != null && Instance != this)
+            {
+                Destroy(gameObject);
+                return;
+            }
             Instance = this;
+        }
+
+        private void OnDestroy()
+        {
+            if (Instance == this)
+            {
+                Instance = null;
+            }
         }
 
         private void Start()
@@ -51,9 +73,10 @@ namespace HommClone.World
                 audioManager.PlayWorldMapMusic();
             }
             _gridManager = FindFirstObjectByType<WorldGridManager>();
-            if (FindFirstObjectByType<WorldMapGenerator>() == null)
+            var mapGen = WorldMapGenerator.Instance ?? FindFirstObjectByType<WorldMapGenerator>();
+            if (mapGen == null)
             {
-                gameObject.AddComponent<WorldMapGenerator>();
+                mapGen = gameObject.AddComponent<WorldMapGenerator>();
             }
 
             var manager = GameDataManager.GetOrCreateInstance();
@@ -86,17 +109,41 @@ namespace HommClone.World
                 CreateWorldUI();
             }
 
-            EnsurePlayerHeroesExist();
-            EnsureTownsExist();
-            FocusCameraOnActiveHero();
-            UpdateUI();
-
-            CheckPostBattleCleanup();
-            WorldFogOfWarManager.GetOrCreateInstance().RefreshFogOfWar();
             UI.MultiplayerChatUI.GetOrCreateInstance();
 
-            Network.GameNetManager.GetOrCreateInstance().NotifyClientSceneReady();
-            Network.GameNetManager.GetOrCreateInstance().UpdateTurnWaitingScreen();
+            var net = Network.GameNetManager.GetOrCreateInstance();
+            bool isMultiplayerClient = net != null && net.CurrentMode == Network.NetGameMode.Client;
+
+            if (isMultiplayerClient && net.HasPendingHostStateSync)
+            {
+                // Apply buffered Host state immediately (builds Host map once without throwaway local generation)
+                net.NotifyClientSceneReady();
+                CheckPostBattleCleanup();
+                return;
+            }
+
+            if (isMultiplayerClient && !net.HasReceivedInitialHostSync)
+            {
+                // Defer map generation until Host's initial SyncGameState arrives
+                Debug.Log("[WorldMapManager] Client awaiting initial Host SyncGameState; skipping throwaway local map generation.");
+                net.NotifyClientSceneReady();
+                net.UpdateTurnWaitingScreen(announceIfMyTurn: false);
+                return;
+            }
+
+            // Explicitly sequence map generation BEFORE entity/post-battle/camera/fog setup
+            bool preserveState = (isMultiplayerClient && net.HasReceivedInitialHostSync) || (manager != null && manager.isReturningFromBattle);
+            mapGen.InitializeWorldMap(preserveExistingState: preserveState);
+
+            EnsurePlayerHeroesExist();
+            EnsureTownsExist();
+            CheckPostBattleCleanup();
+            FocusCameraOnActiveHero();
+            UpdateUI();
+            WorldFogOfWarManager.GetOrCreateInstance().RefreshFogOfWar();
+
+            net.NotifyClientSceneReady();
+            net.UpdateTurnWaitingScreen();
         }
 
         private void EnsureTownsExist()
@@ -203,8 +250,23 @@ namespace HommClone.World
                 bool isPvP = manager.isPvPBattle;
                 manager.isPvPBattle = false;
 
-                if (!isPvP && manager.battleWon && manager.pendingBattleMonsterPosition != new Vector2Int(-1, -1))
+                bool hasPendingSiege = manager.HasPendingSiege;
+                string siegeTownId = manager.pendingSiegeTownId;
+                Vector2Int siegeTownPos = manager.pendingSiegeTownPosition;
+                int siegeAttacker = manager.pendingSiegeAttackerPlayerIndex > 0 ? manager.pendingSiegeAttackerPlayerIndex : manager.activePlayerIndex;
+                // Always clear pending siege state on return (both win and loss/retreat)
+                manager.ClearPendingSiege();
+
+                bool awardBattleXp = false;
+
+                if (!isPvP && manager.battleWon && hasPendingSiege)
                 {
+                    awardBattleXp = true;
+                    ResolvePendingSiegeCapture(manager, siegeTownId, siegeTownPos, siegeAttacker);
+                }
+                else if (!isPvP && manager.battleWon && manager.pendingBattleMonsterPosition != new Vector2Int(-1, -1))
+                {
+                    awardBattleXp = true;
                     Vector2Int monsterPos = manager.pendingBattleMonsterPosition;
                     manager.MarkMonsterDefeated(monsterPos);
 
@@ -228,6 +290,7 @@ namespace HommClone.World
                             mine.ClaimMine(manager.activePlayerIndex);
                         }
                     }
+                    UI.ResourceBarUI.Instance?.InvalidateMineCache();
 
                     WorldResourcePickable[] pickables = FindObjectsByType<WorldResourcePickable>(FindObjectsSortMode.None);
                     foreach (var p in pickables)
@@ -237,7 +300,10 @@ namespace HommClone.World
                             p.Collect(manager.activePlayerIndex);
                         }
                     }
+                }
 
+                if (awardBattleXp)
+                {
                     // Award Experience Points for winning the battle encounter to the active hero
                     int xpReward = 1200;
                     HeroData winnerHero = manager.GetActiveHero();
@@ -300,6 +366,36 @@ namespace HommClone.World
 
                 // Check overall match end state
                 CheckMatchVictoryDefeatConditions();
+            }
+        }
+
+        private void ResolvePendingSiegeCapture(GameDataManager manager, string townId, Vector2Int townPos, int attackerPlayerIndex)
+        {
+            if (manager == null) return;
+
+            // Clear defeated garrison from persistent TownData
+            TownData townData = manager.GetTownById(townId) ?? manager.GetTownAtPosition(townPos);
+            if (townData != null)
+            {
+                townData.garrisonArmy = new List<ArmySlot>();
+                for (int i = 0; i < 7; i++) townData.garrisonArmy.Add(new ArmySlot(null, 0));
+            }
+
+            WorldTown[] towns = FindObjectsByType<WorldTown>(FindObjectsSortMode.None);
+            WorldTown targetTown = System.Array.Find(towns, t => t != null && ((!string.IsNullOrEmpty(townId) && t.TownId == townId) || t.GridPosition == townPos));
+            if (targetTown != null)
+            {
+                targetTown.ClaimTown(attackerPlayerIndex);
+                UI.WorldNotificationUI.ShowNotification(
+                    "TOWN CAPTURED!",
+                    $"<b>{targetTown.TownName}</b> was captured by Player {attackerPlayerIndex}!",
+                    accentColor: new Color(1f, 0.82f, 0.2f)
+                );
+            }
+            else if (townData != null)
+            {
+                townData.ownerPlayerIndex = attackerPlayerIndex;
+                Debug.Log($"[WorldMapManager] Siege victory captured TownData '{townData.townName}' for Player {attackerPlayerIndex}.");
             }
         }
 
@@ -401,7 +497,10 @@ namespace HommClone.World
             if (_gridManager == null) _gridManager = FindFirstObjectByType<WorldGridManager>();
             _activeHero = GetActiveWorldHero();
 
-            UpdateUI();
+            if ((_activeHero != null && _activeHero.IsMoving) || HasUiStateChanged())
+            {
+                UpdateUI();
+            }
 
             var net = Network.GameNetManager.GetOrCreateInstance();
             bool isMyTurn = net == null || net.IsMyTurn();
@@ -723,6 +822,8 @@ namespace HommClone.World
                     else
                     {
                         mine.ClaimMine(manager != null ? manager.activePlayerIndex : 1);
+                        UI.ResourceBarUI.Instance?.InvalidateMineCache();
+                        UpdateUI();
                         return true; // Mine claimed -> stop movement at this tile!
                     }
                 }
@@ -820,25 +921,58 @@ namespace HommClone.World
             return false;
         }
 
-        private System.Action _onCustomBattleWonCallback = null;
-
-        public void TriggerCustomBattle(List<ArmySlot> enemyArmy, Vector2Int pos, System.Action onWin)
+        public void TriggerSiegeBattle(string townId, Vector2Int townPos, int attackerPlayerIndex, List<ArmySlot> garrisonArmy)
         {
-            if (enemyArmy == null || enemyArmy.Count == 0)
-            {
-                onWin?.Invoke();
-                return;
-            }
             var manager = GameDataManager.GetOrCreateInstance();
             if (manager == null) return;
 
-            _onCustomBattleWonCallback = onWin;
-            manager.isPvPBattle = false;
-            manager.pendingBattleEnemyArmy = new List<ArmySlot>(enemyArmy);
-            manager.pendingBattleMonsterPosition = pos;
+            var validGarrison = new List<ArmySlot>();
+            if (garrisonArmy != null)
+            {
+                foreach (var slot in garrisonArmy)
+                {
+                    if (slot != null && slot.creatureData != null && slot.count > 0)
+                    {
+                        validGarrison.Add(new ArmySlot(slot.creatureData, slot.count));
+                    }
+                }
+            }
 
-            Debug.Log($"[WorldMapManager] Triggering Custom Battle at {pos}!");
-            UnityEngine.SceneManagement.SceneManager.LoadScene(battleSceneName);
+            if (validGarrison.Count == 0)
+            {
+                ResolvePendingSiegeCapture(manager, townId, townPos, attackerPlayerIndex);
+                return;
+            }
+
+            if (_activeHero != null)
+            {
+                if (manager.activePlayerIndex == 1 && manager.player1Hero != null)
+                    manager.player1Hero.worldPosition = _activeHero.GridPosition;
+                else if (manager.activePlayerIndex == 2 && manager.player2Hero != null)
+                    manager.player2Hero.worldPosition = _activeHero.GridPosition;
+            }
+
+            manager.isPvPBattle = false;
+            manager.pendingBattleEnemyArmy = validGarrison;
+            manager.pendingBattleMonsterPosition = townPos;
+            manager.pendingSiegeTownId = townId ?? "";
+            manager.pendingSiegeTownPosition = townPos;
+            manager.pendingSiegeAttackerPlayerIndex = attackerPlayerIndex;
+
+            Debug.Log($"[WorldMapManager] Triggering Siege Battle for town '{townId}' at {townPos} (Attacker P{attackerPlayerIndex})!");
+
+            string targetScene = !string.IsNullOrEmpty(battleSceneName) ? battleSceneName : "BattleScene";
+            try
+            {
+                UnityEngine.SceneManagement.SceneManager.LoadScene(targetScene);
+            }
+            catch
+            {
+                if (UnityEngine.SceneManagement.SceneManager.sceneCountInBuildSettings > 1)
+                {
+                    UnityEngine.SceneManagement.SceneManager.LoadScene(1);
+                }
+            }
         }
 
         public void TriggerBattleEncounter(WorldMonsterStack monster)
@@ -846,6 +980,8 @@ namespace HommClone.World
             if (monster == null) return;
             var manager = GameDataManager.GetOrCreateInstance();
             if (manager == null) return;
+
+            manager.ClearPendingSiege();
 
             if (_activeHero != null)
             {
@@ -886,6 +1022,7 @@ namespace HommClone.World
             var manager = GameDataManager.GetOrCreateInstance();
             if (manager == null) return;
 
+            manager.ClearPendingSiege();
             manager.isPvPBattle = true;
             manager.pendingBattleEnemyArmy.Clear();
 
@@ -981,12 +1118,44 @@ namespace HommClone.World
         }
 
         #region UI Logic
+        private bool HasUiStateChanged()
+        {
+            var manager = GameDataManager.Instance;
+            if (manager == null) return false;
+
+            var r = manager.GetActiveResources();
+            var h = manager.GetActiveHero();
+            int gold = r != null ? r.gold : 0;
+            int wood = r != null ? r.wood : 0;
+            int ore = r != null ? r.ore : 0;
+            int gems = r != null ? r.gems : 0;
+            float mp = h != null ? h.currentMovementPoints : 0f;
+
+            return _lastUiPlayer != manager.activePlayerIndex
+                || _lastUiDay != manager.currentDay
+                || _lastUiGold != gold
+                || _lastUiWood != wood
+                || _lastUiOre != ore
+                || _lastUiGems != gems
+                || !Mathf.Approximately(_lastUiHeroMp, mp);
+        }
+
         public void UpdateUI()
         {
             var manager = GameDataManager.GetOrCreateInstance();
             if (manager != null)
             {
                 var r = manager.GetActiveResources();
+                var h = manager.GetActiveHero();
+
+                _lastUiPlayer = manager.activePlayerIndex;
+                _lastUiDay = manager.currentDay;
+                _lastUiGold = r != null ? r.gold : 0;
+                _lastUiWood = r != null ? r.wood : 0;
+                _lastUiOre = r != null ? r.ore : 0;
+                _lastUiGems = r != null ? r.gems : 0;
+                _lastUiHeroMp = h != null ? h.currentMovementPoints : 0f;
+
                 if (resourceText != null && r != null)
                 {
                     resourceText.text = $"P{manager.activePlayerIndex} Gold: {r.gold} | Wood: {r.wood} | Ore: {r.ore} | Gems: {r.gems}";
@@ -994,7 +1163,6 @@ namespace HommClone.World
 
                 UI.ResourceBarUI.GetOrCreateInstance().UpdateUI();
 
-                var h = manager.GetActiveHero();
                 if (heroInfoText != null && h != null)
                 {
                     heroInfoText.text = $"P{manager.activePlayerIndex} MP: {h.currentMovementPoints:F1} / {h.maxMovementPoints:F1}";
@@ -1145,6 +1313,11 @@ namespace HommClone.World
             var manager = GameDataManager.GetOrCreateInstance();
             var net = Network.GameNetManager.Instance;
             int targetPlayer = (net != null && (net.IsConnected || net.CurrentMode == Network.NetGameMode.Client)) ? net.LocalPlayerIndex : (manager != null ? manager.activePlayerIndex : 1);
+
+            if (_activeHero != null && _activeHero.PlayerIndex == targetPlayer)
+            {
+                return _activeHero;
+            }
 
             WorldHero[] heroes = FindObjectsByType<WorldHero>(FindObjectsSortMode.None);
             foreach (var h in heroes)

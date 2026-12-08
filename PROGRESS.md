@@ -117,3 +117,86 @@
 5. **Client Turn-Flip & Timeout Safety:**
    - While it is P2's turn on Client, click End Turn and verify Client shows **ENDING TURN — Waiting for Host (Player 1) to confirm turn transition...** briefly, then transitions to **WAITING FOR OPPONENT** once Host's `SyncGameState` arrives (no premature flip or double-click).
    - Disconnect test: while on P2's turn, stop Host (or close Host) before Client clicks End Turn -> clicking End Turn shows `NOT CONNECTED` toast and does not deadlock Client. If Host pauses/freezes mid-request (>8s without replying), Client shows `END TURN TIMEOUT` toast and unlocks control while staying on Day/P2.
+
+
+## Phase 2, Step 3 — Save/Sync Completeness & World State Hygiene
+- **Status:** Implemented; ready for user verification in Unity Editor & Play Mode.
+- **Note:** `phase1_audit.md` is not in the workspace root; all targets were verified directly against `SaveSystem.cs`, `GameDataManager.cs`, `TownData.cs`, `WorldTown.cs`, `WorldMapManager.cs`, `WorldMapGenerator.cs`, `ResourceBarUI.cs`, and `GameNetManager.cs`.
+- **Minor Follow-Up (Out of Scope for Step 3):** Adventure-map `WorldAdventureDwelling.availableCount` is not yet persisted in `GameDataManager`/`SaveSystem` (only town `TownData.dwellingReserves` is persisted in Step 3); track as a minor follow-up if desired.
+
+### Verified Findings (Direct File Inspection)
+1. **M9 — Incomplete Hero & Town/Dwelling Serialization (`SaveSystem.cs`, `GameDataManager.cs`, `TownData.cs`):**
+   - `HeroSaveData` omits `backpack` (unequipped artifacts), `adventureSkillTokens`, `isDead`, and `xpToNextLevel` (all present on `HeroData`).
+   - `TownSaveData.dwellingReserves` uses shallow list copies of `DwellingReserveEntry` (which lacks a parameterless constructor and aliases live objects), wipes `TownData`'s 14 default Tier 1–7 entries when legacy JSON has null/empty `dwellingReserves`, and is never re-bound to scene `WorldTown._townData` instances in `SynchronizeWorldEntities` or `SynchronizeClientTurnEntities`.
+   - `LoadGame`, `ConvertHeroToSave`, `RestoreHeroFromSave`, and `WorldMapGenerator.GenerateFromSaveData` miss null guards on several lists, and legacy saves missing `xpToNextLevel` would leave `xpToNextLevel == 0` (risking an infinite loop in `HeroData.GainXP`).
+   - `GameDataManager.InitializeStarterArmies()` overwrites `heroName`, `faction`, and `nativeTownId` before the `_hasInitializedArmiesOnce` early return on every `GetOrCreateInstance()` call.
+2. **Volatile Siege Capture Callback (`WorldTown.cs`, `WorldMapManager.cs`, `GameDataManager.cs`):**
+   - `WorldTown.Interact()` invokes `WorldMapManager.TriggerCustomBattle(..., () => ClaimTown(activePlayer))`, storing the delegate in scene-local `_onCustomBattleWonCallback`, which is destroyed on `SceneManager.LoadScene(battleSceneName)` and never invoked in `CheckPostBattleCleanup()`.
+   - `TriggerCustomBattle` also skips saving the attacker hero's `worldPosition` and copies empty garrison slots without filtering; defeated enemy garrison is not cleared upon capture.
+3. **World Initialization Races & Throwaway Client Map (`WorldMapManager.cs`, `WorldMapGenerator.cs`, `WorldTown.cs`, `GameNetManager.cs`):**
+   - Both `WorldMapManager.Start()` and `WorldMapGenerator.Start()` run in undefined Unity execution order; if `WorldMapManager.Start()` runs first, it spawns fallback entities and runs `CheckPostBattleCleanup()` before `WorldMapGenerator` generates the real map.
+   - `WorldTown` runs `InitializeTown()`, `SyncWorldPosition()`, and `CreateVisuals()` redundantly in both `Awake()` and `Start()` (and again in `SetPositionAndOwner()`), pushing premature default `TownData` into `GameDataManager.worldTowns` on `AddComponent<WorldTown>()`.
+   - `WorldMapGenerator.SpawnTowns()` clears `gdm.worldTowns` whenever `!gdm.isGameLoadedFromSave`, wiping synced towns when `SaveSystem.ApplyGameStateFromJson` regenerates the map or when returning from a battle scene.
+   - `WorldMapGenerator.GenerateFromSaveData()` leaves `gdm.isGameLoadedFromSave = true` and `gdm.loadedSaveData` populated, so returning from a later battle would reload the old save.
+   - Multiplayer Clients generate a throwaway map from their local menu seed/preset on scene entry before receiving Host's initial `SyncGameState` (and if `SyncGameState` arrived while still in `MainMenuScene`, `mapGen` was null so the map was never built from it).
+4. **Dead Code, Singleton Teardown & Per-Frame `FindObjectsByType` (`GameDataManager.cs`, `WorldMapManager.cs`, `WorldMapGenerator.cs`, `ResourceBarUI.cs`):**
+   - `GameDataManager.AdvanceDay()` (lines 808–828) has zero references across `Assets/Scripts/` and conflicts with `ProcessDaySkip()`.
+   - `GameDataManager`, `WorldMapManager`, and `WorldMapGenerator` lack `if (Instance == this) Instance = null;` in `OnDestroy()`, and `WorldMapManager` / `WorldMapGenerator` lack duplicate-instance guards in `Awake()`.
+   - `WorldMapManager.Update()` calls `UpdateUI()` every frame -> `ResourceBarUI.UpdateUI()` calls `FindObjectsByType<WorldMine>(FindObjectsSortMode.None)` every frame; `WorldMapManager.Update()` also calls `GetActiveWorldHero()` -> `FindObjectsByType<WorldHero>()` every frame.
+
+### Changes Applied
+- **Created `Assets/Scripts/World/SaveSerialization/HommClone.World.SaveSerialization.asmdef`** (`autoReferenced: true`, `noEngineReferences: true`) and **`Assets/Scripts/World/SaveSerialization/SaveSerializationDtos.cs`**:
+  - Pure C# DTOs (`DwellingReserveDto`, `ArmySlotDto`, `SecondarySkillDto`, `HeroStateDto`, `TownStateDto`) and `SaveSerializationRules` (XP curve calculation, backward-compatible legacy defaults/clamping, deep-copy & 14-slot Tier 1–7 `dwellingReserves` normalization).
+- **Updated `Assets/Tests/EditMode/HommClone.EditModeTests.asmdef`** to reference `HommClone.World.SaveSerialization` and created **`Assets/Tests/EditMode/SaveSerializationTests.cs`** (6 NUnit EditMode tests covering JSON round-trip equality for M9 hero/town fields, deep-copy isolation, legacy JSON missing M9 fields, invalid/zero clamping, and missing/partial `dwellingReserves`).
+- **Updated `Assets/Scripts/Towns/TownData.cs`**:
+  - Added parameterless constructor to `DwellingReserveEntry`.
+- **Updated `Assets/Scripts/World/GameDataManager.cs`**:
+  - Added persistent siege fields (`pendingSiegeTownId`, `pendingSiegeTownPosition`, `pendingSiegeAttackerPlayerIndex`, `HasPendingSiege`, `ClearPendingSiege()`) cleared in `ResetToNewGame()` and `ResetSavedState()`.
+  - Removed unused `AdvanceDay()`.
+  - Added `OnDestroy()` singleton teardown (`if (Instance == this) Instance = null;`).
+  - Moved hardcoded default hero name/faction/nativeTownId assignments in `InitializeStarterArmies()` below the `_hasInitializedArmiesOnce` guard so loaded/synced hero data is not overwritten.
+- **Updated `Assets/Scripts/World/SaveSystem.cs`**:
+  - Added `xpToNextLevel`, `isDead`, `adventureSkillTokens`, and `backpackArtifactIds` to `HeroSaveData` and full save/restore support in `ConvertHeroToSave` / `RestoreHeroFromSave` (matching `ArtifactData.id` lookup convention used by `equippedArtifacts`, with `SaveSerializationRules` legacy defaults & clamping).
+  - Switched `TownSaveData.dwellingReserves` to `List<DwellingReserveDto>` with deep-copy conversion and default Tier 1–7 preservation in `CreateSaveDataSnapshot`, `LoadGame`, `ApplyGameStateFromJson`, and `MergeClientTurnStateFromJson`.
+  - Added null guards across all save/load/sync/merge lists and cloned `PlayerResources`.
+  - Updated `ApplyGameStateFromJson` to call `mapGen.GenerateMap(data.mapPreset, data.seed, preserveExistingTownData: true)` when `!mapGen.HasGeneratedMap` or seed/preset differs; updated `SynchronizeWorldEntities` and `SynchronizeClientTurnEntities` to re-bind scene `WorldTown` components via `RefreshFromGameData()`, remove dead `WorldHero` objects, refresh Fog of War, and invalidate `ResourceBarUI` mine cache.
+- **Updated `Assets/Scripts/Towns/WorldTown.cs`**:
+  - Removed redundant `Awake()` initialization and guarded `Start()` with `_isInitialized` so `AddComponent<WorldTown>()` + `SetPositionAndOwner(...)` initializes once without pushing premature default `TownData`.
+  - Added `RefreshFromGameData()` and updated `Interact()` siege branch to call `WorldMapManager.TriggerSiegeBattle(...)`.
+- **Updated `Assets/Scripts/World/WorldMapGenerator.cs`**:
+  - Removed `Start()`; added `HasGeneratedMap`, `InitializeWorldMap(bool preserveExistingState = false)`, and `ApplyPersistedWorldState(GameDataManager gdm)`.
+  - Added `preserveExistingTownData` flag to `GenerateMap(...)` / `SpawnTowns(...)` so synced towns and post-battle town ownership/buildings/dwellings are preserved; cleared `gdm.isGameLoadedFromSave` and `gdm.loadedSaveData` after `GenerateFromSaveData`.
+  - Added duplicate-instance guard in `Awake()`, `OnDestroy()` singleton cleanup, and `ResourceBarUI.Instance?.InvalidateMineCache()` after map generation/clear.
+- **Updated `Assets/Scripts/World/WorldMapManager.cs`**:
+  - Replaced volatile `_onCustomBattleWonCallback` / `TriggerCustomBattle` with `TriggerSiegeBattle(...)` writing persistent siege state to `GameDataManager` (saving hero position, filtering valid garrison slots); cleared pending siege state in `TriggerBattleEncounter` / `TriggerPvPBattleEncounter`.
+  - Updated `CheckPostBattleCleanup()` to ALWAYS call `ClearPendingSiege()` on return (both win and loss/retreat) and capture the town + clear defeated enemy garrison ONLY when the attacker won.
+  - Sequenced `WorldMapManager.Start()` -> `WorldMapGenerator.InitializeWorldMap(...)` explicitly, skipping local map generation for a Multiplayer Client ONLY when `!HasReceivedInitialHostSync` (applying buffered Host state immediately if pending, or regenerating with `preserveExistingState: true` when `HasReceivedInitialHostSync == true` such as after returning from battle).
+  - Added duplicate-instance guard in `Awake()` and `OnDestroy()` singleton cleanup.
+  - Eliminated per-frame `FindObjectsByType` calls by caching `_activeHero` and gating per-frame `UpdateUI()` on movement or tracked UI state changes.
+- **Updated `Assets/Scripts/UI/ResourceBarUI.cs`**:
+  - Cached scene `WorldMine` references (`_cachedMines`) with `InvalidateMineCache()` and graceful rebuild if any cached entry is Unity-null (`== null`), plus `OnDestroy()` singleton cleanup.
+- **Updated `Assets/Scripts/Network/GameNetManager.cs`**:
+  - Added `HasReceivedInitialHostSync` and `HasPendingHostStateSync` buffering Host's initial `SyncGameState` if it arrives before `WorldMapScene` finishes loading and applying it immediately in `NotifyClientSceneReady()`, reset cleanly in `StopNetworking()`.
+
+### Verification Checklist (Manual in Unity)
+1. **Compile & EditMode Tests:**
+   - Focus Unity Editor and confirm zero Console compile errors or warnings.
+   - Open **Window -> General -> Test Runner -> EditMode** and run all tests — confirm all 6 tests in `SaveSerializationTests` (plus existing `NetPacketFramerTests` and `TurnEconomyRulesTests`) pass.
+2. **M9 Round-Trip Save/Load & Online Merge:**
+   - Start a match (Hotseat or Online Host+Client). Verify Hero has backpack artifacts (e.g., `boots_speed`, `lion_blade`, `lion_armor`), check `adventureSkillTokens`, gain XP or level up, and build a creature dwelling in a town so its `availableCount` is non-zero (recruit a few units so it is a partial count, e.g. 12 instead of 0).
+   - Press `F5` (QuickSave) and then `F9` (QuickLoad) — confirm backpack artifacts, `adventureSkillTokens`, `xpToNextLevel`, `isDead`, and town dwelling `availableCount` match exact pre-save values.
+   - In Online Host+Client: on P2's turn, unequip an artifact into P2's backpack, recruit partially from a P2 town dwelling, and End Turn -> confirm Host and synced Client both preserve P1's state and reflect P2's exact backpack, tokens, XP threshold, and town dwelling reserves.
+3. **Legacy Save Backward Compatibility:**
+   - Take an older `.json` save (or edit a test save in `Application.persistentDataPath/Saves/` to remove `backpackArtifactIds`, `adventureSkillTokens`, `isDead`, `xpToNextLevel`, and `dwellingReserves`) and load it via In-Game Menu -> Load Save.
+   - Confirm zero Console exceptions, hero loads alive with valid non-zero `xpToNextLevel` (gaining XP afterwards does not freeze), and town dwellings initialize cleanly with 0 reserves.
+4. **Siege Capture Persistence Across Battle Scene:**
+   - Put at least one creature stack inside an enemy town's garrison, attack the enemy town with the active hero, and **win** the battle -> upon returning to `WorldMapScene`, confirm the town banner flips to the attacker's color, `TownData.ownerPlayerIndex` updates, the defeated enemy garrison is cleared, and no stale siege state triggers on subsequent normal monster battles.
+   - Repeat a siege against a strong garrison and **lose/retreat** -> confirm upon returning to `WorldMapScene` the town remains enemy-owned and winning a later normal monster battle does NOT capture that town.
+5. **World Init Order & No Throwaway Client Map:**
+   - Start **Host** on one instance (e.g., Large map, seed `99999`), then join as **Client** from a second instance whose Main Menu has a different preset/seed (e.g., Small map, seed `12345`).
+   - Check Client's Console log: confirm `[WorldMapManager] Client awaiting initial Host SyncGameState; skipping throwaway local map generation.` (or buffered apply on scene ready) and that `[WorldMapGenerator] Generating Procedural Map` runs **only once** with Host's exact preset & seed (`Large`, `99999`), with towns/buildings intact.
+   - Have Client fight a neutral monster battle and return to `WorldMapScene` -> confirm Client immediately rebuilds Host's map with `preserveExistingState: true` (keeping towns, mines, and previously defeated monsters/chests intact).
+6. **Per-Frame Performance & Singleton Teardown:**
+   - Open Unity Profiler (or watch frame timing) while idle on `WorldMapScene` — confirm `ResourceBarUI.UpdateUI` / `FindObjectsByType<WorldMine>` no longer spikes every frame, and mine daily income still updates immediately after claiming a mine.
+   - Transition back to Main Menu and start a fresh match — confirm zero duplicate-singleton warnings or stale `Instance` references.
+

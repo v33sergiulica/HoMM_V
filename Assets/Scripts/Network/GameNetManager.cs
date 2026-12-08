@@ -121,15 +121,19 @@ namespace HommClone.Network
         public int LocalPlayerIndex => _localPlayerIndex;
         public bool IsConnected => _isConnected;
         public bool IsEndTurnRequestPending => _isEndTurnRequestPending;
+        public bool HasReceivedInitialHostSync => _hasReceivedInitialHostSync;
+        public bool HasPendingHostStateSync => !string.IsNullOrEmpty(_pendingHostStateJson);
         public string LastDisconnectReason { get; private set; } = string.Empty;
         public event Action<string> OnDisconnected;
         public string TargetHostIp { get; private set; } = "127.0.0.1";
         public ushort TargetPort { get; private set; } = 7777;
 
-        // Client end-turn confirmation tracking
+        // Client end-turn confirmation & initial sync tracking
         private bool _isEndTurnRequestPending = false;
         private float _endTurnRequestSentTime = 0f;
         private const float EndTurnRequestTimeoutSeconds = 8f;
+        private bool _hasReceivedInitialHostSync = false;
+        private string _pendingHostStateJson = null;
 
         // TCP Networking
         private readonly object _connectionLock = new object();
@@ -633,6 +637,17 @@ namespace HommClone.Network
                         }
 
                         _isEndTurnRequestPending = false;
+                        _hasReceivedInitialHostSync = true;
+
+                        var mapGen = WorldMapGenerator.Instance ?? FindFirstObjectByType<WorldMapGenerator>();
+                        if (mapGen == null)
+                        {
+                            _pendingHostStateJson = stateJson;
+                            Debug.Log($"[GameNetManager] Buffered Full Game State JSON ({stateJson.Length} chars) until WorldMapScene is ready.");
+                            return;
+                        }
+
+                        _pendingHostStateJson = null;
                         Debug.Log($"[GameNetManager] Received Full Game State JSON ({stateJson.Length} chars). Applying...");
                         SaveSystem.ApplyGameStateFromJson(stateJson);
                         UpdateTurnWaitingScreen();
@@ -1012,7 +1027,19 @@ namespace HommClone.Network
 
         public void NotifyClientSceneReady()
         {
-            if (_currentMode == NetGameMode.Client && IsConnected)
+            if (_currentMode != NetGameMode.Client) return;
+
+            if (!string.IsNullOrEmpty(_pendingHostStateJson))
+            {
+                string pendingJson = _pendingHostStateJson;
+                _pendingHostStateJson = null;
+                Debug.Log($"[GameNetManager] Applying buffered Host Game State JSON ({pendingJson.Length} chars) on WorldMapScene ready.");
+                SaveSystem.ApplyGameStateFromJson(pendingJson);
+                UpdateTurnWaitingScreen();
+                return;
+            }
+
+            if (IsConnected)
             {
                 Debug.Log("[GameNetManager] Client scene ready.");
             }
@@ -1067,6 +1094,8 @@ namespace HommClone.Network
 
             while (_mainThreadQueue.TryDequeue(out _)) { }
             _isEndTurnRequestPending = false;
+            _hasReceivedInitialHostSync = false;
+            _pendingHostStateJson = null;
 
             if (hadPeer)
             {

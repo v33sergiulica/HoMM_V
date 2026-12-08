@@ -370,6 +370,18 @@ namespace HommClone.World
         public Vector2Int pendingBattleMonsterPosition = new Vector2Int(-1, -1);
         public bool isReturningFromBattle = false;
         public bool battleWon = false;
+        public string pendingSiegeTownId = "";
+        public Vector2Int pendingSiegeTownPosition = new Vector2Int(-1, -1);
+        public int pendingSiegeAttackerPlayerIndex = 0;
+
+        public bool HasPendingSiege => !string.IsNullOrEmpty(pendingSiegeTownId);
+
+        public void ClearPendingSiege()
+        {
+            pendingSiegeTownId = "";
+            pendingSiegeTownPosition = new Vector2Int(-1, -1);
+            pendingSiegeAttackerPlayerIndex = 0;
+        }
 
         [Header("Hotseat Multiplayer State")]
         public int activePlayerIndex = 1;
@@ -413,6 +425,7 @@ namespace HommClone.World
             isPvPBattle = false;
             isReturningFromBattle = false;
             battleWon = false;
+            ClearPendingSiege();
 
             int startingGold = isHard ? 1000 : 2500;
             int startingRes = isHard ? 10 : 20;
@@ -435,6 +448,7 @@ namespace HommClone.World
             collectedPickables.Clear();
             defeatedMonsters.Clear();
             pendingBattleEnemyArmy.Clear();
+            ClearPendingSiege();
 
             Faction p1Faction = player1Faction;
             Faction p2Faction = player2Faction;
@@ -642,6 +656,14 @@ namespace HommClone.World
             InitializeDefaultTowns();
         }
 
+        private void OnDestroy()
+        {
+            if (Instance == this)
+            {
+                Instance = null;
+            }
+        }
+
         public static GameDataManager GetOrCreateInstance()
         {
             if (Instance == null)
@@ -682,6 +704,12 @@ namespace HommClone.World
             if (player1Hero == null) player1Hero = new HeroData();
             if (player2Hero == null) player2Hero = new HeroData();
 
+            if (player1Hero.army == null) player1Hero.army = new List<ArmySlot>();
+            if (player2Hero.army == null) player2Hero.army = new List<ArmySlot>();
+
+            if (_hasInitializedArmiesOnce) return;
+            _hasInitializedArmiesOnce = true;
+
             player1Hero.heroName = "Lord Christian";
             player1Hero.faction = HommClone.Creatures.Faction.Haven;
             player1Hero.nativeTownId = "town_p1";
@@ -689,12 +717,6 @@ namespace HommClone.World
             player2Hero.heroName = "Sandro the Necromancer";
             player2Hero.faction = HommClone.Creatures.Faction.Necropolis;
             player2Hero.nativeTownId = "town_p2";
-
-            if (player1Hero.army == null) player1Hero.army = new List<ArmySlot>();
-            if (player2Hero.army == null) player2Hero.army = new List<ArmySlot>();
-
-            if (_hasInitializedArmiesOnce) return;
-            _hasInitializedArmiesOnce = true;
 
             if (player1Hero.unlockedAdventureSkills == null) player1Hero.unlockedAdventureSkills = new List<string>();
             if (player2Hero.unlockedAdventureSkills == null) player2Hero.unlockedAdventureSkills = new List<string>();
@@ -803,28 +825,6 @@ namespace HommClone.World
             {
                 hero.currentMovementPoints = hero.maxMovementPoints;
             }
-        }
-
-        public void AdvanceDay()
-        {
-            currentDay++;
-            if (currentDay > 7)
-            {
-                currentDay = 1;
-                currentWeek++;
-                if (currentWeek > 4)
-                {
-                    currentWeek = 1;
-                    currentMonth++;
-                }
-
-                // Weekly resource income
-                player1Resources.gold += 1000;
-                player2Resources.gold += 1000;
-            }
-
-            ResetHeroMovement(player1Hero);
-            ResetHeroMovement(player2Hero);
         }
     }
 }

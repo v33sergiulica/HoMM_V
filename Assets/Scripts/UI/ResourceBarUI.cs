@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
 using TMPro;
@@ -19,6 +20,8 @@ namespace HommClone.UI
         private TextMeshProUGUI _oreText;
         private TextMeshProUGUI _gemsText;
         private TextMeshProUGUI _dayText;
+        private readonly List<WorldMine> _cachedMines = new List<WorldMine>();
+        private bool _mineCacheDirty = true;
 
         private void Awake()
         {
@@ -29,6 +32,47 @@ namespace HommClone.UI
             }
             Instance = this;
             CreateHUD();
+        }
+
+        private void OnDestroy()
+        {
+            if (Instance == this)
+            {
+                Instance = null;
+            }
+        }
+
+        public void InvalidateMineCache()
+        {
+            _mineCacheDirty = true;
+        }
+
+        private void RefreshMineCacheIfNeeded()
+        {
+            if (!_mineCacheDirty)
+            {
+                for (int i = 0; i < _cachedMines.Count; i++)
+                {
+                    if (_cachedMines[i] == null)
+                    {
+                        _mineCacheDirty = true;
+                        break;
+                    }
+                }
+            }
+
+            if (!_mineCacheDirty) return;
+
+            _cachedMines.Clear();
+            var mines = FindObjectsByType<WorldMine>(FindObjectsSortMode.None);
+            if (mines != null)
+            {
+                for (int i = 0; i < mines.Length; i++)
+                {
+                    if (mines[i] != null) _cachedMines.Add(mines[i]);
+                }
+            }
+            _mineCacheDirty = false;
         }
 
         private void Start()
@@ -70,11 +114,13 @@ namespace HommClone.UI
             var res = gameData.GetActiveResources();
             if (res == null) return;
 
-            // Calculate daily income rates from owned mines for active player
+            // Calculate daily income rates from cached owned mines for active player
+            RefreshMineCacheIfNeeded();
             int dailyGold = 0, dailyWood = 0, dailyOre = 0, dailyGems = 0;
-            var mines = FindObjectsByType<WorldMine>(FindObjectsSortMode.None);
-            foreach (var m in mines)
+            for (int i = 0; i < _cachedMines.Count; i++)
             {
+                var m = _cachedMines[i];
+                if (m == null) continue;
                 int owner = gameData.GetSavedMineOwner(m.GridPosition, m.OwnerPlayerIndex);
                 if (owner == activePlayer)
                 {
