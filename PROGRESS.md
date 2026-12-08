@@ -200,3 +200,63 @@
    - Open Unity Profiler (or watch frame timing) while idle on `WorldMapScene` — confirm `ResourceBarUI.UpdateUI` / `FindObjectsByType<WorldMine>` no longer spikes every frame, and mine daily income still updates immediately after claiming a mine.
    - Transition back to Main Menu and start a fresh match — confirm zero duplicate-singleton warnings or stale `Instance` references.
 
+
+## Phase 2, Steps 4 & 5 — World Movement Sync, Pre-PvP Sync & Battle Scene Handshake
+- **Status:** Implemented; ready for user verification in Unity Editor & Play Mode.
+- **Note:** Verified directly against `GameNetManager.cs`, `WorldMapManager.cs`, `WorldGridManager.cs`, `WorldHero.cs`, `WorldFogOfWarManager.cs`, `BattleSetupManager.cs`, `BattleInteractionManager.cs`, and `SaveSystem.cs`.
+
+### Verified Findings (Direct File Inspection)
+1. **M7 — Target-Only Hero Movement Desync & Missing Authority Check (`GameNetManager.cs`, `WorldMapManager.cs`, `WorldHero.cs`, `WorldGridManager.cs`):**
+   - `WorldMapManager.Update()` called `BroadcastHeroMove(_activeHero.PlayerIndex, targetPos)` with only the clicked target coordinate while passing the full un-truncated A* `_selectedPath` into `WorldHero.MoveAlongPathCoroutine`.
+   - `GameNetManager` (`NetPacketType.HeroMove`) encoded only `(playerIndex, targetX, targetY)`, performed **no validation** that `pIndex` was the remote peer or matched `GameDataManager.activePlayerIndex`, and called `WorldHero.MoveTo(targetPos)` -> `WorldGridManager.FindPath(...)` to recompute A* locally using unsynced local scene state, `GetActiveHero().GetPathfindingDiscount()`, and local MP.
+   - If the mover stopped mid-path due to MP exhaustion, an encounter/pickup/mine/chest/town tile (`CheckTileEncounter`), or a right-click interrupt (`StopMovement()`), or issued a rapid second move while the remote lerp was still finishing (`if (_isMoving) yield break;`), the remote hero desynced or dropped the move.
+2. **M6 — Missing Pre-PvP Battle State Sync (`WorldMapManager.cs`, `GameNetManager.cs`, `SaveSystem.cs`, `BattleSetupManager.cs`):**
+   - `WorldMapManager.TriggerPvPBattleEncounter()` sent an empty `NetPacketType.StartPvPBattle` packet and immediately loaded `battleSceneName`.
+   - `GameNetManager` (`NetPacketType.StartPvPBattle`) set `gdm.isPvPBattle = true` and loaded `SampleScene` without syncing mid-turn changes (recruited units, garrison swaps, neutral-battle casualties/XP/level-ups, unlocked perks like `tactics`, learned spells, or equipped/backpack artifact changes), causing `BattleSetupManager.Start()` to initialize divergent armies and hero stats on Host vs Client.
+3. **M5 — Missing Scene-Transition Handshake & Dropped Battle/World Packets (`GameNetManager.cs`, `BattleSetupManager.cs`, `BattleInteractionManager.cs`, `WorldMapManager.cs`):**
+   - `GameNetManager` (`NetPacketType.DeploymentSync` and `NetPacketType.BattleAction`) looked up `FindFirstObjectByType<BattleSetupManager>()` / `FindFirstObjectByType<BattleInteractionManager>()` and **silently dropped** the packet if `null`.
+   - If `DeploymentSync` arrived after `SampleScene` loaded `Awake()` but before `BattleSetupManager.Start()` -> `StartDeployment()` ran, `StartDeployment()` destroyed all scene `CreatureStack`s and wiped the prematurely applied remote deployment, soft-locking deployment.
+   - `NotifyClientSceneReady()` only flushed initial `_pendingHostStateJson` for Client without sending a real `SceneReady` ack packet or buffering early `HeroMove` packets arriving while a peer transitioned back from `SampleScene` to `WorldMapScene`.
+
+### Changes Applied
+- **Created `Assets/Scripts/Network/Sync/HommClone.Network.Sync.asmdef`** (`autoReferenced: true`, `noEngineReferences: true`), **`HeroMoveCodec.cs`**, and **`SceneHandshakeStateMachine.cs`**:
+  - `HeroMoveCodec`: Binary encode/decode for `(playerIndex, remainingMovementPoints, ordered GridStep[] path)` (`1..1024` steps, finite non-negative MP validation) + `IsAuthorizedMover(packetPlayerIndex, localPlayerIndex, activeTurnPlayerIndex)`.
+  - `SceneReadyCodec` & `SceneHandshakeStateMachine<TWorldPacket, TBattlePacket>`: Binary `SceneReady` (`playerIndex`, `NetSceneId`) codec, dual-controller Battle readiness gate (`IsBattleSetupReady && IsBattleInteractionReady`), single-controller World readiness gate, bounded FIFO queues (`256` max), duplicate `SceneReady` suppression per scene load, immediate flush halt if a dispatched packet triggers scene unload/transition (e.g., `ReturnToWorld`), destination-safe transition clearing, and `ResetAll()` on disconnect/`StopNetworking()`.
+- **Updated `Assets/Tests/EditMode/HommClone.EditModeTests.asmdef`** to reference `HommClone.Network.Sync` and created **`Assets/Tests/EditMode/WorldBattleSyncTests.cs`** (6 NUnit EditMode tests covering `HeroMoveCodec` round-trip, malformed/unauthorized move rejection, `SceneReadyCodec` round-trip, dual-controller Battle buffering + FIFO flush + duplicate `SceneReady` suppression, immediate stop-on-unload mid-flush, and transition/disconnect buffer hygiene).
+- **Updated `Assets/Scripts/World/SaveSystem.cs`**:
+  - Factored `MergeClientTurnDataOnly(...)` and added `ApplyPreBattleSyncFromJson(string json, bool isFromClient, int clientPlayerIndex = 2)` so pre-PvP state applies directly into `GameDataManager` memory before `SceneManager.LoadScene` (full Host state on Client; Host-authoritative P2-only merge on Host) without wasted World Map tile regeneration right before unloading `WorldMapScene`.
+- **Updated `Assets/Scripts/Network/GameNetManager.cs`**:
+  - Added `NetPacketType.SceneReady = 10` and `NetStartPvPBattleData`.
+  - Updated `BroadcastHeroMove(...)` and `NetPacketType.HeroMove` handler to use `HeroMoveCodec`, validate remote active-turn authority, buffer via `_sceneHandshake` if `WorldMapScene` is not yet ready, and replay via `WorldHero.ReplayRemotePath(...)`.
+  - Updated `BroadcastStartPvPBattle()` and `NetPacketType.StartPvPBattle` handler to snapshot and apply `ApplyPreBattleSyncFromJson(...)` atomically before loading the battle scene, and call `_sceneHandshake.BeginTransitionToBattle()`.
+  - Routed `DeploymentSync` and `BattleAction` (including `ReturnToWorld`) through a single unified Battle FIFO queue in `_sceneHandshake`, halting flush immediately on `ReturnToWorld` (`BeginTransitionToWorld()`).
+  - Added `NotifyWorldSceneReady` / `NotifyWorldSceneUnloaded`, `NotifyBattleSetupReady` / `NotifyBattleSetupUnloaded`, and `NotifyBattleInteractionReady` / `NotifyBattleInteractionUnloaded` emitting `NetPacketType.SceneReady` once per scene load and flushing buffered packets in FIFO order; cleared stale queues on disconnect and `StopNetworking()`.
+- **Updated `Assets/Scripts/World/WorldFogOfWarManager.cs`**:
+  - Added `RefreshRemoteHeroVisibility(WorldHero remoteHero)` updating only the opponent hero's renderer/collider visibility against the local player's sight sources without ever revealing or mutating local Fog of War tiles around the remote hero; fixed `localPlayer` resolution in non-Hotseat modes so Host never falls back to `activePlayerIndex == 2` if disconnected.
+- **Updated `Assets/Scripts/World/WorldHero.cs`**:
+  - Added `ReplayRemotePath(List<Vector2Int> authoritativePath, float finalRemainingMp)` stepping strictly through the authoritative path without A* recomputation, interrupting any trailing lerp cleanly so consecutive moves are never dropped, calling `RefreshRemoteHeroVisibility(this)` on each step, and setting authoritative `currentMovementPoints`.
+  - Added a 1-tile authoritative stop/snap `BroadcastHeroMove` when the active local player interrupts movement mid-walk via right-click (`StopMovement()`).
+- **Updated `Assets/Scripts/World/WorldMapManager.cs`**:
+  - Added `BuildExecutableMovePath(...)` and `WillTileStopMovement(...)` so `BroadcastHeroMove` sends the exact MP-bounded, encounter-stopped path and remaining MP before starting movement (skipping 0-step moves).
+  - Synced `_activeHero.GridPosition` into `HeroData.worldPosition` in `TriggerPvPBattleEncounter` before `BroadcastStartPvPBattle()`.
+  - Wired `NotifyWorldSceneReady(this)` in `Start()` and `NotifyWorldSceneUnloaded(this)` in `OnDestroy()`.
+- **Updated `Assets/Scripts/Turns/BattleSetupManager.cs` & `Assets/Scripts/Interaction/BattleInteractionManager.cs`** *(registration hooks only)*:
+  - Added duplicate-instance guards in `Awake()`, `NotifyBattleSetupReady(this)` / `NotifyBattleInteractionReady(this)` at the end of `Start()`, and `NotifyBattleSetupUnloaded(this)` / `NotifyBattleInteractionUnloaded(this)` + `Instance = null` in `OnDestroy()`.
+
+### Verification Checklist (Manual in Unity)
+1. **Compile & EditMode Tests:**
+   - Focus Unity Editor and verify zero Console compile errors/warnings.
+   - Open **Window -> General -> Test Runner -> EditMode** and run all tests — confirm all 6 tests in `WorldBattleSyncTests` pass alongside existing EditMode suites (24/24 total).
+2. **M7 — Full-Path Movement, Mid-Path Stops & Fog Privacy (Host + Client):**
+   - Connect **Host (P1)** and **Client (P2)**.
+   - On P1's turn, move P1's hero along a multi-tile path inside P2's fog of war: confirm P2's fog does **not** reveal around P1's hero, and when P1 walks into P2's sight radius, P1 appears smoothly along the exact road/detour tiles P1 took.
+   - Click a distant target beyond P1's remaining MP (grey preview tail) or a path ending on a pickup/chest/mine: confirm P1 stops at the exact MP-limit/interaction tile on **both** Host and Client.
+   - Start a long move and right-click mid-walk to interrupt (`StopMovement()`): confirm the remote peer snaps/stops on the exact interrupted tile with matching MP.
+3. **M6 — Pre-PvP Mid-Turn State Sync (Both Initiator Directions):**
+   - **Host initiates PvP:** On P1's turn, recruit extra units in P1's town (or equip/unequip artifacts in P1's Hero Sheet, or fight a neutral stack to gain XP/casualties), then attack P2's hero on the same turn without ending turn first. Confirm **both** Host and Client enter `SampleScene` with identical P1 & P2 unit counts, hero Attack/Defense/Morale/Luck stats, spells, and `tactics` deployment rows.
+   - **Client initiates PvP:** Repeat on P2's turn (P2 recruits units / swaps artifacts mid-turn, then attacks P1's hero). Confirm Host merges P2's updated army/hero stats (while keeping P1 intact) and both peers see identical armies and stats in Deployment and Combat.
+4. **M5 — Battle Scene Handshake & Early Packet Buffering:**
+   - Enter a PvP battle between Editor and Standalone Build (where one instance loads `SampleScene` faster). Check Console logs on both peers for `[GameNetManager] Sent SceneReady (Battle)` and `[GameNetManager] Handshake ACK: Remote Player X is ready in scene 'Battle'`.
+   - On the faster-loading Host (P1), immediately place troops and click **CONFIRM PLACEMENT** as fast as possible before/while Client finishes loading `SampleScene`: confirm Client does **not** drop `DeploymentSync` or get stuck on `WAITING FOR PLAYER 1 TO DEPLOY...`, sees P1 transition cleanly into **PLAYER 2 DEPLOYMENT PHASE**, deploys P2, and enters Combat cleanly on both peers.
+   - Finish the PvP battle and click **Return to World Map**: confirm both peers transition cleanly back to `WorldMapScene`, exchange `SceneReady (WorldMap)` once (no duplicate `SceneReady` spam), and resume turn play without dropped moves.
+

@@ -191,6 +191,109 @@ namespace HommClone.World
             }
         }
 
+        /// <summary>
+        /// Replays an authoritative ordered tile path received from the active remote player
+        /// without recomputing A* or revealing local Fog of War around the opponent's hero.
+        /// </summary>
+        public void ReplayRemotePath(List<Vector2Int> authoritativePath, float finalRemainingMp)
+        {
+            if (authoritativePath == null || authoritativePath.Count == 0) return;
+            if (_gridManager == null) _gridManager = FindFirstObjectByType<WorldGridManager>();
+
+            // Interrupt any in-progress lerp cleanly so consecutive moves or stop snaps are never dropped
+            if (_isMoving)
+            {
+                StopAllCoroutines();
+                _isMoving = false;
+                if (HommClone.Audio.AudioManager.Instance != null)
+                {
+                    HommClone.Audio.AudioManager.Instance.StopMoveSound();
+                }
+            }
+
+            if (authoritativePath.Count == 1 || _gridManager == null)
+            {
+                SnapToGridPosition(authoritativePath[authoritativePath.Count - 1]);
+                if (Data != null)
+                {
+                    Data.currentMovementPoints = Mathf.Max(0f, finalRemainingMp);
+                }
+                WorldFogOfWarManager.Instance?.RefreshRemoteHeroVisibility(this);
+                return;
+            }
+
+            if (gridPosition != authoritativePath[0])
+            {
+                SnapToGridPosition(authoritativePath[0]);
+            }
+
+            StartCoroutine(ReplayRemotePathCoroutine(authoritativePath, finalRemainingMp));
+        }
+
+        private IEnumerator ReplayRemotePathCoroutine(List<Vector2Int> authoritativePath, float finalRemainingMp)
+        {
+            _isMoving = true;
+            _stopMovementRequested = false;
+            HeroData data = Data;
+
+            if (HommClone.Audio.AudioManager.Instance != null)
+            {
+                HommClone.Audio.AudioManager.Instance.PlayMoveSound();
+            }
+
+            WorldFogOfWarManager.Instance?.RefreshRemoteHeroVisibility(this);
+
+            for (int i = 1; i < authoritativePath.Count; i++)
+            {
+                Vector2Int node = authoritativePath[i];
+                WorldTile tile = _gridManager != null ? _gridManager.GetTileAt(node) : null;
+                if (tile != null && data != null)
+                {
+                    data.currentMovementPoints = Mathf.Max(0f, data.currentMovementPoints - tile.MovementCost);
+                }
+
+                Vector3 targetPos = _gridManager.GridToWorldPosition(node);
+                targetPos.y += heightOffset;
+                Vector3 startPos = transform.position;
+
+                float elapsed = 0f;
+                const float duration = 0.25f;
+
+                Vector3 dir = (targetPos - startPos).normalized;
+                dir.y = 0f;
+                if (dir != Vector3.zero)
+                {
+                    transform.rotation = Quaternion.LookRotation(dir);
+                }
+
+                while (elapsed < duration)
+                {
+                    transform.position = Vector3.Lerp(startPos, targetPos, elapsed / duration);
+                    elapsed += Time.deltaTime;
+                    yield return null;
+                }
+
+                transform.position = targetPos;
+                gridPosition = node;
+                if (data != null) data.worldPosition = node;
+
+                // Only refresh remote hero visibility under local fog; never reveal fog for local player
+                WorldFogOfWarManager.Instance?.RefreshRemoteHeroVisibility(this);
+            }
+
+            if (data != null)
+            {
+                data.currentMovementPoints = Mathf.Max(0f, finalRemainingMp);
+            }
+
+            if (HommClone.Audio.AudioManager.Instance != null)
+            {
+                HommClone.Audio.AudioManager.Instance.StopMoveSound();
+            }
+
+            _isMoving = false;
+        }
+
         public IEnumerator MoveAlongPathCoroutine(List<Vector2Int> path, System.Action onComplete)
         {
             if (_gridManager == null) _gridManager = FindFirstObjectByType<WorldGridManager>();
@@ -283,6 +386,11 @@ namespace HommClone.World
                     if (HommClone.Audio.AudioManager.Instance != null)
                     {
                         HommClone.Audio.AudioManager.Instance.StopMoveSound();
+                    }
+                    if (isLocalTurn && isMyHero && net != null && net.IsConnected && i < path.Count - 1)
+                    {
+                        float remainingMp = data != null ? data.currentMovementPoints : 0f;
+                        net.BroadcastHeroMove(PlayerIndex, new List<Vector2Int> { gridPosition }, remainingMp);
                     }
                     break;
                 }

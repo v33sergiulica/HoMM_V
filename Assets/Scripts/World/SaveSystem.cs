@@ -508,96 +508,7 @@ namespace HommClone.World
                 var gdm = GameDataManager.GetOrCreateInstance();
                 if (gdm == null) return false;
 
-                // 1. Merge Player 2 Resources only
-                if (data.player2Resources != null)
-                {
-                    if (gdm.player2Resources == null) gdm.player2Resources = new PlayerResources();
-                    gdm.player2Resources.gold = data.player2Resources.gold;
-                    gdm.player2Resources.wood = data.player2Resources.wood;
-                    gdm.player2Resources.ore = data.player2Resources.ore;
-                    gdm.player2Resources.gems = data.player2Resources.gems;
-                }
-
-                // 2. Merge Player 2 Hero only
-                if (data.player2Hero != null)
-                {
-                    RestoreHeroFromSave(gdm.player2Hero, data.player2Hero);
-                }
-
-                // 3. Merge Towns owned by Player 2 (or neutral towns claimed by Player 2); never overwrite Player 1 towns
-                if (data.worldTowns != null && gdm.worldTowns != null)
-                {
-                    var allCreatures = GetAllCreatures();
-                    foreach (var tData in data.worldTowns)
-                    {
-                        if (tData == null || string.IsNullOrEmpty(tData.townId)) continue;
-                        var existingTown = gdm.worldTowns.Find(t => t != null && t.townId == tData.townId);
-                        if (existingTown == null) continue;
-
-                        bool isClientOwned = existingTown.ownerPlayerIndex == clientPlayerIndex;
-                        bool isNeutralClaimedByClient = existingTown.ownerPlayerIndex == 0 && tData.ownerPlayerIndex == clientPlayerIndex;
-                        if (!isClientOwned && !isNeutralClaimedByClient) continue;
-
-                        existingTown.ownerPlayerIndex = clientPlayerIndex;
-                        existingTown.hasBuiltToday = tData.hasBuiltToday;
-                        existingTown.builtBuildingIds = new List<string>(tData.builtBuildingIds ?? new List<string>());
-                        existingTown.dwellingReserves = RestoreDwellingReservesFromSave(tData.dwellingReserves);
-
-                        if (tData.garrisonArmy != null && tData.garrisonArmy.Count > 0)
-                        {
-                            existingTown.garrisonArmy = new List<ArmySlot>();
-                            foreach (var gSlot in tData.garrisonArmy)
-                            {
-                                if (gSlot == null)
-                                {
-                                    existingTown.garrisonArmy.Add(new ArmySlot(null, 0));
-                                    continue;
-                                }
-                                var cData = !string.IsNullOrEmpty(gSlot.creatureName)
-                                    ? allCreatures.Find(c => c != null && c.CreatureName == gSlot.creatureName)
-                                    : null;
-                                existingTown.garrisonArmy.Add(new ArmySlot(cData, gSlot.count));
-                            }
-                        }
-                    }
-                }
-
-                // 4. Merge world deltas monotonically (union removals; only accept mines claimed by Player 2)
-                if (data.collectedChests != null)
-                {
-                    foreach (var pos in data.collectedChests)
-                    {
-                        gdm.MarkChestCollected(pos);
-                    }
-                }
-
-                if (data.collectedPickables != null)
-                {
-                    foreach (var pos in data.collectedPickables)
-                    {
-                        gdm.MarkPickableCollected(pos);
-                    }
-                }
-
-                if (data.defeatedMonsters != null)
-                {
-                    foreach (var pos in data.defeatedMonsters)
-                    {
-                        gdm.MarkMonsterDefeated(pos);
-                    }
-                }
-
-                if (data.savedMines != null)
-                {
-                    foreach (var mine in data.savedMines)
-                    {
-                        if (mine != null && mine.ownerPlayerIndex == clientPlayerIndex)
-                        {
-                            gdm.SaveMineOwner(mine.gridPosition, clientPlayerIndex);
-                        }
-                    }
-                }
-
+                MergeClientTurnDataOnly(data, gdm, clientPlayerIndex);
                 SynchronizeClientTurnEntities(data, gdm, clientPlayerIndex);
 
                 Debug.Log($"[SaveSystem] Merged Client (P{clientPlayerIndex}) turn state onto Host (Host Day {gdm.currentDay}, Active Player {gdm.activePlayerIndex}).");
@@ -607,6 +518,176 @@ namespace HommClone.World
             {
                 Debug.LogError($"[SaveSystem] Error merging client turn state from json: {ex.Message}");
                 return false;
+            }
+        }
+
+        /// <summary>
+        /// Applies pre-PvP battle synchronization directly into GameDataManager before loading BattleScene,
+        /// avoiding redundant WorldMap tile regeneration right before scene unload.
+        /// When received by Host from Client, merges ONLY Player 2 state (Host-authoritative).
+        /// When received by Client from Host, applies Host's full authoritative state.
+        /// </summary>
+        public static bool ApplyPreBattleSyncFromJson(string json, bool isFromClient, int clientPlayerIndex = 2)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(json)) return false;
+                GameSaveData data = JsonUtility.FromJson<GameSaveData>(json);
+                if (data == null) return false;
+
+                var gdm = GameDataManager.GetOrCreateInstance();
+                if (gdm == null) return false;
+
+                if (isFromClient)
+                {
+                    if (clientPlayerIndex != 2) return false;
+                    MergeClientTurnDataOnly(data, gdm, clientPlayerIndex);
+                    if (!string.IsNullOrEmpty(data.p2ExploredFog) && WorldFogOfWarManager.Instance != null)
+                    {
+                        WorldFogOfWarManager.Instance.LoadExploredString(clientPlayerIndex, data.p2ExploredFog);
+                    }
+                    Debug.Log($"[SaveSystem] Applied pre-PvP Client (P{clientPlayerIndex}) merge onto Host.");
+                    return true;
+                }
+
+                gdm.selectedMapPreset = data.mapPreset;
+                gdm.selectedMapSize = data.mapSize;
+                gdm.customSeed = data.seed;
+                gdm.currentDay = data.currentDay;
+                gdm.currentWeek = data.currentWeek;
+                gdm.currentMonth = data.currentMonth;
+                gdm.activePlayerIndex = data.activePlayerIndex;
+                gdm.player1Resources = CloneResources(data.player1Resources);
+                gdm.player2Resources = CloneResources(data.player2Resources);
+                gdm.savedMines = new List<GameDataManager.SavedMineData>(data.savedMines ?? new List<GameDataManager.SavedMineData>());
+                gdm.collectedChests = new List<Vector2Int>(data.collectedChests ?? new List<Vector2Int>());
+                gdm.collectedPickables = new List<Vector2Int>(data.collectedPickables ?? new List<Vector2Int>());
+                gdm.defeatedMonsters = new List<Vector2Int>(data.defeatedMonsters ?? new List<Vector2Int>());
+
+                RestoreHeroFromSave(gdm.player1Hero, data.player1Hero);
+                RestoreHeroFromSave(gdm.player2Hero, data.player2Hero);
+                if (gdm.player1Hero != null) gdm.player1Faction = gdm.player1Hero.faction;
+                if (gdm.player2Hero != null) gdm.player2Faction = gdm.player2Hero.faction;
+
+                if (gdm.worldTowns == null) gdm.worldTowns = new List<TownData>();
+                gdm.worldTowns.Clear();
+                var allCreatures = GetAllCreatures();
+                if (data.worldTowns != null)
+                {
+                    foreach (var tData in data.worldTowns)
+                    {
+                        if (tData == null) continue;
+                        gdm.worldTowns.Add(RestoreTownFromSave(tData, allCreatures));
+                    }
+                }
+
+                if (WorldFogOfWarManager.Instance != null)
+                {
+                    if (!string.IsNullOrEmpty(data.p1ExploredFog)) WorldFogOfWarManager.Instance.LoadExploredString(1, data.p1ExploredFog);
+                    if (!string.IsNullOrEmpty(data.p2ExploredFog)) WorldFogOfWarManager.Instance.LoadExploredString(2, data.p2ExploredFog);
+                }
+
+                Debug.Log($"[SaveSystem] Applied pre-PvP Host authoritative state on Client (Day {data.currentDay}, Active P{data.activePlayerIndex}).");
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Debug.LogError($"[SaveSystem] Error applying pre-battle sync from json: {ex.Message}");
+                return false;
+            }
+        }
+
+        private static void MergeClientTurnDataOnly(GameSaveData data, GameDataManager gdm, int clientPlayerIndex)
+        {
+            // 1. Merge Player 2 Resources only
+            if (data.player2Resources != null)
+            {
+                if (gdm.player2Resources == null) gdm.player2Resources = new PlayerResources();
+                gdm.player2Resources.gold = data.player2Resources.gold;
+                gdm.player2Resources.wood = data.player2Resources.wood;
+                gdm.player2Resources.ore = data.player2Resources.ore;
+                gdm.player2Resources.gems = data.player2Resources.gems;
+            }
+
+            // 2. Merge Player 2 Hero only
+            if (data.player2Hero != null)
+            {
+                RestoreHeroFromSave(gdm.player2Hero, data.player2Hero);
+                if (gdm.player2Hero != null) gdm.player2Faction = gdm.player2Hero.faction;
+            }
+
+            // 3. Merge Towns owned by Player 2 (or neutral towns claimed by Player 2); never overwrite Player 1 towns
+            if (data.worldTowns != null && gdm.worldTowns != null)
+            {
+                var allCreatures = GetAllCreatures();
+                foreach (var tData in data.worldTowns)
+                {
+                    if (tData == null || string.IsNullOrEmpty(tData.townId)) continue;
+                    var existingTown = gdm.worldTowns.Find(t => t != null && t.townId == tData.townId);
+                    if (existingTown == null) continue;
+
+                    bool isClientOwned = existingTown.ownerPlayerIndex == clientPlayerIndex;
+                    bool isNeutralClaimedByClient = existingTown.ownerPlayerIndex == 0 && tData.ownerPlayerIndex == clientPlayerIndex;
+                    if (!isClientOwned && !isNeutralClaimedByClient) continue;
+
+                    existingTown.ownerPlayerIndex = clientPlayerIndex;
+                    existingTown.hasBuiltToday = tData.hasBuiltToday;
+                    existingTown.builtBuildingIds = new List<string>(tData.builtBuildingIds ?? new List<string>());
+                    existingTown.dwellingReserves = RestoreDwellingReservesFromSave(tData.dwellingReserves);
+
+                    if (tData.garrisonArmy != null && tData.garrisonArmy.Count > 0)
+                    {
+                        existingTown.garrisonArmy = new List<ArmySlot>();
+                        foreach (var gSlot in tData.garrisonArmy)
+                        {
+                            if (gSlot == null)
+                            {
+                                existingTown.garrisonArmy.Add(new ArmySlot(null, 0));
+                                continue;
+                            }
+                            var cData = !string.IsNullOrEmpty(gSlot.creatureName)
+                                ? allCreatures.Find(c => c != null && c.CreatureName == gSlot.creatureName)
+                                : null;
+                            existingTown.garrisonArmy.Add(new ArmySlot(cData, gSlot.count));
+                        }
+                    }
+                }
+            }
+
+            // 4. Merge world deltas monotonically (union removals; only accept mines claimed by Player 2)
+            if (data.collectedChests != null)
+            {
+                foreach (var pos in data.collectedChests)
+                {
+                    gdm.MarkChestCollected(pos);
+                }
+            }
+
+            if (data.collectedPickables != null)
+            {
+                foreach (var pos in data.collectedPickables)
+                {
+                    gdm.MarkPickableCollected(pos);
+                }
+            }
+
+            if (data.defeatedMonsters != null)
+            {
+                foreach (var pos in data.defeatedMonsters)
+                {
+                    gdm.MarkMonsterDefeated(pos);
+                }
+            }
+
+            if (data.savedMines != null)
+            {
+                foreach (var mine in data.savedMines)
+                {
+                    if (mine != null && mine.ownerPlayerIndex == clientPlayerIndex)
+                    {
+                        gdm.SaveMineOwner(mine.gridPosition, clientPlayerIndex);
+                    }
+                }
             }
         }
 

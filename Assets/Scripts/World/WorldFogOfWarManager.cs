@@ -56,7 +56,7 @@ namespace HommClone.World
         private void LateUpdate()
         {
             var net = Network.GameNetManager.Instance;
-            int localPlayer = (net != null && (net.IsConnected || net.CurrentMode == Network.NetGameMode.Client)) ? net.LocalPlayerIndex : 1;
+            int localPlayer = (net != null && net.CurrentMode != Network.NetGameMode.Hotseat) ? net.LocalPlayerIndex : 1;
 
             if (_initialFrames < 10 || _lastPlayerIndex != localPlayer)
             {
@@ -118,7 +118,7 @@ namespace HommClone.World
 
             var net = Network.GameNetManager.Instance;
             var gdm = GameDataManager.GetOrCreateInstance();
-            int localPlayer = (net != null && (net.IsConnected || net.CurrentMode == Network.NetGameMode.Client)) ? net.LocalPlayerIndex : (gdm != null ? gdm.activePlayerIndex : 1);
+            int localPlayer = (net != null && net.CurrentMode != Network.NetGameMode.Hotseat) ? net.LocalPlayerIndex : (gdm != null ? gdm.activePlayerIndex : 1);
             if (localPlayer <= 0) localPlayer = 1;
 
             bool[,] explored = (localPlayer == 1) ? _p1Explored : _p2Explored;
@@ -223,6 +223,95 @@ namespace HommClone.World
 
             // 4. Update visibility of Dynamic Map Objects
             UpdateEntitiesVisibility(visibleTiles, explored, localPlayer);
+        }
+
+        /// <summary>
+        /// Updates ONLY a remote opponent hero's visibility under the local player's current line-of-sight
+        /// without revealing or mutating any local Fog of War tiles around the remote hero.
+        /// </summary>
+        public void RefreshRemoteHeroVisibility(WorldHero remoteHero)
+        {
+            if (remoteHero == null) return;
+
+            if (!enableFogOfWar)
+            {
+                SetObjectRenderersEnabled(remoteHero.gameObject, true);
+                return;
+            }
+
+            var net = Network.GameNetManager.Instance;
+            var gdm = GameDataManager.GetOrCreateInstance();
+            int localPlayer = (net != null && net.CurrentMode != Network.NetGameMode.Hotseat)
+                ? net.LocalPlayerIndex
+                : (gdm != null ? gdm.activePlayerIndex : 1);
+            if (localPlayer <= 0) localPlayer = 1;
+
+            if (remoteHero.PlayerIndex == localPlayer)
+            {
+                SetObjectRenderersEnabled(remoteHero.gameObject, true);
+                return;
+            }
+
+            Vector2Int targetPos = remoteHero.GridPosition;
+            bool isInLocalSight = false;
+
+            var heroes = FindObjectsByType<WorldHero>(FindObjectsSortMode.None);
+            foreach (var h in heroes)
+            {
+                if (h == null || h.PlayerIndex != localPlayer || !h.gameObject.activeInHierarchy) continue;
+                int sightRadius = baseHeroSightRadius;
+                var heroData = h.Data;
+                if (heroData != null && heroData.secondarySkills != null)
+                {
+                    var logistics = heroData.secondarySkills.Find(s => s != null && s.type == Heroes.SecondarySkillType.Logistics);
+                    if (logistics != null)
+                    {
+                        sightRadius += (int)logistics.rank + 1;
+                    }
+                }
+
+                int dx = targetPos.x - h.GridPosition.x;
+                int dy = targetPos.y - h.GridPosition.y;
+                if (dx * dx + dy * dy <= sightRadius * sightRadius)
+                {
+                    isInLocalSight = true;
+                    break;
+                }
+            }
+
+            if (!isInLocalSight)
+            {
+                var towns = FindObjectsByType<WorldTown>(FindObjectsSortMode.None);
+                foreach (var t in towns)
+                {
+                    if (t == null || t.OwnerPlayerIndex != localPlayer) continue;
+                    int dx = targetPos.x - t.GridPosition.x;
+                    int dy = targetPos.y - t.GridPosition.y;
+                    if (dx * dx + dy * dy <= townSightRadius * townSightRadius)
+                    {
+                        isInLocalSight = true;
+                        break;
+                    }
+                }
+            }
+
+            if (!isInLocalSight)
+            {
+                var mines = FindObjectsByType<WorldMine>(FindObjectsSortMode.None);
+                foreach (var m in mines)
+                {
+                    if (m == null || m.OwnerPlayerIndex != localPlayer) continue;
+                    int dx = targetPos.x - m.GridPosition.x;
+                    int dy = targetPos.y - m.GridPosition.y;
+                    if (dx * dx + dy * dy <= mineSightRadius * mineSightRadius)
+                    {
+                        isInLocalSight = true;
+                        break;
+                    }
+                }
+            }
+
+            SetObjectRenderersEnabled(remoteHero.gameObject, isInLocalSight);
         }
 
         private void UpdateEntitiesVisibility(HashSet<Vector2Int> visibleTiles, bool[,] explored, int localPlayer)

@@ -33,6 +33,7 @@ ehthumbs.db
 Thumbs.db
 
 # Internal Local Documentation (Not visible on GitHub)
+PROGRESS.md
 Docs/BugFixing_Internal.md
 Docs/phase1_audit.md
 InternalNotes/

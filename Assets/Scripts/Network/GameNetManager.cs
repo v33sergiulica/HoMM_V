@@ -13,6 +13,7 @@ using UnityEngine.SceneManagement;
 using HommClone.World;
 using HommClone.UI;
 using HommClone.Network.Framing;
+using HommClone.Network.Sync;
 
 namespace HommClone.Network
 {
@@ -33,7 +34,8 @@ namespace HommClone.Network
         BattleAction = 6,
         DeploymentSync = 7,
         MatchFinished = 8,
-        ChatMessage = 9
+        ChatMessage = 9,
+        SceneReady = 10
     }
 
     [System.Serializable]
@@ -92,6 +94,13 @@ namespace HommClone.Network
         public List<Vector2Int> path = new List<Vector2Int>();
     }
 
+    [System.Serializable]
+    public class NetStartPvPBattleData
+    {
+        public int initiatorPlayerIndex;
+        public string gameStateJson;
+    }
+
     /// <summary>
     /// High-performance, rock-solid TCP Network Manager for Turn-Based Multiplayer.
     /// Handles Host/Client connection, full GameState JSON synchronization, hero movements, and turn dispatching.
@@ -134,6 +143,36 @@ namespace HommClone.Network
         private const float EndTurnRequestTimeoutSeconds = 8f;
         private bool _hasReceivedInitialHostSync = false;
         private string _pendingHostStateJson = null;
+
+        // Scene readiness handshake & FIFO packet buffering across WorldMap <-> Battle transitions
+        private readonly struct BufferedBattlePacket
+        {
+            public readonly bool IsDeployment;
+            public readonly NetDeploymentSyncData Deployment;
+            public readonly NetBattleActionData Action;
+
+            private BufferedBattlePacket(bool isDeployment, NetDeploymentSyncData deployment, NetBattleActionData action)
+            {
+                IsDeployment = isDeployment;
+                Deployment = deployment;
+                Action = action;
+            }
+
+            public static BufferedBattlePacket FromDeployment(NetDeploymentSyncData deployment)
+                => new BufferedBattlePacket(true, deployment, null);
+
+            public static BufferedBattlePacket FromAction(NetBattleActionData action)
+                => new BufferedBattlePacket(false, null, action);
+        }
+
+        private readonly SceneHandshakeStateMachine<HeroMovePayload, BufferedBattlePacket> _sceneHandshake =
+            new SceneHandshakeStateMachine<HeroMovePayload, BufferedBattlePacket>();
+
+        private WorldMapManager _registeredWorldMap;
+        private HommClone.Turns.BattleSetupManager _registeredBattleSetup;
+        private HommClone.Interaction.BattleInteractionManager _registeredBattleInteraction;
+
+        public NetSceneId RemotePeerReadyScene => _sceneHandshake.RemoteReadyScene;
 
         // TCP Networking
         private readonly object _connectionLock = new object();
@@ -321,6 +360,14 @@ namespace HommClone.Network
                         WorldNotificationUI.ShowNotification("MULTIPLAYER", "Player 2 (Necropolis) connected!", accentColor: new Color(0.2f, 0.9f, 0.4f));
                         UpdateTurnWaitingScreen();
                         BroadcastTurnToAll();
+                        if (_sceneHandshake.IsWorldSceneReady)
+                        {
+                            SendSceneReady(NetSceneId.WorldMap);
+                        }
+                        else if (_sceneHandshake.IsBattleSceneReady)
+                        {
+                            SendSceneReady(NetSceneId.Battle);
+                        }
                     });
 
                     _ = Task.Run(() => SocketWriteLoop(sessionId, stream, queue, signal, peerToken));
@@ -420,6 +467,14 @@ namespace HommClone.Network
                         UpdateTurnWaitingScreen();
                         var fog = World.WorldFogOfWarManager.Instance;
                         if (fog != null) fog.RefreshFogOfWar();
+                        if (_sceneHandshake.IsWorldSceneReady)
+                        {
+                            SendSceneReady(NetSceneId.WorldMap);
+                        }
+                        else if (_sceneHandshake.IsBattleSceneReady)
+                        {
+                            SendSceneReady(NetSceneId.Battle);
+                        }
                     });
 
                     _ = Task.Run(() => SocketWriteLoop(sessionId, stream, queue, signal, peerToken));
@@ -554,6 +609,7 @@ namespace HommClone.Network
                 if (_activeSessionId != sessionId) return;
 
                 _isEndTurnRequestPending = false;
+                ResetSceneHandshakeRetainingLiveControllers();
                 LastDisconnectReason = safeReason;
                 UpdateTurnWaitingScreen(announceIfMyTurn: false);
 
@@ -702,39 +758,74 @@ namespace HommClone.Network
                     break;
 
                 case NetPacketType.HeroMove:
-                    using (var ms = new MemoryStream(payload))
-                    using (var br = new BinaryReader(ms))
+                    if (!HeroMoveCodec.TryDecode(payload, out HeroMovePayload movePayload))
                     {
-                        int pIndex = br.ReadInt32();
-                        int targetX = br.ReadInt32();
-                        int targetY = br.ReadInt32();
-                        Vector2Int targetPos = new Vector2Int(targetX, targetY);
-
-                        _mainThreadQueue.Enqueue(() =>
-                        {
-                            WorldHero[] allHeroes = FindObjectsByType<WorldHero>(FindObjectsSortMode.None);
-                            foreach (var h in allHeroes)
-                            {
-                                if (h != null && h.PlayerIndex == pIndex)
-                                {
-                                    h.MoveTo(targetPos);
-                                    break;
-                                }
-                            }
-                        });
+                        Debug.LogWarning("[GameNetManager] Dropping malformed HeroMove packet.");
+                        break;
                     }
+
+                    _mainThreadQueue.Enqueue(() =>
+                    {
+                        if (_currentMode == NetGameMode.Hotseat) return;
+
+                        var gdm = GameDataManager.GetOrCreateInstance();
+                        int activeTurn = gdm != null ? gdm.activePlayerIndex : 1;
+                        if (!HeroMoveCodec.IsAuthorizedMover(movePayload.PlayerIndex, _localPlayerIndex, activeTurn))
+                        {
+                            Debug.LogWarning($"[GameNetManager] Rejecting unauthorized HeroMove for P{movePayload.PlayerIndex} (local P{_localPlayerIndex}, active turn P{activeTurn}).");
+                            return;
+                        }
+
+                        _sceneHandshake.EnqueueOrDispatchWorld(movePayload, DispatchRemoteHeroMove);
+                    });
                     break;
 
                 case NetPacketType.StartPvPBattle:
+                    string pvpPayloadJson = (payload != null && payload.Length > 0) ? Encoding.UTF8.GetString(payload) : string.Empty;
                     _mainThreadQueue.Enqueue(() =>
                     {
-                        Debug.Log("[GameNetManager] Received Start PvP Battle from opponent! Loading Battle Scene...");
+                        if (_currentMode == NetGameMode.Hotseat) return;
+
                         var gdm = GameDataManager.GetOrCreateInstance();
-                        if (gdm != null)
+                        if (gdm == null) return;
+
+                        if (!string.IsNullOrEmpty(pvpPayloadJson))
                         {
-                            gdm.isPvPBattle = true;
+                            NetStartPvPBattleData pvpData = null;
+                            try
+                            {
+                                pvpData = JsonUtility.FromJson<NetStartPvPBattleData>(pvpPayloadJson);
+                            }
+                            catch (Exception ex)
+                            {
+                                Debug.LogError($"[GameNetManager] Error parsing StartPvPBattle payload: {ex.Message}");
+                                return;
+                            }
+
+                            if (pvpData == null || !HeroMoveCodec.IsAuthorizedMover(pvpData.initiatorPlayerIndex, _localPlayerIndex, gdm.activePlayerIndex))
+                            {
+                                Debug.LogWarning($"[GameNetManager] Rejecting unauthorized StartPvPBattle packet (initiator P{pvpData?.initiatorPlayerIndex ?? 0}, local P{_localPlayerIndex}, active P{gdm.activePlayerIndex}).");
+                                return;
+                            }
+
+                            if (!string.IsNullOrEmpty(pvpData.gameStateJson))
+                            {
+                                bool isFromClient = (_currentMode == NetGameMode.Host);
+                                SaveSystem.ApplyPreBattleSyncFromJson(pvpData.gameStateJson, isFromClient, clientPlayerIndex: 2);
+                                if (_currentMode == NetGameMode.Client)
+                                {
+                                    _hasReceivedInitialHostSync = true;
+                                    _pendingHostStateJson = null;
+                                }
+                            }
                         }
-                        var mapMan = WorldMapManager.Instance ?? FindFirstObjectByType<WorldMapManager>();
+
+                        Debug.Log("[GameNetManager] Received Start PvP Battle with pre-battle sync! Loading Battle Scene...");
+                        gdm.ClearPendingSiege();
+                        gdm.isPvPBattle = true;
+                        _sceneHandshake.BeginTransitionToBattle();
+
+                        var mapMan = _registeredWorldMap ?? WorldMapManager.Instance ?? FindFirstObjectByType<WorldMapManager>();
                         string targetScene = mapMan != null && !string.IsNullOrEmpty(mapMan.BattleSceneName) ? mapMan.BattleSceneName : "SampleScene";
                         SceneManager.LoadScene(targetScene);
                     });
@@ -744,16 +835,15 @@ namespace HommClone.Network
                     string json = Encoding.UTF8.GetString(payload);
                     _mainThreadQueue.Enqueue(() =>
                     {
+                        if (_currentMode == NetGameMode.Hotseat) return;
                         try
                         {
                             var actionData = JsonUtility.FromJson<NetBattleActionData>(json);
                             if (actionData != null)
                             {
-                                var bim = FindFirstObjectByType<HommClone.Interaction.BattleInteractionManager>();
-                                if (bim != null)
-                                {
-                                    bim.ExecuteRemoteBattleAction(actionData);
-                                }
+                                _sceneHandshake.EnqueueOrDispatchBattle(
+                                    BufferedBattlePacket.FromAction(actionData),
+                                    DispatchBufferedBattlePacket);
                             }
                         }
                         catch (Exception ex)
@@ -767,22 +857,36 @@ namespace HommClone.Network
                     string deployJson = Encoding.UTF8.GetString(payload);
                     _mainThreadQueue.Enqueue(() =>
                     {
+                        if (_currentMode == NetGameMode.Hotseat) return;
                         try
                         {
                             var deployData = JsonUtility.FromJson<NetDeploymentSyncData>(deployJson);
-                            if (deployData != null)
+                            if (deployData != null && deployData.deployingPlayerIndex != _localPlayerIndex)
                             {
-                                var setup = FindFirstObjectByType<HommClone.Turns.BattleSetupManager>();
-                                if (setup != null)
-                                {
-                                    setup.ApplyRemoteDeployment(deployData);
-                                }
+                                _sceneHandshake.EnqueueOrDispatchBattle(
+                                    BufferedBattlePacket.FromDeployment(deployData),
+                                    DispatchBufferedBattlePacket);
                             }
                         }
                         catch (Exception ex)
                         {
                             Debug.LogError($"[GameNetManager] Error parsing DeploymentSync payload: {ex.Message}");
                         }
+                    });
+                    break;
+
+                case NetPacketType.SceneReady:
+                    if (!SceneReadyCodec.TryDecode(payload, out int readyPlayerIndex, out NetSceneId readyScene))
+                    {
+                        Debug.LogWarning("[GameNetManager] Dropping malformed SceneReady packet.");
+                        break;
+                    }
+
+                    _mainThreadQueue.Enqueue(() =>
+                    {
+                        if (_currentMode == NetGameMode.Hotseat || readyPlayerIndex == _localPlayerIndex) return;
+                        _sceneHandshake.RecordRemoteSceneReady(readyScene);
+                        Debug.Log($"[GameNetManager] Handshake ACK: Remote Player {readyPlayerIndex} is ready in scene '{readyScene}'.");
                     });
                     break;
 
@@ -969,22 +1073,42 @@ namespace HommClone.Network
             }
         }
 
-        public void BroadcastHeroMove(int playerIndex, Vector2Int targetPos)
+        public void BroadcastHeroMove(int playerIndex, IReadOnlyList<Vector2Int> path, float remainingMovementPoints)
         {
-            using (var ms = new MemoryStream())
-            using (var bw = new BinaryWriter(ms))
+            if (!_isConnected || _currentMode == NetGameMode.Hotseat) return;
+            if (path == null || path.Count == 0) return;
+
+            var steps = new GridStep[path.Count];
+            for (int i = 0; i < path.Count; i++)
             {
-                bw.Write(playerIndex);
-                bw.Write(targetPos.x);
-                bw.Write(targetPos.y);
-                SendPacket(NetPacketType.HeroMove, ms.ToArray());
+                steps[i] = new GridStep(path[i].x, path[i].y);
             }
+
+            byte[] payload = HeroMoveCodec.Encode(playerIndex, remainingMovementPoints, steps);
+            SendPacket(NetPacketType.HeroMove, payload);
         }
 
         public void BroadcastStartPvPBattle()
         {
-            SendPacket(NetPacketType.StartPvPBattle);
-            Debug.Log("[GameNetManager] Broadcasted Start PvP Battle to opponent.");
+            if (!_isConnected || _currentMode == NetGameMode.Hotseat) return;
+            if (!IsMyTurn())
+            {
+                Debug.LogWarning("[GameNetManager] Cannot broadcast StartPvPBattle when it is not the local player's turn.");
+                return;
+            }
+
+            string snapshotJson = SaveSystem.GetCurrentGameStateJson();
+            var pvpData = new NetStartPvPBattleData
+            {
+                initiatorPlayerIndex = _localPlayerIndex,
+                gameStateJson = snapshotJson
+            };
+            string json = JsonUtility.ToJson(pvpData);
+            byte[] payload = Encoding.UTF8.GetBytes(json);
+
+            _sceneHandshake.BeginTransitionToBattle();
+            SendPacket(NetPacketType.StartPvPBattle, payload);
+            Debug.Log($"[GameNetManager] Broadcasted Start PvP Battle with authoritative pre-battle state ({json.Length} chars) to opponent.");
         }
 
         public void BroadcastBattleAction(NetBattleActionData action)
@@ -994,6 +1118,10 @@ namespace HommClone.Network
             string json = JsonUtility.ToJson(action);
             byte[] payload = Encoding.UTF8.GetBytes(json);
             SendPacket(NetPacketType.BattleAction, payload);
+            if (action.actionType == NetBattleActionType.ReturnToWorld)
+            {
+                _sceneHandshake.BeginTransitionToWorld();
+            }
             Debug.Log($"[GameNetManager] Broadcasted BattleAction '{action.actionType}' to opponent.");
         }
 
@@ -1025,24 +1153,164 @@ namespace HommClone.Network
             Debug.Log($"[GameNetManager] Broadcasted ChatMessage from P{_localPlayerIndex}: '{message}'.");
         }
 
-        public void NotifyClientSceneReady()
+        private void SendSceneReady(NetSceneId sceneId)
         {
-            if (_currentMode != NetGameMode.Client) return;
+            if (!_isConnected || _currentMode == NetGameMode.Hotseat) return;
+            if (_localPlayerIndex != 1 && _localPlayerIndex != 2) return;
 
-            if (!string.IsNullOrEmpty(_pendingHostStateJson))
+            byte[] payload = SceneReadyCodec.Encode(_localPlayerIndex, sceneId);
+            SendPacket(NetPacketType.SceneReady, payload);
+            Debug.Log($"[GameNetManager] Sent SceneReady ({sceneId}) as Player {_localPlayerIndex}.");
+        }
+
+        private void DispatchRemoteHeroMove(HeroMovePayload move)
+        {
+            if (move == null || move.Path == null || move.Path.Count == 0) return;
+
+            var vectorPath = new List<Vector2Int>(move.Path.Count);
+            for (int i = 0; i < move.Path.Count; i++)
+            {
+                vectorPath.Add(new Vector2Int(move.Path[i].X, move.Path[i].Y));
+            }
+
+            WorldHero[] allHeroes = FindObjectsByType<WorldHero>(FindObjectsSortMode.None);
+            foreach (var h in allHeroes)
+            {
+                if (h != null && h.PlayerIndex == move.PlayerIndex)
+                {
+                    h.ReplayRemotePath(vectorPath, move.RemainingMovementPoints);
+                    return;
+                }
+            }
+
+            // Fallback: update HeroData directly if scene WorldHero avatar does not exist
+            var gdm = GameDataManager.GetOrCreateInstance();
+            HeroData targetData = (gdm != null) ? (move.PlayerIndex == 1 ? gdm.player1Hero : gdm.player2Hero) : null;
+            if (targetData != null)
+            {
+                targetData.worldPosition = vectorPath[vectorPath.Count - 1];
+                targetData.currentMovementPoints = move.RemainingMovementPoints;
+            }
+        }
+
+        private void DispatchBufferedBattlePacket(BufferedBattlePacket packet)
+        {
+            if (packet.IsDeployment)
+            {
+                if (packet.Deployment == null) return;
+                var setup = _registeredBattleSetup ?? HommClone.Turns.BattleSetupManager.Instance ?? FindFirstObjectByType<HommClone.Turns.BattleSetupManager>();
+                if (setup != null)
+                {
+                    setup.ApplyRemoteDeployment(packet.Deployment);
+                }
+            }
+            else
+            {
+                if (packet.Action == null) return;
+                if (packet.Action.actionType == NetBattleActionType.ReturnToWorld)
+                {
+                    // Halt further buffered battle packet flushing before unloading SampleScene
+                    _sceneHandshake.BeginTransitionToWorld();
+                }
+
+                var bim = _registeredBattleInteraction ?? HommClone.Interaction.BattleInteractionManager.Instance ?? FindFirstObjectByType<HommClone.Interaction.BattleInteractionManager>();
+                if (bim != null)
+                {
+                    bim.ExecuteRemoteBattleAction(packet.Action);
+                }
+            }
+        }
+
+        private void ResetSceneHandshakeRetainingLiveControllers()
+        {
+            _sceneHandshake.ResetAll();
+            if (_registeredWorldMap != null)
+            {
+                _sceneHandshake.MarkWorldReady(null);
+            }
+            else
+            {
+                if (_registeredBattleSetup != null) _sceneHandshake.MarkBattleSetupReady(null);
+                if (_registeredBattleInteraction != null) _sceneHandshake.MarkBattleInteractionReady(null);
+            }
+        }
+
+        public void NotifyWorldSceneReady(WorldMapManager manager = null)
+        {
+            if (manager != null)
+            {
+                _registeredWorldMap = manager;
+            }
+
+            if (_currentMode == NetGameMode.Client && !string.IsNullOrEmpty(_pendingHostStateJson))
             {
                 string pendingJson = _pendingHostStateJson;
                 _pendingHostStateJson = null;
                 Debug.Log($"[GameNetManager] Applying buffered Host Game State JSON ({pendingJson.Length} chars) on WorldMapScene ready.");
                 SaveSystem.ApplyGameStateFromJson(pendingJson);
                 UpdateTurnWaitingScreen();
-                return;
             }
 
-            if (IsConnected)
+            bool shouldSendAck = _sceneHandshake.MarkWorldReady(DispatchRemoteHeroMove);
+            if (shouldSendAck && IsConnected && _currentMode != NetGameMode.Hotseat)
             {
-                Debug.Log("[GameNetManager] Client scene ready.");
+                SendSceneReady(NetSceneId.WorldMap);
             }
+        }
+
+        public void NotifyWorldSceneUnloaded(WorldMapManager manager = null)
+        {
+            if (manager != null && _registeredWorldMap != null && _registeredWorldMap != manager)
+            {
+                return;
+            }
+            _registeredWorldMap = null;
+            _sceneHandshake.MarkWorldUnloaded();
+        }
+
+        public void NotifyBattleSetupReady(HommClone.Turns.BattleSetupManager setup)
+        {
+            _registeredBattleSetup = setup;
+            bool shouldSendAck = _sceneHandshake.MarkBattleSetupReady(DispatchBufferedBattlePacket);
+            if (shouldSendAck && IsConnected && _currentMode != NetGameMode.Hotseat)
+            {
+                SendSceneReady(NetSceneId.Battle);
+            }
+        }
+
+        public void NotifyBattleSetupUnloaded(HommClone.Turns.BattleSetupManager setup)
+        {
+            if (setup != null && _registeredBattleSetup != null && _registeredBattleSetup != setup)
+            {
+                return;
+            }
+            _registeredBattleSetup = null;
+            _sceneHandshake.MarkBattleSetupUnloaded();
+        }
+
+        public void NotifyBattleInteractionReady(HommClone.Interaction.BattleInteractionManager interaction)
+        {
+            _registeredBattleInteraction = interaction;
+            bool shouldSendAck = _sceneHandshake.MarkBattleInteractionReady(DispatchBufferedBattlePacket);
+            if (shouldSendAck && IsConnected && _currentMode != NetGameMode.Hotseat)
+            {
+                SendSceneReady(NetSceneId.Battle);
+            }
+        }
+
+        public void NotifyBattleInteractionUnloaded(HommClone.Interaction.BattleInteractionManager interaction)
+        {
+            if (interaction != null && _registeredBattleInteraction != null && _registeredBattleInteraction != interaction)
+            {
+                return;
+            }
+            _registeredBattleInteraction = null;
+            _sceneHandshake.MarkBattleInteractionUnloaded();
+        }
+
+        public void NotifyClientSceneReady()
+        {
+            NotifyWorldSceneReady(null);
         }
         #endregion
 
@@ -1096,6 +1364,7 @@ namespace HommClone.Network
             _isEndTurnRequestPending = false;
             _hasReceivedInitialHostSync = false;
             _pendingHostStateJson = null;
+            ResetSceneHandshakeRetainingLiveControllers();
 
             if (hadPeer)
             {

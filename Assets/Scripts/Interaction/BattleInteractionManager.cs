@@ -36,6 +36,11 @@ namespace HommClone.Interaction
 
         private void Awake()
         {
+            if (Instance != null && Instance != this)
+            {
+                Destroy(gameObject);
+                return;
+            }
             Instance = this;
         }
 
@@ -44,6 +49,16 @@ namespace HommClone.Interaction
             _gridManager = FindFirstObjectByType<GridManager>();
             _turnManager = FindFirstObjectByType<TurnManager>();
             _uiManager = FindFirstObjectByType<UI.BattleUIManager>();
+            Network.GameNetManager.Instance?.NotifyBattleInteractionReady(this);
+        }
+
+        private void OnDestroy()
+        {
+            if (Instance == this)
+            {
+                Network.GameNetManager.Instance?.NotifyBattleInteractionUnloaded(this);
+                Instance = null;
+            }
         }
 
         private void Update()

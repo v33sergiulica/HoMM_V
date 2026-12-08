@@ -61,6 +61,7 @@ namespace HommClone.World
         {
             if (Instance == this)
             {
+                Network.GameNetManager.Instance?.NotifyWorldSceneUnloaded(this);
                 Instance = null;
             }
         }
@@ -117,7 +118,7 @@ namespace HommClone.World
             if (isMultiplayerClient && net.HasPendingHostStateSync)
             {
                 // Apply buffered Host state immediately (builds Host map once without throwaway local generation)
-                net.NotifyClientSceneReady();
+                net.NotifyWorldSceneReady(this);
                 CheckPostBattleCleanup();
                 return;
             }
@@ -126,7 +127,7 @@ namespace HommClone.World
             {
                 // Defer map generation until Host's initial SyncGameState arrives
                 Debug.Log("[WorldMapManager] Client awaiting initial Host SyncGameState; skipping throwaway local map generation.");
-                net.NotifyClientSceneReady();
+                net.NotifyWorldSceneReady(this);
                 net.UpdateTurnWaitingScreen(announceIfMyTurn: false);
                 return;
             }
@@ -142,7 +143,7 @@ namespace HommClone.World
             UpdateUI();
             WorldFogOfWarManager.GetOrCreateInstance().RefreshFogOfWar();
 
-            net.NotifyClientSceneReady();
+            net.NotifyWorldSceneReady(this);
             net.UpdateTurnWaitingScreen();
         }
 
@@ -620,17 +621,21 @@ namespace HommClone.World
                         // 2nd Click on SAME target tile -> CONFIRM & EXECUTE MOVEMENT!
                         if (targetPos == _selectedTargetPos && _selectedPath != null && _selectedPath.Count > 1)
                         {
-                            List<Vector2Int> movePath = new List<Vector2Int>(_selectedPath);
+                            List<Vector2Int> candidatePath = new List<Vector2Int>(_selectedPath);
                             ClearPathHighlight();
                             _selectedTargetPos = new Vector2Int(-1, -1);
                             _selectedPath = null;
 
-                            StartCoroutine(_activeHero.MoveAlongPathCoroutine(movePath, () => {
-                                UpdateUI();
-                                CheckTileEncounter(_activeHero.GridPosition);
-                            }));
+                            List<Vector2Int> executablePath = BuildExecutableMovePath(_activeHero, candidatePath, out float plannedRemainingMp);
+                            if (executablePath.Count > 1)
+                            {
+                                Network.GameNetManager.GetOrCreateInstance().BroadcastHeroMove(_activeHero.PlayerIndex, executablePath, plannedRemainingMp);
 
-                            Network.GameNetManager.GetOrCreateInstance().BroadcastHeroMove(_activeHero.PlayerIndex, targetPos);
+                                StartCoroutine(_activeHero.MoveAlongPathCoroutine(executablePath, () => {
+                                    UpdateUI();
+                                    CheckTileEncounter(_activeHero.GridPosition);
+                                }));
+                            }
                         }
                         // 1st Click on NEW target tile -> PROJECT PATH PREVIEW!
                         else
@@ -670,6 +675,83 @@ namespace HommClone.World
                     }
                 }
             }
+        }
+
+        private List<Vector2Int> BuildExecutableMovePath(WorldHero hero, List<Vector2Int> candidatePath, out float finalRemainingMp)
+        {
+            var executable = new List<Vector2Int>();
+            finalRemainingMp = 0f;
+            if (hero == null || _gridManager == null || candidatePath == null || candidatePath.Count == 0)
+            {
+                return executable;
+            }
+
+            HeroData data = hero.Data;
+            float remainingMp = data != null ? data.currentMovementPoints : 0f;
+            executable.Add(hero.GridPosition);
+
+            int startIndex = (candidatePath[0] == hero.GridPosition) ? 1 : 0;
+            for (int i = startIndex; i < candidatePath.Count; i++)
+            {
+                Vector2Int node = candidatePath[i];
+                WorldTile tile = _gridManager.GetTileAt(node);
+                if (tile == null || !tile.IsPassable) break;
+
+                float mpCost = tile.MovementCost;
+                if (remainingMp < mpCost) break;
+
+                remainingMp = Mathf.Max(0f, remainingMp - mpCost);
+                executable.Add(node);
+
+                if (WillTileStopMovement(node))
+                {
+                    break;
+                }
+            }
+
+            finalRemainingMp = remainingMp;
+            return executable;
+        }
+
+        private bool WillTileStopMovement(Vector2Int pos)
+        {
+            var manager = GameDataManager.GetOrCreateInstance();
+            int activePlayer = manager != null ? manager.activePlayerIndex : 1;
+
+            foreach (var h in FindObjectsByType<WorldHero>(FindObjectsSortMode.None))
+            {
+                if (h != null && h.PlayerIndex != activePlayer && h.GridPosition == pos) return true;
+            }
+            foreach (var m in FindObjectsByType<WorldMonsterStack>(FindObjectsSortMode.None))
+            {
+                if (m != null && m.Count > 0 && m.GridPosition == pos) return true;
+            }
+            foreach (var p in FindObjectsByType<WorldResourcePickable>(FindObjectsSortMode.None))
+            {
+                if (p != null && p.GridPosition == pos) return true;
+            }
+            foreach (var mine in FindObjectsByType<WorldMine>(FindObjectsSortMode.None))
+            {
+                if (mine != null && mine.GridPosition == pos) return true;
+            }
+            foreach (var chest in FindObjectsByType<WorldTreasureChest>(FindObjectsSortMode.None))
+            {
+                if (chest != null && chest.GridPosition == pos) return true;
+            }
+            foreach (var shrine in FindObjectsByType<WorldSpellShrine>(FindObjectsSortMode.None))
+            {
+                if (shrine != null && shrine.GridPosition == pos) return true;
+            }
+            foreach (var town in FindObjectsByType<WorldTown>(FindObjectsSortMode.None))
+            {
+                if (town != null && (town.EntrancePosition == pos || town.GridPosition == pos)) return true;
+            }
+            foreach (var dw in FindObjectsByType<WorldAdventureDwelling>(FindObjectsSortMode.None))
+            {
+                if (dw != null && dw.GridPosition == pos) return true;
+            }
+
+            return false;
         }
 
         public bool CheckGuardedInteraction(Vector2Int targetTile, out WorldMonsterStack guardingMonster)
@@ -1021,6 +1103,14 @@ namespace HommClone.World
             if (enemyHero == null) return;
             var manager = GameDataManager.GetOrCreateInstance();
             if (manager == null) return;
+
+            if (_activeHero != null)
+            {
+                if (manager.activePlayerIndex == 1 && manager.player1Hero != null)
+                    manager.player1Hero.worldPosition = _activeHero.GridPosition;
+                else if (manager.activePlayerIndex == 2 && manager.player2Hero != null)
+                    manager.player2Hero.worldPosition = _activeHero.GridPosition;
+            }
 
             manager.ClearPendingSiege();
             manager.isPvPBattle = true;

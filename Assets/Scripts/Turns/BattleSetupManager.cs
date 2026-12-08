@@ -62,7 +62,21 @@ namespace HommClone.Turns
 
         private void Awake()
         {
+            if (Instance != null && Instance != this)
+            {
+                Destroy(gameObject);
+                return;
+            }
             Instance = this;
+        }
+
+        private void OnDestroy()
+        {
+            if (Instance == this)
+            {
+                Network.GameNetManager.Instance?.NotifyBattleSetupUnloaded(this);
+                Instance = null;
+            }
         }
 
         private void Start()
@@ -212,6 +226,7 @@ namespace HommClone.Turns
 
                     // Start Deployment phase directly without Draft Lobby UI
                     StartDeployment();
+                    Network.GameNetManager.Instance?.NotifyBattleSetupReady(this);
                     return;
                 }
             }
@@ -219,6 +234,7 @@ namespace HommClone.Turns
             // Fallback: Enter standard Lobby UI if no World Map army exists
             _currentState = SetupState.Lobby;
             CreateLobbyUI();
+            Network.GameNetManager.Instance?.NotifyBattleSetupReady(this);
         }
 
         private void Update()
