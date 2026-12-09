@@ -43,6 +43,9 @@ namespace HommClone.World
         private List<Image> _armySlotIcons = new List<Image>();
         private List<TextMeshProUGUI> _armySlotCountTexts = new List<TextMeshProUGUI>();
         private List<Image> _armySlotFrames = new List<Image>();
+        private List<Image> _armySlotUpgradeBadges = new List<Image>();
+        private List<Outline> _armySlotOutlines = new List<Outline>();
+        private List<TextMeshProUGUI> _armySlotNameTexts = new List<TextMeshProUGUI>();
 
         private HeroData _cachedHeroData;
 
@@ -291,16 +294,54 @@ namespace HommClone.World
                     _armySlotIcons[i].gameObject.SetActive(true);
 
                     CreatureData renderData = (applyStealthDisguise && disguiseCreature != null) ? disguiseCreature : slot.creatureData;
+                    int upgRank = MedievalUITheme.GetUpgradeRank(renderData);
+
+                    if (i < _armySlotFrames.Count && _armySlotFrames[i] != null)
+                    {
+                        _armySlotFrames[i].color = upgRank == 2
+                            ? new Color(0.90f, 1.02f, 1.12f, 1f)
+                            : (upgRank == 1 ? new Color(1.08f, 1.02f, 0.88f, 1f) : Color.white);
+                    }
+
+                    if (i < _armySlotOutlines.Count && _armySlotOutlines[i] != null)
+                    {
+                        _armySlotOutlines[i].enabled = upgRank > 0;
+                        _armySlotOutlines[i].effectColor = upgRank == 2
+                            ? new Color(0.56f, 0.86f, 1.00f, 0.96f)
+                            : MedievalUITheme.GoldHighlight;
+                    }
+
+                    if (i < _armySlotUpgradeBadges.Count && _armySlotUpgradeBadges[i] != null)
+                    {
+                        _armySlotUpgradeBadges[i].gameObject.SetActive(upgRank > 0);
+                        if (upgRank > 0)
+                        {
+                            _armySlotUpgradeBadges[i].sprite = upgRank == 2
+                                ? MedievalUITheme.IconUpgradeBadgeB
+                                : MedievalUITheme.IconUpgradeBadgeA;
+                        }
+                    }
 
                     string countText;
                     if (applyStealthDisguise) countText = $"<b>{disguiseCount}</b>";
                     else if (applyVagueCounts) countText = $"<b>{MonsterInspectionUI.GetVagueDescriptor(slot.count)}</b>";
                     else countText = $"<b>{slot.count}</b>";
 
-                    _armySlotIcons[i].sprite = renderData.Icon != null
-                        ? renderData.Icon
-                        : MedievalUITheme.GetCreaturePlaceholderIcon(renderData.FactionType, renderData.Tier);
+                    Sprite realPort = MedievalUITheme.LoadRealCreaturePortrait(renderData);
+                    _armySlotIcons[i].sprite = realPort != null
+                        ? realPort
+                        : MedievalUITheme.GetCreaturePlaceholderIcon(renderData.FactionType, renderData.Tier, upgRank > 0);
                     _armySlotIcons[i].color = Color.white;
+
+                    if (i < _armySlotNameTexts.Count && _armySlotNameTexts[i] != null)
+                    {
+                        _armySlotNameTexts[i].gameObject.SetActive(true);
+                        string cleanName = MedievalUITheme.SanitizeAscii(renderData.CreatureName);
+                        string nameHex = upgRank == 2
+                            ? MedievalUITheme.HexAzure
+                            : (upgRank == 1 ? MedievalUITheme.HexGold : MedievalUITheme.HexIvory);
+                        _armySlotNameTexts[i].text = $"<color={nameHex}><b>{cleanName}</b></color>";
+                    }
 
                     if (_armySlotCountTexts[i] != null)
                     {
@@ -310,6 +351,10 @@ namespace HommClone.World
                 else
                 {
                     _armySlotIcons[i].gameObject.SetActive(false);
+                    if (i < _armySlotFrames.Count && _armySlotFrames[i] != null) _armySlotFrames[i].color = Color.white;
+                    if (i < _armySlotOutlines.Count && _armySlotOutlines[i] != null) _armySlotOutlines[i].enabled = false;
+                    if (i < _armySlotUpgradeBadges.Count && _armySlotUpgradeBadges[i] != null) _armySlotUpgradeBadges[i].gameObject.SetActive(false);
+                    if (i < _armySlotNameTexts.Count && _armySlotNameTexts[i] != null) _armySlotNameTexts[i].gameObject.SetActive(false);
                     if (_armySlotCountTexts[i] != null) _armySlotCountTexts[i].text = "<color=#5A5044>-</color>";
                 }
             }
@@ -668,6 +713,9 @@ namespace HommClone.World
             _armySlotIcons.Clear();
             _armySlotCountTexts.Clear();
             _armySlotFrames.Clear();
+            _armySlotUpgradeBadges.Clear();
+            _armySlotOutlines.Clear();
+            _armySlotNameTexts.Clear();
 
             for (int i = 0; i < 7; i++)
             {
@@ -677,10 +725,15 @@ namespace HommClone.World
                 MedievalUITheme.ApplyInnerWell(slotBg);
                 _armySlotFrames.Add(slotBg);
 
+                Outline upgOutline = slotObj.AddComponent<Outline>();
+                upgOutline.effectDistance = new Vector2(2f, -2f);
+                upgOutline.enabled = false;
+                _armySlotOutlines.Add(upgOutline);
+
                 GameObject iconObj = new GameObject("Icon", typeof(RectTransform), typeof(Image));
                 iconObj.transform.SetParent(slotObj.transform, false);
                 RectTransform iconRect = iconObj.GetComponent<RectTransform>();
-                iconRect.anchorMin = new Vector2(0.08f, 0.28f);
+                iconRect.anchorMin = new Vector2(0.08f, 0.36f);
                 iconRect.anchorMax = new Vector2(0.92f, 0.92f);
                 iconRect.offsetMin = Vector2.zero;
                 iconRect.offsetMax = Vector2.zero;
@@ -689,11 +742,41 @@ namespace HommClone.World
                 iconImg.raycastTarget = false;
                 _armySlotIcons.Add(iconImg);
 
+                GameObject badgeObj = new GameObject("UpgradeBadge", typeof(RectTransform), typeof(Image));
+                badgeObj.transform.SetParent(slotObj.transform, false);
+                RectTransform bRect = badgeObj.GetComponent<RectTransform>();
+                bRect.anchorMin = new Vector2(1f, 1f);
+                bRect.anchorMax = new Vector2(1f, 1f);
+                bRect.pivot = new Vector2(1f, 1f);
+                bRect.anchoredPosition = new Vector2(-5f, -5f);
+                bRect.sizeDelta = new Vector2(22f, 22f);
+                Image bImg = badgeObj.GetComponent<Image>();
+                bImg.preserveAspect = true;
+                bImg.raycastTarget = false;
+                badgeObj.SetActive(false);
+                _armySlotUpgradeBadges.Add(bImg);
+
+                GameObject nameObj = new GameObject("UnitNameTag", typeof(RectTransform), typeof(TextMeshProUGUI));
+                nameObj.transform.SetParent(slotObj.transform, false);
+                RectTransform nRect = nameObj.GetComponent<RectTransform>();
+                nRect.anchorMin = new Vector2(0f, 0.22f);
+                nRect.anchorMax = new Vector2(1f, 0.36f);
+                nRect.offsetMin = new Vector2(4f, 0f);
+                nRect.offsetMax = new Vector2(-4f, 0f);
+                var nTxt = nameObj.GetComponent<TextMeshProUGUI>();
+                nTxt.fontSize = 10f;
+                nTxt.alignment = TextAlignmentOptions.Center;
+                nTxt.textWrappingMode = TextWrappingModes.NoWrap;
+                nTxt.overflowMode = TextOverflowModes.Ellipsis;
+                nTxt.raycastTarget = false;
+                nameObj.SetActive(false);
+                _armySlotNameTexts.Add(nTxt);
+
                 GameObject countBgObj = new GameObject("CountBadge", typeof(RectTransform), typeof(Image));
                 countBgObj.transform.SetParent(slotObj.transform, false);
                 RectTransform countBgRect = countBgObj.GetComponent<RectTransform>();
                 countBgRect.anchorMin = new Vector2(0f, 0f);
-                countBgRect.anchorMax = new Vector2(1f, 0.25f);
+                countBgRect.anchorMax = new Vector2(1f, 0.22f);
                 countBgRect.offsetMin = new Vector2(4f, 4f);
                 countBgRect.offsetMax = new Vector2(-4f, 0f);
                 countBgObj.GetComponent<Image>().color = new Color(0.07f, 0.06f, 0.05f, 0.94f);

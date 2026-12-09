@@ -82,10 +82,7 @@ namespace HommClone.World
             if (_isMoving)
             {
                 _isMoving = false;
-                if (HommClone.Audio.AudioManager.Instance != null)
-                {
-                    HommClone.Audio.AudioManager.Instance.StopMoveSound();
-                }
+                StopWalkingAudio();
             }
             gridPosition = pos;
             if (Data != null)
@@ -106,10 +103,7 @@ namespace HommClone.World
             if (_isMoving)
             {
                 _isMoving = false;
-                if (HommClone.Audio.AudioManager.Instance != null)
-                {
-                    HommClone.Audio.AudioManager.Instance.StopMoveSound();
-                }
+                StopWalkingAudio();
             }
         }
 
@@ -118,12 +112,11 @@ namespace HommClone.World
             if (_isMoving)
             {
                 _isMoving = false;
-                if (HommClone.Audio.AudioManager.Instance != null)
-                {
-                    HommClone.Audio.AudioManager.Instance.StopMoveSound();
-                }
+                StopWalkingAudio();
             }
         }
+
+        private static Mesh _cachedHollowRingMesh;
 
         private void CreateHeroVisuals()
         {
@@ -131,6 +124,7 @@ namespace HommClone.World
                 transform.Find("HeroPrefabModel") != null ||
                 transform.Find("HeroSergeModel") != null)
             {
+                EnsureTeamBaseRing();
                 EnsureRootRaycastCollider();
                 return;
             }
@@ -142,6 +136,11 @@ namespace HommClone.World
                 prefabInstance.name = "HeroPrefabModel";
                 prefabInstance.transform.localPosition = Vector3.zero;
                 prefabInstance.transform.localRotation = Quaternion.identity;
+                foreach (Collider nestedCol in prefabInstance.GetComponentsInChildren<Collider>(true))
+                {
+                    Destroy(nestedCol);
+                }
+                EnsureTeamBaseRing();
                 EnsureRootRaycastCollider();
                 return;
             }
@@ -156,13 +155,13 @@ namespace HommClone.World
                 sergeInstance.transform.localRotation = Quaternion.identity;
                 sergeInstance.transform.localScale = Vector3.one;
 
-                // Disable any nested colliders so raycasts cleanly hit the root WorldHero CapsuleCollider
+                // Destroy nested colliders so WorldFogOfWarManager never re-enables them over root CapsuleCollider
                 foreach (Collider nestedCol in sergeInstance.GetComponentsInChildren<Collider>(true))
                 {
-                    nestedCol.enabled = false;
+                    Destroy(nestedCol);
                 }
 
-                // Normalize model scale & align feet onto the tile surface cleanly
+                // Normalize model scale & align feet cleanly onto the top of passable tiles (tile top = worldY +0.10f)
                 Renderer[] renderers = sergeInstance.GetComponentsInChildren<Renderer>(true);
                 if (renderers != null && renderers.Length > 0)
                 {
@@ -179,31 +178,19 @@ namespace HommClone.World
                         float uniformScale = targetHeroHeight / rawHeight;
                         sergeInstance.transform.localScale = Vector3.one * uniformScale;
 
-                        // Re-measure after scaling so feet rest right on the ground tile
                         Bounds scaledBounds = renderers[0].bounds;
                         for (int i = 1; i < renderers.Length; i++)
                         {
                             scaledBounds.Encapsulate(renderers[i].bounds);
                         }
-                        float desiredMinWorldY = transform.position.y - heightOffset + 0.04f;
+                        // Tile cubes are centered at y=0 with height=0.2 (top surface at +0.10f)
+                        float desiredMinWorldY = transform.position.y - heightOffset + 0.11f;
                         float deltaY = desiredMinWorldY - scaledBounds.min.y;
                         sergeInstance.transform.position += new Vector3(0f, deltaY, 0f);
                     }
                 }
 
-                // Subtle player-colored ground ring so P1 (Blue) and P2 (Crimson) stay distinguishable
-                GameObject teamRing = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-                teamRing.name = "HeroTeamRing";
-                teamRing.transform.SetParent(transform, false);
-                teamRing.transform.localScale = new Vector3(1.12f, 0.03f, 1.12f);
-                teamRing.transform.localPosition = new Vector3(0f, -heightOffset + 0.03f, 0f);
-                Collider ringCol = teamRing.GetComponent<Collider>();
-                if (ringCol != null) Destroy(ringCol);
-
-                Renderer ringRenderer = teamRing.GetComponent<Renderer>();
-                Color teamColor = playerIndex == 1 ? new Color(0.22f, 0.55f, 0.95f) : new Color(0.92f, 0.24f, 0.24f);
-                if (ringRenderer != null) MaterialUtils.SetRendererColor(ringRenderer, teamColor);
-
+                EnsureTeamBaseRing();
                 EnsureRootRaycastCollider();
                 return;
             }
@@ -214,14 +201,18 @@ namespace HommClone.World
             body.transform.SetParent(transform, false);
             body.transform.localScale = new Vector3(0.7f, 0.7f, 0.7f);
             body.transform.localPosition = new Vector3(0f, 0.35f, 0f);
+            Collider bodyCol = body.GetComponent<Collider>();
+            if (bodyCol != null) Destroy(bodyCol);
 
-            // Add head / banner for hero distinction
             GameObject head = GameObject.CreatePrimitive(PrimitiveType.Sphere);
             head.name = "HeroHead";
             head.transform.SetParent(body.transform, false);
             head.transform.localScale = new Vector3(0.75f, 0.75f, 0.75f);
             head.transform.localPosition = new Vector3(0f, 1.2f, 0f);
+            Collider headCol = head.GetComponent<Collider>();
+            if (headCol != null) Destroy(headCol);
 
+            EnsureTeamBaseRing();
             EnsureRootRaycastCollider();
 
             Renderer rBody = body.GetComponent<Renderer>();
@@ -229,6 +220,125 @@ namespace HommClone.World
             Color heroColor = playerIndex == 1 ? new Color(0.2f, 0.55f, 0.95f) : new Color(0.95f, 0.25f, 0.25f);
             if (rBody != null) MaterialUtils.SetRendererColor(rBody, heroColor);
             if (rHead != null) MaterialUtils.SetRendererColor(rHead, new Color(0.95f, 0.85f, 0.3f));
+        }
+
+        /// <summary>
+        /// Ensures a crisp hollow P1/P2 team ring is firmly parented to the WorldHero root
+        /// and elevated cleanly above all Grass/Dirt/Road tile surfaces (tile top = +0.10f, ring = +0.17f).
+        /// </summary>
+        private void EnsureTeamBaseRing()
+        {
+            Transform existing = transform.Find("HeroTeamRing");
+            GameObject teamRing;
+            MeshRenderer ringRenderer;
+
+            if (existing == null)
+            {
+                teamRing = new GameObject("HeroTeamRing", typeof(MeshFilter), typeof(MeshRenderer));
+                teamRing.transform.SetParent(transform, false);
+                teamRing.GetComponent<MeshFilter>().sharedMesh = GetOrCreateHollowRingMesh();
+                ringRenderer = teamRing.GetComponent<MeshRenderer>();
+            }
+            else
+            {
+                teamRing = existing.gameObject;
+                Collider strayCol = teamRing.GetComponent<Collider>();
+                if (strayCol != null) Destroy(strayCol);
+
+                MeshFilter mf = teamRing.GetComponent<MeshFilter>() ?? teamRing.AddComponent<MeshFilter>();
+                mf.sharedMesh = GetOrCreateHollowRingMesh();
+                ringRenderer = teamRing.GetComponent<MeshRenderer>() ?? teamRing.AddComponent<MeshRenderer>();
+            }
+
+            teamRing.SetActive(true);
+            teamRing.transform.localRotation = Quaternion.identity;
+            teamRing.transform.localScale = Vector3.one;
+            // Tile top is at -heightOffset + 0.10f; lifting to +0.17f gives +0.07f clearance over every tile & road
+            teamRing.transform.localPosition = new Vector3(0f, -heightOffset + 0.17f, 0f);
+
+            ringRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            ringRenderer.receiveShadows = false;
+
+            Color teamColor = playerIndex == 1
+                ? new Color(0.20f, 0.60f, 1.00f, 1f)  // Bright Royal Blue (Player 1)
+                : new Color(0.96f, 0.24f, 0.24f, 1f); // Bright Crimson (Player 2)
+
+            Shader unlitShader =
+                Shader.Find("Universal Render Pipeline/Unlit") ??
+                Shader.Find("Unlit/Color") ??
+                Shader.Find("Sprites/Default");
+
+            if (unlitShader != null)
+            {
+                Material mat = new Material(unlitShader);
+                mat.color = teamColor;
+                if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", teamColor);
+                if (mat.HasProperty("_Color")) mat.SetColor("_Color", teamColor);
+                ringRenderer.material = mat;
+            }
+            else
+            {
+                MaterialUtils.SetRendererColor(ringRenderer, teamColor);
+            }
+        }
+
+        private static Mesh GetOrCreateHollowRingMesh()
+        {
+            if (_cachedHollowRingMesh != null) return _cachedHollowRingMesh;
+
+            const int segments = 36;
+            const float innerR = 0.46f;
+            const float outerR = 0.63f;
+            const float halfThick = 0.012f;
+
+            // Top & outer/inner rim ribbon so the hollow ring reads crisply from elevated 55-deg camera
+            Vector3[] verts = new Vector3[(segments + 1) * 4];
+            Vector3[] norms = new Vector3[verts.Length];
+            int[] tris = new int[segments * 18];
+
+            for (int i = 0; i <= segments; i++)
+            {
+                float a = (i / (float)segments) * Mathf.PI * 2f;
+                float c = Mathf.Cos(a);
+                float s = Mathf.Sin(a);
+
+                int baseIdx = i * 4;
+                verts[baseIdx + 0] = new Vector3(c * innerR,  halfThick, s * innerR); // Top inner
+                verts[baseIdx + 1] = new Vector3(c * outerR,  halfThick, s * outerR); // Top outer
+                verts[baseIdx + 2] = new Vector3(c * outerR, -halfThick, s * outerR); // Bottom outer
+                verts[baseIdx + 3] = new Vector3(c * innerR, -halfThick, s * innerR); // Bottom inner
+
+                norms[baseIdx + 0] = Vector3.up;
+                norms[baseIdx + 1] = Vector3.up;
+                norms[baseIdx + 2] = new Vector3(c, 0.4f, s).normalized;
+                norms[baseIdx + 3] = new Vector3(-c, 0.4f, -s).normalized;
+            }
+
+            int t = 0;
+            for (int i = 0; i < segments; i++)
+            {
+                int a = i * 4;
+                int b = (i + 1) * 4;
+
+                // Top annulus face (upward normal)
+                tris[t++] = a + 0; tris[t++] = b + 1; tris[t++] = a + 1;
+                tris[t++] = a + 0; tris[t++] = b + 0; tris[t++] = b + 1;
+
+                // Outer rim skirt
+                tris[t++] = a + 1; tris[t++] = b + 2; tris[t++] = a + 2;
+                tris[t++] = a + 1; tris[t++] = b + 1; tris[t++] = b + 2;
+
+                // Inner rim skirt
+                tris[t++] = a + 0; tris[t++] = a + 3; tris[t++] = b + 3;
+                tris[t++] = a + 0; tris[t++] = b + 3; tris[t++] = b + 0;
+            }
+
+            _cachedHollowRingMesh = new Mesh { name = "HeroHollowTeamRingMesh" };
+            _cachedHollowRingMesh.vertices = verts;
+            _cachedHollowRingMesh.normals = norms;
+            _cachedHollowRingMesh.triangles = tris;
+            _cachedHollowRingMesh.RecalculateBounds();
+            return _cachedHollowRingMesh;
         }
 
         private void EnsureRootRaycastCollider()
@@ -264,6 +374,19 @@ namespace HommClone.World
             if (_isMoving)
             {
                 _stopMovementRequested = true;
+            }
+            StopWalkingAudio();
+        }
+
+        /// <summary>
+        /// Immediately silences the looping hero walking/footstep audio.
+        /// Safe to call from encounters, Town entry, or movement interruption.
+        /// </summary>
+        public void StopWalkingAudio()
+        {
+            if (HommClone.Audio.AudioManager.Instance != null)
+            {
+                HommClone.Audio.AudioManager.Instance.StopMoveSound();
             }
         }
 
@@ -448,10 +571,14 @@ namespace HommClone.World
                 if (isLocalTurn && isMyHero && mapManager != null && mapManager.CheckTileEncounter(node))
                 {
                     Debug.Log($"[WorldHero] Battle encounter triggered at step {node}! Stopping hero movement immediately.");
-                    if (HommClone.Audio.AudioManager.Instance != null)
-                    {
-                        HommClone.Audio.AudioManager.Instance.StopMoveSound();
-                    }
+                    StopWalkingAudio();
+                    _isMoving = false;
+                    yield break;
+                }
+
+                if (Towns.UI.TownScreenUI.Instance != null && Towns.UI.TownScreenUI.Instance.IsOpen)
+                {
+                    StopWalkingAudio();
                     _isMoving = false;
                     yield break;
                 }
@@ -459,10 +586,7 @@ namespace HommClone.World
                 if (_stopMovementRequested)
                 {
                     Debug.Log($"[WorldHero] Movement safely interrupted by player at tile {node}.");
-                    if (HommClone.Audio.AudioManager.Instance != null)
-                    {
-                        HommClone.Audio.AudioManager.Instance.StopMoveSound();
-                    }
+                    StopWalkingAudio();
                     if (isLocalTurn && isMyHero && net != null && net.IsConnected && i < path.Count - 1)
                     {
                         float remainingMp = data != null ? data.currentMovementPoints : 0f;
@@ -472,10 +596,7 @@ namespace HommClone.World
                 }
             }
 
-            if (HommClone.Audio.AudioManager.Instance != null)
-            {
-                HommClone.Audio.AudioManager.Instance.StopMoveSound();
-            }
+            StopWalkingAudio();
 
             _isMoving = false;
             onComplete?.Invoke();

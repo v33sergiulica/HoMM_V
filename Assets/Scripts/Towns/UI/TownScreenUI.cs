@@ -1,6 +1,8 @@
 using System.Collections.Generic;
+using System.IO;
 using UnityEngine;
 using UnityEngine.UI;
+using UnityEngine.Video;
 using UnityEngine.InputSystem;
 using TMPro;
 using HommClone.Creatures;
@@ -23,6 +25,15 @@ namespace HommClone.Towns.UI
         private GameObject _mainPanelObj;
         private Image _solidBackdropImg;
         private Image _customTownBgImg;
+        private GameObject _videoHolderObj;
+        private VideoPlayer _townVideoPlayer;
+        private RenderTexture _townVideoRenderTexture;
+        private RawImage _townVideoRawImage;
+        private AspectRatioFitter _townVideoAspectFitter;
+        private string _loadedVideoPath = "";
+        private bool _townVideoRevealed = false;
+        private bool _videoPausedByUser = false;
+        private GameObject _actionWheelPanelObj;
         private GameObject _centerEmblemObj;
         private Image _centerEmblemIcon;
         private TextMeshProUGUI _centerEmblemText;
@@ -92,6 +103,7 @@ namespace HommClone.Towns.UI
 
         private void OnDestroy()
         {
+            CleanupTownVideo();
             RestoreWorldHudCanvases();
             if (Instance == this)
             {
@@ -101,6 +113,13 @@ namespace HommClone.Towns.UI
 
         private void Update()
         {
+            // Secondary reveal guard if platform VideoPlayer backend skips frameReady callback
+            if (IsOpen && !_townVideoRevealed && _townVideoPlayer != null && _townVideoRawImage != null &&
+                _townVideoPlayer.isPrepared && _townVideoPlayer.isPlaying && _townVideoPlayer.frame > 0)
+            {
+                RevealTownVideo();
+            }
+
             if (!IsOpen || Keyboard.current == null) return;
 
             if (Keyboard.current.escapeKey.wasPressedThisFrame)
@@ -144,7 +163,7 @@ namespace HommClone.Towns.UI
             _solidBackdropImg.color = new Color(0.082f, 0.071f, 0.063f, 1f); // Opaque #151210
             _solidBackdropImg.raycastTarget = true;
 
-            // 2. Optional Painted Art / Future Animation Layer (Resources/UI/TownBg_<Faction>)
+            // 2. Optional Painted Art Layer (Resources/UI/TownBg_<Faction>)
             GameObject customBgObj = new GameObject("CustomTownArtLayer", typeof(RectTransform), typeof(Image));
             customBgObj.transform.SetParent(_mainPanelObj.transform, false);
             StretchFull(customBgObj.GetComponent<RectTransform>());
@@ -152,6 +171,34 @@ namespace HommClone.Towns.UI
             _customTownBgImg.color = Color.white;
             _customTownBgImg.raycastTarget = false;
             customBgObj.SetActive(false);
+
+            // 2b. Flash-Free Muted Looping Animated Town Hall Video Layer (StreamingAssets/TownBg_<Faction>.mp4)
+            _videoHolderObj = new GameObject("TownVideoHolder", typeof(RectTransform), typeof(RectMask2D), typeof(VideoPlayer));
+            _videoHolderObj.transform.SetParent(_mainPanelObj.transform, false);
+            StretchFull(_videoHolderObj.GetComponent<RectTransform>());
+
+            _townVideoPlayer = _videoHolderObj.GetComponent<VideoPlayer>();
+            if (_townVideoPlayer == null)
+            {
+                _townVideoPlayer = _videoHolderObj.AddComponent<VideoPlayer>();
+            }
+            ConfigureTownVideoPlayer(_townVideoPlayer);
+
+            GameObject rawVideoObj = new GameObject("TownVideoRawImage", typeof(RectTransform), typeof(RawImage), typeof(AspectRatioFitter));
+            rawVideoObj.transform.SetParent(_videoHolderObj.transform, false);
+            StretchFull(rawVideoObj.GetComponent<RectTransform>());
+
+            _townVideoRawImage = rawVideoObj.GetComponent<RawImage>();
+            _townVideoRawImage.raycastTarget = true; // Click anywhere on open town video background to stop/pause in place
+            _townVideoRawImage.color = new Color(1f, 1f, 1f, 0f); // Hidden (alpha 0) until prepared & decoded
+
+            Button videoClickBtn = rawVideoObj.AddComponent<Button>();
+            videoClickBtn.transition = Selectable.Transition.None;
+            videoClickBtn.onClick.AddListener(OnTownVideoBackdropClicked);
+
+            _townVideoAspectFitter = rawVideoObj.GetComponent<AspectRatioFitter>();
+            _townVideoAspectFitter.aspectMode = AspectRatioFitter.AspectMode.EnvelopeParent;
+            _townVideoAspectFitter.aspectRatio = 16f / 9f;
 
             // 3. Soft Atmospheric Vignette Layer
             GameObject vigObj = new GameObject("TownVignette", typeof(RectTransform), typeof(Image));
@@ -175,8 +222,15 @@ namespace HommClone.Towns.UI
             BuildBottomRightActionPanel();
 
             // 8. Mutually Exclusive Sub-Panels attached to TownScreenCanvas
+            // Place Recruitment inside _mainPanelObj directly beneath ActionWheelPanel so its backdrop covers the Town video
+            // and blocks clicks to the video while keeping the Top Header Bar (56px) and Bottom-Right Action Panel visible & clickable.
             _buildingTreeUI = TownBuildingTreeUI.GetOrCreateInstance(_canvasObj.transform);
-            _recruitmentUI = TownRecruitmentUI.GetOrCreateInstance(_canvasObj.transform);
+            _recruitmentUI = TownRecruitmentUI.GetOrCreateInstance(_mainPanelObj.transform);
+            if (_recruitmentUI != null && _actionWheelPanelObj != null)
+            {
+                _recruitmentUI.transform.SetParent(_mainPanelObj.transform, false);
+                _recruitmentUI.transform.SetSiblingIndex(_actionWheelPanelObj.transform.GetSiblingIndex());
+            }
 
             BuildTooltip();
         }
@@ -233,8 +287,20 @@ namespace HommClone.Towns.UI
 
         public void UpdateCenterEmblemVisibility()
         {
-            bool anyModalOpen = (_buildingTreeUI != null && _buildingTreeUI.IsVisible) ||
-                                (_recruitmentUI != null && _recruitmentUI.IsOpen);
+            bool recruitmentOpen = _recruitmentUI != null && _recruitmentUI.IsOpen;
+            bool anyModalOpen = (_buildingTreeUI != null && _buildingTreeUI.IsVisible) || recruitmentOpen;
+
+            // Pause Town video while Recruitment is open; resume only when returning to Town/BuildingTree if user hasn't clicked-to-stop
+            if (recruitmentOpen)
+            {
+                PauseTownVideo(hideLayer: false);
+            }
+            else if (IsOpen && !_videoPausedByUser && _townVideoPlayer != null &&
+                     _townVideoPlayer.isPrepared && !_townVideoPlayer.isPlaying &&
+                     !string.IsNullOrEmpty(_loadedVideoPath) && _videoHolderObj != null && _videoHolderObj.activeSelf)
+            {
+                _townVideoPlayer.Play();
+            }
 
             // Temporarily hide Bottom Garrison/Hero Army Bar while Building Tree or Recruitment is open
             // so the left-half parchment scroll extends cleanly to the bottom edge with zero collision.
@@ -246,7 +312,258 @@ namespace HommClone.Towns.UI
             if (_centerEmblemObj != null)
             {
                 bool hasCustomArt = _customTownBgImg != null && _customTownBgImg.gameObject.activeSelf;
-                _centerEmblemObj.SetActive(!anyModalOpen && !hasCustomArt);
+                bool hasActiveVideo = _townVideoRevealed && _videoHolderObj != null && _videoHolderObj.activeSelf;
+                _centerEmblemObj.SetActive(!anyModalOpen && !hasCustomArt && !hasActiveVideo);
+            }
+        }
+
+        private void OnTownVideoBackdropClicked()
+        {
+            if (_recruitmentUI != null && _recruitmentUI.IsOpen) return;
+            if (_townVideoPlayer != null && _townVideoPlayer.isPlaying)
+            {
+                _videoPausedByUser = true;
+                _townVideoPlayer.Pause();
+            }
+        }
+
+        /// <summary>
+        /// Strictly resolves the Town background video for the exact faction ONLY (no cross-faction fallback).
+        /// </summary>
+        private static string ResolveTownVideoPath(Faction faction)
+        {
+            string streamingDir = Application.streamingAssetsPath;
+            if (string.IsNullOrEmpty(streamingDir)) return null;
+
+            string factionCandidate = Path.Combine(streamingDir, $"TownBg_{faction}.mp4");
+            if (File.Exists(factionCandidate)) return factionCandidate;
+
+            return null;
+        }
+
+        private void ConfigureTownVideoPlayer(VideoPlayer vp)
+        {
+            if (vp == null) return;
+            vp.playOnAwake = false;
+            vp.source = VideoSource.Url;
+            vp.renderMode = VideoRenderMode.RenderTexture;
+            vp.isLooping = true;
+            vp.audioOutputMode = VideoAudioOutputMode.None;
+            vp.skipOnDrop = true;
+            vp.waitForFirstFrame = true;
+
+            vp.prepareCompleted -= OnTownVideoPrepared;
+            vp.frameReady -= OnTownVideoFirstFrameReady;
+            vp.errorReceived -= OnTownVideoError;
+
+            vp.prepareCompleted += OnTownVideoPrepared;
+            vp.frameReady += OnTownVideoFirstFrameReady;
+            vp.errorReceived += OnTownVideoError;
+        }
+
+        private void PlayOrPrepareTownVideo(Faction faction, bool forceRestart = false)
+        {
+            string videoPath = ResolveTownVideoPath(faction);
+            if (string.IsNullOrEmpty(videoPath))
+            {
+                // Guard 1: Fully stop & hide previous faction's video so Haven's last frame never freezes behind Necropolis
+                StopAndHideTownVideo();
+                return;
+            }
+
+            if (_videoHolderObj == null) return;
+            if (!_videoHolderObj.activeSelf)
+            {
+                _videoHolderObj.SetActive(true);
+            }
+            if (!_videoHolderObj.activeInHierarchy)
+            {
+                return;
+            }
+
+            if (_townVideoRenderTexture == null)
+            {
+                _townVideoRenderTexture = new RenderTexture(1920, 1080, 0, RenderTextureFormat.ARGB32);
+                _townVideoRenderTexture.name = "TownBg_RT";
+                _townVideoRenderTexture.wrapMode = TextureWrapMode.Clamp;
+                _townVideoRenderTexture.filterMode = FilterMode.Bilinear;
+                _townVideoRenderTexture.Create();
+
+                RenderTexture prevActive = RenderTexture.active;
+                RenderTexture.active = _townVideoRenderTexture;
+                GL.Clear(true, true, Color.clear);
+                RenderTexture.active = prevActive;
+            }
+
+            // Use explicit Unity == null checks (never C# ?? on UnityEngine.Object) so VideoPlayer is guaranteed attached
+            if (_townVideoPlayer == null)
+            {
+                _townVideoPlayer = _videoHolderObj.GetComponent<VideoPlayer>();
+                if (_townVideoPlayer == null)
+                {
+                    _townVideoPlayer = _videoHolderObj.AddComponent<VideoPlayer>();
+                }
+            }
+            if (_townVideoPlayer == null) return;
+
+            ConfigureTownVideoPlayer(_townVideoPlayer);
+            _townVideoPlayer.targetTexture = _townVideoRenderTexture;
+
+            // Mid-session RefreshScreen (e.g., after building construction): keep current playing or user-paused state intact
+            if (!forceRestart && _loadedVideoPath == videoPath)
+            {
+                if (_townVideoPlayer.isPrepared)
+                {
+                    if (_townVideoRawImage != null)
+                    {
+                        _townVideoRawImage.texture = _townVideoRenderTexture;
+                        if (_townVideoRevealed) _townVideoRawImage.color = Color.white;
+                    }
+                    bool recruitmentOpen = _recruitmentUI != null && _recruitmentUI.IsOpen;
+                    if (!recruitmentOpen && !_videoPausedByUser && !_townVideoPlayer.isPlaying)
+                    {
+                        _townVideoPlayer.Play();
+                    }
+                    UpdateCenterEmblemVisibility();
+                }
+                return;
+            }
+
+            // Clean restart on OpenTownScreen / SwitchTown so reopening always plays reliably from frame 0
+            _loadedVideoPath = videoPath;
+            _townVideoRevealed = false;
+            _videoPausedByUser = false;
+            if (_townVideoRawImage != null)
+            {
+                _townVideoRawImage.color = new Color(1f, 1f, 1f, 0f);
+            }
+
+            _townVideoPlayer.Stop();
+            _townVideoPlayer.frame = 0;
+            _townVideoPlayer.time = 0.0;
+            _townVideoPlayer.sendFrameReadyEvents = true;
+            _townVideoPlayer.url = videoPath;
+            _townVideoPlayer.Prepare();
+        }
+
+        private void OnTownVideoPrepared(VideoPlayer source)
+        {
+            if (_townVideoRawImage == null || _townVideoRenderTexture == null) return;
+            if (_townVideoAspectFitter != null && source.height > 0)
+            {
+                _townVideoAspectFitter.aspectRatio = (float)source.width / source.height;
+            }
+            _townVideoRawImage.texture = _townVideoRenderTexture;
+            bool recruitmentOpen = _recruitmentUI != null && _recruitmentUI.IsOpen;
+            if (IsOpen && !_videoPausedByUser && !recruitmentOpen)
+            {
+                source.Play();
+            }
+        }
+
+        private void StopAndHideTownVideo()
+        {
+            _loadedVideoPath = "";
+            _townVideoRevealed = false;
+            _videoPausedByUser = false;
+
+            if (_townVideoPlayer != null)
+            {
+                _townVideoPlayer.Stop();
+                _townVideoPlayer.url = string.Empty;
+            }
+
+            if (_townVideoRawImage != null)
+            {
+                _townVideoRawImage.color = new Color(1f, 1f, 1f, 0f);
+                _townVideoRawImage.texture = null;
+            }
+
+            if (_townVideoRenderTexture != null)
+            {
+                RenderTexture prev = RenderTexture.active;
+                RenderTexture.active = _townVideoRenderTexture;
+                GL.Clear(true, true, Color.clear);
+                RenderTexture.active = prev;
+            }
+
+            if (_videoHolderObj != null)
+            {
+                _videoHolderObj.SetActive(false);
+            }
+
+            UpdateCenterEmblemVisibility();
+        }
+
+        private void OnTownVideoFirstFrameReady(VideoPlayer source, long frameIdx)
+        {
+            RevealTownVideo();
+            if (source != null)
+            {
+                source.sendFrameReadyEvents = false;
+            }
+        }
+
+        private void RevealTownVideo()
+        {
+            _townVideoRevealed = true;
+            if (_townVideoRawImage != null)
+            {
+                _townVideoRawImage.color = Color.white;
+            }
+            UpdateCenterEmblemVisibility();
+        }
+
+        private void OnTownVideoError(VideoPlayer source, string message)
+        {
+            Debug.LogWarning($"[TownScreenUI] Town video backdrop fallback active ({message})");
+            _townVideoRevealed = false;
+            if (_townVideoRawImage != null)
+            {
+                _townVideoRawImage.color = new Color(1f, 1f, 1f, 0f);
+            }
+            UpdateCenterEmblemVisibility();
+        }
+
+        private void PauseTownVideo(bool hideLayer)
+        {
+            if (_townVideoPlayer != null && _townVideoPlayer.isPlaying)
+            {
+                _townVideoPlayer.Pause();
+            }
+            if (hideLayer)
+            {
+                _townVideoRevealed = false;
+                if (_townVideoRawImage != null) _townVideoRawImage.color = new Color(1f, 1f, 1f, 0f);
+                if (_videoHolderObj != null) _videoHolderObj.SetActive(false);
+            }
+        }
+
+        private void CleanupTownVideo()
+        {
+            if (_townVideoPlayer != null)
+            {
+                _townVideoPlayer.prepareCompleted -= OnTownVideoPrepared;
+                _townVideoPlayer.frameReady -= OnTownVideoFirstFrameReady;
+                _townVideoPlayer.errorReceived -= OnTownVideoError;
+                if (_townVideoPlayer.isPlaying) _townVideoPlayer.Stop();
+                _townVideoPlayer.targetTexture = null;
+            }
+
+            if (_townVideoRawImage != null)
+            {
+                _townVideoRawImage.texture = null;
+            }
+
+            if (_townVideoRenderTexture != null)
+            {
+                if (RenderTexture.active == _townVideoRenderTexture)
+                {
+                    RenderTexture.active = null;
+                }
+                _townVideoRenderTexture.Release();
+                Destroy(_townVideoRenderTexture);
+                _townVideoRenderTexture = null;
             }
         }
 
@@ -549,6 +866,7 @@ namespace HommClone.Towns.UI
         {
             // Streamlined Bottom-Right Action Panel: X [1482..1882], Y [12..148] (400x136, 23px clear right of Army Bar)
             GameObject wheelPanel = new GameObject("ActionWheelPanel", typeof(RectTransform), typeof(Image));
+            _actionWheelPanelObj = wheelPanel;
             wheelPanel.transform.SetParent(_mainPanelObj.transform, false);
             RectTransform wRect = wheelPanel.GetComponent<RectTransform>();
             wRect.anchorMin = new Vector2(1f, 0f);
@@ -682,7 +1000,11 @@ namespace HommClone.Towns.UI
         public void ShowBuildingTree()
         {
             if (_activeTown == null) return;
-            if (_recruitmentUI != null && _recruitmentUI.IsOpen) _recruitmentUI.Hide();
+            if (_recruitmentUI != null)
+            {
+                if (_recruitmentUI.IsOpen) _recruitmentUI.Hide();
+                _recruitmentUI.DeactivatePreviewRig();
+            }
             if (_buildingTreeUI != null) _buildingTreeUI.Show(_activeTown);
             UpdateCenterEmblemVisibility();
         }
@@ -725,6 +1047,20 @@ namespace HommClone.Towns.UI
 
         public void OpenTownScreen(TownData town, HeroData visitingHero = null)
         {
+            // Immediately silence any hero walking/footstep loop before opening Town UI
+            if (HommClone.Audio.AudioManager.Instance != null)
+            {
+                HommClone.Audio.AudioManager.Instance.StopMoveSound();
+            }
+            WorldHero[] activeHeroes = FindObjectsByType<WorldHero>(FindObjectsSortMode.None);
+            if (activeHeroes != null)
+            {
+                for (int i = 0; i < activeHeroes.Length; i++)
+                {
+                    if (activeHeroes[i] != null) activeHeroes[i].StopWalkingAudio();
+                }
+            }
+
             _activeTown = town;
             _visitingHero = visitingHero;
             _selectedTransferSlotIndex = -1;
@@ -745,6 +1081,7 @@ namespace HommClone.Towns.UI
             HideWorldHudCanvases();
             _canvasObj.SetActive(true);
             RefreshScreen();
+            if (_activeTown != null) PlayOrPrepareTownVideo(_activeTown.faction, forceRestart: true);
             UpdateCenterEmblemVisibility();
         }
 
@@ -752,7 +1089,13 @@ namespace HommClone.Towns.UI
         {
             HideTooltip();
             if (_buildingTreeUI != null) _buildingTreeUI.Hide();
-            if (_recruitmentUI != null) _recruitmentUI.Hide();
+            if (_recruitmentUI != null)
+            {
+                _recruitmentUI.Hide();
+                _recruitmentUI.DeactivatePreviewRig();
+            }
+            if (_townVideoPlayer != null) _townVideoPlayer.Stop();
+            _videoPausedByUser = false;
             if (_canvasObj != null) _canvasObj.SetActive(false);
             RestoreWorldHudCanvases();
         }
@@ -829,6 +1172,7 @@ namespace HommClone.Towns.UI
             _selectedTransferSlotIndex = -1;
 
             RefreshScreen();
+            if (_activeTown != null) PlayOrPrepareTownVideo(_activeTown.faction, forceRestart: true);
             if (_buildingTreeUI != null && _buildingTreeUI.IsVisible)
             {
                 _buildingTreeUI.Show(_activeTown);
@@ -852,7 +1196,7 @@ namespace HommClone.Towns.UI
                     : new Color(0.090f, 0.078f, 0.067f, 1f); // Warm Haven dark medieval stone
             }
 
-            // Optional custom painted Town Backdrop hook: Resources/UI/TownBg_<Faction>
+            // Optional custom painted Town Backdrop hook: Resources/UI/TownBg_<Faction> (fallback under animated video)
             if (_customTownBgImg != null)
             {
                 Sprite customTownBg = MedievalUITheme.LoadOverrideSprite("TownBg_" + _activeTown.faction);
@@ -866,6 +1210,8 @@ namespace HommClone.Towns.UI
                     _customTownBgImg.gameObject.SetActive(false);
                 }
             }
+
+            PlayOrPrepareTownVideo(_activeTown.faction, forceRestart: false);
 
             if (_townFactionIcon != null)
             {
@@ -912,10 +1258,11 @@ namespace HommClone.Towns.UI
                 if (_noHeroNoticeObj != null) _noHeroNoticeObj.SetActive(false);
 
                 string safeHero = MedievalUITheme.SanitizeAscii(_visitingHero.heroName);
-                bool hasPortrait = _visitingHero.heroPortrait != null;
+                Sprite heroPort = MedievalUITheme.GetHeroPortraitOrDefault(_visitingHero.heroPortrait, _visitingHero.faction);
+                bool hasPortrait = heroPort != null;
                 if (_heroPortraitImg != null)
                 {
-                    _heroPortraitImg.sprite = _visitingHero.heroPortrait;
+                    _heroPortraitImg.sprite = heroPort;
                     _heroPortraitImg.gameObject.SetActive(hasPortrait);
                 }
 
@@ -948,10 +1295,14 @@ namespace HommClone.Towns.UI
                 GameObject slotObj = new GameObject($"Slot_{i}", typeof(RectTransform), typeof(Image), typeof(Button));
                 slotObj.transform.SetParent(container, false);
 
+                int upgRank = occupied ? MedievalUITheme.GetUpgradeRank(slot.creatureData) : 0;
+
                 Image sImg = slotObj.GetComponent<Image>();
                 if (occupied)
                 {
                     MedievalUITheme.ApplyIronPanel(sImg);
+                    if (upgRank == 1) sImg.color = new Color(1.08f, 1.02f, 0.88f, 1f);
+                    else if (upgRank == 2) sImg.color = new Color(0.90f, 1.02f, 1.12f, 1f);
                 }
                 else
                 {
@@ -961,8 +1312,16 @@ namespace HommClone.Towns.UI
                 if (isSelectedForTransfer)
                 {
                     Outline selBorder = slotObj.AddComponent<Outline>();
-                    selBorder.effectColor = MedievalUITheme.GoldHighlight;
-                    selBorder.effectDistance = new Vector2(2.5f, -2.5f);
+                    selBorder.effectColor = Color.white;
+                    selBorder.effectDistance = new Vector2(2.6f, -2.6f);
+                }
+                else if (occupied && upgRank > 0)
+                {
+                    Outline upgBorder = slotObj.AddComponent<Outline>();
+                    upgBorder.effectColor = upgRank == 2
+                        ? new Color(0.56f, 0.86f, 1.00f, 0.96f) // Silver-Azure Upgrade B frame
+                        : MedievalUITheme.GoldHighlight;         // Gilded-Gold Upgrade A frame
+                    upgBorder.effectDistance = new Vector2(1.8f, -1.8f);
                 }
 
                 if (occupied)
@@ -976,9 +1335,28 @@ namespace HommClone.Towns.UI
                     icRect.anchoredPosition = new Vector2(5f, 0f);
                     icRect.sizeDelta = new Vector2(44f, 44f);
                     Image icImg = iconObj.GetComponent<Image>();
-                    icImg.sprite = MedievalUITheme.GetCreaturePlaceholderIcon(slot.creatureData.FactionType, slot.creatureData.Tier);
+                    Sprite realIcon = MedievalUITheme.LoadRealCreaturePortrait(slot.creatureData);
+                    icImg.sprite = realIcon != null
+                        ? realIcon
+                        : MedievalUITheme.GetCreaturePlaceholderIcon(slot.creatureData.FactionType, slot.creatureData.Tier, upgRank > 0);
                     icImg.preserveAspect = true;
                     icImg.raycastTarget = false;
+
+                    if (upgRank > 0)
+                    {
+                        GameObject badgeObj = new GameObject("UpgradeBadge", typeof(RectTransform), typeof(Image));
+                        badgeObj.transform.SetParent(slotObj.transform, false);
+                        RectTransform bRect = badgeObj.GetComponent<RectTransform>();
+                        bRect.anchorMin = new Vector2(1f, 1f);
+                        bRect.anchorMax = new Vector2(1f, 1f);
+                        bRect.pivot = new Vector2(1f, 1f);
+                        bRect.anchoredPosition = new Vector2(-3f, -3f);
+                        bRect.sizeDelta = new Vector2(17f, 17f);
+                        Image bImg = badgeObj.GetComponent<Image>();
+                        bImg.sprite = upgRank == 2 ? MedievalUITheme.IconUpgradeBadgeB : MedievalUITheme.IconUpgradeBadgeA;
+                        bImg.preserveAspect = true;
+                        bImg.raycastTarget = false;
+                    }
 
                     GameObject txtObj = new GameObject("Text", typeof(RectTransform), typeof(TextMeshProUGUI));
                     txtObj.transform.SetParent(slotObj.transform, false);
@@ -986,7 +1364,7 @@ namespace HommClone.Towns.UI
                     tRect.anchorMin = Vector2.zero;
                     tRect.anchorMax = Vector2.one;
                     tRect.offsetMin = new Vector2(53f, 2f);
-                    tRect.offsetMax = new Vector2(-5f, -2f);
+                    tRect.offsetMax = new Vector2(upgRank > 0 ? -18f : -5f, -2f);
 
                     TextMeshProUGUI txt = txtObj.GetComponent<TextMeshProUGUI>();
                     txt.fontSize = 11.5f;
@@ -995,7 +1373,10 @@ namespace HommClone.Towns.UI
 
                     string cleanName = MedievalUITheme.SanitizeAscii(slot.creatureData.CreatureName);
                     string shortName = cleanName.Length > 12 ? cleanName.Substring(0, 11) + "." : cleanName;
-                    txt.text = $"<color={MedievalUITheme.HexIvory}><b>{shortName}</b></color>\n<color={MedievalUITheme.HexGold}><b>x{slot.count}</b></color>";
+                    string nameHex = upgRank == 2
+                        ? MedievalUITheme.HexAzure
+                        : (upgRank == 1 ? MedievalUITheme.HexGold : MedievalUITheme.HexIvory);
+                    txt.text = $"<color={nameHex}><b>{shortName}</b></color>\n<color={MedievalUITheme.HexGold}><b>x{slot.count}</b></color>";
                 }
                 else
                 {
@@ -1026,11 +1407,15 @@ namespace HommClone.Towns.UI
                     if (pData.button == UnityEngine.EventSystems.PointerEventData.InputButton.Right && occupied)
                     {
                         var c = slot.creatureData;
+                        int rank = MedievalUITheme.GetUpgradeRank(c);
+                        string upgTag = rank == 2
+                            ? $" <color={MedievalUITheme.HexAzure}>[Upgrade B]</color>"
+                            : (rank == 1 ? $" <color={MedievalUITheme.HexGold}>[Upgrade A]</color>" : $" <color={MedievalUITheme.HexMuted}>[Base]</color>");
                         string abText = (c.Abilities != null && c.Abilities.Count > 0)
                             ? string.Join(", ", c.Abilities.ConvertAll(a => a != null ? a.AbilityName : ""))
                             : "None";
 
-                        string info = $"<b><color={MedievalUITheme.HexGold}>{c.CreatureName}</color></b> (x{slot.count})\n" +
+                        string info = $"<b><color={MedievalUITheme.HexGold}>{c.CreatureName}</color></b>{upgTag} (x{slot.count})\n" +
                                       $"<size=11.5>Atk: <b>{c.Attack}</b> | Def: <b>{c.Defense}</b> | HP: <b>{c.MaxHealth}</b>\n" +
                                       $"Dmg: <b>{c.MinDamage}-{c.MaxDamage}</b> | Spd: <b>{c.Speed}</b> | Init: <b>{c.Initiative}</b>\n\n" +
                                       $"<b>Abilities:</b> <color={MedievalUITheme.HexAzure}>{abText}</color></size>";

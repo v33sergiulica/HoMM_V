@@ -39,6 +39,9 @@ namespace HommClone.World
         private GameObject _uiCanvas;
 
         // Cached UI state to avoid redundant per-frame UI/mine refreshes
+        private GameObject _heroHudFrameObj;
+        private Image _heroHudOuterFrameImg;
+        private Outline _heroHudFrameOutline;
         private int _lastUiPlayer = -1;
         private int _lastUiDay = -1;
         private int _lastUiGold = int.MinValue;
@@ -104,6 +107,7 @@ namespace HommClone.World
                 heroHUDButton.onClick.RemoveAllListeners();
                 heroHUDButton.onClick.AddListener(OnHeroHUDClicked);
             }
+            EnsureHeroHUDPortraitFrame();
 
             if (autoCreateFallbackUI)
             {
@@ -1298,10 +1302,140 @@ namespace HommClone.World
                     movementProgressImage.fillAmount = Mathf.Clamp01(h.currentMovementPoints / h.maxMovementPoints);
                 }
 
-                // Update HUD Portrait Image in bottom-left corner
-                if (heroHUDPortraitImage != null && h != null && h.heroPortrait != null)
+                // Update HUD Portrait Image & Medieval Square Frame in bottom-left corner
+                if (heroHUDPortraitImage != null && h != null)
                 {
-                    heroHUDPortraitImage.sprite = h.heroPortrait;
+                    EnsureHeroHUDPortraitFrame();
+                    Sprite resolvedPortrait = UI.MedievalUITheme.GetHeroPortraitOrDefault(h.heroPortrait, h.faction);
+                    if (resolvedPortrait != null)
+                    {
+                        heroHUDPortraitImage.sprite = resolvedPortrait;
+                        heroHUDPortraitImage.color = Color.white;
+                    }
+                    heroHUDPortraitImage.preserveAspect = true;
+                    UpdateHeroHUDFrameHighlight(manager.activePlayerIndex);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Wraps the bottom-left World HUD Hero Portrait in a slightly larger (+14 px per side)
+        /// medieval square frame (ornate bronze/iron outer border + recessed dark inner well)
+        /// at runtime without modifying the .unity scene file.
+        /// </summary>
+        private void EnsureHeroHUDPortraitFrame()
+        {
+            if (heroHUDPortraitImage == null) return;
+            if (_heroHudFrameObj != null) return;
+
+            RectTransform portRect = heroHUDPortraitImage.rectTransform;
+            RectTransform parentRect = portRect.parent as RectTransform;
+            if (parentRect == null) return;
+
+            Canvas.ForceUpdateCanvases();
+            heroHUDPortraitImage.preserveAspect = true;
+
+            float rawW = portRect.rect.width > 8f ? portRect.rect.width : (portRect.sizeDelta.x > 8f ? portRect.sizeDelta.x : 88f);
+            float rawH = portRect.rect.height > 8f ? portRect.rect.height : (portRect.sizeDelta.y > 8f ? portRect.sizeDelta.y : 88f);
+            float innerSquare = Mathf.Max(rawW, rawH);
+            const float marginPerSide = 14f; // +14 px larger than portrait on every side
+            float outerSquare = innerSquare + (marginPerSide * 2f);
+
+            // Compute portrait center in parent local coordinates so sibling radial rings / buttons stay aligned
+            Vector3 worldCenter = portRect.TransformPoint(portRect.rect.center);
+            Vector3 localCenter = parentRect.InverseTransformPoint(worldCenter);
+
+            // If portrait sits flush against bottom-left screen edge (< marginPerSide), nudge gently inward so border never clips off-screen
+            Rect pBounds = parentRect.rect;
+            if (pBounds.width > outerSquare && pBounds.height > outerSquare)
+            {
+                float minX = pBounds.xMin + (outerSquare * 0.5f) + 6f;
+                float minY = pBounds.yMin + (outerSquare * 0.5f) + 6f;
+                float shiftX = localCenter.x < minX ? (minX - localCenter.x) : 0f;
+                float shiftY = localCenter.y < minY ? (minY - localCenter.y) : 0f;
+                if (shiftX > 0.5f || shiftY > 0.5f)
+                {
+                    portRect.localPosition += new Vector3(shiftX, shiftY, 0f);
+                    localCenter += new Vector3(shiftX, shiftY, 0f);
+                }
+            }
+
+            _heroHudFrameObj = new GameObject("HeroHUDMedievalSquareFrame", typeof(RectTransform), typeof(Image), typeof(Button), typeof(Shadow));
+            _heroHudFrameObj.transform.SetParent(parentRect, false);
+            // Place directly behind heroHUDPortraitImage so portrait renders cleanly inside the inner well
+            _heroHudFrameObj.transform.SetSiblingIndex(portRect.GetSiblingIndex());
+
+            RectTransform frameRect = _heroHudFrameObj.GetComponent<RectTransform>();
+            frameRect.anchorMin = new Vector2(0.5f, 0.5f);
+            frameRect.anchorMax = new Vector2(0.5f, 0.5f);
+            frameRect.pivot = new Vector2(0.5f, 0.5f);
+            frameRect.localPosition = localCenter;
+            frameRect.sizeDelta = new Vector2(outerSquare, outerSquare);
+
+            _heroHudOuterFrameImg = _heroHudFrameObj.GetComponent<Image>();
+            UI.MedievalUITheme.ApplyIronPanel(_heroHudOuterFrameImg);
+
+            Shadow frameShadow = _heroHudFrameObj.GetComponent<Shadow>();
+            frameShadow.effectColor = new Color(0f, 0f, 0f, 0.82f);
+            frameShadow.effectDistance = new Vector2(4f, -5f);
+
+            _heroHudFrameOutline = _heroHudFrameObj.AddComponent<Outline>();
+            _heroHudFrameOutline.effectColor = UI.MedievalUITheme.GoldHighlight;
+            _heroHudFrameOutline.effectDistance = new Vector2(2.2f, -2.2f);
+
+            // Clicking the outer frame rim also opens the Hero Character Sheet seamlessly
+            Button frameBtn = _heroHudFrameObj.GetComponent<Button>();
+            frameBtn.transition = Selectable.Transition.None;
+            frameBtn.onClick.AddListener(OnHeroHUDClicked);
+
+            // Recessed Dark Inner-Well Square Backing (inset 7px inside outer bronze/iron border)
+            GameObject innerWellObj = new GameObject("InnerPortraitWell", typeof(RectTransform), typeof(Image));
+            innerWellObj.transform.SetParent(_heroHudFrameObj.transform, false);
+            RectTransform wellRect = innerWellObj.GetComponent<RectTransform>();
+            wellRect.anchorMin = Vector2.zero;
+            wellRect.anchorMax = Vector2.one;
+            wellRect.offsetMin = new Vector2(7f, 7f);
+            wellRect.offsetMax = new Vector2(-7f, -7f);
+
+            Image wellImg = innerWellObj.GetComponent<Image>();
+            UI.MedievalUITheme.ApplyInnerWell(wellImg);
+            wellImg.raycastTarget = false;
+
+            // Ensure heroHUDButton still works even if heroHUDButton wasn't wired on heroHUDPortraitImage
+            if (heroHUDButton == null)
+            {
+                Button existingPortBtn = heroHUDPortraitImage.GetComponent<Button>() ?? heroHUDPortraitImage.GetComponentInParent<Button>();
+                if (existingPortBtn == null)
+                {
+                    heroHUDButton = heroHUDPortraitImage.gameObject.AddComponent<Button>();
+                    heroHUDButton.onClick.AddListener(OnHeroHUDClicked);
+                }
+            }
+        }
+
+        private void UpdateHeroHUDFrameHighlight(int activePlayerIndex)
+        {
+            if (_heroHudFrameObj == null || _heroHudFrameOutline == null) return;
+
+            var net = Network.GameNetManager.Instance;
+            bool isSelectedAndMyTurn = (net == null || net.IsMyTurn()) && (_activeHero == null || _activeHero.PlayerIndex == activePlayerIndex);
+
+            if (isSelectedAndMyTurn)
+            {
+                _heroHudFrameOutline.enabled = true;
+                _heroHudFrameOutline.effectColor = UI.MedievalUITheme.GoldHighlight;
+                if (_heroHudOuterFrameImg != null)
+                {
+                    _heroHudOuterFrameImg.color = new Color(1.12f, 1.05f, 0.90f, 1f);
+                }
+            }
+            else
+            {
+                _heroHudFrameOutline.enabled = true;
+                _heroHudFrameOutline.effectColor = UI.MedievalUITheme.BronzeDark;
+                if (_heroHudOuterFrameImg != null)
+                {
+                    _heroHudOuterFrameImg.color = new Color(0.82f, 0.78f, 0.72f, 0.95f);
                 }
             }
         }

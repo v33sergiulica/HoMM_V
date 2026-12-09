@@ -225,6 +225,143 @@ namespace HommClone.UI
         public static Sprite IconSkillTree         => GetOrCreateSprite("Icon_SkillTree", BuildIconSkillTree);
         public static Sprite IconTreasureChest     => GetOrCreateSprite("Icon_TreasureChest", BuildIconTreasureChest);
         public static Sprite IconExpStar           => GetOrCreateSprite("Icon_ExpStar", BuildIconExpStar);
+        public static Sprite IconUpgradeBadgeA     => GetOrCreateSprite("Icon_UpgradeBadge_A", () => BuildIconUpgradeBadge(false));
+        public static Sprite IconUpgradeBadgeB     => GetOrCreateSprite("Icon_UpgradeBadge_B", () => BuildIconUpgradeBadge(true));
+
+        // Runtime upgrade-rank helpers (0 = Base, 1 = Upgrade A, 2 = Upgrade B)
+        private static readonly Dictionary<int, int> _fallbackUpgradeRankByInstance = new Dictionary<int, int>();
+        private static readonly HashSet<int> _knownBaseCreatureInstances = new HashSet<int>();
+
+        public static void MarkKnownBaseCreature(CreatureData creature)
+        {
+            if (creature == null) return;
+            int id = creature.GetInstanceID();
+            _knownBaseCreatureInstances.Add(id);
+            _fallbackUpgradeRankByInstance.Remove(id);
+        }
+
+        public static void RegisterFallbackUpgradeRank(CreatureData creature, int rank)
+        {
+            if (creature == null || rank <= 0) return;
+            int id = creature.GetInstanceID();
+            if (_knownBaseCreatureInstances.Contains(id)) return;
+            if (IsKnownBaseAssetName(creature)) return;
+            _fallbackUpgradeRankByInstance[id] = Mathf.Clamp(rank, 1, 2);
+        }
+
+        private static bool IsKnownBaseAssetName(CreatureData creature)
+        {
+            if (creature == null) return false;
+            string n = (creature.name ?? "").Trim().ToLowerInvariant();
+            string cn = (creature.CreatureName ?? "").Trim().ToLowerInvariant();
+            string[] baseNames =
+            {
+                "peasant", "archer", "footman", "griffin", "priest", "cavalier", "angel",
+                "skeleton", "zombie", "walking dead", "ghost", "vampire", "lich", "wight", "bone dragon"
+            };
+            for (int i = 0; i < baseNames.Length; i++)
+            {
+                if (n == baseNames[i] || cn == baseNames[i]) return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Identifies a creature's upgrade tier without modifying CreatureData ScriptableObjects:
+        /// 0 = Base, 1 = Upgrade Variant A, 2 = Upgrade Variant B.
+        /// </summary>
+        public static int GetUpgradeRank(CreatureData creature)
+        {
+            if (creature == null) return 0;
+            int id = creature.GetInstanceID();
+            if (_knownBaseCreatureInstances.Contains(id) || IsKnownBaseAssetName(creature))
+            {
+                return 0;
+            }
+
+            if (_fallbackUpgradeRankByInstance.TryGetValue(id, out int registeredRank))
+            {
+                return registeredRank;
+            }
+
+            string raw = $"{creature.name} {creature.CreatureName}".ToLowerInvariant();
+
+            // Explicit Variant B (Tribes of the East alternate upgrade) naming keywords
+            string[] upgBKeywords =
+            {
+                "_upgb", "upg b", "variant b", "++", "alt",
+                "enforcer", "brute", "crossbowman", "vindicator", "battle griffin", "zealot", "champion", "seraph", "fallen angel",
+                "skeleton warrior", "rot zombie", "poltergeist", "vampire prince", "lich master", "banshee", "horror dragon"
+            };
+            for (int i = 0; i < upgBKeywords.Length; i++)
+            {
+                if (raw.Contains(upgBKeywords[i])) return 2;
+            }
+
+            // Explicit Variant A (standard upgrade) naming keywords
+            string[] upgAKeywords =
+            {
+                "_upga", "_upg", "upgraded", "upg a", "variant a",
+                "conscript", "marksman", "squire", "swordsman", "imperial griffin", "inquisitor", "paladin", "archangel",
+                "skeleton archer", "plague zombie", "spectre", "vampire lord", "archlich", "wraith", "spectral dragon", "ghost dragon"
+            };
+            for (int i = 0; i < upgAKeywords.Length; i++)
+            {
+                if (raw.Contains(upgAKeywords[i])) return 1;
+            }
+
+            // Check multi-asset faction+tier siblings in SaveSystem.GetAllCreatures()
+            var all = SaveSystem.GetAllCreatures();
+            if (all != null && all.Count > 1)
+            {
+                var sameSlot = new List<CreatureData>();
+                for (int i = 0; i < all.Count; i++)
+                {
+                    var c = all[i];
+                    if (c != null && c.FactionType == creature.FactionType && c.Tier == creature.Tier && !sameSlot.Contains(c))
+                    {
+                        sameSlot.Add(c);
+                    }
+                }
+                if (sameSlot.Count > 1)
+                {
+                    sameSlot.Sort((a, b) => string.CompareOrdinal(a.name, b.name));
+                    int idx = sameSlot.IndexOf(creature);
+                    if (idx == 1) return 1;
+                    if (idx >= 2) return 2;
+                }
+            }
+
+            return 0;
+        }
+
+        public static int GetCreatureUpgradeRank(CreatureData creature) => GetUpgradeRank(creature);
+
+        /// <summary>
+        /// Loads a creature's real assigned Sprite or custom Resources override (returning null if none exists,
+        /// so recruitment squares can render a clean blank recessed portrait frame when no real PNG is assigned yet).
+        /// </summary>
+        public static Sprite LoadRealCreaturePortrait(CreatureData creature)
+        {
+            if (creature == null) return null;
+            if (creature.Icon != null) return creature.Icon;
+
+            if (!string.IsNullOrEmpty(creature.name))
+            {
+                string cleanAsset = creature.name.Trim().Replace(" ", "_");
+                Sprite byAsset = LoadOverrideSprite("Creature_" + cleanAsset) ?? Resources.Load<Sprite>("Creatures/" + cleanAsset);
+                if (byAsset != null) return byAsset;
+            }
+
+            if (!string.IsNullOrEmpty(creature.CreatureName))
+            {
+                string cleanName = creature.CreatureName.Trim().Replace(" ", "_");
+                Sprite byName = LoadOverrideSprite("Creature_" + cleanName) ?? Resources.Load<Sprite>("Creatures/" + cleanName);
+                if (byName != null) return byName;
+            }
+
+            return null;
+        }
 
         // Default Hero Assets (HeroSerge 3D model + HeroSergeIcon UI portrait with Texture2D wrapper & Editor fallback)
         private static Sprite _cachedDefaultHeroPortrait;
@@ -2565,6 +2702,38 @@ namespace HommClone.UI
                     DrawBox(tex, new Rect(15, 44, 34, 6), BronzeBright);
                     DrawDisc(tex, new Vector2(32, 30), 6.0f, GoldHighlight);
                     break;
+            }
+
+            return CreateClampedSprite(tex, Vector4.zero);
+        }
+
+        private static Sprite BuildIconUpgradeBadge(bool isVariantB)
+        {
+            var tex = new Texture2D(64, 64, TextureFormat.RGBA32, false);
+            ClearTex(tex);
+
+            Color bgInner = isVariantB ? new Color(0.08f, 0.18f, 0.32f, 1f) : new Color(0.26f, 0.17f, 0.05f, 1f);
+            Color bgRing  = isVariantB ? new Color(0.45f, 0.80f, 1.00f, 1f) : GoldHighlight;
+            Color mainCol = isVariantB ? new Color(0.84f, 0.94f, 1.00f, 1f) : GoldHighlight;
+            Color subCol  = isVariantB ? AzureGlow : IvoryLight;
+
+            DrawDisc(tex, new Vector2(32, 32), 27f, bgRing);
+            DrawDisc(tex, new Vector2(32, 32), 22f, bgInner);
+
+            if (!isVariantB)
+            {
+                // Upgrade A: Bold gilded upward chevron + star crown
+                DrawCapsule(tex, new Vector2(18, 24), new Vector2(32, 40), 4.2f, mainCol);
+                DrawCapsule(tex, new Vector2(46, 24), new Vector2(32, 40), 4.2f, mainCol);
+                DrawDisc(tex, new Vector2(32, 47), 4.2f, subCol);
+            }
+            else
+            {
+                // Upgrade B: Bright silver-azure double stacked chevrons (Tribes of the East alternate upgrade)
+                DrawCapsule(tex, new Vector2(18, 19), new Vector2(32, 33), 3.6f, subCol);
+                DrawCapsule(tex, new Vector2(46, 19), new Vector2(32, 33), 3.6f, subCol);
+                DrawCapsule(tex, new Vector2(18, 31), new Vector2(32, 46), 3.8f, mainCol);
+                DrawCapsule(tex, new Vector2(46, 31), new Vector2(32, 46), 3.8f, mainCol);
             }
 
             return CreateClampedSprite(tex, Vector4.zero);

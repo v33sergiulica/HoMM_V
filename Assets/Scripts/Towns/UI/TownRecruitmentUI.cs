@@ -1,4 +1,6 @@
+using System;
 using System.Collections.Generic;
+using System.Reflection;
 using UnityEngine;
 using UnityEngine.UI;
 using UnityEngine.EventSystems;
@@ -6,23 +8,54 @@ using TMPro;
 using HommClone.Creatures;
 using HommClone.World;
 using HommClone.UI;
+#if UNITY_EDITOR
+using UnityEditor;
+#endif
 
 namespace HommClone.Towns.UI
 {
     /// <summary>
-    /// Left-Half Full-Height HoMM V "Hire Creatures" Parchment Scroll (47% screen width, matching ref_homm5_town_recruit.jpg).
-    /// Displays all 7 creature tiers stacked vertically with Base (Left) & Upgraded (Right) pairs,
-    /// deterministic null-safe upgraded creature fallback, compact pinned Recruit Footer, and floating hover/right-click stat tooltip.
+    /// HoMM V: Tribes of the East "Hire Creatures" Left-Docked Parchment Scroll (38% width).
+    /// Displays all 7 creature tiers stacked top-to-bottom as:
+    /// [Square Dwelling Icon]  [Base Square | Upgrade A Square | Upgrade B Square]  [Avail / +Weekly]
+    /// Renders a live transparent-background 3D model preview of the selected creature over the open
+    /// right 62% of the animated Town Hall background via an isolated off-screen RenderTexture rig.
     /// </summary>
     public class TownRecruitmentUI : MonoBehaviour
     {
         public static TownRecruitmentUI Instance { get; private set; }
         public bool IsOpen => _modalObj != null && _modalObj.activeSelf;
 
+        /// <summary>
+        /// Fired whenever the player selects a creature square (or null when recruitment closes/clears).
+        /// Wired directly to the live 3D creature preview rig on the open right half of the Town Screen.
+        /// </summary>
+        public event Action<CreatureData> OnCreatureSelectedForPreview;
+
         private GameObject _modalObj;
         private TextMeshProUGUI _subtitleText;
         private RectTransform _wellViewportRect;
         private Transform _dwellingListContainer;
+
+        // Top-Center Gilded Selected Creature Title & Transparent 3D Preview Display in Open Right Area
+        private Image _recruitmentBackdropImg;
+        private TextMeshProUGUI _openStageCreatureTitleText;
+        private GameObject _previewStageContainerObj;
+        private RawImage _previewStageRawImage;
+
+        // Isolated Off-Screen 3D Creature Preview Rig (at Y = -500f, strictly cleaned up in OnDestroy)
+        private static readonly Vector3 OffscreenRigOrigin = new Vector3(0f, -500f, 0f);
+        private GameObject _previewRigRoot;
+        private Transform _previewTurntablePivot;
+        private Camera _previewCamera;
+        private RenderTexture _previewRenderTexture;
+        private GameObject _activePreviewClone;
+        private readonly List<Material> _runtimePreviewMaterials = new List<Material>();
+        private bool _isDraggingPreview = false;
+
+        // Cached Single Default Fallback Troop & 3D Prefab (eliminates random / TestTroop* fallbacks)
+        private static CreatureData _cachedSingleDefaultTroop;
+        private static GameObject _cachedSingleDefaultTroopPrefab;
 
         // Compact Pinned Recruit Footer inside the Left Scroll
         private GameObject _footerPurchaseGroup;
@@ -36,7 +69,7 @@ namespace HommClone.Towns.UI
         private Button _btnRecruit;
         private TextMeshProUGUI _btnRecruitLabel;
 
-        // Sleek Floating Dark-Iron Stat & Ability Tooltip (opens beside left scroll on right-click or [?] hover)
+        // Sleek Floating Dark-Iron Stat & Ability Tooltip (opens beside left scroll on hover or right-click)
         private GameObject _statTooltipObj;
         private RectTransform _statTooltipRect;
         private Image _statTooltipPortrait;
@@ -48,9 +81,10 @@ namespace HommClone.Towns.UI
         private readonly List<GameObject> _spawnedRowObjects = new List<GameObject>();
         private Vector2 _lastWellSize = Vector2.zero;
 
-        // Current selected card state
+        // Current selected square state (variantIndex: 0 = Base, 1 = Upgrade A, 2 = Upgrade B)
         private int _selectedTier = -1;
         private bool _selectedIsUpgraded = false;
+        private int _selectedVariantIndex = 0;
         private TownBuildingDefinition _selectedDwelling;
         private CreatureData _selectedCreature;
         private int _selectedCostPerUnit = 0;
@@ -89,18 +123,60 @@ namespace HommClone.Towns.UI
                 return;
             }
             Instance = this;
+            OnCreatureSelectedForPreview += HandleCreaturePreviewSelected;
             BuildUI();
             Hide();
         }
 
+        private void OnDisable()
+        {
+            DeactivatePreviewRig();
+        }
+
+        private void OnDestroy()
+        {
+            OnCreatureSelectedForPreview -= HandleCreaturePreviewSelected;
+            DestroyPreviewRigAndRenderTexture();
+            if (Instance == this) Instance = null;
+        }
+
         private void Update()
         {
-            if (!IsOpen || _wellViewportRect == null || _currentTown == null) return;
+            if (!IsOpen)
+            {
+                if (_previewRigRoot != null && _previewRigRoot.activeSelf)
+                {
+                    DeactivatePreviewRig();
+                }
+                return;
+            }
+
+            // Guard: immediately deactivate 3D preview if Building Tree was opened over Recruitment
+            if (TownBuildingTreeUI.Instance != null && TownBuildingTreeUI.Instance.IsVisible)
+            {
+                DeactivatePreviewRig();
+                return;
+            }
+
+            // Gentle heroic idle turntable rotation when not actively dragging
+            if (!_isDraggingPreview && _previewTurntablePivot != null && _activePreviewClone != null &&
+                _previewRigRoot != null && _previewRigRoot.activeSelf)
+            {
+                _previewTurntablePivot.Rotate(0f, -15f * Time.unscaledDeltaTime, 0f, Space.Self);
+            }
+
+            if (_wellViewportRect == null || _currentTown == null) return;
             Vector2 curSize = _wellViewportRect.rect.size;
-            if (curSize.x > 10f && curSize.y > 10f && (Mathf.Abs(curSize.x - _lastWellSize.x) > 2f || Mathf.Abs(curSize.y - _lastWellSize.y) > 2f))
+            if (curSize.x > 10f && curSize.y > 10f &&
+                (Mathf.Abs(curSize.x - _lastWellSize.x) > 2f || Mathf.Abs(curSize.y - _lastWellSize.y) > 2f))
             {
                 RefreshList();
             }
+        }
+
+        protected virtual void InvokeCreaturePreviewHook(CreatureData creature)
+        {
+            OnCreatureSelectedForPreview?.Invoke(creature);
         }
 
         private void BuildUI()
@@ -128,13 +204,27 @@ namespace HommClone.Towns.UI
             mRect.offsetMin = Vector2.zero;
             mRect.offsetMax = Vector2.zero;
 
-            // Strict Left-Half Full-Height Weathered Parchment Scroll (47% width, bottom edge to top header bar)
-            // Leaves entire right 53% of screen completely open.
+            // 0. Dedicated Recruitment Backdrop (hides Town Hall video behind Recruitment, blocks clicks to video underneath,
+            // offset -56px from top so the Top Resource/Town Header Bar stays cleanly visible, overrideable via Resources/UI/RecruitBg_<Faction>)
+            GameObject recruitBgObj = new GameObject("RecruitmentBackdrop", typeof(RectTransform), typeof(Image));
+            recruitBgObj.transform.SetParent(_modalObj.transform, false);
+            RectTransform rbgRect = recruitBgObj.GetComponent<RectTransform>();
+            rbgRect.anchorMin = Vector2.zero;
+            rbgRect.anchorMax = Vector2.one;
+            rbgRect.offsetMin = Vector2.zero;
+            rbgRect.offsetMax = new Vector2(0f, -56f);
+
+            _recruitmentBackdropImg = recruitBgObj.GetComponent<Image>();
+            _recruitmentBackdropImg.color = new Color(0.078f, 0.071f, 0.063f, 1f); // Clean dark #141210 blank backdrop
+            _recruitmentBackdropImg.raycastTarget = true;
+
+            // 1. Tighter Left-Side Vertical Parchment Scroll (38% width, bottom edge to top header bar)
+            // Leaves >60% of the right half open for the animated Town Hall video & live 3D creature preview.
             GameObject panelObj = new GameObject("RecruitmentParchmentPanel", typeof(RectTransform), typeof(Image), typeof(Shadow));
             panelObj.transform.SetParent(_modalObj.transform, false);
             RectTransform pRect = panelObj.GetComponent<RectTransform>();
             pRect.anchorMin = new Vector2(0f, 0f);
-            pRect.anchorMax = new Vector2(0.47f, 1f);
+            pRect.anchorMax = new Vector2(0.38f, 1f);
             pRect.pivot = new Vector2(0f, 0.5f);
             pRect.offsetMin = new Vector2(16f, 10f);
             pRect.offsetMax = new Vector2(0f, -60f);
@@ -142,17 +232,17 @@ namespace HommClone.Towns.UI
             MedievalUITheme.ApplyParchmentPanel(panelObj.GetComponent<Image>(), rolledScroll: true);
 
             Shadow pShadow = panelObj.GetComponent<Shadow>();
-            pShadow.effectColor = new Color(0f, 0f, 0f, 0.78f);
+            pShadow.effectColor = new Color(0f, 0f, 0f, 0.80f);
             pShadow.effectDistance = new Vector2(6f, -8f);
 
-            // 1. Header Strip (50px tall)
+            // Header Strip (48px tall)
             GameObject headerObj = new GameObject("HeaderStrip", typeof(RectTransform));
             headerObj.transform.SetParent(panelObj.transform, false);
             RectTransform hRect = headerObj.GetComponent<RectTransform>();
             hRect.anchorMin = new Vector2(0f, 1f);
             hRect.anchorMax = new Vector2(1f, 1f);
             hRect.pivot = new Vector2(0.5f, 1f);
-            hRect.sizeDelta = new Vector2(0f, 50f);
+            hRect.sizeDelta = new Vector2(0f, 48f);
             hRect.anchoredPosition = new Vector2(0f, -8f);
 
             GameObject titleObj = new GameObject("TitleText", typeof(RectTransform), typeof(TextMeshProUGUI));
@@ -161,10 +251,10 @@ namespace HommClone.Towns.UI
             tRect.anchorMin = new Vector2(0f, 0.42f);
             tRect.anchorMax = new Vector2(1f, 1f);
             tRect.offsetMin = new Vector2(22f, 0f);
-            tRect.offsetMax = new Vector2(-64f, 0f);
+            tRect.offsetMax = new Vector2(-60f, 0f);
 
             TextMeshProUGUI titleTxt = titleObj.GetComponent<TextMeshProUGUI>();
-            titleTxt.text = "<b>Hire Creatures</b>";
+            titleTxt.text = "<b><i>Hire Creatures</i></b>";
             titleTxt.fontSize = 20.5f;
             titleTxt.color = MedievalUITheme.InkDark;
             titleTxt.alignment = TextAlignmentOptions.MidlineLeft;
@@ -176,13 +266,15 @@ namespace HommClone.Towns.UI
             subRect.anchorMin = new Vector2(0f, 0f);
             subRect.anchorMax = new Vector2(1f, 0.44f);
             subRect.offsetMin = new Vector2(22f, 0f);
-            subRect.offsetMax = new Vector2(-64f, 0f);
+            subRect.offsetMax = new Vector2(-60f, 0f);
 
             _subtitleText = subObj.GetComponent<TextMeshProUGUI>();
-            _subtitleText.text = "Base (Left) & Upgraded (Right)  |  Right-click or hover [?] for stats";
-            _subtitleText.fontSize = 11.5f;
+            _subtitleText.text = "Base | Upgrade A | Upgrade B";
+            _subtitleText.fontSize = 11f;
             _subtitleText.color = MedievalUITheme.InkMuted;
             _subtitleText.alignment = TextAlignmentOptions.MidlineLeft;
+            _subtitleText.textWrappingMode = TextWrappingModes.NoWrap;
+            _subtitleText.overflowMode = TextOverflowModes.Ellipsis;
             _subtitleText.raycastTarget = false;
 
             // Crimson Wax-Seal Close Button
@@ -199,14 +291,14 @@ namespace HommClone.Towns.UI
             MedievalUITheme.ApplyCloseButton(closeBtn);
             closeBtn.onClick.AddListener(Hide);
 
-            // 2. Recessed Dark Inner Well for 7 Stacked Tier Rows (RectMask2D + ScrollRect safety)
+            // 2. Recessed Dark Stone Inner Well for 7 Stacked Tier Rows (RectMask2D + ScrollRect safety)
             GameObject scrollObj = new GameObject("BarracksScrollWell", typeof(RectTransform), typeof(Image), typeof(ScrollRect));
             scrollObj.transform.SetParent(panelObj.transform, false);
             RectTransform sRect = scrollObj.GetComponent<RectTransform>();
             sRect.anchorMin = Vector2.zero;
             sRect.anchorMax = Vector2.one;
-            sRect.offsetMin = new Vector2(18f, 126f);
-            sRect.offsetMax = new Vector2(-18f, -60f);
+            sRect.offsetMin = new Vector2(16f, 118f);
+            sRect.offsetMax = new Vector2(-16f, -58f);
 
             MedievalUITheme.ApplyInnerWell(scrollObj.GetComponent<Image>());
 
@@ -250,12 +342,499 @@ namespace HommClone.Towns.UI
 
             scrollRect.content = ctContentRect;
 
-            // 3. Compact Pinned Recruit Footer inside Left Scroll (height 102px)
+            // 3. Compact Pinned Recruit Footer inside Left Scroll
             BuildPinnedRecruitFooter(panelObj.transform);
 
-            // 4. Floating Dark-Iron Stat & Ability Tooltip (opens neatly beside the left scroll)
+            // 4. Transparent 3D Creature Preview Display in the Open Right Area (clear of Top Bar & Bottom-Right Action Panel)
+            BuildOpenStagePreviewDisplay();
+
+            // 5. Gilded Selected Creature Title at Top-Center of the Open Right Area ("Arch Devil" style)
+            BuildOpenStageCreatureHeader();
+
+            // 6. Floating Dark-Iron Stat & Ability Tooltip (opens beside left scroll on hover or right-click)
             BuildFloatingStatTooltip();
         }
+
+        private void BuildOpenStagePreviewDisplay()
+        {
+            _previewStageContainerObj = new GameObject("OpenStage3DPreviewBounds", typeof(RectTransform));
+            _previewStageContainerObj.transform.SetParent(_modalObj.transform, false);
+            RectTransform containerRect = _previewStageContainerObj.GetComponent<RectTransform>();
+            containerRect.anchorMin = new Vector2(0.38f, 0f);
+            containerRect.anchorMax = new Vector2(1f, 1f);
+            // Inset below top title (-118px) and cleanly above bottom-right Town Action Panel (+154px)
+            containerRect.offsetMin = new Vector2(24f, 154f);
+            containerRect.offsetMax = new Vector2(-24f, -118f);
+
+            GameObject rawObj = new GameObject("Creature3DPreviewRawImage", typeof(RectTransform), typeof(RawImage), typeof(AspectRatioFitter));
+            rawObj.transform.SetParent(_previewStageContainerObj.transform, false);
+            RectTransform rawRect = rawObj.GetComponent<RectTransform>();
+            rawRect.anchorMin = Vector2.zero;
+            rawRect.anchorMax = Vector2.one;
+            rawRect.offsetMin = Vector2.zero;
+            rawRect.offsetMax = Vector2.zero;
+
+            _previewStageRawImage = rawObj.GetComponent<RawImage>();
+            _previewStageRawImage.color = Color.white;
+            _previewStageRawImage.raycastTarget = true; // Allows optional mouse-drag turntable rotation
+
+            AspectRatioFitter arf = rawObj.GetComponent<AspectRatioFitter>();
+            arf.aspectMode = AspectRatioFitter.AspectMode.FitInParent;
+            arf.aspectRatio = 1f;
+
+            // Optional drag-to-rotate turntable interaction
+            EventTrigger dragTrigger = rawObj.AddComponent<EventTrigger>();
+
+            var beginDrag = new EventTrigger.Entry { eventID = EventTriggerType.BeginDrag };
+            beginDrag.callback.AddListener((_) => _isDraggingPreview = true);
+            dragTrigger.triggers.Add(beginDrag);
+
+            var drag = new EventTrigger.Entry { eventID = EventTriggerType.Drag };
+            drag.callback.AddListener((ev) =>
+            {
+                if (_previewTurntablePivot != null && ev is PointerEventData ped)
+                {
+                    _previewTurntablePivot.Rotate(0f, -ped.delta.x * 0.45f, 0f, Space.Self);
+                }
+            });
+            dragTrigger.triggers.Add(drag);
+
+            var endDrag = new EventTrigger.Entry { eventID = EventTriggerType.EndDrag };
+            endDrag.callback.AddListener((_) => _isDraggingPreview = false);
+            dragTrigger.triggers.Add(endDrag);
+
+            _previewStageContainerObj.SetActive(false);
+        }
+
+        private void BuildOpenStageCreatureHeader()
+        {
+            GameObject stageTitleObj = new GameObject("OpenStageCreatureTitle", typeof(RectTransform), typeof(TextMeshProUGUI), typeof(Shadow));
+            stageTitleObj.transform.SetParent(_modalObj.transform, false);
+            RectTransform stRect = stageTitleObj.GetComponent<RectTransform>();
+            stRect.anchorMin = new Vector2(0.38f, 1f);
+            stRect.anchorMax = new Vector2(1f, 1f);
+            stRect.pivot = new Vector2(0.5f, 1f);
+            stRect.anchoredPosition = new Vector2(0f, -72f);
+            stRect.sizeDelta = new Vector2(-40f, 54f);
+
+            _openStageCreatureTitleText = stageTitleObj.GetComponent<TextMeshProUGUI>();
+            _openStageCreatureTitleText.fontSize = 27f;
+            _openStageCreatureTitleText.fontStyle = FontStyles.Bold | FontStyles.Italic;
+            _openStageCreatureTitleText.color = MedievalUITheme.GoldHighlight;
+            _openStageCreatureTitleText.alignment = TextAlignmentOptions.Center;
+            _openStageCreatureTitleText.raycastTarget = false;
+            _openStageCreatureTitleText.text = "";
+
+            Shadow sh = stageTitleObj.GetComponent<Shadow>();
+            sh.effectColor = new Color(0f, 0f, 0f, 0.90f);
+            sh.effectDistance = new Vector2(2f, -3f);
+        }
+
+        #region Isolated Off-Screen Transparent 3D Creature Preview Rig
+        private void EnsurePreviewRigCreated()
+        {
+            if (_previewRenderTexture == null)
+            {
+                _previewRenderTexture = new RenderTexture(768, 768, 24, RenderTextureFormat.ARGB32);
+                _previewRenderTexture.name = "TownCreaturePreview_RT";
+                _previewRenderTexture.wrapMode = TextureWrapMode.Clamp;
+                _previewRenderTexture.filterMode = FilterMode.Bilinear;
+                _previewRenderTexture.Create();
+
+                RenderTexture prev = RenderTexture.active;
+                RenderTexture.active = _previewRenderTexture;
+                GL.Clear(true, true, Color.clear);
+                RenderTexture.active = prev;
+            }
+
+            if (_previewRigRoot == null)
+            {
+                _previewRigRoot = new GameObject("TownCreaturePreviewRig_Offscreen");
+                _previewRigRoot.transform.position = OffscreenRigOrigin;
+                _previewRigRoot.transform.rotation = Quaternion.identity;
+
+                GameObject pivotObj = new GameObject("TurntablePivot");
+                pivotObj.transform.SetParent(_previewRigRoot.transform, false);
+                pivotObj.transform.localPosition = Vector3.zero;
+                pivotObj.transform.localRotation = Quaternion.Euler(0f, -25f, 0f);
+                _previewTurntablePivot = pivotObj.transform;
+
+                // Dedicated Transparent-Alpha Preview Camera
+                GameObject camObj = new GameObject("PreviewCamera", typeof(Camera));
+                camObj.transform.SetParent(_previewRigRoot.transform, false);
+                camObj.transform.localPosition = new Vector3(0f, 0.22f, -4.35f);
+                camObj.transform.LookAt(OffscreenRigOrigin + new Vector3(0f, 0.02f, 0f));
+
+                _previewCamera = camObj.GetComponent<Camera>();
+                _previewCamera.clearFlags = CameraClearFlags.SolidColor;
+                _previewCamera.backgroundColor = new Color(0f, 0f, 0f, 0f);
+                _previewCamera.allowHDR = false; // Preserves 0.0 alpha channel in ARGB32 under URP
+                _previewCamera.allowMSAA = false;
+                _previewCamera.fieldOfView = 33f;
+                _previewCamera.nearClipPlane = 0.1f;
+                _previewCamera.farClipPlane = 25f;
+                _previewCamera.targetTexture = _previewRenderTexture;
+
+                ConfigureUrpTransparentPreviewCamera(_previewCamera);
+
+                // Local-only 3-point stage lighting (range 16f at Y=-500f never reaches World Map at Y=0f)
+                CreatePreviewPointLight("KeyLight", new Vector3(-2.3f, 2.7f, -2.8f), new Color(1.00f, 0.94f, 0.84f), 3.4f, 16f);
+                CreatePreviewPointLight("FillLight", new Vector3(2.5f, 1.5f, -2.3f), new Color(0.84f, 0.90f, 1.00f), 1.9f, 16f);
+                CreatePreviewPointLight("RimLight", new Vector3(0.3f, 2.3f, 2.6f), new Color(1.00f, 0.78f, 0.46f), 2.5f, 16f);
+            }
+
+            if (_previewStageRawImage != null)
+            {
+                _previewStageRawImage.texture = _previewRenderTexture;
+            }
+        }
+
+        private void CreatePreviewPointLight(string lightName, Vector3 localPos, Color color, float intensity, float range)
+        {
+            GameObject lightObj = new GameObject(lightName, typeof(Light));
+            lightObj.transform.SetParent(_previewRigRoot.transform, false);
+            lightObj.transform.localPosition = localPos;
+            Light l = lightObj.GetComponent<Light>();
+            l.type = LightType.Point;
+            l.color = color;
+            l.intensity = intensity;
+            l.range = range;
+            l.shadows = LightShadows.None;
+        }
+
+        private static void ConfigureUrpTransparentPreviewCamera(Camera cam)
+        {
+            if (cam == null) return;
+            Type urpDataType = Type.GetType("UnityEngine.Rendering.Universal.UniversalAdditionalCameraData, Unity.RenderPipelines.Universal.Runtime");
+            if (urpDataType == null) return;
+
+            Component urpData = cam.GetComponent(urpDataType) ?? cam.gameObject.AddComponent(urpDataType);
+            if (urpData == null) return;
+
+            PropertyInfo postProcProp = urpDataType.GetProperty("renderPostProcessing", BindingFlags.Public | BindingFlags.Instance);
+            if (postProcProp != null && postProcProp.CanWrite)
+            {
+                postProcProp.SetValue(urpData, false);
+            }
+        }
+
+        private void HandleCreaturePreviewSelected(CreatureData creature)
+        {
+            if (creature == null || !IsOpen || (TownBuildingTreeUI.Instance != null && TownBuildingTreeUI.Instance.IsVisible))
+            {
+                DeactivatePreviewRig();
+                return;
+            }
+
+            EnsurePreviewRigCreated();
+            ClearActivePreviewClone();
+
+            GameObject sourcePrefab = ResolvePreviewModelPrefab(creature);
+            if (sourcePrefab == null || _previewTurntablePivot == null)
+            {
+                DeactivatePreviewRig();
+                return;
+            }
+
+            _previewRigRoot.SetActive(true);
+            if (_previewCamera != null) _previewCamera.enabled = true;
+            _isDraggingPreview = false;
+            _previewTurntablePivot.localRotation = Quaternion.Euler(0f, -25f, 0f);
+
+            _activePreviewClone = Instantiate(sourcePrefab, _previewTurntablePivot);
+            _activePreviewClone.name = "PreviewCreatureClone";
+            _activePreviewClone.transform.localPosition = Vector3.zero;
+            // Face +Z model forward toward camera at Z = -4.35f
+            _activePreviewClone.transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
+            _activePreviewClone.transform.localScale = Vector3.one;
+
+            SanitizePreviewClone(_activePreviewClone);
+            FixPreviewMaterialsForUrp(_activePreviewClone);
+            FramePreviewCloneInFrustum(_activePreviewClone);
+
+            if (_previewStageContainerObj != null)
+            {
+                _previewStageContainerObj.SetActive(true);
+            }
+        }
+
+        /// <summary>
+        /// Strips all gameplay scripts, physics colliders/rigidbodies, audio sources, child Canvases,
+        /// and 3D stack-count TMP labels so the instantiated preview model is 100% pure visual.
+        /// </summary>
+        private static void SanitizePreviewClone(GameObject cloneRoot)
+        {
+            if (cloneRoot == null) return;
+
+            // Guard 1: Immediately hide & destroy any child Canvas objects (HP bars, unit HUDs)
+            Canvas[] canvases = cloneRoot.GetComponentsInChildren<Canvas>(true);
+            for (int i = 0; i < canvases.Length; i++)
+            {
+                if (canvases[i] == null) continue;
+                canvases[i].enabled = false;
+                if (canvases[i].gameObject != cloneRoot)
+                {
+                    canvases[i].gameObject.SetActive(false);
+                    Destroy(canvases[i].gameObject);
+                }
+                else
+                {
+                    Destroy(canvases[i]);
+                }
+            }
+
+            // Hide & destroy floating 3D TMP stack-count text objects (e.g., "Text (TMP)" on TroopPrefab/PeasantPrefab)
+            TMP_Text[] tmpTexts = cloneRoot.GetComponentsInChildren<TMP_Text>(true);
+            for (int i = 0; i < tmpTexts.Length; i++)
+            {
+                if (tmpTexts[i] == null) continue;
+                if (tmpTexts[i].gameObject != cloneRoot)
+                {
+                    tmpTexts[i].gameObject.SetActive(false);
+                    Destroy(tmpTexts[i].gameObject);
+                }
+                else
+                {
+                    tmpTexts[i].enabled = false;
+                    Destroy(tmpTexts[i]);
+                }
+            }
+
+            TextMesh[] legacyTexts = cloneRoot.GetComponentsInChildren<TextMesh>(true);
+            for (int i = 0; i < legacyTexts.Length; i++)
+            {
+                if (legacyTexts[i] == null) continue;
+                if (legacyTexts[i].gameObject != cloneRoot)
+                {
+                    legacyTexts[i].gameObject.SetActive(false);
+                    Destroy(legacyTexts[i].gameObject);
+                }
+                else
+                {
+                    Destroy(legacyTexts[i]);
+                }
+            }
+
+            // Strip gameplay MonoBehaviours (CreatureStack, AI, etc.) while keeping Animator / Animation / Renderers intact
+            MonoBehaviour[] scripts = cloneRoot.GetComponentsInChildren<MonoBehaviour>(true);
+            for (int i = 0; i < scripts.Length; i++)
+            {
+                if (scripts[i] == null) continue;
+                scripts[i].enabled = false;
+                Destroy(scripts[i]);
+            }
+
+            Collider[] colliders = cloneRoot.GetComponentsInChildren<Collider>(true);
+            for (int i = 0; i < colliders.Length; i++)
+            {
+                if (colliders[i] != null) Destroy(colliders[i]);
+            }
+
+            Rigidbody[] bodies = cloneRoot.GetComponentsInChildren<Rigidbody>(true);
+            for (int i = 0; i < bodies.Length; i++)
+            {
+                if (bodies[i] != null) Destroy(bodies[i]);
+            }
+
+            AudioSource[] audios = cloneRoot.GetComponentsInChildren<AudioSource>(true);
+            for (int i = 0; i < audios.Length; i++)
+            {
+                if (audios[i] != null) Destroy(audios[i]);
+            }
+        }
+
+        private void FramePreviewCloneInFrustum(GameObject cloneRoot)
+        {
+            if (cloneRoot == null || _previewTurntablePivot == null) return;
+
+            // Only query active renderers (deactivated Canvas / TMP_Text children are automatically excluded)
+            Renderer[] renderers = cloneRoot.GetComponentsInChildren<Renderer>(false);
+            if (renderers == null || renderers.Length == 0) return;
+
+            Bounds combined = renderers[0].bounds;
+            for (int i = 1; i < renderers.Length; i++)
+            {
+                combined.Encapsulate(renderers[i].bounds);
+            }
+
+            float maxExtent = Mathf.Max(combined.size.y, Mathf.Max(combined.size.x, combined.size.z));
+            if (maxExtent > 0.001f)
+            {
+                const float targetWorldSpan = 2.05f;
+                float uniformScale = targetWorldSpan / maxExtent;
+                cloneRoot.transform.localScale = Vector3.one * uniformScale;
+
+                Bounds scaled = renderers[0].bounds;
+                for (int i = 1; i < renderers.Length; i++)
+                {
+                    scaled.Encapsulate(renderers[i].bounds);
+                }
+
+                Vector3 offsetToPivot = _previewTurntablePivot.position - scaled.center;
+                cloneRoot.transform.position += offsetToPivot;
+            }
+        }
+
+        private static GameObject ResolvePreviewModelPrefab(CreatureData creature)
+        {
+            if (creature != null && creature.Prefab != null)
+            {
+                return creature.Prefab;
+            }
+            return LoadSingleDefaultTroopPrefab();
+        }
+
+        /// <summary>
+        /// Replaces null, missing/error, or non-URP materials (e.g. TroopPrefab's null material or Built-in Standard)
+        /// on the spawned preview clone with a clean runtime URP Lit material so no unit ever renders magenta/purple.
+        /// </summary>
+        private void FixPreviewMaterialsForUrp(GameObject cloneRoot)
+        {
+            if (cloneRoot == null) return;
+
+            Shader urpLit = Shader.Find("Universal Render Pipeline/Lit")
+                ?? Shader.Find("Universal Render Pipeline/Simple Lit")
+                ?? Shader.Find("Sprites/Default");
+            if (urpLit == null) return;
+
+            Renderer[] renderers = cloneRoot.GetComponentsInChildren<Renderer>(false);
+            for (int i = 0; i < renderers.Length; i++)
+            {
+                Renderer r = renderers[i];
+                if (r == null) continue;
+
+                Material[] mats = r.materials;
+                if (mats == null || mats.Length == 0)
+                {
+                    mats = new Material[1];
+                }
+
+                bool modified = false;
+                for (int j = 0; j < mats.Length; j++)
+                {
+                    Material src = mats[j];
+                    bool needsFix = src == null || src.shader == null;
+                    if (!needsFix)
+                    {
+                        string shaderName = src.shader.name ?? "";
+                        if (shaderName == "Hidden/InternalErrorShader" ||
+                            shaderName == "Standard" ||
+                            shaderName.StartsWith("Legacy Shaders/", StringComparison.OrdinalIgnoreCase) ||
+                            shaderName.StartsWith("Mobile/", StringComparison.OrdinalIgnoreCase) ||
+                            (!shaderName.StartsWith("Universal Render Pipeline/", StringComparison.OrdinalIgnoreCase) &&
+                             !shaderName.Contains("URP") &&
+                             !shaderName.StartsWith("Shader Graphs/", StringComparison.OrdinalIgnoreCase)))
+                        {
+                            needsFix = true;
+                        }
+                    }
+
+                    if (!needsFix) continue;
+
+                    Material fixedMat = new Material(urpLit);
+                    fixedMat.name = "PreviewURP_RuntimeMat";
+
+                    Texture mainTex = null;
+                    Color baseCol = new Color(0.74f, 0.69f, 0.59f, 1f); // Clean warm medieval stone/parchment fallback
+                    if (src != null)
+                    {
+                        if (src.HasProperty("_BaseMap")) mainTex = src.GetTexture("_BaseMap");
+                        else if (src.HasProperty("_MainTex")) mainTex = src.GetTexture("_MainTex");
+
+                        if (src.HasProperty("_BaseColor")) baseCol = src.GetColor("_BaseColor");
+                        else if (src.HasProperty("_Color")) baseCol = src.GetColor("_Color");
+                    }
+
+                    if (mainTex != null && fixedMat.HasProperty("_BaseMap"))
+                    {
+                        fixedMat.SetTexture("_BaseMap", mainTex);
+                    }
+                    if (fixedMat.HasProperty("_BaseColor"))
+                    {
+                        fixedMat.SetColor("_BaseColor", baseCol);
+                    }
+                    else if (fixedMat.HasProperty("_Color"))
+                    {
+                        fixedMat.SetColor("_Color", baseCol);
+                    }
+
+                    mats[j] = fixedMat;
+                    _runtimePreviewMaterials.Add(fixedMat);
+                    modified = true;
+                }
+
+                if (modified)
+                {
+                    r.materials = mats;
+                }
+            }
+        }
+
+        private void ClearActivePreviewClone()
+        {
+            if (_activePreviewClone != null)
+            {
+                Destroy(_activePreviewClone);
+                _activePreviewClone = null;
+            }
+
+            for (int i = 0; i < _runtimePreviewMaterials.Count; i++)
+            {
+                if (_runtimePreviewMaterials[i] != null)
+                {
+                    Destroy(_runtimePreviewMaterials[i]);
+                }
+            }
+            _runtimePreviewMaterials.Clear();
+        }
+
+        /// <summary>
+        /// Immediately hides the preview RawImage, destroys the active preview clone,
+        /// and disables the off-screen preview Camera/Rig (zero background rendering cost).
+        /// </summary>
+        public void DeactivatePreviewRig()
+        {
+            _isDraggingPreview = false;
+            ClearActivePreviewClone();
+            if (_previewStageContainerObj != null) _previewStageContainerObj.SetActive(false);
+            if (_previewCamera != null) _previewCamera.enabled = false;
+            if (_previewRigRoot != null) _previewRigRoot.SetActive(false);
+        }
+
+        private void DestroyPreviewRigAndRenderTexture()
+        {
+            DeactivatePreviewRig();
+
+            if (_previewCamera != null)
+            {
+                _previewCamera.targetTexture = null;
+                _previewCamera = null;
+            }
+
+            if (_previewStageRawImage != null)
+            {
+                _previewStageRawImage.texture = null;
+            }
+
+            if (_previewRigRoot != null)
+            {
+                Destroy(_previewRigRoot);
+                _previewRigRoot = null;
+                _previewTurntablePivot = null;
+            }
+
+            if (_previewRenderTexture != null)
+            {
+                if (RenderTexture.active == _previewRenderTexture)
+                {
+                    RenderTexture.active = null;
+                }
+                _previewRenderTexture.Release();
+                Destroy(_previewRenderTexture);
+                _previewRenderTexture = null;
+            }
+        }
+        #endregion
 
         private void BuildPinnedRecruitFooter(Transform parent)
         {
@@ -265,12 +844,12 @@ namespace HommClone.Towns.UI
             fRect.anchorMin = new Vector2(0f, 0f);
             fRect.anchorMax = new Vector2(1f, 0f);
             fRect.pivot = new Vector2(0.5f, 0f);
-            fRect.offsetMin = new Vector2(18f, 16f);
-            fRect.offsetMax = new Vector2(-18f, 118f);
+            fRect.offsetMin = new Vector2(16f, 14f);
+            fRect.offsetMax = new Vector2(-16f, 110f);
 
             MedievalUITheme.ApplyIronPanel(footerObj.GetComponent<Image>());
 
-            // A. Active Purchase Controls Group
+            // A. Active Purchase Controls Group (proportioned cleanly for 38% scroll width)
             _footerPurchaseGroup = new GameObject("PurchaseGroup", typeof(RectTransform));
             _footerPurchaseGroup.transform.SetParent(footerObj.transform, false);
             StretchFull(_footerPurchaseGroup.GetComponent<RectTransform>());
@@ -281,8 +860,8 @@ namespace HommClone.Towns.UI
             pbRect.anchorMin = new Vector2(0f, 0.5f);
             pbRect.anchorMax = new Vector2(0f, 0.5f);
             pbRect.pivot = new Vector2(0f, 0.5f);
-            pbRect.anchoredPosition = new Vector2(12f, 0f);
-            pbRect.sizeDelta = new Vector2(68f, 68f);
+            pbRect.anchoredPosition = new Vector2(10f, 0f);
+            pbRect.sizeDelta = new Vector2(58f, 58f);
             MedievalUITheme.ApplyInnerWell(portBox.GetComponent<Image>());
 
             GameObject portImgObj = new GameObject("Icon", typeof(RectTransform), typeof(Image));
@@ -300,13 +879,15 @@ namespace HommClone.Towns.UI
             nameObj.transform.SetParent(_footerPurchaseGroup.transform, false);
             RectTransform nRect = nameObj.GetComponent<RectTransform>();
             nRect.anchorMin = new Vector2(0f, 0f);
-            nRect.anchorMax = new Vector2(0.52f, 1f);
-            nRect.offsetMin = new Vector2(90f, 8f);
-            nRect.offsetMax = new Vector2(-6f, -8f);
+            nRect.anchorMax = new Vector2(1f, 1f);
+            nRect.offsetMin = new Vector2(76f, 6f);
+            nRect.offsetMax = new Vector2(-334f, -6f);
             _footerNameText = nameObj.GetComponent<TextMeshProUGUI>();
-            _footerNameText.fontSize = 14f;
+            _footerNameText.fontSize = 12.5f;
             _footerNameText.color = MedievalUITheme.IvoryLight;
             _footerNameText.alignment = TextAlignmentOptions.MidlineLeft;
+            _footerNameText.textWrappingMode = TextWrappingModes.NoWrap;
+            _footerNameText.overflowMode = TextOverflowModes.Ellipsis;
             _footerNameText.raycastTarget = false;
 
             // Stepper Controls on Right: [-] [Qty / TotalGold] [+] [Max] [Recruit]
@@ -316,22 +897,22 @@ namespace HommClone.Towns.UI
             qbRect.anchorMin = new Vector2(1f, 0.5f);
             qbRect.anchorMax = new Vector2(1f, 0.5f);
             qbRect.pivot = new Vector2(1f, 0.5f);
-            qbRect.anchoredPosition = new Vector2(-232f, 0f);
-            qbRect.sizeDelta = new Vector2(96f, 52f);
+            qbRect.anchoredPosition = new Vector2(-206f, 0f);
+            qbRect.sizeDelta = new Vector2(82f, 48f);
             MedievalUITheme.ApplyInnerWell(qtyBox.GetComponent<Image>());
 
             GameObject qtyTxtObj = new GameObject("QtyText", typeof(RectTransform), typeof(TextMeshProUGUI));
             qtyTxtObj.transform.SetParent(qtyBox.transform, false);
             StretchFull(qtyTxtObj.GetComponent<RectTransform>());
             _footerQtyText = qtyTxtObj.GetComponent<TextMeshProUGUI>();
-            _footerQtyText.fontSize = 13f;
+            _footerQtyText.fontSize = 12f;
             _footerQtyText.alignment = TextAlignmentOptions.Center;
             _footerQtyText.raycastTarget = false;
 
-            _btnDec = CreateFooterButton(_footerPurchaseGroup.transform, "-", new Vector2(-334f, 0f), new Vector2(36f, 44f), () => AdjustSelectedQty(-1));
-            _btnInc = CreateFooterButton(_footerPurchaseGroup.transform, "+", new Vector2(-190f, 0f), new Vector2(36f, 44f), () => AdjustSelectedQty(1));
-            _btnMax = CreateFooterButton(_footerPurchaseGroup.transform, "Max", new Vector2(-132f, 0f), new Vector2(52f, 44f), SetSelectedQtyMax);
-            _btnRecruit = CreateFooterButton(_footerPurchaseGroup.transform, "Recruit", new Vector2(-14f, 0f), new Vector2(112f, 48f), ExecuteSelectedRecruitment, primary: true);
+            _btnDec = CreateFooterButton(_footerPurchaseGroup.transform, "-", new Vector2(-292f, 0f), new Vector2(32f, 42f), () => AdjustSelectedQty(-1));
+            _btnInc = CreateFooterButton(_footerPurchaseGroup.transform, "+", new Vector2(-168f, 0f), new Vector2(32f, 42f), () => AdjustSelectedQty(1));
+            _btnMax = CreateFooterButton(_footerPurchaseGroup.transform, "Max", new Vector2(-114f, 0f), new Vector2(48f, 42f), SetSelectedQtyMax);
+            _btnRecruit = CreateFooterButton(_footerPurchaseGroup.transform, "Recruit", new Vector2(-10f, 0f), new Vector2(98f, 46f), ExecuteSelectedRecruitment, primary: true);
             _btnRecruitLabel = _btnRecruit.GetComponentInChildren<TextMeshProUGUI>(true);
 
             // B. Empty State Group (when 0 dwellings are constructed)
@@ -343,28 +924,28 @@ namespace HommClone.Towns.UI
             emptyTxtObj.transform.SetParent(_footerEmptyGroup.transform, false);
             RectTransform etRect = emptyTxtObj.GetComponent<RectTransform>();
             etRect.anchorMin = new Vector2(0f, 0f);
-            etRect.anchorMax = new Vector2(0.66f, 1f);
-            etRect.offsetMin = new Vector2(18f, 8f);
-            etRect.offsetMax = new Vector2(-8f, -8f);
+            etRect.anchorMax = new Vector2(1f, 1f);
+            etRect.offsetMin = new Vector2(14f, 8f);
+            etRect.offsetMax = new Vector2(-204f, -8f);
             var etTxt = emptyTxtObj.GetComponent<TextMeshProUGUI>();
-            etTxt.text = $"<color={MedievalUITheme.HexGold}><b>No Creature Dwellings Built Yet</b></color>\n<size=12><color={MedievalUITheme.HexMuted}>Construct a Fort and dwellings in the Building Tree to unlock recruitment.</color></size>";
-            etTxt.fontSize = 14.5f;
+            etTxt.text = $"<color={MedievalUITheme.HexGold}><b>No Dwellings Built Yet</b></color>\n<size=11><color={MedievalUITheme.HexMuted}>Build a Fort & dwellings to recruit troops.</color></size>";
+            etTxt.fontSize = 13f;
             etTxt.alignment = TextAlignmentOptions.MidlineLeft;
             etTxt.raycastTarget = false;
 
-            Button openTreeBtn = CreateFooterButton(_footerEmptyGroup.transform, "Open Building Tree", new Vector2(-16f, 0f), new Vector2(216f, 46f), () =>
+            Button openTreeBtn = CreateFooterButton(_footerEmptyGroup.transform, "Build Tree", new Vector2(-12f, 0f), new Vector2(182f, 44f), () =>
             {
                 TownData town = _currentTown;
                 Hide();
                 if (TownScreenUI.Instance != null) TownScreenUI.Instance.ShowBuildingTree();
                 else if (TownBuildingTreeUI.Instance != null && town != null) TownBuildingTreeUI.Instance.Show(town);
             }, primary: true);
-            MedievalUITheme.AttachButtonLeftIcon(openTreeBtn, MedievalUITheme.IconBuild, 20f, 12f);
+            MedievalUITheme.AttachButtonLeftIcon(openTreeBtn, MedievalUITheme.IconBuild, 18f, 10f);
 
             _footerEmptyGroup.SetActive(false);
         }
 
-        private Button CreateFooterButton(Transform parent, string label, Vector2 rightPos, Vector2 size, System.Action onClick, bool primary = false)
+        private Button CreateFooterButton(Transform parent, string label, Vector2 rightPos, Vector2 size, Action onClick, bool primary = false)
         {
             GameObject btnObj = new GameObject($"Btn_{label.Replace(" ", "")}", typeof(RectTransform), typeof(Image), typeof(Button));
             btnObj.transform.SetParent(parent, false);
@@ -380,7 +961,7 @@ namespace HommClone.Towns.UI
             StretchFull(txtObj.GetComponent<RectTransform>());
             var txt = txtObj.GetComponent<TextMeshProUGUI>();
             txt.text = $"<b>{label}</b>";
-            txt.fontSize = 13.5f;
+            txt.fontSize = 12.5f;
             txt.alignment = TextAlignmentOptions.Center;
             txt.raycastTarget = false;
 
@@ -395,11 +976,11 @@ namespace HommClone.Towns.UI
             _statTooltipObj = new GameObject("CreatureFloatingTooltip", typeof(RectTransform), typeof(Image), typeof(Shadow));
             _statTooltipObj.transform.SetParent(_modalObj.transform, false);
             _statTooltipRect = _statTooltipObj.GetComponent<RectTransform>();
-            _statTooltipRect.anchorMin = new Vector2(0.47f, 0.5f);
-            _statTooltipRect.anchorMax = new Vector2(0.47f, 0.5f);
+            _statTooltipRect.anchorMin = new Vector2(0.38f, 0.5f);
+            _statTooltipRect.anchorMax = new Vector2(0.38f, 0.5f);
             _statTooltipRect.pivot = new Vector2(0f, 0.5f);
-            _statTooltipRect.anchoredPosition = new Vector2(14f, 0f);
-            _statTooltipRect.sizeDelta = new Vector2(320f, 260f);
+            _statTooltipRect.anchoredPosition = new Vector2(16f, 0f);
+            _statTooltipRect.sizeDelta = new Vector2(332f, 266f);
 
             Image bg = _statTooltipObj.GetComponent<Image>();
             MedievalUITheme.ApplyIronPanel(bg);
@@ -439,7 +1020,7 @@ namespace HommClone.Towns.UI
             tRect.offsetMin = new Vector2(84f, -74f);
             tRect.offsetMax = new Vector2(-14f, -14f);
             _statTooltipTitle = titleObj.GetComponent<TextMeshProUGUI>();
-            _statTooltipTitle.fontSize = 15.5f;
+            _statTooltipTitle.fontSize = 15f;
             _statTooltipTitle.color = MedievalUITheme.GoldHighlight;
             _statTooltipTitle.alignment = TextAlignmentOptions.MidlineLeft;
             _statTooltipTitle.raycastTarget = false;
@@ -471,18 +1052,46 @@ namespace HommClone.Towns.UI
             _statTooltipObj.SetActive(false);
         }
 
-        private void ShowFloatingStatTooltip(RectTransform sourceCard, CreatureData creature, TownBuildingDefinition dwelling, int tier, bool isUpgraded, int costPerUnit, int availablePool)
+        private void ShowFloatingStatTooltip(
+            RectTransform sourceCard,
+            CreatureData creature,
+            TownBuildingDefinition dwelling,
+            int tier,
+            int variantIndex,
+            bool isUnlocked,
+            string lockHint,
+            int costPerUnit,
+            int availablePool,
+            int weeklyGrowth)
         {
             if (_statTooltipObj == null) return;
 
-            Faction faction = creature != null ? creature.FactionType : (_currentTown != null ? _currentTown.faction : Faction.Haven);
+            Faction faction = _currentTown != null
+                ? _currentTown.faction
+                : (creature != null ? creature.FactionType : Faction.Haven);
+
             if (_statTooltipPortrait != null)
             {
-                _statTooltipPortrait.sprite = MedievalUITheme.GetCreaturePlaceholderIcon(faction, tier, isUpgraded);
+                Sprite realPort = ResolveSquarePortraitSprite(creature);
+                _statTooltipPortrait.gameObject.SetActive(realPort != null);
+                if (realPort != null) _statTooltipPortrait.sprite = realPort;
             }
 
-            string cName = MedievalUITheme.SanitizeAscii(creature != null ? creature.CreatureName : $"Tier {tier}{(isUpgraded ? " Upgraded" : "")}");
-            _statTooltipTitle.text = $"<b>{cName}</b>\n<size=11.5><color={MedievalUITheme.HexMuted}>{faction} - Tier {tier}{(isUpgraded ? " Upgraded" : " Base")}</color></size>";
+            string variantLabel = variantIndex == 2
+                ? "Upgrade B"
+                : (variantIndex == 1 ? "Upgrade A" : "Base");
+            string variantHex = variantIndex == 2
+                ? MedievalUITheme.HexAzure
+                : (variantIndex == 1 ? MedievalUITheme.HexGold : MedievalUITheme.HexMuted);
+
+            string cName = FormatCreatureTitle(creature, tier, variantIndex);
+            _statTooltipTitle.text =
+                $"<b>{cName}</b>\n" +
+                $"<size=11.5><color={MedievalUITheme.HexMuted}>{faction} - Tier {tier}</color>  <color={variantHex}>[{variantLabel}]</color></size>";
+
+            string statusLine = isUnlocked
+                ? $"<color={MedievalUITheme.HexEmerald}>Available to Recruit</color>"
+                : $"<color={MedievalUITheme.HexCrimson}>{lockHint}</color>";
 
             if (creature != null)
             {
@@ -494,21 +1103,57 @@ namespace HommClone.Towns.UI
                     $"<color={MedievalUITheme.HexBronze}>Attack:</color> <b>{creature.Attack}</b>     <color={MedievalUITheme.HexBronze}>Defense:</color> <b>{creature.Defense}</b>\n" +
                     $"<color={MedievalUITheme.HexBronze}>Damage:</color> <b>{creature.MinDamage}-{creature.MaxDamage}</b>   <color={MedievalUITheme.HexBronze}>Max HP:</color> <b>{creature.MaxHealth}</b>\n" +
                     $"<color={MedievalUITheme.HexBronze}>Speed:</color> <b>{creature.Speed}</b>       <color={MedievalUITheme.HexBronze}>Initiative:</color> <b>{creature.Initiative}</b>\n" +
-                    $"<color={MedievalUITheme.HexBronze}>Cost:</color> <color={MedievalUITheme.HexGold}><b>{costPerUnit:N0}g</b></color>   <color={MedievalUITheme.HexBronze}>Pool:</color> <color={MedievalUITheme.HexEmerald}><b>{availablePool}</b> (+{(dwelling != null ? dwelling.baseWeeklyGrowth : 0)}/wk)</color>\n\n" +
+                    $"<color={MedievalUITheme.HexBronze}>Cost:</color> <color={MedievalUITheme.HexGold}><b>{costPerUnit:N0}g</b></color>   <color={MedievalUITheme.HexBronze}>Pool:</color> <color={MedievalUITheme.HexEmerald}><b>{availablePool}</b> (+{weeklyGrowth}/wk)</color>\n" +
+                    $"<color={MedievalUITheme.HexBronze}>Status:</color> {statusLine}\n" +
                     $"<color={MedievalUITheme.HexGold}><b>Abilities:</b></color> <color={MedievalUITheme.HexAzure}>{abText}</color>";
             }
             else
             {
                 _statTooltipBody.text =
-                    $"<color={MedievalUITheme.HexBronze}>Tier:</color> <b>{tier}</b>\n" +
+                    $"<color={MedievalUITheme.HexBronze}>Tier:</color> <b>{tier} ({variantLabel})</b>\n" +
                     $"<color={MedievalUITheme.HexBronze}>Cost:</color> <color={MedievalUITheme.HexGold}><b>{costPerUnit:N0} Gold</b></color>\n" +
-                    $"<color={MedievalUITheme.HexBronze}>Pool:</color> <color={MedievalUITheme.HexEmerald}><b>{availablePool}</b> (+{(dwelling != null ? dwelling.baseWeeklyGrowth : 0)}/wk)</color>";
+                    $"<color={MedievalUITheme.HexBronze}>Pool:</color> <color={MedievalUITheme.HexEmerald}><b>{availablePool}</b> (+{weeklyGrowth}/wk)</color>\n" +
+                    $"<color={MedievalUITheme.HexBronze}>Status:</color> {statusLine}";
             }
 
+            PositionTooltipBesideCard(sourceCard);
+        }
+
+        private void ShowDwellingTooltip(RectTransform sourceCard, TownBuildingDefinition baseDw, TownBuildingDefinition upgDw, int tier, bool hasBase, bool hasUpg, int sharedPool, int weeklyGrowth)
+        {
+            if (_statTooltipObj == null) return;
+
+            TownBuildingDefinition shown = (hasUpg && upgDw != null) ? upgDw : (baseDw ?? upgDw);
+            Faction faction = _currentTown != null ? _currentTown.faction : Faction.Haven;
+
+            if (_statTooltipPortrait != null)
+            {
+                Sprite dwIcon = MedievalUITheme.GetSpecificBuildingIcon(shown, faction);
+                _statTooltipPortrait.gameObject.SetActive(dwIcon != null);
+                _statTooltipPortrait.sprite = dwIcon;
+            }
+
+            string dwName = shown != null ? MedievalUITheme.SanitizeAscii(shown.buildingName) : $"Tier {tier} Dwelling";
+            string stateTxt = hasUpg
+                ? $"<color={MedievalUITheme.HexEmerald}>Upgraded Dwelling Built (Base + Upgrade A & B Unlocked)</color>"
+                : (hasBase
+                    ? $"<color={MedievalUITheme.HexGold}>Base Dwelling Built (Upgrade Dwelling for A & B)</color>"
+                    : $"<color={MedievalUITheme.HexCrimson}>Not Constructed Yet</color>");
+
+            _statTooltipTitle.text = $"<b>{dwName}</b>\n<size=11.5><color={MedievalUITheme.HexMuted}>{faction} - Tier {tier} Dwelling</color></size>";
+            _statTooltipBody.text =
+                $"{(shown != null ? MedievalUITheme.SanitizeAscii(shown.description) : "")}\n\n" +
+                $"<color={MedievalUITheme.HexBronze}>Available Pool:</color> <color={MedievalUITheme.HexEmerald}><b>{sharedPool}</b> (+{weeklyGrowth}/week)</color>\n" +
+                $"<color={MedievalUITheme.HexBronze}>Status:</color> {stateTxt}";
+
+            PositionTooltipBesideCard(sourceCard);
+        }
+
+        private void PositionTooltipBesideCard(RectTransform sourceCard)
+        {
             _statTooltipObj.SetActive(true);
             _statTooltipObj.transform.SetAsLastSibling();
 
-            // Align vertically with hovered card and clamp safely within screen height
             if (sourceCard != null)
             {
                 RectTransform modalRect = _modalObj.GetComponent<RectTransform>();
@@ -516,7 +1161,7 @@ namespace HommClone.Towns.UI
                 float halfH = modalRect.rect.height * 0.5f;
                 float halfTipH = _statTooltipRect.sizeDelta.y * 0.5f;
                 float clampedY = Mathf.Clamp(localPos.y, -halfH + halfTipH + 20f, halfH - halfTipH - 70f);
-                _statTooltipRect.anchoredPosition = new Vector2(14f, clampedY);
+                _statTooltipRect.anchoredPosition = new Vector2(16f, clampedY);
             }
         }
 
@@ -536,6 +1181,8 @@ namespace HommClone.Towns.UI
             _visitingHero = visitingHero;
             _selectedTier = -1;
             _selectedIsUpgraded = false;
+            _selectedVariantIndex = 0;
+            UpdateRecruitmentBackdrop();
             _modalObj.SetActive(true);
             HideFloatingStatTooltip();
             Canvas.ForceUpdateCanvases();
@@ -543,15 +1190,45 @@ namespace HommClone.Towns.UI
             TownScreenUI.Instance?.UpdateCenterEmblemVisibility();
         }
 
+        private void UpdateRecruitmentBackdrop()
+        {
+            if (_recruitmentBackdropImg == null) return;
+
+            Sprite customBg = null;
+            if (_currentTown != null)
+            {
+                customBg = MedievalUITheme.LoadOverrideSprite("RecruitBg_" + _currentTown.faction);
+            }
+            if (customBg == null)
+            {
+                customBg = MedievalUITheme.LoadOverrideSprite("RecruitBg");
+            }
+
+            if (customBg != null)
+            {
+                _recruitmentBackdropImg.sprite = customBg;
+                _recruitmentBackdropImg.color = Color.white;
+            }
+            else
+            {
+                _recruitmentBackdropImg.sprite = null;
+                _recruitmentBackdropImg.color = new Color(0.078f, 0.071f, 0.063f, 1f); // Clean blank #141210
+            }
+        }
+
         public void Hide()
         {
             HideFloatingStatTooltip();
+            DeactivatePreviewRig();
+            if (_openStageCreatureTitleText != null) _openStageCreatureTitleText.text = "";
             if (_modalObj != null) _modalObj.SetActive(false);
+            InvokeCreaturePreviewHook(null);
             TownScreenUI.Instance?.UpdateCenterEmblemVisibility();
         }
 
         public void RefreshList()
         {
+            HideFloatingStatTooltip();
             for (int i = 0; i < _spawnedRowObjects.Count; i++)
             {
                 if (_spawnedRowObjects[i] != null) Destroy(_spawnedRowObjects[i]);
@@ -565,7 +1242,7 @@ namespace HommClone.Towns.UI
                 string dest = _visitingHero != null
                     ? $"Target: Visiting Hero ({MedievalUITheme.SanitizeAscii(_visitingHero.heroName)})"
                     : $"Target: Town Garrison ({MedievalUITheme.SanitizeAscii(_currentTown.townName)})";
-                _subtitleText.text = $"{dest}  |  Base (Left) & Upgraded (Right)";
+                _subtitleText.text = dest;
             }
 
             var allCreatures = GetSafeAllCreatures();
@@ -576,22 +1253,24 @@ namespace HommClone.Towns.UI
                 : (_currentTown != null ? _currentTown.ownerPlayerIndex : 1);
             var playerRes = gdm?.GetResourcesForPlayer(recruitOwner);
 
-            // Compute responsive height for all 7 tier rows from actual inner well viewport height
-            float wellW = (_wellViewportRect != null && _wellViewportRect.rect.width > 100f) ? _wellViewportRect.rect.width : 838f;
-            float wellH = (_wellViewportRect != null && _wellViewportRect.rect.height > 100f) ? _wellViewportRect.rect.height : 810f;
+            // Responsive row height so all 7 tiers fit top-to-bottom with zero clipping
+            float wellW = (_wellViewportRect != null && _wellViewportRect.rect.width > 100f) ? _wellViewportRect.rect.width : 665f;
+            float wellH = (_wellViewportRect != null && _wellViewportRect.rect.height > 100f) ? _wellViewportRect.rect.height : 816f;
             _lastWellSize = new Vector2(wellW, wellH);
 
             const float rowSpacing = 6f;
-            float rowHeight = Mathf.Clamp((wellH - 4f - 6f * rowSpacing) / 7f, 68f, 112f);
+            float rowHeight = Mathf.Clamp((wellH - 4f - 6f * rowSpacing) / 7f, 64f, 106f);
 
             int builtCount = 0;
             bool selectionStillValid = false;
             int firstSelectableTier = -1;
-            bool firstSelectableUpgraded = false;
+            int firstSelectableVariant = 0;
             TownBuildingDefinition firstSelectableDwelling = null;
             CreatureData firstSelectableCreature = null;
             int firstSelectableCost = 0;
             int firstSelectablePool = 0;
+
+            CreatureData defaultFallbackTroop = LoadSingleDefaultTroop();
 
             for (int tier = 1; tier <= 7; tier++)
             {
@@ -617,7 +1296,13 @@ namespace HommClone.Towns.UI
                 int sharedPool = hasUpg ? (baseRes + upgRes) : baseRes;
 
                 CreatureData baseCreature = FindBaseCreatureForTier(allCreatures, tier);
-                CreatureData upgCreature  = ResolveUpgradedCreature(_currentTown, tier, baseCreature, allCreatures);
+                if (baseCreature != null && baseCreature != defaultFallbackTroop)
+                {
+                    MedievalUITheme.MarkKnownBaseCreature(baseCreature);
+                }
+
+                CreatureData upgCreatureA = ResolveUpgradedCreature(_currentTown, tier, 1, baseCreature, null, allCreatures);
+                CreatureData upgCreatureB = ResolveUpgradedCreature(_currentTown, tier, 2, baseCreature, upgCreatureA, allCreatures);
 
                 int baseCost = GetCreatureGoldCost(tier, false);
                 int upgCost  = GetCreatureGoldCost(tier, true);
@@ -626,16 +1311,16 @@ namespace HommClone.Towns.UI
                 if (hasBase && firstSelectableTier == -1)
                 {
                     firstSelectableTier = tier;
-                    firstSelectableUpgraded = hasUpg;
+                    firstSelectableVariant = hasUpg ? 1 : 0;
                     firstSelectableDwelling = hasUpg ? upgDw : baseDw;
-                    firstSelectableCreature = hasUpg ? upgCreature : baseCreature;
+                    firstSelectableCreature = hasUpg ? upgCreatureA : baseCreature;
                     firstSelectableCost = hasUpg ? upgCost : baseCost;
                     firstSelectablePool = sharedPool;
                 }
 
                 if (_selectedTier == tier)
                 {
-                    if (!_selectedIsUpgraded && hasBase)
+                    if (_selectedVariantIndex == 0 && hasBase)
                     {
                         selectionStillValid = true;
                         _selectedDwelling = baseDw;
@@ -643,25 +1328,35 @@ namespace HommClone.Towns.UI
                         _selectedCostPerUnit = baseCost;
                         _selectedAvailablePool = sharedPool;
                     }
-                    else if (_selectedIsUpgraded && hasUpg)
+                    else if (_selectedVariantIndex == 1 && hasUpg)
                     {
                         selectionStillValid = true;
                         _selectedDwelling = upgDw;
-                        _selectedCreature = upgCreature;
+                        _selectedCreature = upgCreatureA;
+                        _selectedCostPerUnit = upgCost;
+                        _selectedAvailablePool = sharedPool;
+                    }
+                    else if (_selectedVariantIndex == 2 && hasUpg)
+                    {
+                        selectionStillValid = true;
+                        _selectedDwelling = upgDw;
+                        _selectedCreature = upgCreatureB;
                         _selectedCostPerUnit = upgCost;
                         _selectedAvailablePool = sharedPool;
                     }
                 }
 
-                BuildTierPairRow(
+                BuildTierRow(
                     tier,
+                    wellW,
                     rowHeight,
                     baseDw,
                     upgDw,
                     hasBase,
                     hasUpg,
                     baseCreature,
-                    upgCreature,
+                    upgCreatureA,
+                    upgCreatureB,
                     baseCost,
                     upgCost,
                     sharedPool,
@@ -672,8 +1367,12 @@ namespace HommClone.Towns.UI
             if (builtCount == 0)
             {
                 _selectedTier = -1;
+                _selectedCreature = null;
                 if (_footerPurchaseGroup != null) _footerPurchaseGroup.SetActive(false);
                 if (_footerEmptyGroup != null) _footerEmptyGroup.SetActive(true);
+                if (_openStageCreatureTitleText != null) _openStageCreatureTitleText.text = "";
+                DeactivatePreviewRig();
+                InvokeCreaturePreviewHook(null);
             }
             else
             {
@@ -682,24 +1381,35 @@ namespace HommClone.Towns.UI
 
                 if (!selectionStillValid && firstSelectableTier != -1)
                 {
-                    SelectCard(firstSelectableTier, firstSelectableUpgraded, firstSelectableDwelling, firstSelectableCreature, firstSelectableCost, firstSelectablePool, rebuildHighlight: true);
+                    SelectSquare(
+                        firstSelectableTier,
+                        firstSelectableVariant,
+                        firstSelectableDwelling,
+                        firstSelectableCreature,
+                        firstSelectableCost,
+                        firstSelectablePool,
+                        rebuildHighlight: true
+                    );
                 }
                 else
                 {
                     RefreshFooterUI(playerRes);
+                    UpdateOpenStageHeaderAndPreview();
                 }
             }
         }
 
-        private void BuildTierPairRow(
+        private void BuildTierRow(
             int tier,
+            float wellWidth,
             float rowHeight,
             TownBuildingDefinition baseDw,
             TownBuildingDefinition upgDw,
             bool hasBase,
             bool hasUpg,
             CreatureData baseCreature,
-            CreatureData upgCreature,
+            CreatureData upgCreatureA,
+            CreatureData upgCreatureB,
             int baseCost,
             int upgCost,
             int sharedPool,
@@ -715,280 +1425,342 @@ namespace HommClone.Towns.UI
             le.preferredHeight = rowHeight;
 
             Image rowBg = rowObj.GetComponent<Image>();
-            rowBg.color = (hasBase || hasUpg) ? new Color(0.14f, 0.11f, 0.09f, 0.90f) : new Color(0.10f, 0.09f, 0.08f, 0.65f);
+            rowBg.color = (hasBase || hasUpg)
+                ? new Color(0.15f, 0.13f, 0.11f, 0.72f)
+                : new Color(0.10f, 0.09f, 0.08f, 0.45f);
 
-            // Left Tier & Weekly Growth Column (62px wide)
-            GameObject tierCol = new GameObject("TierBadge", typeof(RectTransform), typeof(Image));
-            tierCol.transform.SetParent(rowObj.transform, false);
-            RectTransform tcRect = tierCol.GetComponent<RectTransform>();
-            tcRect.anchorMin = new Vector2(0f, 0f);
-            tcRect.anchorMax = new Vector2(0f, 1f);
-            tcRect.offsetMin = new Vector2(4f, 4f);
-            tcRect.offsetMax = new Vector2(64f, -4f);
-            MedievalUITheme.ApplyInnerWell(tierCol.GetComponent<Image>());
+            // Responsive square size so [Dwelling] + [Base | UpgA | UpgB] + [Avail/+Weekly] fit any viewport width
+            float maxSquareByHeight = rowHeight - 10f;
+            float maxSquareByWidth = (wellWidth - 150f) / 4f;
+            float sqSize = Mathf.Clamp(Mathf.Min(maxSquareByHeight, maxSquareByWidth), 46f, 88f);
+            const float sqGap = 8f;
 
-            GameObject tcTxtObj = new GameObject("Txt", typeof(RectTransform), typeof(TextMeshProUGUI));
-            tcTxtObj.transform.SetParent(tierCol.transform, false);
-            StretchFull(tcTxtObj.GetComponent<RectTransform>());
-            var tcTxt = tcTxtObj.GetComponent<TextMeshProUGUI>();
-            tcTxt.alignment = TextAlignmentOptions.Center;
-            tcTxt.fontSize = 12f;
-            tcTxt.raycastTarget = false;
-            tcTxt.text = (hasBase || hasUpg)
-                ? $"<color={MedievalUITheme.HexGold}><b>T{tier}</b></color>\n<size=10.5><color={MedievalUITheme.HexEmerald}>{sharedPool}/+{weeklyGrowth}</color></size>"
-                : $"<color={MedievalUITheme.HexMuted}><b>T{tier}</b></color>\n<size=10><color=#665C50>Locked</color></size>";
+            // 1. LEFT: Square Dwelling Icon
+            float xCursor = 10f;
+            GameObject dwTile = new GameObject("DwellingSquare", typeof(RectTransform), typeof(Image));
+            dwTile.transform.SetParent(rowObj.transform, false);
+            RectTransform dwRect = dwTile.GetComponent<RectTransform>();
+            dwRect.anchorMin = new Vector2(0f, 0.5f);
+            dwRect.anchorMax = new Vector2(0f, 0.5f);
+            dwRect.pivot = new Vector2(0f, 0.5f);
+            dwRect.anchoredPosition = new Vector2(xCursor, 0f);
+            dwRect.sizeDelta = new Vector2(sqSize, sqSize);
+            Image dwFrame = dwTile.GetComponent<Image>();
+            dwFrame.type = Image.Type.Sliced;
+            dwFrame.sprite = hasUpg
+                ? MedievalUITheme.TileFrameBuilt
+                : (hasBase ? MedievalUITheme.BronzeFrameSprite : MedievalUITheme.InnerWellSprite);
+            dwFrame.color = (hasBase || hasUpg) ? Color.white : new Color(0.62f, 0.58f, 0.54f, 0.75f);
 
-            // Container for side-by-side Base (Left) & Upgraded (Right) Cards
-            GameObject pairHolder = new GameObject("PairCards", typeof(RectTransform), typeof(HorizontalLayoutGroup));
-            pairHolder.transform.SetParent(rowObj.transform, false);
-            RectTransform phRect = pairHolder.GetComponent<RectTransform>();
-            phRect.anchorMin = Vector2.zero;
-            phRect.anchorMax = Vector2.one;
-            phRect.offsetMin = new Vector2(70f, 4f);
-            phRect.offsetMax = new Vector2(-4f, -4f);
+            GameObject dwIconObj = new GameObject("DwIcon", typeof(RectTransform), typeof(Image));
+            dwIconObj.transform.SetParent(dwTile.transform, false);
+            RectTransform dwiRect = dwIconObj.GetComponent<RectTransform>();
+            dwiRect.anchorMin = Vector2.zero;
+            dwiRect.anchorMax = Vector2.one;
+            dwiRect.offsetMin = new Vector2(5f, 5f);
+            dwiRect.offsetMax = new Vector2(-5f, -5f);
+            Image dwiImg = dwIconObj.GetComponent<Image>();
+            TownBuildingDefinition activeDw = (hasUpg && upgDw != null) ? upgDw : (baseDw ?? upgDw);
+            dwiImg.sprite = MedievalUITheme.GetSpecificBuildingIcon(activeDw, _currentTown.faction);
+            dwiImg.preserveAspect = true;
+            dwiImg.color = (hasBase || hasUpg) ? Color.white : new Color(0.45f, 0.42f, 0.38f, 0.65f);
+            dwiImg.raycastTarget = false;
 
-            var hlg = pairHolder.GetComponent<HorizontalLayoutGroup>();
-            hlg.spacing = 8f;
-            hlg.childControlWidth = true;
-            hlg.childControlHeight = true;
-            hlg.childForceExpandWidth = true;
-            hlg.childForceExpandHeight = true;
+            EventTrigger dwTrigger = dwTile.AddComponent<EventTrigger>();
+            var dwEnter = new EventTrigger.Entry { eventID = EventTriggerType.PointerEnter };
+            dwEnter.callback.AddListener((_) => ShowDwellingTooltip(dwRect, baseDw, upgDw, tier, hasBase, hasUpg, sharedPool, weeklyGrowth));
+            dwTrigger.triggers.Add(dwEnter);
+            var dwExit = new EventTrigger.Entry { eventID = EventTriggerType.PointerExit };
+            dwExit.callback.AddListener((_) => HideFloatingStatTooltip());
+            dwTrigger.triggers.Add(dwExit);
 
-            // LEFT CARD: Base Creature
-            BuildUnitCard(
-                pairHolder.transform,
-                tier,
-                isUpgraded: false,
+            // 2. CENTER: 3 Pure Square Portrait Tiles Side-by-Side (Base | Upgrade A | Upgrade B)
+            xCursor += sqSize + 16f;
+
+            // Base Square
+            BuildPortraitSquare(
+                rowObj.transform,
+                xPos: xCursor,
+                sqSize: sqSize,
+                tier: tier,
+                variantIndex: 0,
                 isUnlocked: hasBase,
-                lockHint: "Build Dwelling",
+                lockHint: "Build Base Dwelling Required",
                 dwelling: baseDw,
                 creature: baseCreature,
                 costPerUnit: baseCost,
                 availablePool: sharedPool,
-                rowHeight: rowHeight
+                weeklyGrowth: weeklyGrowth
             );
+            xCursor += sqSize + sqGap;
 
-            // RIGHT CARD: Upgraded Creature
-            BuildUnitCard(
-                pairHolder.transform,
-                tier,
-                isUpgraded: true,
+            // Upgrade Variant A Square
+            BuildPortraitSquare(
+                rowObj.transform,
+                xPos: xCursor,
+                sqSize: sqSize,
+                tier: tier,
+                variantIndex: 1,
                 isUnlocked: hasUpg,
-                lockHint: hasBase ? "Upgrade Dwelling Required" : "Build Dwelling",
+                lockHint: hasBase ? "Upgrade Dwelling Required" : "Build Dwelling Required",
                 dwelling: upgDw,
-                creature: upgCreature,
+                creature: upgCreatureA,
                 costPerUnit: upgCost,
                 availablePool: sharedPool,
-                rowHeight: rowHeight
+                weeklyGrowth: weeklyGrowth
             );
+            xCursor += sqSize + sqGap;
+
+            // Upgrade Variant B Square
+            BuildPortraitSquare(
+                rowObj.transform,
+                xPos: xCursor,
+                sqSize: sqSize,
+                tier: tier,
+                variantIndex: 2,
+                isUnlocked: hasUpg,
+                lockHint: hasBase ? "Upgrade Dwelling Required" : "Build Dwelling Required",
+                dwelling: upgDw,
+                creature: upgCreatureB,
+                costPerUnit: upgCost,
+                availablePool: sharedPool,
+                weeklyGrowth: weeklyGrowth
+            );
+            xCursor += sqSize + 12f;
+
+            // 3. RIGHT: Clean "Available / +Weekly" Readout (matching "17 / +34" in HoMM V reference)
+            GameObject growthObj = new GameObject("PoolGrowthReadout", typeof(RectTransform), typeof(TextMeshProUGUI));
+            growthObj.transform.SetParent(rowObj.transform, false);
+            RectTransform grRect = growthObj.GetComponent<RectTransform>();
+            grRect.anchorMin = new Vector2(0f, 0f);
+            grRect.anchorMax = new Vector2(1f, 1f);
+            grRect.offsetMin = new Vector2(xCursor, 4f);
+            grRect.offsetMax = new Vector2(-8f, -4f);
+
+            TextMeshProUGUI grTxt = growthObj.GetComponent<TextMeshProUGUI>();
+            grTxt.fontSize = 14.5f;
+            grTxt.fontStyle = FontStyles.Italic;
+            grTxt.alignment = TextAlignmentOptions.MidlineLeft;
+            grTxt.textWrappingMode = TextWrappingModes.NoWrap;
+            grTxt.raycastTarget = false;
+
+            if (hasBase || hasUpg)
+            {
+                grTxt.text = $"<color={MedievalUITheme.HexIvory}>{sharedPool}</color> <color={MedievalUITheme.HexMuted}>/ +{weeklyGrowth}</color>";
+            }
+            else
+            {
+                int baseGrowth = baseDw != null ? baseDw.baseWeeklyGrowth : 0;
+                grTxt.text = $"<color=#6A6054>0 / +{baseGrowth}</color>";
+            }
         }
 
-        private void BuildUnitCard(
+        private static Sprite ResolveSquarePortraitSprite(CreatureData creature)
+        {
+            if (creature == null) return null;
+            // DefaultTroop is the universal placeholder for missing troop assets — keep its square portrait clean & blank
+            if (IsDefaultPlaceholderTroop(creature)) return null;
+            return MedievalUITheme.LoadRealCreaturePortrait(creature);
+        }
+
+        private static bool IsDefaultPlaceholderTroop(CreatureData creature)
+        {
+            if (creature == null) return true;
+            if (creature == _cachedSingleDefaultTroop) return true;
+            string n = (creature.name ?? "").Trim();
+            return string.Equals(n, "DefaultTroop", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private void BuildPortraitSquare(
             Transform parent,
+            float xPos,
+            float sqSize,
             int tier,
-            bool isUpgraded,
+            int variantIndex,
             bool isUnlocked,
             string lockHint,
             TownBuildingDefinition dwelling,
             CreatureData creature,
             int costPerUnit,
             int availablePool,
-            float rowHeight)
+            int weeklyGrowth)
         {
-            bool isSelected = isUnlocked && _selectedTier == tier && _selectedIsUpgraded == isUpgraded;
+            bool isSelected = isUnlocked && _selectedTier == tier && _selectedVariantIndex == variantIndex;
 
-            GameObject cardObj = new GameObject(isUpgraded ? $"Upg_T{tier}" : $"Base_T{tier}", typeof(RectTransform), typeof(Image), typeof(Button));
-            cardObj.transform.SetParent(parent, false);
+            GameObject sqObj = new GameObject($"UnitSq_T{tier}_V{variantIndex}", typeof(RectTransform), typeof(Image), typeof(Button));
+            sqObj.transform.SetParent(parent, false);
+            RectTransform sqRect = sqObj.GetComponent<RectTransform>();
+            sqRect.anchorMin = new Vector2(0f, 0.5f);
+            sqRect.anchorMax = new Vector2(0f, 0.5f);
+            sqRect.pivot = new Vector2(0f, 0.5f);
+            sqRect.anchoredPosition = new Vector2(xPos, 0f);
+            sqRect.sizeDelta = new Vector2(sqSize, sqSize);
 
-            Image cardBg = cardObj.GetComponent<Image>();
-            if (isUnlocked)
+            // Recessed portrait well backing (clean default blank slot when creature has no real PNG assigned)
+            Image sqBg = sqObj.GetComponent<Image>();
+            MedievalUITheme.ApplyInnerWell(sqBg);
+            if (isSelected)
             {
-                MedievalUITheme.ApplyIronPanel(cardBg);
-                cardBg.color = isSelected ? new Color(1.18f, 1.08f, 0.88f, 1f) : Color.white;
+                sqBg.color = new Color(1.25f, 1.12f, 0.85f, 1f);
+            }
+            else if (isUnlocked)
+            {
+                sqBg.color = new Color(0.95f, 0.92f, 0.88f, 1f);
             }
             else
             {
-                MedievalUITheme.ApplyInnerWell(cardBg);
-                cardBg.color = new Color(0.70f, 0.65f, 0.60f, 0.82f);
+                sqBg.color = new Color(0.55f, 0.50f, 0.46f, 0.72f);
             }
 
+            // Border Trim: Golden Selection Border (like reference) OR Subtle Upgrade / Bronze Trim
+            Outline border = sqObj.AddComponent<Outline>();
             if (isSelected)
             {
-                Outline selOutline = cardObj.AddComponent<Outline>();
-                selOutline.effectColor = MedievalUITheme.GoldHighlight;
-                selOutline.effectDistance = new Vector2(2.4f, -2.4f);
+                border.effectColor = MedievalUITheme.GoldHighlight;
+                border.effectDistance = new Vector2(2.6f, -2.6f);
+            }
+            else if (isUnlocked)
+            {
+                border.effectColor = variantIndex == 2
+                    ? new Color(0.52f, 0.82f, 0.98f, 0.80f)
+                    : (variantIndex == 1 ? new Color(0.86f, 0.70f, 0.36f, 0.80f) : new Color(0.55f, 0.44f, 0.26f, 0.70f));
+                border.effectDistance = new Vector2(1.5f, -1.5f);
+            }
+            else
+            {
+                border.effectColor = new Color(0.28f, 0.24f, 0.20f, 0.55f);
+                border.effectDistance = new Vector2(1.2f, -1.2f);
             }
 
-            float portSize = Mathf.Clamp(rowHeight - 22f, 48f, 74f);
-
-            // Square Portrait Icon
-            GameObject portBox = new GameObject("PortraitBox", typeof(RectTransform), typeof(Image));
-            portBox.transform.SetParent(cardObj.transform, false);
-            RectTransform pbRect = portBox.GetComponent<RectTransform>();
-            pbRect.anchorMin = new Vector2(0f, 0.5f);
-            pbRect.anchorMax = new Vector2(0f, 0.5f);
-            pbRect.pivot = new Vector2(0f, 0.5f);
-            pbRect.anchoredPosition = new Vector2(8f, 0f);
-            pbRect.sizeDelta = new Vector2(portSize, portSize);
-            MedievalUITheme.ApplyInnerWell(portBox.GetComponent<Image>());
-
-            GameObject portImgObj = new GameObject("Icon", typeof(RectTransform), typeof(Image));
-            portImgObj.transform.SetParent(portBox.transform, false);
-            RectTransform piRect = portImgObj.GetComponent<RectTransform>();
-            piRect.anchorMin = Vector2.zero;
-            piRect.anchorMax = Vector2.one;
-            piRect.offsetMin = new Vector2(3f, 3f);
-            piRect.offsetMax = new Vector2(-3f, -3f);
-            Image pImg = portImgObj.GetComponent<Image>();
-            pImg.sprite = MedievalUITheme.GetCreaturePlaceholderIcon(_currentTown.faction, tier, isUpgraded);
-            pImg.preserveAspect = true;
-            pImg.color = isUnlocked ? Color.white : new Color(0.50f, 0.46f, 0.42f, 0.85f);
-            pImg.raycastTarget = false;
-
-            // Lock badge on portrait when locked
-            if (!isUnlocked)
+            // Real Creature PNG/Sprite ONLY (if missing/null or DefaultTroop fallback, leave clean blank recessed square)
+            Sprite realPortrait = ResolveSquarePortraitSprite(creature);
+            if (realPortrait != null)
             {
-                GameObject lockObj = new GameObject("Lock", typeof(RectTransform), typeof(Image));
-                lockObj.transform.SetParent(portBox.transform, false);
+                GameObject portImgObj = new GameObject("Portrait", typeof(RectTransform), typeof(Image));
+                portImgObj.transform.SetParent(sqObj.transform, false);
+                RectTransform piRect = portImgObj.GetComponent<RectTransform>();
+                piRect.anchorMin = Vector2.zero;
+                piRect.anchorMax = Vector2.one;
+                piRect.offsetMin = new Vector2(4f, 4f);
+                piRect.offsetMax = new Vector2(-4f, -4f);
+                Image pImg = portImgObj.GetComponent<Image>();
+                pImg.sprite = realPortrait;
+                pImg.preserveAspect = true;
+                pImg.color = isUnlocked ? Color.white : new Color(0.45f, 0.42f, 0.38f, 0.72f);
+                pImg.raycastTarget = false;
+            }
+
+            // Top-Right Upgrade Badge (Upgrade A = Gilded Chevron, Upgrade B = Silver-Azure Double Chevron)
+            if (variantIndex > 0)
+            {
+                GameObject upgBadgeObj = new GameObject("UpgradeBadge", typeof(RectTransform), typeof(Image));
+                upgBadgeObj.transform.SetParent(sqObj.transform, false);
+                RectTransform ubRect = upgBadgeObj.GetComponent<RectTransform>();
+                ubRect.anchorMin = new Vector2(1f, 1f);
+                ubRect.anchorMax = new Vector2(1f, 1f);
+                ubRect.pivot = new Vector2(1f, 1f);
+                ubRect.anchoredPosition = new Vector2(-3f, -3f);
+                ubRect.sizeDelta = new Vector2(17f, 17f);
+                Image ubImg = upgBadgeObj.GetComponent<Image>();
+                ubImg.sprite = variantIndex == 2 ? MedievalUITheme.IconUpgradeBadgeB : MedievalUITheme.IconUpgradeBadgeA;
+                ubImg.preserveAspect = true;
+                ubImg.color = isUnlocked ? Color.white : new Color(0.55f, 0.52f, 0.48f, 0.65f);
+                ubImg.raycastTarget = false;
+            }
+
+            if (isUnlocked)
+            {
+                // Bottom-Right Available Count Overlay (matching "17" in bottom-right of each portrait square)
+                GameObject cntBg = new GameObject("CountOverlayBg", typeof(RectTransform), typeof(Image));
+                cntBg.transform.SetParent(sqObj.transform, false);
+                RectTransform cbRect = cntBg.GetComponent<RectTransform>();
+                cbRect.anchorMin = new Vector2(1f, 0f);
+                cbRect.anchorMax = new Vector2(1f, 0f);
+                cbRect.pivot = new Vector2(1f, 0f);
+                cbRect.anchoredPosition = new Vector2(-3f, 3f);
+                cbRect.sizeDelta = new Vector2(Mathf.Min(34f, sqSize * 0.52f), 17f);
+                Image cbImg = cntBg.GetComponent<Image>();
+                cbImg.color = new Color(0.05f, 0.04f, 0.03f, 0.82f);
+                cbImg.raycastTarget = false;
+
+                GameObject cntObj = new GameObject("CountTxt", typeof(RectTransform), typeof(TextMeshProUGUI));
+                cntObj.transform.SetParent(cntBg.transform, false);
+                StretchFull(cntObj.GetComponent<RectTransform>());
+                TextMeshProUGUI cntTxt = cntObj.GetComponent<TextMeshProUGUI>();
+                cntTxt.text = $"<b>{availablePool}</b>";
+                cntTxt.fontSize = 11.5f;
+                cntTxt.color = availablePool > 0 ? Color.white : MedievalUITheme.IvoryMuted;
+                cntTxt.alignment = TextAlignmentOptions.MidlineRight;
+                cntTxt.margin = new Vector4(2f, 0f, 3f, 0f);
+                cntTxt.raycastTarget = false;
+            }
+            else
+            {
+                // Subtle Lock Overlay in Bottom-Left when dwelling/upgrade is unbuilt
+                GameObject lockObj = new GameObject("LockOverlay", typeof(RectTransform), typeof(Image));
+                lockObj.transform.SetParent(sqObj.transform, false);
                 RectTransform lRect = lockObj.GetComponent<RectTransform>();
-                lRect.anchorMin = new Vector2(1f, 0f);
-                lRect.anchorMax = new Vector2(1f, 0f);
-                lRect.pivot = new Vector2(1f, 0f);
-                lRect.anchoredPosition = new Vector2(-3f, 3f);
-                lRect.sizeDelta = new Vector2(18f, 18f);
+                lRect.anchorMin = new Vector2(0f, 0f);
+                lRect.anchorMax = new Vector2(0f, 0f);
+                lRect.pivot = new Vector2(0f, 0f);
+                lRect.anchoredPosition = new Vector2(4f, 4f);
+                lRect.sizeDelta = new Vector2(16f, 16f);
                 Image lImg = lockObj.GetComponent<Image>();
                 lImg.sprite = MedievalUITheme.IconLock;
                 lImg.preserveAspect = true;
+                lImg.color = new Color(0.82f, 0.76f, 0.68f, 0.72f);
                 lImg.raycastTarget = false;
             }
 
-            float textLeft = portSize + 16f;
-            string cName = MedievalUITheme.SanitizeAscii(creature != null ? creature.CreatureName : $"Tier {tier}{(isUpgraded ? " Up" : "")}");
-
-            // Creature Name
-            GameObject nameObj = new GameObject("Name", typeof(RectTransform), typeof(TextMeshProUGUI));
-            nameObj.transform.SetParent(cardObj.transform, false);
-            RectTransform nRect = nameObj.GetComponent<RectTransform>();
-            nRect.anchorMin = new Vector2(0f, 0.50f);
-            nRect.anchorMax = new Vector2(1f, 0.94f);
-            nRect.offsetMin = new Vector2(textLeft, 0f);
-            nRect.offsetMax = new Vector2(-28f, 0f);
-            var nTxt = nameObj.GetComponent<TextMeshProUGUI>();
-            nTxt.text = $"<b>{cName}</b>";
-            nTxt.fontSize = 13.5f;
-            nTxt.color = isUnlocked ? (isSelected ? MedievalUITheme.GoldHighlight : MedievalUITheme.IvoryLight) : MedievalUITheme.IvoryMuted;
-            nTxt.alignment = TextAlignmentOptions.MidlineLeft;
-            nTxt.textWrappingMode = TextWrappingModes.NoWrap;
-            nTxt.overflowMode = TextOverflowModes.Ellipsis;
-            nTxt.raycastTarget = false;
-
-            // Bottom Row: Gold Coin Icon + Cost + Pool OR Lock Hint
-            if (isUnlocked)
-            {
-                GameObject coinObj = new GameObject("Coin", typeof(RectTransform), typeof(Image));
-                coinObj.transform.SetParent(cardObj.transform, false);
-                RectTransform coRect = coinObj.GetComponent<RectTransform>();
-                coRect.anchorMin = new Vector2(0f, 0.25f);
-                coRect.anchorMax = new Vector2(0f, 0.25f);
-                coRect.pivot = new Vector2(0f, 0.5f);
-                coRect.anchoredPosition = new Vector2(textLeft, 0f);
-                coRect.sizeDelta = new Vector2(16f, 16f);
-                Image coImg = coinObj.GetComponent<Image>();
-                coImg.sprite = MedievalUITheme.IconGold;
-                coImg.preserveAspect = true;
-                coImg.raycastTarget = false;
-
-                GameObject subObj = new GameObject("CostPool", typeof(RectTransform), typeof(TextMeshProUGUI));
-                subObj.transform.SetParent(cardObj.transform, false);
-                RectTransform sRect = subObj.GetComponent<RectTransform>();
-                sRect.anchorMin = new Vector2(0f, 0.06f);
-                sRect.anchorMax = new Vector2(1f, 0.48f);
-                sRect.offsetMin = new Vector2(textLeft + 20f, 0f);
-                sRect.offsetMax = new Vector2(-8f, 0f);
-                var sTxt = subObj.GetComponent<TextMeshProUGUI>();
-                sTxt.text = $"<color={MedievalUITheme.HexGold}><b>{costPerUnit:N0}</b></color>  |  <color={MedievalUITheme.HexEmerald}>Avail: <b>{availablePool}</b></color>";
-                sTxt.fontSize = 11.5f;
-                sTxt.alignment = TextAlignmentOptions.MidlineLeft;
-                sTxt.raycastTarget = false;
-            }
-            else
-            {
-                GameObject lockTxtObj = new GameObject("LockHint", typeof(RectTransform), typeof(TextMeshProUGUI));
-                lockTxtObj.transform.SetParent(cardObj.transform, false);
-                RectTransform ltRect = lockTxtObj.GetComponent<RectTransform>();
-                ltRect.anchorMin = new Vector2(0f, 0.06f);
-                ltRect.anchorMax = new Vector2(1f, 0.48f);
-                ltRect.offsetMin = new Vector2(textLeft, 0f);
-                ltRect.offsetMax = new Vector2(-8f, 0f);
-                var ltTxt = lockTxtObj.GetComponent<TextMeshProUGUI>();
-                ltTxt.text = $"<color=#9C8C78><i>{lockHint}</i></color>";
-                ltTxt.fontSize = 11f;
-                ltTxt.alignment = TextAlignmentOptions.MidlineLeft;
-                ltTxt.raycastTarget = false;
-            }
-
-            // Compact [?] Info Badge in top-right corner for quick hover stats
-            GameObject infoObj = new GameObject("InfoBadge", typeof(RectTransform), typeof(Image));
-            infoObj.transform.SetParent(cardObj.transform, false);
-            RectTransform infRect = infoObj.GetComponent<RectTransform>();
-            infRect.anchorMin = new Vector2(1f, 1f);
-            infRect.anchorMax = new Vector2(1f, 1f);
-            infRect.pivot = new Vector2(1f, 1f);
-            infRect.anchoredPosition = new Vector2(-5f, -5f);
-            infRect.sizeDelta = new Vector2(20f, 20f);
-            MedievalUITheme.ApplyInnerWell(infoObj.GetComponent<Image>());
-
-            GameObject infTxtObj = new GameObject("Q", typeof(RectTransform), typeof(TextMeshProUGUI));
-            infTxtObj.transform.SetParent(infoObj.transform, false);
-            StretchFull(infTxtObj.GetComponent<RectTransform>());
-            var infTxt = infTxtObj.GetComponent<TextMeshProUGUI>();
-            infTxt.text = "<b>?</b>";
-            infTxt.fontSize = 11f;
-            infTxt.color = MedievalUITheme.BronzeBright;
-            infTxt.alignment = TextAlignmentOptions.Center;
-            infTxt.raycastTarget = false;
-
-            RectTransform cardRect = cardObj.GetComponent<RectTransform>();
-            EventTrigger infoTrigger = infoObj.AddComponent<EventTrigger>();
-            var infoEnter = new EventTrigger.Entry { eventID = EventTriggerType.PointerEnter };
-            infoEnter.callback.AddListener((_) => ShowFloatingStatTooltip(cardRect, creature, dwelling, tier, isUpgraded, costPerUnit, availablePool));
-            infoTrigger.triggers.Add(infoEnter);
-            var infoExit = new EventTrigger.Entry { eventID = EventTriggerType.PointerExit };
-            infoExit.callback.AddListener((_) => HideFloatingStatTooltip());
-            infoTrigger.triggers.Add(infoExit);
-
-            // Card Click (Left = Select for Purchase; Right = Floating Stat Tooltip)
-            Button btn = cardObj.GetComponent<Button>();
+            // Single Left-Click Selection -> highlights square, updates footer, shows gilded title & live 3D model
+            Button btn = sqObj.GetComponent<Button>();
             btn.interactable = isUnlocked;
             if (isUnlocked)
             {
                 btn.onClick.AddListener(() =>
                 {
-                    SelectCard(tier, isUpgraded, dwelling, creature, costPerUnit, availablePool, rebuildHighlight: true);
+                    SelectSquare(tier, variantIndex, dwelling, creature, costPerUnit, availablePool, rebuildHighlight: true);
                 });
             }
 
-            EventTrigger cardTrigger = cardObj.AddComponent<EventTrigger>();
-            var rClick = new EventTrigger.Entry { eventID = EventTriggerType.PointerClick };
-            rClick.callback.AddListener((data) =>
+            // Hover & Right-Click Floating Stat Tooltip
+            EventTrigger trigger = sqObj.AddComponent<EventTrigger>();
+
+            var pEnter = new EventTrigger.Entry { eventID = EventTriggerType.PointerEnter };
+            pEnter.callback.AddListener((_) =>
+            {
+                ShowFloatingStatTooltip(sqRect, creature, dwelling, tier, variantIndex, isUnlocked, lockHint, costPerUnit, availablePool, weeklyGrowth);
+            });
+            trigger.triggers.Add(pEnter);
+
+            var pClick = new EventTrigger.Entry { eventID = EventTriggerType.PointerClick };
+            pClick.callback.AddListener((data) =>
             {
                 var pData = (PointerEventData)data;
                 if (pData.button == PointerEventData.InputButton.Right)
                 {
-                    ShowFloatingStatTooltip(cardRect, creature, dwelling, tier, isUpgraded, costPerUnit, availablePool);
+                    ShowFloatingStatTooltip(sqRect, creature, dwelling, tier, variantIndex, isUnlocked, lockHint, costPerUnit, availablePool, weeklyGrowth);
                 }
             });
-            cardTrigger.triggers.Add(rClick);
+            trigger.triggers.Add(pClick);
 
-            var cExit = new EventTrigger.Entry { eventID = EventTriggerType.PointerExit };
-            cExit.callback.AddListener((_) => HideFloatingStatTooltip());
-            cardTrigger.triggers.Add(cExit);
+            var pExit = new EventTrigger.Entry { eventID = EventTriggerType.PointerExit };
+            pExit.callback.AddListener((_) => HideFloatingStatTooltip());
+            trigger.triggers.Add(pExit);
         }
 
-        private void SelectCard(int tier, bool isUpgraded, TownBuildingDefinition dwelling, CreatureData creature, int costPerUnit, int availablePool, bool rebuildHighlight)
+        private void SelectSquare(
+            int tier,
+            int variantIndex,
+            TownBuildingDefinition dwelling,
+            CreatureData creature,
+            int costPerUnit,
+            int availablePool,
+            bool rebuildHighlight)
         {
             _selectedTier = tier;
-            _selectedIsUpgraded = isUpgraded;
+            _selectedVariantIndex = variantIndex;
+            _selectedIsUpgraded = variantIndex > 0;
             _selectedDwelling = dwelling;
             _selectedCreature = creature;
             _selectedCostPerUnit = costPerUnit;
@@ -1000,13 +1772,49 @@ namespace HommClone.Towns.UI
 
             if (rebuildHighlight)
             {
-                // Refresh gold highlight borders without losing selection
                 RefreshList();
             }
             else
             {
                 RefreshFooterUI(playerRes);
+                UpdateOpenStageHeaderAndPreview();
             }
+        }
+
+        private void UpdateOpenStageHeaderAndPreview()
+        {
+            if (_openStageCreatureTitleText != null)
+            {
+                if (_selectedTier > 0)
+                {
+                    _openStageCreatureTitleText.text = FormatCreatureTitle(_selectedCreature, _selectedTier, _selectedVariantIndex);
+                }
+                else
+                {
+                    _openStageCreatureTitleText.text = "";
+                }
+            }
+
+            InvokeCreaturePreviewHook(_selectedTier > 0 ? (_selectedCreature ?? LoadSingleDefaultTroop()) : null);
+        }
+
+        private static string FormatCreatureTitle(CreatureData creature, int tier, int variantIndex)
+        {
+            bool isDefault = IsDefaultPlaceholderTroop(creature);
+            string rawName = (creature != null && !string.IsNullOrEmpty(creature.CreatureName) &&
+                              !string.Equals(creature.CreatureName, "New Creature", StringComparison.OrdinalIgnoreCase))
+                ? MedievalUITheme.SanitizeAscii(creature.CreatureName)
+                : (isDefault ? $"Default Troop (T{tier})" : $"Tier {tier} Unit");
+
+            if (variantIndex == 1 && (isDefault || MedievalUITheme.GetUpgradeRank(creature) == 0))
+            {
+                return $"{rawName} - Upgrade A";
+            }
+            if (variantIndex == 2 && (isDefault || MedievalUITheme.GetUpgradeRank(creature) < 2))
+            {
+                return $"{rawName} - Upgrade B";
+            }
+            return rawName;
         }
 
         private PlayerResources GetActivePlayerResources()
@@ -1049,22 +1857,33 @@ namespace HommClone.Towns.UI
 
             if (_footerPortraitImg != null)
             {
-                _footerPortraitImg.sprite = MedievalUITheme.GetCreaturePlaceholderIcon(_currentTown.faction, _selectedTier, _selectedIsUpgraded);
+                Sprite realPortrait = ResolveSquarePortraitSprite(_selectedCreature);
+                _footerPortraitImg.gameObject.SetActive(realPortrait != null);
+                if (realPortrait != null) _footerPortraitImg.sprite = realPortrait;
             }
 
-            string cName = MedievalUITheme.SanitizeAscii(_selectedCreature != null ? _selectedCreature.CreatureName : $"Tier {_selectedTier} Unit");
+            string cName = FormatCreatureTitle(_selectedCreature, _selectedTier, _selectedVariantIndex);
+            string nameHex = _selectedVariantIndex == 2
+                ? MedievalUITheme.HexAzure
+                : (_selectedVariantIndex == 1 ? MedievalUITheme.HexGold : MedievalUITheme.HexIvory);
             string targetStr = _visitingHero != null
-                ? $"-> Visiting Hero ({MedievalUITheme.SanitizeAscii(_visitingHero.heroName)})"
-                : $"-> Town Garrison";
+                ? $"-> Hero ({MedievalUITheme.SanitizeAscii(_visitingHero.heroName)})"
+                : "-> Town Garrison";
+
             if (_footerNameText != null)
             {
-                _footerNameText.text = $"<color={MedievalUITheme.HexGold}><b>{cName}</b></color>\n<size=11.5><color={MedievalUITheme.HexMuted}>{targetStr}</color></size>\n<size=11.5><color={MedievalUITheme.HexEmerald}>Pool: {_selectedAvailablePool}</color>  |  <color={MedievalUITheme.HexGold}>{_selectedCostPerUnit:N0}g each</color></size>";
+                _footerNameText.text =
+                    $"<color={nameHex}><b>{cName}</b></color>\n" +
+                    $"<size=10.5><color={MedievalUITheme.HexMuted}>{targetStr}</color></size>\n" +
+                    $"<size=11><color={MedievalUITheme.HexEmerald}>Avail: {_selectedAvailablePool}</color> | <color={MedievalUITheme.HexGold}>{_selectedCostPerUnit:N0}g</color></size>";
             }
 
             int totalGold = _selectedQuantity * _selectedCostPerUnit;
             if (_footerQtyText != null)
             {
-                _footerQtyText.text = $"<color={MedievalUITheme.HexIvory}><b>x{_selectedQuantity}</b></color>\n<size=11><color={MedievalUITheme.HexGold}>{totalGold:N0}g</color></size>";
+                _footerQtyText.text =
+                    $"<color={MedievalUITheme.HexIvory}><b>x{_selectedQuantity}</b></color>\n" +
+                    $"<size=10.5><color={MedievalUITheme.HexGold}>{totalGold:N0}g</color></size>";
             }
 
             bool canAdjust = maxAfford > 0;
@@ -1098,21 +1917,41 @@ namespace HommClone.Towns.UI
                 return;
             }
 
-            // Guarantee non-null CreatureData even if upgraded asset is missing
+            // Guarantee non-null CreatureData using the single consistent DefaultTroop fallback
             CreatureData creatureToRecruit = _selectedCreature;
             if (creatureToRecruit == null)
             {
                 var allCreatures = GetSafeAllCreatures();
                 CreatureData baseFallback = FindBaseCreatureForTier(allCreatures, _selectedTier);
-                creatureToRecruit = _selectedIsUpgraded
-                    ? ResolveUpgradedCreature(_currentTown, _selectedTier, baseFallback, allCreatures)
-                    : baseFallback;
+                if (_selectedVariantIndex == 1)
+                {
+                    creatureToRecruit = ResolveUpgradedCreature(_currentTown, _selectedTier, 1, baseFallback, null, allCreatures);
+                }
+                else if (_selectedVariantIndex == 2)
+                {
+                    CreatureData upgA = ResolveUpgradedCreature(_currentTown, _selectedTier, 1, baseFallback, null, allCreatures);
+                    creatureToRecruit = ResolveUpgradedCreature(_currentTown, _selectedTier, 2, baseFallback, upgA, allCreatures);
+                }
+                else
+                {
+                    creatureToRecruit = baseFallback;
+                }
+            }
+
+            if (creatureToRecruit == null)
+            {
+                creatureToRecruit = LoadSingleDefaultTroop();
             }
 
             if (creatureToRecruit == null)
             {
                 Debug.LogWarning("[TownRecruitmentUI] No valid CreatureData asset available to recruit.");
                 return;
+            }
+
+            if (_selectedVariantIndex > 0)
+            {
+                MedievalUITheme.RegisterFallbackUpgradeRank(creatureToRecruit, _selectedVariantIndex);
             }
 
             if (!DeductSharedTierReserve(_currentTown, _selectedTier, _selectedIsUpgraded, count))
@@ -1126,12 +1965,12 @@ namespace HommClone.Towns.UI
             if (_visitingHero != null)
             {
                 AddArmyUnits(_visitingHero.army, creatureToRecruit, count);
-                Debug.Log($"[TownRecruitmentUI] Recruited {count}x {creatureToRecruit.CreatureName} into Hero '{_visitingHero.heroName}'!");
+                Debug.Log($"[TownRecruitmentUI] Recruited {count}x {creatureToRecruit.CreatureName} (Variant {_selectedVariantIndex}) into Hero '{_visitingHero.heroName}'!");
             }
             else
             {
                 AddArmyUnits(_currentTown.garrisonArmy, creatureToRecruit, count);
-                Debug.Log($"[TownRecruitmentUI] Recruited {count}x {creatureToRecruit.CreatureName} into Garrison of '{_currentTown.townName}'!");
+                Debug.Log($"[TownRecruitmentUI] Recruited {count}x {creatureToRecruit.CreatureName} (Variant {_selectedVariantIndex}) into Garrison of '{_currentTown.townName}'!");
             }
 
             if (HommClone.Audio.AudioManager.Instance != null)
@@ -1167,8 +2006,7 @@ namespace HommClone.Towns.UI
 
             foreach (var slot in army)
             {
-                if (slot != null && slot.creatureData != null &&
-                    (slot.creatureData == creature || slot.creatureData.CreatureName == creature.CreatureName))
+                if (slot != null && slot.creatureData != null && slot.creatureData == creature)
                 {
                     slot.count += count;
                     return;
@@ -1215,74 +2053,143 @@ namespace HommClone.Towns.UI
             return result;
         }
 
+        /// <summary>
+        /// Loads the single designated default fallback troop (Resources/Creatures/DefaultTroop.asset,
+        /// with Editor fallback to Assets/Prefabs/CreaturePrefabs/DefaultTroop.asset, and final safety net Peasant).
+        /// Never selects random creatures or TestTroop* assets.
+        /// </summary>
+        public static CreatureData LoadSingleDefaultTroop()
+        {
+            if (_cachedSingleDefaultTroop != null) return _cachedSingleDefaultTroop;
+
+            _cachedSingleDefaultTroop = Resources.Load<CreatureData>("Creatures/DefaultTroop");
+#if UNITY_EDITOR
+            if (_cachedSingleDefaultTroop == null)
+            {
+                _cachedSingleDefaultTroop = AssetDatabase.LoadAssetAtPath<CreatureData>("Assets/Resources/Creatures/DefaultTroop.asset")
+                    ?? AssetDatabase.LoadAssetAtPath<CreatureData>("Assets/Prefabs/CreaturePrefabs/DefaultTroop.asset");
+            }
+#endif
+            if (_cachedSingleDefaultTroop == null)
+            {
+                _cachedSingleDefaultTroop = Resources.Load<CreatureData>("Creatures/Haven/Tier_1/Peasant");
+            }
+
+            return _cachedSingleDefaultTroop;
+        }
+
+        /// <summary>
+        /// Loads the single designated default 3D troop model prefab when a CreatureData has no Prefab assigned
+        /// (Resources/Creatures/TroopPrefab, falling back to Peasant.Prefab or HeroSerge).
+        /// </summary>
+        private static GameObject LoadSingleDefaultTroopPrefab()
+        {
+            if (_cachedSingleDefaultTroopPrefab != null) return _cachedSingleDefaultTroopPrefab;
+
+            _cachedSingleDefaultTroopPrefab = Resources.Load<GameObject>("Creatures/TroopPrefab");
+#if UNITY_EDITOR
+            if (_cachedSingleDefaultTroopPrefab == null)
+            {
+                _cachedSingleDefaultTroopPrefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Resources/Creatures/TroopPrefab.prefab")
+                    ?? AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Prefabs/CreaturePrefabs/TroopPrefab.prefab");
+            }
+#endif
+            if (_cachedSingleDefaultTroopPrefab == null)
+            {
+                CreatureData peasant = Resources.Load<CreatureData>("Creatures/Haven/Tier_1/Peasant");
+                if (peasant != null && peasant.Prefab != null)
+                {
+                    _cachedSingleDefaultTroopPrefab = peasant.Prefab;
+                }
+            }
+            if (_cachedSingleDefaultTroopPrefab == null)
+            {
+                _cachedSingleDefaultTroopPrefab = MedievalUITheme.LoadDefaultHeroModelPrefab();
+            }
+
+            return _cachedSingleDefaultTroopPrefab;
+        }
+
+        private static bool IsExcludedTestOrPlaceholderAsset(CreatureData c)
+        {
+            if (c == null) return true;
+            string n = (c.name ?? "").ToLowerInvariant();
+            string cn = (c.CreatureName ?? "").ToLowerInvariant();
+            if (n.Contains("testtroop") || cn.Contains("testtroop")) return true;
+            if (n == "defaulttroop") return true;
+            return false;
+        }
+
         private CreatureData FindBaseCreatureForTier(List<CreatureData> pool, int tier)
         {
             Faction targetFaction = _currentTown != null ? _currentTown.faction : Faction.Haven;
 
             if (pool != null && pool.Count > 0)
             {
-                var match = pool.Find(c => c != null && c.FactionType == targetFaction && c.Tier == tier);
-                if (match != null) return match;
+                var matches = pool.FindAll(c =>
+                    c != null &&
+                    !IsExcludedTestOrPlaceholderAsset(c) &&
+                    c.FactionType == targetFaction &&
+                    c.Tier == tier);
+
+                if (matches.Count > 0)
+                {
+                    matches.Sort((a, b) => string.CompareOrdinal(a.name, b.name));
+                    return matches[0];
+                }
 
                 if (targetFaction == Faction.Necropolis && tier == 1)
                 {
-                    var skel = pool.Find(c => c != null && (c.CreatureName.ToLower().Contains("skeleton") || c.name.ToLower().Contains("skeleton")));
+                    var skel = pool.Find(c =>
+                        c != null &&
+                        !IsExcludedTestOrPlaceholderAsset(c) &&
+                        (c.CreatureName.ToLowerInvariant().Contains("skeleton") || c.name.ToLowerInvariant().Contains("skeleton")));
                     if (skel != null) return skel;
                 }
-
-                var tierMatch = pool.Find(c => c != null && c.Tier == tier);
-                if (tierMatch != null) return tierMatch;
-
-                return pool[0];
             }
 
-            var gdm = GameDataManager.GetOrCreateInstance();
-            if (gdm != null)
-            {
-                var targetHero = (targetFaction == Faction.Necropolis) ? gdm.player2Hero : gdm.player1Hero;
-                if (targetHero != null && targetHero.army != null)
-                {
-                    var slot = targetHero.army.Find(s => s != null && s.creatureData != null && s.creatureData.Tier == tier);
-                    if (slot != null) return slot.creatureData;
-                }
-            }
-
-            return null;
+            // Consistent single default fallback (no cross-faction or random creature selection)
+            return LoadSingleDefaultTroop();
         }
 
         /// <summary>
-        /// Deterministic, null-safe resolver for Upgraded tier creatures.
-        /// Uses a real distinct upgraded faction/tier CreatureData if present; otherwise deterministically picks
-        /// a valid non-null fallback from SaveSystem.GetAllCreatures() seeded by faction + tier so recruitment
-        /// and tooltips never throw NullReferenceException.
+        /// Null-safe dual-upgrade resolver for Upgrade Variant A (variantIndex = 1) and Upgrade Variant B (variantIndex = 2).
+        /// Uses a real distinct upgraded CreatureData asset of the exact faction & tier if present;
+        /// otherwise consistently returns the single designated DefaultTroop (never random or TestTroop* assets).
         /// </summary>
-        private static CreatureData ResolveUpgradedCreature(TownData town, int tier, CreatureData baseCreature, List<CreatureData> allCreatures = null)
+        public static CreatureData ResolveUpgradedCreature(
+            TownData town,
+            int tier,
+            int variantIndex,
+            CreatureData baseCreature,
+            CreatureData excludeCreature = null,
+            List<CreatureData> allCreatures = null)
         {
             var pool = allCreatures ?? GetSafeAllCreatures();
-            if (pool == null || pool.Count == 0)
-            {
-                return baseCreature;
-            }
-
             Faction faction = town != null ? town.faction : Faction.Haven;
 
-            // 1. Prefer a distinct creature of the same faction & tier (real upgraded asset)
-            var exactUpgrade = pool.Find(c => c != null && c != baseCreature && c.FactionType == faction && c.Tier == tier);
-            if (exactUpgrade != null) return exactUpgrade;
-
-            // 2. Deterministic fallback from distinct creatures (preferring same faction first, then full pool)
-            var distinctSameFaction = pool.FindAll(c => c != null && c != baseCreature && c.FactionType == faction);
-            var fallbackList = distinctSameFaction.Count > 0
-                ? distinctSameFaction
-                : pool.FindAll(c => c != null && c != baseCreature);
-
-            if (fallbackList.Count > 0)
+            if (pool != null && pool.Count > 0)
             {
-                int seed = Mathf.Abs(((int)faction * 31) + (tier * 17));
-                return fallbackList[seed % fallbackList.Count];
+                var exactSiblings = pool.FindAll(c =>
+                    c != null &&
+                    !IsExcludedTestOrPlaceholderAsset(c) &&
+                    c != baseCreature &&
+                    c != excludeCreature &&
+                    c.FactionType == faction &&
+                    c.Tier == tier);
+
+                if (exactSiblings.Count > 0)
+                {
+                    exactSiblings.Sort((a, b) => string.CompareOrdinal(a.name, b.name));
+                    // Only return a real sibling if this variant index actually exists (e.g., don't duplicate Upg A into Upg B when only 1 upgrade asset exists)
+                    CreatureData pickedExact = exactSiblings[0];
+                    MedievalUITheme.RegisterFallbackUpgradeRank(pickedExact, variantIndex);
+                    return pickedExact;
+                }
             }
 
-            return baseCreature ?? pool[0];
+            CreatureData singleDefault = LoadSingleDefaultTroop();
+            return singleDefault != null ? singleDefault : baseCreature;
         }
 
         private int GetCreatureGoldCost(int tier, bool isUpgraded)
