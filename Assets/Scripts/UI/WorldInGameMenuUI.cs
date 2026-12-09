@@ -31,6 +31,12 @@ namespace HommClone.UI
         private bool _isMenuOpen = false;
         private bool _hudVisible = true;
 
+        public bool IsMenuOpen =>
+            _isMenuOpen ||
+            (_modalPanelObj != null && _modalPanelObj.activeSelf) ||
+            (_customSaveModalObj != null && _customSaveModalObj.activeSelf) ||
+            (_savesSubPanelObj != null && _savesSubPanelObj.activeSelf);
+
         public void SetHudVisible(bool visible)
         {
             _hudVisible = visible;
@@ -72,6 +78,18 @@ namespace HommClone.UI
         private void Update()
         {
             if (!_hudVisible || (Towns.UI.TownScreenUI.Instance != null && Towns.UI.TownScreenUI.Instance.IsOpen))
+            {
+                return;
+            }
+
+            // Guard #2: Never trigger World Pause Menu on the same frame Escape closes a Hero / Skill / Equipment / Chest / Level-Up modal
+            if (MedievalUITheme.WasEscapeConsumedThisFrame ||
+                (HeroCharacterSheetUI.Instance != null && HeroCharacterSheetUI.Instance.IsOpen) ||
+                (AdventureSkillTreeUI.Instance != null && AdventureSkillTreeUI.Instance.IsOpen) ||
+                (HeroSkillsAbilitiesUI.Instance != null && HeroSkillsAbilitiesUI.Instance.IsOpen) ||
+                (HeroEquipmentUI.Instance != null && HeroEquipmentUI.Instance.IsOpen) ||
+                (TreasureChestUI.Instance != null && TreasureChestUI.Instance.IsOpen) ||
+                (HeroLevelUpUI.Instance != null && HeroLevelUpUI.Instance.IsOpen))
             {
                 return;
             }

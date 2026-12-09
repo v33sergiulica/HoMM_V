@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
+using HommClone.UI;
 
 namespace HommClone.World
 {
@@ -21,7 +22,7 @@ namespace HommClone.World
         private bool _isMoving = false;
 
         public string HeroName => heroName;
-        public Sprite HeroPortrait => heroPortrait;
+        public Sprite HeroPortrait => heroPortrait != null ? heroPortrait : MedievalUITheme.DefaultHeroPortrait;
         public int PlayerIndex => playerIndex;
         public Vector2Int GridPosition => gridPosition;
         public bool IsMoving => _isMoving;
@@ -34,7 +35,11 @@ namespace HommClone.World
                 if (manager != null)
                 {
                     var data = playerIndex == 1 ? manager.player1Hero : manager.player2Hero;
-                    if (data != null && heroPortrait != null) data.heroPortrait = heroPortrait;
+                    if (data != null)
+                    {
+                        if (heroPortrait != null) data.heroPortrait = heroPortrait;
+                        else if (data.heroPortrait == null) data.heroPortrait = MedievalUITheme.DefaultHeroPortrait;
+                    }
                     return data;
                 }
                 return null;
@@ -122,8 +127,11 @@ namespace HommClone.World
 
         private void CreateHeroVisuals()
         {
-            if (transform.Find("HeroDynamicModel") != null || transform.Find("HeroPrefabModel") != null)
+            if (transform.Find("HeroDynamicModel") != null ||
+                transform.Find("HeroPrefabModel") != null ||
+                transform.Find("HeroSergeModel") != null)
             {
+                EnsureRootRaycastCollider();
                 return;
             }
 
@@ -134,10 +142,73 @@ namespace HommClone.World
                 prefabInstance.name = "HeroPrefabModel";
                 prefabInstance.transform.localPosition = Vector3.zero;
                 prefabInstance.transform.localRotation = Quaternion.identity;
+                EnsureRootRaycastCollider();
                 return;
             }
 
-            // 2. Fallback: Low-Poly Hero Avatar model (Mounted Knight / Hero Figure)
+            // 2. Default Hero 3D Model: HeroSerge (Resources/Heroes/HeroSerge.glb with Editor fallback)
+            GameObject defaultHeroPrefab = MedievalUITheme.LoadDefaultHeroModelPrefab();
+            if (defaultHeroPrefab != null)
+            {
+                GameObject sergeInstance = Instantiate(defaultHeroPrefab, transform);
+                sergeInstance.name = "HeroSergeModel";
+                sergeInstance.transform.localPosition = Vector3.zero;
+                sergeInstance.transform.localRotation = Quaternion.identity;
+                sergeInstance.transform.localScale = Vector3.one;
+
+                // Disable any nested colliders so raycasts cleanly hit the root WorldHero CapsuleCollider
+                foreach (Collider nestedCol in sergeInstance.GetComponentsInChildren<Collider>(true))
+                {
+                    nestedCol.enabled = false;
+                }
+
+                // Normalize model scale & align feet onto the tile surface cleanly
+                Renderer[] renderers = sergeInstance.GetComponentsInChildren<Renderer>(true);
+                if (renderers != null && renderers.Length > 0)
+                {
+                    Bounds combined = renderers[0].bounds;
+                    for (int i = 1; i < renderers.Length; i++)
+                    {
+                        combined.Encapsulate(renderers[i].bounds);
+                    }
+
+                    float rawHeight = combined.size.y;
+                    if (rawHeight > 0.001f)
+                    {
+                        const float targetHeroHeight = 1.85f;
+                        float uniformScale = targetHeroHeight / rawHeight;
+                        sergeInstance.transform.localScale = Vector3.one * uniformScale;
+
+                        // Re-measure after scaling so feet rest right on the ground tile
+                        Bounds scaledBounds = renderers[0].bounds;
+                        for (int i = 1; i < renderers.Length; i++)
+                        {
+                            scaledBounds.Encapsulate(renderers[i].bounds);
+                        }
+                        float desiredMinWorldY = transform.position.y - heightOffset + 0.04f;
+                        float deltaY = desiredMinWorldY - scaledBounds.min.y;
+                        sergeInstance.transform.position += new Vector3(0f, deltaY, 0f);
+                    }
+                }
+
+                // Subtle player-colored ground ring so P1 (Blue) and P2 (Crimson) stay distinguishable
+                GameObject teamRing = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                teamRing.name = "HeroTeamRing";
+                teamRing.transform.SetParent(transform, false);
+                teamRing.transform.localScale = new Vector3(1.12f, 0.03f, 1.12f);
+                teamRing.transform.localPosition = new Vector3(0f, -heightOffset + 0.03f, 0f);
+                Collider ringCol = teamRing.GetComponent<Collider>();
+                if (ringCol != null) Destroy(ringCol);
+
+                Renderer ringRenderer = teamRing.GetComponent<Renderer>();
+                Color teamColor = playerIndex == 1 ? new Color(0.22f, 0.55f, 0.95f) : new Color(0.92f, 0.24f, 0.24f);
+                if (ringRenderer != null) MaterialUtils.SetRendererColor(ringRenderer, teamColor);
+
+                EnsureRootRaycastCollider();
+                return;
+            }
+
+            // 3. Fallback: Low-Poly Hero Avatar model (Mounted Knight / Hero Figure)
             GameObject body = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
             body.name = "HeroDynamicModel";
             body.transform.SetParent(transform, false);
@@ -151,21 +222,26 @@ namespace HommClone.World
             head.transform.localScale = new Vector3(0.75f, 0.75f, 0.75f);
             head.transform.localPosition = new Vector3(0f, 1.2f, 0f);
 
-            // Ensure root GameObject has a Collider for Raycasting!
-            CapsuleCollider col = GetComponent<CapsuleCollider>();
-            if (col == null)
-            {
-                col = gameObject.AddComponent<CapsuleCollider>();
-            }
-            col.center = new Vector3(0f, 0.8f, 0f);
-            col.radius = 0.6f;
-            col.height = 1.8f;
+            EnsureRootRaycastCollider();
 
             Renderer rBody = body.GetComponent<Renderer>();
             Renderer rHead = head.GetComponent<Renderer>();
             Color heroColor = playerIndex == 1 ? new Color(0.2f, 0.55f, 0.95f) : new Color(0.95f, 0.25f, 0.25f);
             if (rBody != null) MaterialUtils.SetRendererColor(rBody, heroColor);
             if (rHead != null) MaterialUtils.SetRendererColor(rHead, new Color(0.95f, 0.85f, 0.3f));
+        }
+
+        private void EnsureRootRaycastCollider()
+        {
+            CapsuleCollider col = GetComponent<CapsuleCollider>();
+            if (col == null)
+            {
+                col = gameObject.AddComponent<CapsuleCollider>();
+            }
+            col.center = new Vector3(0f, 0.65f, 0f);
+            col.radius = 0.65f;
+            col.height = 1.9f;
+            col.enabled = true;
         }
 
         private bool _stopMovementRequested = false;

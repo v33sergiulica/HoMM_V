@@ -2,25 +2,35 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
+using UnityEngine.InputSystem;
+using TMPro;
 using HommClone.Heroes;
 using HommClone.World;
 
 namespace HommClone.UI
 {
+    /// <summary>
+    /// HoMM V Weathered-Parchment & Dark-Iron Adventure Skill Tree UI.
+    /// Opened from HeroCharacterSheetUI's Skill Tree button to spend adventure skill tokens
+    /// on movement, pathfinding, scouting, and stealth branches.
+    /// </summary>
     public class AdventureSkillTreeUI : MonoBehaviour
     {
         public static AdventureSkillTreeUI Instance { get; private set; }
 
         private GameObject _panel;
-        private Text _titleText;
-        private Text _tokenText;
+        private TextMeshProUGUI _titleText;
+        private TextMeshProUGUI _tokenText;
         private Transform _nodeContainer;
         private GameObject _tooltipObj;
-        private Text _tooltipText;
+        private TextMeshProUGUI _tooltipText;
 
         private HeroData _currentHero;
+        private bool _returnToHeroSheet = false;
 
         private readonly Dictionary<string, GameObject> _nodeUIObjects = new Dictionary<string, GameObject>();
+
+        public bool IsOpen => _panel != null && _panel.activeSelf;
 
         private void Awake()
         {
@@ -34,6 +44,21 @@ namespace HommClone.UI
             Hide();
         }
 
+        private void OnDestroy()
+        {
+            if (Instance == this) Instance = null;
+        }
+
+        private void Update()
+        {
+            if (!IsOpen || Keyboard.current == null) return;
+            if (Keyboard.current.escapeKey.wasPressedThisFrame && !MedievalUITheme.WasEscapeConsumedThisFrame)
+            {
+                MedievalUITheme.ConsumeEscapeThisFrame();
+                Hide();
+            }
+        }
+
         public static AdventureSkillTreeUI GetOrCreateInstance()
         {
             if (Instance == null)
@@ -45,14 +70,7 @@ namespace HommClone.UI
                 }
                 else
                 {
-                    GameObject canvasObj = GameObject.Find("Canvas");
-                    if (canvasObj == null)
-                    {
-                        canvasObj = new GameObject("Canvas", typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
-                        canvasObj.GetComponent<Canvas>().renderMode = RenderMode.ScreenSpaceOverlay;
-                    }
                     GameObject uiObj = new GameObject("AdventureSkillTreeUI");
-                    uiObj.transform.SetParent(canvasObj.transform, false);
                     Instance = uiObj.AddComponent<AdventureSkillTreeUI>();
                 }
             }
@@ -63,146 +81,151 @@ namespace HommClone.UI
         {
             if (_panel != null) return;
 
-            GameObject canvasObj = new GameObject("AdventureSkillTree_Canvas");
+            GameObject canvasObj = new GameObject("AdventureSkillTree_Canvas", typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
             canvasObj.transform.SetParent(transform, false);
 
-            Canvas canvas = canvasObj.AddComponent<Canvas>();
+            Canvas canvas = canvasObj.GetComponent<Canvas>();
             canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-            canvas.sortingOrder = 95;
-            canvasObj.AddComponent<CanvasScaler>();
-            canvasObj.AddComponent<GraphicRaycaster>();
+            canvas.sortingOrder = 101;
+            MedievalUITheme.ConfigureCanvasScaler(canvasObj.GetComponent<CanvasScaler>());
 
-            // Main Background Panel
-            _panel = new GameObject("AdventureSkillTreePanel", typeof(RectTransform), typeof(Image));
+            // Full-screen dim backdrop (_panel preserves SetActive semantics)
+            _panel = new GameObject("AdventureSkillTreeRoot", typeof(RectTransform), typeof(Image), typeof(Button));
             _panel.transform.SetParent(canvasObj.transform, false);
+            StretchFull(_panel.GetComponent<RectTransform>());
+            _panel.GetComponent<Image>().color = new Color(0.03f, 0.02f, 0.02f, 0.74f);
+            _panel.GetComponent<Button>().onClick.AddListener(Hide);
 
-            RectTransform panelRect = _panel.GetComponent<RectTransform>();
+            // Centered HoMM V Weathered Parchment Card (860x580)
+            GameObject dialogCard = new GameObject("AdventureSkillTreePanel", typeof(RectTransform), typeof(Image), typeof(Shadow));
+            dialogCard.transform.SetParent(_panel.transform, false);
+            RectTransform panelRect = dialogCard.GetComponent<RectTransform>();
             panelRect.anchorMin = new Vector2(0.5f, 0.5f);
             panelRect.anchorMax = new Vector2(0.5f, 0.5f);
             panelRect.pivot = new Vector2(0.5f, 0.5f);
-            panelRect.sizeDelta = new Vector2(720, 520);
+            panelRect.anchoredPosition = Vector2.zero;
+            panelRect.sizeDelta = new Vector2(860f, 580f);
 
-            Image panelImg = _panel.GetComponent<Image>();
-            panelImg.color = new Color(0.1f, 0.09f, 0.12f, 0.96f);
+            MedievalUITheme.ApplyParchmentPanel(dialogCard.GetComponent<Image>(), rolledScroll: true);
+            Shadow sh = dialogCard.GetComponent<Shadow>();
+            sh.effectColor = new Color(0f, 0f, 0f, 0.84f);
+            sh.effectDistance = new Vector2(6f, -8f);
 
-            // Gold Outer Border
-            Outline outline = _panel.AddComponent<Outline>();
-            outline.effectColor = new Color(0.9f, 0.75f, 0.2f, 0.9f);
-            outline.effectDistance = new Vector2(3, -3);
+            // Header Strip
+            GameObject headerStrip = new GameObject("HeaderStrip", typeof(RectTransform));
+            headerStrip.transform.SetParent(dialogCard.transform, false);
+            RectTransform hsRect = headerStrip.GetComponent<RectTransform>();
+            hsRect.anchorMin = new Vector2(0f, 1f);
+            hsRect.anchorMax = new Vector2(1f, 1f);
+            hsRect.pivot = new Vector2(0.5f, 1f);
+            hsRect.anchoredPosition = new Vector2(0f, -14f);
+            hsRect.sizeDelta = new Vector2(0f, 44f);
 
-            // Title Banner
-            GameObject titleObj = new GameObject("TitleText", typeof(RectTransform), typeof(Text));
-            titleObj.transform.SetParent(_panel.transform, false);
-
+            GameObject titleObj = new GameObject("TitleText", typeof(RectTransform), typeof(TextMeshProUGUI));
+            titleObj.transform.SetParent(headerStrip.transform, false);
             RectTransform titleRect = titleObj.GetComponent<RectTransform>();
-            titleRect.anchorMin = new Vector2(0f, 1f);
-            titleRect.anchorMax = new Vector2(1f, 1f);
-            titleRect.pivot = new Vector2(0.5f, 1f);
-            titleRect.anchoredPosition = new Vector2(0, -15);
-            titleRect.sizeDelta = new Vector2(0, 40);
+            titleRect.anchorMin = Vector2.zero;
+            titleRect.anchorMax = Vector2.one;
+            titleRect.offsetMin = new Vector2(26f, 0f);
+            titleRect.offsetMax = new Vector2(-68f, 0f);
 
-            _titleText = titleObj.GetComponent<Text>();
-            _titleText.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-            _titleText.fontSize = 24;
-            _titleText.fontStyle = FontStyle.Bold;
-            _titleText.alignment = TextAnchor.MiddleCenter;
-            _titleText.color = new Color(1f, 0.85f, 0.3f);
-            _titleText.text = "ADVENTURE & NAVIGATION SKILL TREE";
+            _titleText = titleObj.GetComponent<TextMeshProUGUI>();
+            _titleText.fontSize = 22f;
+            _titleText.fontStyle = FontStyles.Bold;
+            _titleText.alignment = TextAlignmentOptions.MidlineLeft;
+            _titleText.color = MedievalUITheme.InkDark;
+            _titleText.text = "Adventure & Navigation Skill Tree";
+            _titleText.raycastTarget = false;
 
-            // Token Counter Banner
-            GameObject tokenObj = new GameObject("TokenText", typeof(RectTransform), typeof(Text));
-            tokenObj.transform.SetParent(_panel.transform, false);
+            // Crimson Wax-Seal Close Button (Top-Right)
+            GameObject closeBtnObj = new GameObject("CloseButton", typeof(RectTransform), typeof(Image), typeof(Button));
+            closeBtnObj.transform.SetParent(headerStrip.transform, false);
+            RectTransform closeRect = closeBtnObj.GetComponent<RectTransform>();
+            closeRect.anchorMin = new Vector2(1f, 0.5f);
+            closeRect.anchorMax = new Vector2(1f, 0.5f);
+            closeRect.pivot = new Vector2(1f, 0.5f);
+            closeRect.anchoredPosition = new Vector2(-22f, 0f);
+            closeRect.sizeDelta = new Vector2(36f, 36f);
 
-            RectTransform tokenRect = tokenObj.GetComponent<RectTransform>();
-            tokenRect.anchorMin = new Vector2(0f, 1f);
-            tokenRect.anchorMax = new Vector2(1f, 1f);
-            tokenRect.pivot = new Vector2(0.5f, 1f);
-            tokenRect.anchoredPosition = new Vector2(0, -55);
-            tokenRect.sizeDelta = new Vector2(0, 30);
+            Button closeBtn = closeBtnObj.GetComponent<Button>();
+            MedievalUITheme.ApplyCloseButton(closeBtn);
+            closeBtn.onClick.AddListener(Hide);
 
-            _tokenText = tokenObj.GetComponent<Text>();
-            _tokenText.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-            _tokenText.fontSize = 18;
-            _tokenText.alignment = TextAnchor.MiddleCenter;
-            _tokenText.color = new Color(0.4f, 1f, 0.4f);
-            _tokenText.text = "Available Tokens: 0";
+            // Token Counter Ribbon (Dark-Iron Pill)
+            GameObject tokenPill = new GameObject("TokenBanner", typeof(RectTransform), typeof(Image));
+            tokenPill.transform.SetParent(dialogCard.transform, false);
+            RectTransform tpRect = tokenPill.GetComponent<RectTransform>();
+            tpRect.anchorMin = new Vector2(0f, 1f);
+            tpRect.anchorMax = new Vector2(1f, 1f);
+            tpRect.pivot = new Vector2(0.5f, 1f);
+            tpRect.anchoredPosition = new Vector2(0f, -62f);
+            tpRect.sizeDelta = new Vector2(-44f, 36f);
+            MedievalUITheme.ApplyIronPanel(tokenPill.GetComponent<Image>());
 
-            // Node Tree Container
-            GameObject containerObj = new GameObject("NodeContainer", typeof(RectTransform));
-            containerObj.transform.SetParent(_panel.transform, false);
+            GameObject tokenObj = new GameObject("TokenText", typeof(RectTransform), typeof(TextMeshProUGUI));
+            tokenObj.transform.SetParent(tokenPill.transform, false);
+            StretchFull(tokenObj.GetComponent<RectTransform>());
+            _tokenText = tokenObj.GetComponent<TextMeshProUGUI>();
+            _tokenText.fontSize = 14.5f;
+            _tokenText.alignment = TextAlignmentOptions.Center;
+            _tokenText.color = MedievalUITheme.IvoryLight;
+            _tokenText.text = "Available Skill Tokens: 0";
+            _tokenText.raycastTarget = false;
+
+            // Recessed Dark Inner Well for Skill Tree Nodes
+            GameObject containerObj = new GameObject("NodeContainer", typeof(RectTransform), typeof(Image));
+            containerObj.transform.SetParent(dialogCard.transform, false);
             _nodeContainer = containerObj.transform;
 
             RectTransform containerRect = containerObj.GetComponent<RectTransform>();
-            containerRect.anchorMin = new Vector2(0.05f, 0.1f);
-            containerRect.anchorMax = new Vector2(0.95f, 0.82f);
-            containerRect.anchoredPosition = Vector2.zero;
-            containerRect.sizeDelta = Vector2.zero;
+            containerRect.anchorMin = Vector2.zero;
+            containerRect.anchorMax = Vector2.one;
+            containerRect.offsetMin = new Vector2(22f, 24f);
+            containerRect.offsetMax = new Vector2(-22f, -108f);
+            MedievalUITheme.ApplyInnerWell(containerObj.GetComponent<Image>());
 
-            // Close Button
-            GameObject closeObj = new GameObject("CloseButton", typeof(RectTransform), typeof(Image), typeof(Button));
-            closeObj.transform.SetParent(_panel.transform, false);
-
-            RectTransform closeRect = closeObj.GetComponent<RectTransform>();
-            closeRect.anchorMin = new Vector2(0.5f, 0f);
-            closeRect.anchorMax = new Vector2(0.5f, 0f);
-            closeRect.pivot = new Vector2(0.5f, 0f);
-            closeRect.anchoredPosition = new Vector2(0, 15);
-            closeRect.sizeDelta = new Vector2(140, 38);
-
-            closeObj.GetComponent<Image>().color = new Color(0.5f, 0.15f, 0.15f, 0.95f);
-            closeObj.GetComponent<Button>().onClick.AddListener(Hide);
-
-            GameObject closeTextObj = new GameObject("Text", typeof(RectTransform), typeof(Text));
-            closeTextObj.transform.SetParent(closeObj.transform, false);
-            RectTransform ctRect = closeTextObj.GetComponent<RectTransform>();
-            ctRect.anchorMin = Vector2.zero;
-            ctRect.anchorMax = Vector2.one;
-            ctRect.sizeDelta = Vector2.zero;
-
-            Text ct = closeTextObj.GetComponent<Text>();
-            ct.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-            ct.fontSize = 16;
-            ct.fontStyle = FontStyle.Bold;
-            ct.alignment = TextAnchor.MiddleCenter;
-            ct.color = Color.white;
-            ct.text = "CLOSE";
-
-            // Tooltip Popup
-            BuildTooltipUI();
+            // Floating Tooltip Popup
+            BuildTooltipUI(dialogCard.transform);
         }
 
-        private void BuildTooltipUI()
+        private void BuildTooltipUI(Transform parent)
         {
-            _tooltipObj = new GameObject("SkillTooltip", typeof(RectTransform), typeof(Image));
-            _tooltipObj.transform.SetParent(_panel.transform, false);
+            _tooltipObj = new GameObject("SkillTooltip", typeof(RectTransform), typeof(Image), typeof(Shadow));
+            _tooltipObj.transform.SetParent(parent, false);
 
             RectTransform ttRect = _tooltipObj.GetComponent<RectTransform>();
-            ttRect.sizeDelta = new Vector2(240, 90);
+            ttRect.anchorMin = new Vector2(0.5f, 0.5f);
+            ttRect.anchorMax = new Vector2(0.5f, 0.5f);
+            ttRect.pivot = new Vector2(0.5f, 0f);
+            ttRect.sizeDelta = new Vector2(310f, 108f);
 
             Image ttImg = _tooltipObj.GetComponent<Image>();
-            ttImg.color = new Color(0.05f, 0.05f, 0.07f, 0.95f);
+            MedievalUITheme.ApplyIronPanel(ttImg);
+            ttImg.raycastTarget = false;
 
-            Outline ttOutline = _tooltipObj.AddComponent<Outline>();
-            ttOutline.effectColor = new Color(0.8f, 0.7f, 0.2f, 0.9f);
-            ttOutline.effectDistance = new Vector2(1, -1);
+            Shadow sh = _tooltipObj.GetComponent<Shadow>();
+            sh.effectColor = new Color(0f, 0f, 0f, 0.85f);
+            sh.effectDistance = new Vector2(3f, -5f);
 
-            GameObject txtObj = new GameObject("Text", typeof(RectTransform), typeof(Text));
+            GameObject txtObj = new GameObject("Text", typeof(RectTransform), typeof(TextMeshProUGUI));
             txtObj.transform.SetParent(_tooltipObj.transform, false);
             RectTransform txtRect = txtObj.GetComponent<RectTransform>();
             txtRect.anchorMin = Vector2.zero;
             txtRect.anchorMax = Vector2.one;
-            txtRect.sizeDelta = new Vector2(-12, -12);
+            txtRect.offsetMin = new Vector2(14f, 10f);
+            txtRect.offsetMax = new Vector2(-14f, -10f);
 
-            _tooltipText = txtObj.GetComponent<Text>();
-            _tooltipText.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-            _tooltipText.fontSize = 13;
-            _tooltipText.color = Color.white;
-            _tooltipText.alignment = TextAnchor.UpperLeft;
+            _tooltipText = txtObj.GetComponent<TextMeshProUGUI>();
+            _tooltipText.fontSize = 12.5f;
+            _tooltipText.color = MedievalUITheme.IvoryLight;
+            _tooltipText.alignment = TextAlignmentOptions.TopLeft;
+            _tooltipText.textWrappingMode = TextWrappingModes.Normal;
+            _tooltipText.raycastTarget = false;
 
             _tooltipObj.SetActive(false);
         }
 
-        public void Show(HeroData hero = null)
+        public void Show(HeroData hero = null, bool returnToHeroSheet = false)
         {
             if (hero == null)
             {
@@ -212,6 +235,7 @@ namespace HommClone.UI
             if (hero == null) return;
 
             _currentHero = hero;
+            _returnToHeroSheet = returnToHeroSheet;
             if (_currentHero.unlockedAdventureSkills == null)
             {
                 _currentHero.unlockedAdventureSkills = new List<string>();
@@ -219,14 +243,22 @@ namespace HommClone.UI
 
             if (_panel == null) BuildUI();
             _panel.SetActive(true);
-
+            HideTooltip();
             RefreshUI();
         }
 
         public void Hide()
         {
+            bool shouldReturn = _returnToHeroSheet;
+            _returnToHeroSheet = false;
+
             if (_panel != null) _panel.SetActive(false);
             if (_tooltipObj != null) _tooltipObj.SetActive(false);
+
+            if (shouldReturn && _currentHero != null)
+            {
+                HeroCharacterSheetUI.GetOrCreateInstance().ShowWindow(_currentHero);
+            }
         }
 
         public void RefreshUI()
@@ -234,9 +266,10 @@ namespace HommClone.UI
             if (_currentHero == null) return;
 
             int tokens = _currentHero.adventureSkillTokens;
-            _tokenText.text = $"<b>{_currentHero.heroName}</b> — Available Skill Tokens: <color=#66ff66>{tokens}</color>";
+            string safeHero = MedievalUITheme.SanitizeAscii(_currentHero.heroName);
+            string tokCol = tokens > 0 ? MedievalUITheme.HexEmerald : MedievalUITheme.HexMuted;
+            _tokenText.text = $"<color={MedievalUITheme.HexGold}><b>{safeHero}</b></color>   |   Available Skill Tokens: <color={tokCol}><b>{tokens}</b></color>";
 
-            // Clear old node UI
             foreach (Transform child in _nodeContainer)
             {
                 Destroy(child.gameObject);
@@ -244,21 +277,59 @@ namespace HommClone.UI
             _nodeUIObjects.Clear();
 
             var allNodes = AdventureSkillTree.GetAllNodes();
+            if (allNodes == null) return;
 
-            // Grid offsets: 3 Columns (X: 0, 1, 2), 3 Rows (Y: 0, 1, 2)
-            float colWidth = 210f;
-            float rowHeight = 110f;
-            Vector2 startPos = new Vector2(-colWidth, rowHeight);
+            // Grid: 3 Columns (X: 0, 1, 2), 3 Rows (Y: 0, 1, 2) cleanly centered in 816x448 well
+            const float cardW = 224f;
+            const float cardH = 112f;
+            const float colPitch = 264f;
+            const float rowPitch = 136f;
+            Vector2 startPos = new Vector2(-colPitch, rowPitch);
 
+            var posById = new Dictionary<string, Vector2>();
             foreach (var node in allNodes)
             {
+                if (node == null) continue;
+                posById[node.id] = new Vector2(startPos.x + node.uiGridPos.x * colPitch, startPos.y - node.uiGridPos.y * rowPitch);
+            }
+
+            // 1. Spawn chunky bronze rightward arrows connecting prerequisites
+            foreach (var node in allNodes)
+            {
+                if (node == null || string.IsNullOrEmpty(node.prerequisiteId)) continue;
+                if (!posById.TryGetValue(node.prerequisiteId, out Vector2 srcPos)) continue;
+                Vector2 dstPos = posById[node.id];
+
+                GameObject arrowObj = new GameObject($"Arrow_{node.id}", typeof(RectTransform), typeof(Image));
+                arrowObj.transform.SetParent(_nodeContainer, false);
+                RectTransform aRect = arrowObj.GetComponent<RectTransform>();
+                aRect.anchorMin = new Vector2(0.5f, 0.5f);
+                aRect.anchorMax = new Vector2(0.5f, 0.5f);
+                aRect.pivot = new Vector2(0.5f, 0.5f);
+                aRect.anchoredPosition = (srcPos + dstPos) * 0.5f;
+                aRect.sizeDelta = new Vector2(36f, 24f);
+                Image aImg = arrowObj.GetComponent<Image>();
+                aImg.sprite = MedievalUITheme.ArrowRightChunky;
+                aImg.preserveAspect = true;
+                aImg.raycastTarget = false;
+            }
+
+            // 2. Spawn themed Adventure Skill Node cards with procedural icons
+            foreach (var node in allNodes)
+            {
+                if (node == null) continue;
+                Vector2 nodePos = posById[node.id];
+
                 GameObject nodeObj = new GameObject($"Node_{node.id}", typeof(RectTransform), typeof(Image), typeof(Button));
                 nodeObj.transform.SetParent(_nodeContainer, false);
                 _nodeUIObjects[node.id] = nodeObj;
 
                 RectTransform nRect = nodeObj.GetComponent<RectTransform>();
-                nRect.sizeDelta = new Vector2(180, 80);
-                nRect.anchoredPosition = new Vector2(startPos.x + node.uiGridPos.x * colWidth, startPos.y - node.uiGridPos.y * rowHeight);
+                nRect.anchorMin = new Vector2(0.5f, 0.5f);
+                nRect.anchorMax = new Vector2(0.5f, 0.5f);
+                nRect.pivot = new Vector2(0.5f, 0.5f);
+                nRect.sizeDelta = new Vector2(cardW, cardH);
+                nRect.anchoredPosition = nodePos;
 
                 bool isUnlocked = _currentHero.unlockedAdventureSkills.Contains(node.id);
                 bool hasPrereq = string.IsNullOrEmpty(node.prerequisiteId) || _currentHero.unlockedAdventureSkills.Contains(node.prerequisiteId);
@@ -266,87 +337,108 @@ namespace HommClone.UI
                 bool isAvailable = !isUnlocked && hasPrereq && canAfford;
 
                 Image bgImg = nodeObj.GetComponent<Image>();
-                Button btn = nodeObj.GetComponent<Button>();
+                bgImg.type = Image.Type.Sliced;
+                bgImg.sprite = isUnlocked
+                    ? MedievalUITheme.TileFrameBuilt
+                    : (isAvailable ? MedievalUITheme.TileFrameBuildable : MedievalUITheme.DarkIronPanelSprite);
+                bgImg.color = (!isUnlocked && !isAvailable) ? new Color(0.72f, 0.68f, 0.64f, 0.88f) : Color.white;
 
-                // Visual Styling
-                Outline border = nodeObj.AddComponent<Outline>();
-                border.effectDistance = new Vector2(2, -2);
+                // Left Procedural Icon Well (58x58)
+                GameObject iconWell = new GameObject("IconWell", typeof(RectTransform), typeof(Image));
+                iconWell.transform.SetParent(nodeObj.transform, false);
+                RectTransform iwRect = iconWell.GetComponent<RectTransform>();
+                iwRect.anchorMin = new Vector2(0f, 0.5f);
+                iwRect.anchorMax = new Vector2(0f, 0.5f);
+                iwRect.pivot = new Vector2(0f, 0.5f);
+                iwRect.anchoredPosition = new Vector2(12f, 0f);
+                iwRect.sizeDelta = new Vector2(58f, 58f);
+                MedievalUITheme.ApplyInnerWell(iconWell.GetComponent<Image>());
 
-                if (isUnlocked)
+                GameObject iconImgObj = new GameObject("Icon", typeof(RectTransform), typeof(Image));
+                iconImgObj.transform.SetParent(iconWell.transform, false);
+                RectTransform iiRect = iconImgObj.GetComponent<RectTransform>();
+                iiRect.anchorMin = Vector2.zero;
+                iiRect.anchorMax = Vector2.one;
+                iiRect.offsetMin = new Vector2(4f, 4f);
+                iiRect.offsetMax = new Vector2(-4f, -4f);
+                Image icImg = iconImgObj.GetComponent<Image>();
+                icImg.sprite = MedievalUITheme.GetAdventureSkillIcon(node.id);
+                icImg.preserveAspect = true;
+                icImg.color = (!isUnlocked && !isAvailable) ? new Color(0.60f, 0.56f, 0.52f, 0.85f) : Color.white;
+                icImg.raycastTarget = false;
+
+                // Top-Right State Badge (Checkmark or Lock)
+                if (isUnlocked || !isAvailable)
                 {
-                    bgImg.color = new Color(0.25f, 0.2f, 0.08f, 0.95f);
-                    border.effectColor = new Color(0.95f, 0.85f, 0.3f, 0.95f);
-                }
-                else if (isAvailable)
-                {
-                    bgImg.color = new Color(0.1f, 0.25f, 0.12f, 0.95f);
-                    border.effectColor = new Color(0.3f, 0.9f, 0.4f, 0.95f);
-                }
-                else
-                {
-                    bgImg.color = new Color(0.12f, 0.12f, 0.14f, 0.8f);
-                    border.effectColor = new Color(0.3f, 0.3f, 0.35f, 0.5f);
+                    GameObject stBadge = new GameObject("StateBadge", typeof(RectTransform), typeof(Image));
+                    stBadge.transform.SetParent(nodeObj.transform, false);
+                    RectTransform sbRect = stBadge.GetComponent<RectTransform>();
+                    sbRect.anchorMin = new Vector2(1f, 1f);
+                    sbRect.anchorMax = new Vector2(1f, 1f);
+                    sbRect.pivot = new Vector2(1f, 1f);
+                    sbRect.anchoredPosition = new Vector2(-8f, -8f);
+                    sbRect.sizeDelta = new Vector2(18f, 18f);
+                    Image sbImg = stBadge.GetComponent<Image>();
+                    sbImg.sprite = isUnlocked ? MedievalUITheme.IconCheck : MedievalUITheme.IconLock;
+                    sbImg.preserveAspect = true;
+                    sbImg.raycastTarget = false;
                 }
 
-                // Inner Layout Text
-                GameObject labelObj = new GameObject("Text", typeof(RectTransform), typeof(Text));
+                // Text Block (Right of icon)
+                GameObject labelObj = new GameObject("Text", typeof(RectTransform), typeof(TextMeshProUGUI));
                 labelObj.transform.SetParent(nodeObj.transform, false);
                 RectTransform lRect = labelObj.GetComponent<RectTransform>();
                 lRect.anchorMin = Vector2.zero;
                 lRect.anchorMax = Vector2.one;
-                lRect.sizeDelta = new Vector2(-12, -12);
+                lRect.offsetMin = new Vector2(78f, 10f);
+                lRect.offsetMax = new Vector2(-28f, -10f);
 
-                Text label = labelObj.GetComponent<Text>();
-                label.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-                label.fontSize = 12;
-                label.alignment = TextAnchor.UpperLeft;
+                var label = labelObj.GetComponent<TextMeshProUGUI>();
+                label.fontSize = 13f;
+                label.alignment = TextAlignmentOptions.TopLeft;
+                label.textWrappingMode = TextWrappingModes.Normal;
+                label.raycastTarget = false;
 
-                string statusColor = isUnlocked ? "#ffd700" : (isAvailable ? "#66ff66" : "#aaaaaa");
-                label.text = $"{node.iconSymbol} <b>{node.name}</b>\n<size=10><color=#cccccc>{node.description}</color></size>";
+                string titleHex = isUnlocked ? MedievalUITheme.HexGold : (isAvailable ? MedievalUITheme.HexEmerald : MedievalUITheme.HexMuted);
+                string safeName = MedievalUITheme.SanitizeAscii(node.name);
+                string safeDesc = MedievalUITheme.SanitizeAscii(node.description);
+                label.text = $"<color={titleHex}><b>{safeName}</b></color>\n<size=10.5><color={MedievalUITheme.HexIvory}>{safeDesc}</color></size>";
 
-                // Bottom-Right Token Cost Badge (matching Paint diagram!)
-                GameObject badgeObj = new GameObject("CostBadge", typeof(RectTransform), typeof(Text));
+                // Bottom-Right Roman Numeral Token Cost Badge
+                GameObject badgeObj = new GameObject("CostBadge", typeof(RectTransform), typeof(TextMeshProUGUI));
                 badgeObj.transform.SetParent(nodeObj.transform, false);
                 RectTransform bRect = badgeObj.GetComponent<RectTransform>();
                 bRect.anchorMin = new Vector2(1f, 0f);
                 bRect.anchorMax = new Vector2(1f, 0f);
                 bRect.pivot = new Vector2(1f, 0f);
-                bRect.anchoredPosition = new Vector2(-6, 4);
-                bRect.sizeDelta = new Vector2(30, 20);
+                bRect.anchoredPosition = new Vector2(-8f, 6f);
+                bRect.sizeDelta = new Vector2(36f, 20f);
 
-                Text bText = badgeObj.GetComponent<Text>();
-                bText.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-                bText.fontSize = 14;
-                bText.fontStyle = FontStyle.Bold;
-                bText.alignment = TextAnchor.LowerRight;
-                bText.color = isUnlocked ? new Color(1f, 0.85f, 0.3f) : (isAvailable ? new Color(0.4f, 1f, 0.4f) : new Color(0.6f, 0.6f, 0.6f));
+                var bText = badgeObj.GetComponent<TextMeshProUGUI>();
+                bText.fontSize = 13f;
+                bText.fontStyle = FontStyles.Bold;
+                bText.alignment = TextAlignmentOptions.BottomRight;
+                bText.color = isUnlocked ? MedievalUITheme.GoldHighlight : (isAvailable ? MedievalUITheme.EmeraldBright : MedievalUITheme.IvoryMuted);
+                bText.text = node.tokenCost == 1 ? "I" : (node.tokenCost == 2 ? "II" : "III");
+                bText.raycastTarget = false;
 
-                string romanCost = node.tokenCost == 1 ? "I" : (node.tokenCost == 2 ? "II" : "III");
-                bText.text = romanCost;
-
-                // Click Action
+                Button btn = nodeObj.GetComponent<Button>();
                 btn.onClick.RemoveAllListeners();
+                btn.interactable = isAvailable;
                 if (isAvailable)
                 {
-                    btn.interactable = true;
-                    btn.onClick.AddListener(() => UnlockNode(node));
-                }
-                else
-                {
-                    btn.interactable = false;
+                    var curNode = node;
+                    btn.onClick.AddListener(() => UnlockNode(curNode));
                 }
 
-                // Hover Event Triggers for Tooltip
                 var trigger = nodeObj.AddComponent<UnityEngine.EventSystems.EventTrigger>();
-                
-                var entryEnter = new UnityEngine.EventSystems.EventTrigger.Entry();
-                entryEnter.eventID = UnityEngine.EventSystems.EventTriggerType.PointerEnter;
-                entryEnter.callback.AddListener((data) => ShowTooltip(node, nRect.anchoredPosition));
+                var entryEnter = new UnityEngine.EventSystems.EventTrigger.Entry { eventID = UnityEngine.EventSystems.EventTriggerType.PointerEnter };
+                var hoverNode = node;
+                entryEnter.callback.AddListener((_) => ShowTooltip(hoverNode, nodePos));
                 trigger.triggers.Add(entryEnter);
 
-                var entryExit = new UnityEngine.EventSystems.EventTrigger.Entry();
-                entryExit.eventID = UnityEngine.EventSystems.EventTriggerType.PointerExit;
-                entryExit.callback.AddListener((data) => HideTooltip());
+                var entryExit = new UnityEngine.EventSystems.EventTrigger.Entry { eventID = UnityEngine.EventSystems.EventTriggerType.PointerExit };
+                entryExit.callback.AddListener((_) => HideTooltip());
                 trigger.triggers.Add(entryExit);
             }
         }
@@ -358,8 +450,6 @@ namespace HommClone.UI
 
             _currentHero.adventureSkillTokens -= node.tokenCost;
             _currentHero.unlockedAdventureSkills.Add(node.id);
-
-            // Apply immediate effect (e.g. recalculate max MP)
             _currentHero.currentMovementPoints = _currentHero.GetEffectiveMaxMovementPoints();
 
             Debug.Log($"[AdventureSkillTree] Hero '{_currentHero.heroName}' unlocked '{node.name}'!");
@@ -370,11 +460,19 @@ namespace HommClone.UI
         {
             if (_tooltipObj == null || node == null) return;
 
-            string reqStr = string.IsNullOrEmpty(node.prerequisiteId) ? "None" : AdventureSkillTree.GetNodeById(node.prerequisiteId)?.name ?? "None";
-            _tooltipText.text = $"<b>{node.iconSymbol} {node.name}</b>\n<color=#dddddd>{node.description}</color>\n<color=#aaaaaa>Req: {reqStr}</color>";
+            string reqName = string.IsNullOrEmpty(node.prerequisiteId)
+                ? "None"
+                : MedievalUITheme.SanitizeAscii(AdventureSkillTree.GetNodeById(node.prerequisiteId)?.name ?? "None");
+            string safeName = MedievalUITheme.SanitizeAscii(node.name);
+            string safeDesc = MedievalUITheme.SanitizeAscii(node.description);
+            _tooltipText.text = $"<color={MedievalUITheme.HexGold}><b>{safeName}</b></color>  <size=11><color={MedievalUITheme.HexBronze}>(Cost: {node.tokenCost} Token{(node.tokenCost == 1 ? "" : "s")})</color></size>\n" +
+                                $"<color={MedievalUITheme.HexIvory}>{safeDesc}</color>\n" +
+                                $"<color={MedievalUITheme.HexMuted}>Prerequisite: {reqName}</color>";
 
             RectTransform ttRect = _tooltipObj.GetComponent<RectTransform>();
-            ttRect.anchoredPosition = nodePos + new Vector2(0, 75);
+            float yOffset = nodePos.y > 40f ? -110f : 72f;
+            ttRect.pivot = nodePos.y > 40f ? new Vector2(0.5f, 1f) : new Vector2(0.5f, 0f);
+            ttRect.anchoredPosition = new Vector2(Mathf.Clamp(nodePos.x, -250f, 250f), nodePos.y + yOffset - 36f);
             _tooltipObj.SetActive(true);
             _tooltipObj.transform.SetAsLastSibling();
         }
@@ -382,6 +480,15 @@ namespace HommClone.UI
         private void HideTooltip()
         {
             if (_tooltipObj != null) _tooltipObj.SetActive(false);
+        }
+
+        private static void StretchFull(RectTransform rect)
+        {
+            if (rect == null) return;
+            rect.anchorMin = Vector2.zero;
+            rect.anchorMax = Vector2.one;
+            rect.offsetMin = Vector2.zero;
+            rect.offsetMax = Vector2.zero;
         }
     }
 }

@@ -6,7 +6,7 @@ namespace HommClone.Heroes
 {
     public enum SecondarySkillType
     {
-        Logistics,   // Increases Hero Movement Points on World Map (+10%, +20%, +30%)
+        Logistics,   // Deprecated/excluded from Level-Up & Primary Skill pool (kept at 0 for enum serialization safety)
         Leadership,  // Increases Army Morale (+1, +2, +3)
         Luck,        // Increases Army Luck (+1, +2, +3)
         Offense,     // Increases Army Attack (+2, +3, +4)
@@ -35,9 +35,25 @@ namespace HommClone.Heroes
             this.rank = rank;
         }
 
+        public static bool IsSelectableSkill(SecondarySkillType skillType)
+        {
+            return skillType != SecondarySkillType.Logistics;
+        }
+
+        public static string FormatSkillType(SecondarySkillType skillType)
+        {
+            switch (skillType)
+            {
+                case SecondarySkillType.LightMagic:       return "Light Magic";
+                case SecondarySkillType.DarkMagic:        return "Dark Magic";
+                case SecondarySkillType.DestructiveMagic: return "Destructive Magic";
+                default:                                  return skillType.ToString();
+            }
+        }
+
         public string GetDisplayName()
         {
-            return $"{rank} {type}";
+            return $"{rank} {FormatSkillType(type)}";
         }
 
         public string GetDescription()

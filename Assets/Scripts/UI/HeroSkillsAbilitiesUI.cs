@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
+using UnityEngine.InputSystem;
 using TMPro;
 using HommClone.Heroes;
 using HommClone.World;
@@ -9,10 +10,9 @@ using HommClone.World;
 namespace HommClone.UI
 {
     /// <summary>
-    /// Authentic HoMM V Style Hero Skills & Abilities Sheet UI.
-    /// Displays up to 5 Primary Skills owned by the Hero on the left, with arrows pointing to 3 Sub-Ability / Perk slots per skill.
-    /// Shows unlocked perks in color, and available/locked perk slots with '?' boxes.
-    /// Includes tooltips for full skill & perk descriptions.
+    /// HoMM V Weathered-Parchment & Dark-Iron Hero Skills & Abilities Sheet UI.
+    /// Displays up to 5 learned Primary Skills (excluding deprecated Logistics) with procedural icons,
+    /// bronze arrows, and 3 Sub-Ability / Perk slots per skill.
     /// </summary>
     public class HeroSkillsAbilitiesUI : MonoBehaviour
     {
@@ -26,6 +26,9 @@ namespace HommClone.UI
         private TextMeshProUGUI _tooltipText;
 
         private HeroData _currentHero;
+        private bool _returnToHeroSheet = false;
+
+        public bool IsOpen => _panel != null && _panel.activeSelf;
 
         private void Awake()
         {
@@ -38,6 +41,21 @@ namespace HommClone.UI
             DontDestroyOnLoad(gameObject);
             BuildUI();
             Hide();
+        }
+
+        private void OnDestroy()
+        {
+            if (Instance == this) Instance = null;
+        }
+
+        private void Update()
+        {
+            if (!IsOpen || Keyboard.current == null) return;
+            if (Keyboard.current.escapeKey.wasPressedThisFrame && !MedievalUITheme.WasEscapeConsumedThisFrame)
+            {
+                MedievalUITheme.ConsumeEscapeThisFrame();
+                Hide();
+            }
         }
 
         public static HeroSkillsAbilitiesUI GetOrCreateInstance()
@@ -58,14 +76,16 @@ namespace HommClone.UI
             return Instance;
         }
 
-        public void Show(HeroData hero)
+        public void Show(HeroData hero, bool returnToHeroSheet = false)
         {
             if (_panel == null) BuildUI();
             _currentHero = hero;
+            _returnToHeroSheet = returnToHeroSheet;
 
-            if (_titleText != null)
+            if (_titleText != null && hero != null)
             {
-                _titleText.text = $"<i><b>{hero.heroName}'s Skills & Abilities</b></i>";
+                string safeHero = MedievalUITheme.SanitizeAscii(hero.heroName);
+                _titleText.text = $"<b>{safeHero} - Skills & Abilities</b>";
             }
 
             RefreshRows();
@@ -74,8 +94,16 @@ namespace HommClone.UI
 
         public void Hide()
         {
+            bool shouldReturn = _returnToHeroSheet;
+            _returnToHeroSheet = false;
+
             if (_panel != null) _panel.SetActive(false);
             HideTooltip();
+
+            if (shouldReturn && _currentHero != null)
+            {
+                HeroCharacterSheetUI.GetOrCreateInstance().ShowWindow(_currentHero);
+            }
         }
 
         public void Toggle(HeroData hero)
@@ -94,9 +122,18 @@ namespace HommClone.UI
             }
 
             HeroPerkDatabase.EnsureInitialized();
-            List<SecondarySkillSlot> skills = _currentHero.secondarySkills != null ? _currentHero.secondarySkills : new List<SecondarySkillSlot>();
+            List<SecondarySkillSlot> skills = new List<SecondarySkillSlot>();
+            if (_currentHero.secondarySkills != null)
+            {
+                foreach (var s in _currentHero.secondarySkills)
+                {
+                    if (s != null && SecondarySkillSlot.IsSelectableSkill(s.type))
+                    {
+                        skills.Add(s);
+                    }
+                }
+            }
 
-            // Up to 5 Primary Skill Rows
             for (int r = 0; r < 5; r++)
             {
                 SecondarySkillSlot skillSlot = (r < skills.Count) ? skills[r] : null;
@@ -106,89 +143,88 @@ namespace HommClone.UI
 
         private void CreateSkillRow(SecondarySkillSlot skillSlot, int rowIndex)
         {
-            GameObject rowObj = new GameObject($"Row_{rowIndex}");
+            GameObject rowObj = new GameObject($"Row_{rowIndex}", typeof(RectTransform), typeof(LayoutElement), typeof(Image));
             rowObj.transform.SetParent(_rowsContainer, false);
 
-            LayoutElement rowLayout = rowObj.AddComponent<LayoutElement>();
-            rowLayout.minHeight = 74f;
-            rowLayout.preferredHeight = 74f;
+            LayoutElement rowLayout = rowObj.GetComponent<LayoutElement>();
+            rowLayout.minHeight = 76f;
+            rowLayout.preferredHeight = 76f;
+            MedievalUITheme.ApplyIronPanel(rowObj.GetComponent<Image>());
 
-            Image rowBg = rowObj.AddComponent<Image>();
-            rowBg.color = new Color(0.12f, 0.10f, 0.08f, 0.9f);
-
-            Outline rowOutline = rowObj.AddComponent<Outline>();
-            rowOutline.effectColor = new Color(0.5f, 0.4f, 0.2f, 0.6f);
-
-            // Left Side: Primary Skill Frame (62x62 px)
-            GameObject skillFrameObj = new GameObject("PrimarySkillFrame");
+            // Left Side: Primary Skill Card (Icon + Formatted Name & Rank)
+            GameObject skillFrameObj = new GameObject("PrimarySkillFrame", typeof(RectTransform), typeof(Image));
             skillFrameObj.transform.SetParent(rowObj.transform, false);
-            RectTransform skillFrameRect = skillFrameObj.AddComponent<RectTransform>();
+            RectTransform skillFrameRect = skillFrameObj.GetComponent<RectTransform>();
             skillFrameRect.anchorMin = new Vector2(0f, 0.5f);
             skillFrameRect.anchorMax = new Vector2(0f, 0.5f);
             skillFrameRect.pivot = new Vector2(0f, 0.5f);
-            skillFrameRect.anchoredPosition = new Vector2(16f, 0f);
-            skillFrameRect.sizeDelta = new Vector2(62f, 62f);
-
-            Image skillFrameBg = skillFrameObj.AddComponent<Image>();
-            skillFrameBg.color = skillSlot != null ? new Color(0.2f, 0.16f, 0.1f, 1f) : new Color(0.08f, 0.07f, 0.06f, 0.8f);
-
-            Outline skillBorder = skillFrameObj.AddComponent<Outline>();
-            skillBorder.effectColor = skillSlot != null ? new Color(0.9f, 0.75f, 0.3f) : new Color(0.4f, 0.35f, 0.25f, 0.5f);
-            skillBorder.effectDistance = new Vector2(1.5f, 1.5f);
+            skillFrameRect.anchoredPosition = new Vector2(12f, 0f);
+            skillFrameRect.sizeDelta = new Vector2(210f, 60f);
+            MedievalUITheme.ApplyInnerWell(skillFrameObj.GetComponent<Image>());
 
             if (skillSlot != null)
             {
-                // Initials / Rank badge
-                GameObject txtObj = new GameObject("SkillText");
+                GameObject iconObj = new GameObject("SkillIcon", typeof(RectTransform), typeof(Image));
+                iconObj.transform.SetParent(skillFrameObj.transform, false);
+                RectTransform icRect = iconObj.GetComponent<RectTransform>();
+                icRect.anchorMin = new Vector2(0f, 0.5f);
+                icRect.anchorMax = new Vector2(0f, 0.5f);
+                icRect.pivot = new Vector2(0f, 0.5f);
+                icRect.anchoredPosition = new Vector2(6f, 0f);
+                icRect.sizeDelta = new Vector2(46f, 46f);
+                Image icImg = iconObj.GetComponent<Image>();
+                icImg.sprite = MedievalUITheme.GetSecondarySkillIcon(skillSlot.type);
+                icImg.preserveAspect = true;
+                icImg.raycastTarget = false;
+
+                GameObject txtObj = new GameObject("SkillText", typeof(RectTransform), typeof(TextMeshProUGUI));
                 txtObj.transform.SetParent(skillFrameObj.transform, false);
-                RectTransform txtRect = txtObj.AddComponent<RectTransform>();
+                RectTransform txtRect = txtObj.GetComponent<RectTransform>();
                 txtRect.anchorMin = Vector2.zero;
                 txtRect.anchorMax = Vector2.one;
-                txtRect.sizeDelta = Vector2.zero;
+                txtRect.offsetMin = new Vector2(58f, 4f);
+                txtRect.offsetMax = new Vector2(-6f, -4f);
 
-                TextMeshProUGUI txt = txtObj.AddComponent<TextMeshProUGUI>();
-                txt.fontSize = 11.5f;
-                txt.alignment = TextAlignmentOptions.Center;
-                txt.color = Color.white;
-                txt.text = $"<b><color=#FFE082>{skillSlot.rank}</color></b>\n<size=80%>{skillSlot.type}</size>";
+                TextMeshProUGUI txt = txtObj.GetComponent<TextMeshProUGUI>();
+                txt.fontSize = 12.5f;
+                txt.alignment = TextAlignmentOptions.MidlineLeft;
+                txt.color = MedievalUITheme.IvoryLight;
+                txt.raycastTarget = false;
+                txt.text = $"<color={MedievalUITheme.HexGold}><b>{SecondarySkillSlot.FormatSkillType(skillSlot.type)}</b></color>\n<size=11><color={MedievalUITheme.HexEmerald}>{skillSlot.rank} Mastery</color></size>";
 
-                // Hover Button for Tooltip
                 Button skillBtn = skillFrameObj.AddComponent<Button>();
                 skillBtn.onClick.AddListener(() =>
                 {
-                    ShowTooltip($"<b>{skillSlot.GetDisplayName()}</b>\n\n{skillSlot.GetDescription()}");
+                    ShowTooltip($"<color={MedievalUITheme.HexGold}><b>{skillSlot.GetDisplayName()}</b></color>: {MedievalUITheme.SanitizeAscii(skillSlot.GetDescription())}");
                 });
             }
             else
             {
-                GameObject emptyObj = new GameObject("EmptyLabel");
+                GameObject emptyObj = new GameObject("EmptyLabel", typeof(RectTransform), typeof(TextMeshProUGUI));
                 emptyObj.transform.SetParent(skillFrameObj.transform, false);
-                RectTransform emptyRect = emptyObj.AddComponent<RectTransform>();
-                emptyRect.anchorMin = Vector2.zero;
-                emptyRect.anchorMax = Vector2.one;
-
-                TextMeshProUGUI emptyTxt = emptyObj.AddComponent<TextMeshProUGUI>();
-                emptyTxt.fontSize = 18;
+                StretchFull(emptyObj.GetComponent<RectTransform>());
+                TextMeshProUGUI emptyTxt = emptyObj.GetComponent<TextMeshProUGUI>();
+                emptyTxt.fontSize = 12f;
                 emptyTxt.alignment = TextAlignmentOptions.Center;
-                emptyTxt.color = new Color(0.4f, 0.35f, 0.3f, 0.5f);
-                emptyTxt.text = "<b>+</b>";
+                emptyTxt.color = new Color(0.55f, 0.50f, 0.44f, 0.65f);
+                emptyTxt.text = "<i>Open Skill Slot</i>";
+                emptyTxt.raycastTarget = false;
             }
 
-            // Middle: Arrow Indicator (->)
-            GameObject arrowObj = new GameObject("Arrow");
+            // Procedural Bronze Arrow Indicator (zero Unicode glyphs)
+            GameObject arrowObj = new GameObject("Arrow", typeof(RectTransform), typeof(Image));
             arrowObj.transform.SetParent(rowObj.transform, false);
-            RectTransform arrowRect = arrowObj.AddComponent<RectTransform>();
+            RectTransform arrowRect = arrowObj.GetComponent<RectTransform>();
             arrowRect.anchorMin = new Vector2(0f, 0.5f);
             arrowRect.anchorMax = new Vector2(0f, 0.5f);
             arrowRect.pivot = new Vector2(0.5f, 0.5f);
-            arrowRect.anchoredPosition = new Vector2(105f, 0f);
-            arrowRect.sizeDelta = new Vector2(30f, 30f);
-
-            TextMeshProUGUI arrowTxt = arrowObj.AddComponent<TextMeshProUGUI>();
-            arrowTxt.fontSize = 20;
-            arrowTxt.alignment = TextAlignmentOptions.Center;
-            arrowTxt.color = skillSlot != null ? new Color(0.85f, 0.70f, 0.3f) : new Color(0.35f, 0.3f, 0.25f);
-            arrowTxt.text = "<b>➔</b>";
+            arrowRect.anchoredPosition = new Vector2(244f, 0f);
+            arrowRect.sizeDelta = new Vector2(28f, 22f);
+            Image arrowImg = arrowObj.GetComponent<Image>();
+            arrowImg.sprite = MedievalUITheme.ArrowRightSprite;
+            arrowImg.preserveAspect = true;
+            arrowImg.color = skillSlot != null ? Color.white : new Color(0.45f, 0.40f, 0.35f, 0.45f);
+            arrowImg.raycastTarget = false;
 
             // Right Side: 3 Sub-Ability / Perk Slots
             List<HeroPerk> unlockedPerksForSkill = new List<HeroPerk>();
@@ -206,66 +242,90 @@ namespace HommClone.UI
 
             for (int pIndex = 0; pIndex < 3; pIndex++)
             {
-                GameObject perkSlotObj = new GameObject($"PerkSlot_{pIndex}");
+                GameObject perkSlotObj = new GameObject($"PerkSlot_{pIndex}", typeof(RectTransform), typeof(Image));
                 perkSlotObj.transform.SetParent(rowObj.transform, false);
-                RectTransform perkSlotRect = perkSlotObj.AddComponent<RectTransform>();
+                RectTransform perkSlotRect = perkSlotObj.GetComponent<RectTransform>();
                 perkSlotRect.anchorMin = new Vector2(0f, 0.5f);
                 perkSlotRect.anchorMax = new Vector2(0f, 0.5f);
                 perkSlotRect.pivot = new Vector2(0f, 0.5f);
-                perkSlotRect.anchoredPosition = new Vector2(140f + (pIndex * 85f), 0f);
-                perkSlotRect.sizeDelta = new Vector2(75f, 58f);
+                perkSlotRect.anchoredPosition = new Vector2(268f + (pIndex * 144f), 0f);
+                perkSlotRect.sizeDelta = new Vector2(134f, 58f);
 
-                Image perkSlotBg = perkSlotObj.AddComponent<Image>();
-
-                Outline perkBorder = perkSlotObj.AddComponent<Outline>();
-                perkBorder.effectDistance = new Vector2(1.5f, 1.5f);
-
+                Image perkSlotBg = perkSlotObj.GetComponent<Image>();
                 HeroPerk perk = (pIndex < unlockedPerksForSkill.Count) ? unlockedPerksForSkill[pIndex] : null;
 
                 if (perk != null)
                 {
-                    // Unlocked Perk!
-                    perkSlotBg.color = new Color(0.24f, 0.18f, 0.1f, 1f);
-                    perkBorder.effectColor = new Color(1f, 0.85f, 0.2f);
+                    MedievalUITheme.ApplyIronPanel(perkSlotBg);
 
-                    GameObject pTxtObj = new GameObject("PerkText");
+                    GameObject pIcObj = new GameObject("PerkIcon", typeof(RectTransform), typeof(Image));
+                    pIcObj.transform.SetParent(perkSlotObj.transform, false);
+                    RectTransform piRect = pIcObj.GetComponent<RectTransform>();
+                    piRect.anchorMin = new Vector2(0f, 0.5f);
+                    piRect.anchorMax = new Vector2(0f, 0.5f);
+                    piRect.pivot = new Vector2(0f, 0.5f);
+                    piRect.anchoredPosition = new Vector2(6f, 0f);
+                    piRect.sizeDelta = new Vector2(36f, 36f);
+                    Image piImg = pIcObj.GetComponent<Image>();
+                    piImg.sprite = MedievalUITheme.GetPerkIcon(perk);
+                    piImg.preserveAspect = true;
+                    piImg.raycastTarget = false;
+
+                    GameObject pTxtObj = new GameObject("PerkText", typeof(RectTransform), typeof(TextMeshProUGUI));
                     pTxtObj.transform.SetParent(perkSlotObj.transform, false);
-                    RectTransform pTxtRect = pTxtObj.AddComponent<RectTransform>();
+                    RectTransform pTxtRect = pTxtObj.GetComponent<RectTransform>();
                     pTxtRect.anchorMin = Vector2.zero;
                     pTxtRect.anchorMax = Vector2.one;
-                    pTxtRect.sizeDelta = Vector2.zero;
+                    pTxtRect.offsetMin = new Vector2(46f, 4f);
+                    pTxtRect.offsetMax = new Vector2(-6f, -4f);
 
-                    TextMeshProUGUI pTxt = pTxtObj.AddComponent<TextMeshProUGUI>();
-                    pTxt.fontSize = 11;
-                    pTxt.alignment = TextAlignmentOptions.Center;
-                    pTxt.color = Color.white;
+                    TextMeshProUGUI pTxt = pTxtObj.GetComponent<TextMeshProUGUI>();
+                    pTxt.fontSize = 11f;
+                    pTxt.alignment = TextAlignmentOptions.MidlineLeft;
+                    pTxt.color = MedievalUITheme.GoldHighlight;
                     pTxt.textWrappingMode = TextWrappingModes.Normal;
-                    pTxt.text = $"<b><color=#FFD54F>{perk.PerkName}</color></b>";
+                    pTxt.raycastTarget = false;
+                    pTxt.text = $"<b>{MedievalUITheme.SanitizeAscii(perk.PerkName)}</b>";
 
                     Button perkBtn = perkSlotObj.AddComponent<Button>();
+                    var curPerk = perk;
                     perkBtn.onClick.AddListener(() =>
                     {
-                        ShowTooltip($"<b><color=#FFD54F>{perk.PerkName}</color></b> [{skillSlot.type} Perk]\n\n{perk.Description}");
+                        ShowTooltip($"<color={MedievalUITheme.HexGold}><b>{MedievalUITheme.SanitizeAscii(curPerk.PerkName)}</b></color> [{SecondarySkillSlot.FormatSkillType(skillSlot.type)}]: {MedievalUITheme.SanitizeAscii(curPerk.Description)}");
                     });
                 }
                 else
                 {
-                    // Locked / Available slot ('?' box)
                     bool isSlotUnlockedByRank = (skillSlot != null && (int)skillSlot.rank >= (pIndex + 1));
-                    perkSlotBg.color = isSlotUnlockedByRank ? new Color(0.1f, 0.08f, 0.06f, 0.9f) : new Color(0.06f, 0.05f, 0.04f, 0.6f);
-                    perkBorder.effectColor = isSlotUnlockedByRank ? new Color(0.6f, 0.5f, 0.3f, 0.7f) : new Color(0.3f, 0.25f, 0.2f, 0.4f);
+                    MedievalUITheme.ApplyInnerWell(perkSlotBg);
+                    perkSlotBg.color = isSlotUnlockedByRank ? Color.white : new Color(0.68f, 0.64f, 0.60f, 0.65f);
 
-                    GameObject qObj = new GameObject("QuestionMark");
-                    qObj.transform.SetParent(perkSlotObj.transform, false);
-                    RectTransform qRect = qObj.AddComponent<RectTransform>();
-                    qRect.anchorMin = Vector2.zero;
-                    qRect.anchorMax = Vector2.one;
-
-                    TextMeshProUGUI qTxt = qObj.AddComponent<TextMeshProUGUI>();
-                    qTxt.fontSize = 20;
-                    qTxt.alignment = TextAlignmentOptions.Center;
-                    qTxt.color = isSlotUnlockedByRank ? new Color(0.85f, 0.70f, 0.3f, 0.7f) : new Color(0.4f, 0.35f, 0.3f, 0.4f);
-                    qTxt.text = "<b>?</b>";
+                    if (isSlotUnlockedByRank)
+                    {
+                        GameObject qObj = new GameObject("AvailableSlot", typeof(RectTransform), typeof(TextMeshProUGUI));
+                        qObj.transform.SetParent(perkSlotObj.transform, false);
+                        StretchFull(qObj.GetComponent<RectTransform>());
+                        TextMeshProUGUI qTxt = qObj.GetComponent<TextMeshProUGUI>();
+                        qTxt.fontSize = 11f;
+                        qTxt.alignment = TextAlignmentOptions.Center;
+                        qTxt.color = MedievalUITheme.BronzeBright;
+                        qTxt.text = "<b>? Open</b>";
+                        qTxt.raycastTarget = false;
+                    }
+                    else
+                    {
+                        GameObject lockObj = new GameObject("LockedIcon", typeof(RectTransform), typeof(Image));
+                        lockObj.transform.SetParent(perkSlotObj.transform, false);
+                        RectTransform lr = lockObj.GetComponent<RectTransform>();
+                        lr.anchorMin = new Vector2(0.5f, 0.5f);
+                        lr.anchorMax = new Vector2(0.5f, 0.5f);
+                        lr.sizeDelta = new Vector2(20f, 20f);
+                        Image lImg = lockObj.GetComponent<Image>();
+                        lImg.sprite = MedievalUITheme.IconLock;
+                        lImg.preserveAspect = true;
+                        lImg.color = new Color(0.65f, 0.60f, 0.52f, 0.55f);
+                        lImg.raycastTarget = false;
+                    }
                 }
             }
         }
@@ -288,158 +348,166 @@ namespace HommClone.UI
         {
             if (_canvasObj != null) return;
 
-            _canvasObj = new GameObject("HeroSkillsAbilities_Canvas");
+            _canvasObj = new GameObject("HeroSkillsAbilities_Canvas", typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
             _canvasObj.transform.SetParent(transform, false);
 
-            Canvas canvas = _canvasObj.AddComponent<Canvas>();
+            Canvas canvas = _canvasObj.GetComponent<Canvas>();
             canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-            canvas.sortingOrder = 96;
-            _canvasObj.AddComponent<CanvasScaler>();
-            _canvasObj.AddComponent<GraphicRaycaster>();
+            canvas.sortingOrder = 101;
+            MedievalUITheme.ConfigureCanvasScaler(_canvasObj.GetComponent<CanvasScaler>());
 
-            // Main Parchment Panel
-            _panel = new GameObject("SkillsAbilitiesPanel");
+            // Full-Screen Dim Overlay (_panel keeps SetActive semantics)
+            _panel = new GameObject("SkillsAbilitiesRoot", typeof(RectTransform), typeof(Image), typeof(Button));
             _panel.transform.SetParent(_canvasObj.transform, false);
+            StretchFull(_panel.GetComponent<RectTransform>());
+            _panel.GetComponent<Image>().color = new Color(0.03f, 0.02f, 0.02f, 0.74f);
+            _panel.GetComponent<Button>().onClick.AddListener(Hide);
 
-            RectTransform panelRect = _panel.AddComponent<RectTransform>();
+            // Centered Weathered Parchment Panel (760x576)
+            GameObject dialogCard = new GameObject("SkillsAbilitiesPanel", typeof(RectTransform), typeof(Image), typeof(Shadow));
+            dialogCard.transform.SetParent(_panel.transform, false);
+            RectTransform panelRect = dialogCard.GetComponent<RectTransform>();
             panelRect.anchorMin = new Vector2(0.5f, 0.5f);
             panelRect.anchorMax = new Vector2(0.5f, 0.5f);
             panelRect.pivot = new Vector2(0.5f, 0.5f);
-            panelRect.sizeDelta = new Vector2(700f, 540f);
+            panelRect.anchoredPosition = Vector2.zero;
+            panelRect.sizeDelta = new Vector2(760f, 576f);
 
-            Image panelBg = _panel.AddComponent<Image>();
-            panelBg.color = new Color(0.16f, 0.13f, 0.10f, 0.98f);
+            MedievalUITheme.ApplyParchmentPanel(dialogCard.GetComponent<Image>(), rolledScroll: true);
+            Shadow sh = dialogCard.GetComponent<Shadow>();
+            sh.effectColor = new Color(0f, 0f, 0f, 0.84f);
+            sh.effectDistance = new Vector2(6f, -8f);
 
-            Outline panelBorder = _panel.AddComponent<Outline>();
-            panelBorder.effectColor = new Color(0.85f, 0.70f, 0.3f);
-            panelBorder.effectDistance = new Vector2(3f, 3f);
-
-            // Title
-            GameObject titleObj = new GameObject("TitleText");
-            titleObj.transform.SetParent(_panel.transform, false);
-            RectTransform titleRect = titleObj.AddComponent<RectTransform>();
+            // Title & Crimson Wax-Seal Close Button
+            GameObject titleObj = new GameObject("TitleText", typeof(RectTransform), typeof(TextMeshProUGUI));
+            titleObj.transform.SetParent(dialogCard.transform, false);
+            RectTransform titleRect = titleObj.GetComponent<RectTransform>();
             titleRect.anchorMin = new Vector2(0f, 1f);
             titleRect.anchorMax = new Vector2(1f, 1f);
             titleRect.pivot = new Vector2(0.5f, 1f);
             titleRect.anchoredPosition = new Vector2(0f, -14f);
-            titleRect.sizeDelta = new Vector2(0f, 32f);
+            titleRect.sizeDelta = new Vector2(-84f, 36f);
 
-            _titleText = titleObj.AddComponent<TextMeshProUGUI>();
-            _titleText.fontSize = 20;
-            _titleText.alignment = TextAlignmentOptions.Center;
-            _titleText.color = new Color(1f, 0.85f, 0.35f);
+            _titleText = titleObj.GetComponent<TextMeshProUGUI>();
+            _titleText.fontSize = 21f;
+            _titleText.alignment = TextAlignmentOptions.MidlineLeft;
+            _titleText.color = MedievalUITheme.InkDark;
+            _titleText.raycastTarget = false;
 
-            // Headers ("Skills" and "Abilities")
-            GameObject headerObj = new GameObject("HeadersRow");
-            headerObj.transform.SetParent(_panel.transform, false);
-            RectTransform headerRect = headerObj.AddComponent<RectTransform>();
-            headerRect.anchorMin = new Vector2(0f, 1f);
-            headerRect.anchorMax = new Vector2(1f, 1f);
-            headerRect.pivot = new Vector2(0.5f, 1f);
-            headerRect.anchoredPosition = new Vector2(0f, -50f);
-            headerRect.sizeDelta = new Vector2(-40f, 26f);
-
-            GameObject skillsH = new GameObject("SkillsHeader");
-            skillsH.transform.SetParent(headerObj.transform, false);
-            RectTransform skillsHRect = skillsH.AddComponent<RectTransform>();
-            skillsHRect.anchorMin = new Vector2(0f, 0f);
-            skillsHRect.anchorMax = new Vector2(0.2f, 1f);
-            TextMeshProUGUI sTxt = skillsH.AddComponent<TextMeshProUGUI>();
-            sTxt.fontSize = 15;
-            sTxt.alignment = TextAlignmentOptions.Left;
-            sTxt.color = new Color(1f, 0.85f, 0.35f);
-            sTxt.text = "<i><b>Skills</b></i>";
-
-            GameObject abilitiesH = new GameObject("AbilitiesHeader");
-            abilitiesH.transform.SetParent(headerObj.transform, false);
-            RectTransform abilitiesHRect = abilitiesH.AddComponent<RectTransform>();
-            abilitiesHRect.anchorMin = new Vector2(0.25f, 0f);
-            abilitiesHRect.anchorMax = new Vector2(1f, 1f);
-            TextMeshProUGUI aTxt = abilitiesH.AddComponent<TextMeshProUGUI>();
-            aTxt.fontSize = 15;
-            aTxt.alignment = TextAlignmentOptions.Left;
-            aTxt.color = new Color(1f, 0.85f, 0.35f);
-            aTxt.text = "<i><b>Abilities</b></i>";
-
-            // 5 Skill Rows Container
-            GameObject containerObj = new GameObject("RowsContainer");
-            containerObj.transform.SetParent(_panel.transform, false);
-            RectTransform containerRect = containerObj.AddComponent<RectTransform>();
-            containerRect.anchorMin = Vector2.zero;
-            containerRect.anchorMax = Vector2.one;
-            containerRect.offsetMin = new Vector2(20f, 50f);
-            containerRect.offsetMax = new Vector2(-20f, -80f);
-
-            VerticalLayoutGroup vgroup = containerObj.AddComponent<VerticalLayoutGroup>();
-            vgroup.spacing = 8f;
-            vgroup.childControlWidth = true;
-            vgroup.childControlHeight = true;
-            _rowsContainer = containerObj.transform;
-
-            // Close Button (Top-Right)
-            GameObject closeBtnObj = new GameObject("CloseButton");
-            closeBtnObj.transform.SetParent(_panel.transform, false);
-            RectTransform closeBtnRect = closeBtnObj.AddComponent<RectTransform>();
+            GameObject closeBtnObj = new GameObject("CloseButton", typeof(RectTransform), typeof(Image), typeof(Button));
+            closeBtnObj.transform.SetParent(dialogCard.transform, false);
+            RectTransform closeBtnRect = closeBtnObj.GetComponent<RectTransform>();
             closeBtnRect.anchorMin = new Vector2(1f, 1f);
             closeBtnRect.anchorMax = new Vector2(1f, 1f);
             closeBtnRect.pivot = new Vector2(1f, 1f);
-            closeBtnRect.anchoredPosition = new Vector2(-12f, -12f);
-            closeBtnRect.sizeDelta = new Vector2(30f, 30f);
+            closeBtnRect.anchoredPosition = new Vector2(-20f, -14f);
+            closeBtnRect.sizeDelta = new Vector2(36f, 36f);
 
-            Image closeBg = closeBtnObj.AddComponent<Image>();
-            closeBg.color = new Color(0.25f, 0.08f, 0.08f, 1f);
-
-            Outline closeBorder = closeBtnObj.AddComponent<Outline>();
-            closeBorder.effectColor = new Color(0.9f, 0.75f, 0.2f);
-            closeBorder.effectDistance = new Vector2(1.5f, 1.5f);
-
-            Button closeBtn = closeBtnObj.AddComponent<Button>();
+            Button closeBtn = closeBtnObj.GetComponent<Button>();
+            MedievalUITheme.ApplyCloseButton(closeBtn);
             closeBtn.onClick.AddListener(Hide);
 
-            GameObject closeTxtObj = new GameObject("CloseTxt");
-            closeTxtObj.transform.SetParent(closeBtnObj.transform, false);
-            RectTransform closeTxtRect = closeTxtObj.AddComponent<RectTransform>();
-            closeTxtRect.anchorMin = Vector2.zero;
-            closeTxtRect.anchorMax = Vector2.one;
+            // Column Headers
+            GameObject headerObj = new GameObject("HeadersRow", typeof(RectTransform));
+            headerObj.transform.SetParent(dialogCard.transform, false);
+            RectTransform headerRect = headerObj.GetComponent<RectTransform>();
+            headerRect.anchorMin = new Vector2(0f, 1f);
+            headerRect.anchorMax = new Vector2(1f, 1f);
+            headerRect.pivot = new Vector2(0.5f, 1f);
+            headerRect.anchoredPosition = new Vector2(0f, -54f);
+            headerRect.sizeDelta = new Vector2(-44f, 24f);
 
-            TextMeshProUGUI closeTxt = closeTxtObj.AddComponent<TextMeshProUGUI>();
-            closeTxt.fontSize = 16;
-            closeTxt.alignment = TextAlignmentOptions.Center;
-            closeTxt.color = Color.white;
-            closeTxt.text = "<b>X</b>";
+            GameObject skillsH = new GameObject("SkillsHeader", typeof(RectTransform), typeof(TextMeshProUGUI));
+            skillsH.transform.SetParent(headerObj.transform, false);
+            RectTransform skillsHRect = skillsH.GetComponent<RectTransform>();
+            skillsHRect.anchorMin = new Vector2(0f, 0f);
+            skillsHRect.anchorMax = new Vector2(0.35f, 1f);
+            skillsHRect.offsetMin = new Vector2(14f, 0f);
+            skillsHRect.offsetMax = Vector2.zero;
+            var sTxt = skillsH.GetComponent<TextMeshProUGUI>();
+            sTxt.fontSize = 13.5f;
+            sTxt.alignment = TextAlignmentOptions.MidlineLeft;
+            sTxt.color = MedievalUITheme.InkMuted;
+            sTxt.text = "<b>PRIMARY SKILLS</b>";
+            sTxt.raycastTarget = false;
 
-            // Bottom Tooltip Banner
-            _tooltipObj = new GameObject("TooltipBanner");
-            _tooltipObj.transform.SetParent(_panel.transform, false);
-            RectTransform tooltipRect = _tooltipObj.AddComponent<RectTransform>();
+            GameObject abilitiesH = new GameObject("AbilitiesHeader", typeof(RectTransform), typeof(TextMeshProUGUI));
+            abilitiesH.transform.SetParent(headerObj.transform, false);
+            RectTransform abilitiesHRect = abilitiesH.GetComponent<RectTransform>();
+            abilitiesHRect.anchorMin = new Vector2(0.38f, 0f);
+            abilitiesHRect.anchorMax = new Vector2(1f, 1f);
+            abilitiesHRect.offsetMin = Vector2.zero;
+            abilitiesHRect.offsetMax = Vector2.zero;
+            var aTxt = abilitiesH.GetComponent<TextMeshProUGUI>();
+            aTxt.fontSize = 13.5f;
+            aTxt.alignment = TextAlignmentOptions.MidlineLeft;
+            aTxt.color = MedievalUITheme.InkMuted;
+            aTxt.text = "<b>UNLOCKED ABILITIES & PERKS</b>";
+            aTxt.raycastTarget = false;
+
+            // 5 Skill Rows Container inside Inner Well
+            GameObject wellObj = new GameObject("RowsWell", typeof(RectTransform), typeof(Image));
+            wellObj.transform.SetParent(dialogCard.transform, false);
+            RectTransform wRect = wellObj.GetComponent<RectTransform>();
+            wRect.anchorMin = Vector2.zero;
+            wRect.anchorMax = Vector2.one;
+            wRect.offsetMin = new Vector2(20f, 68f);
+            wRect.offsetMax = new Vector2(-20f, -80f);
+            MedievalUITheme.ApplyInnerWell(wellObj.GetComponent<Image>());
+
+            GameObject containerObj = new GameObject("RowsContainer", typeof(RectTransform), typeof(VerticalLayoutGroup));
+            containerObj.transform.SetParent(wellObj.transform, false);
+            RectTransform containerRect = containerObj.GetComponent<RectTransform>();
+            containerRect.anchorMin = Vector2.zero;
+            containerRect.anchorMax = Vector2.one;
+            containerRect.offsetMin = new Vector2(8f, 8f);
+            containerRect.offsetMax = new Vector2(-8f, -8f);
+
+            VerticalLayoutGroup vgroup = containerObj.GetComponent<VerticalLayoutGroup>();
+            vgroup.spacing = 7f;
+            vgroup.childControlWidth = true;
+            vgroup.childControlHeight = true;
+            vgroup.childForceExpandWidth = true;
+            vgroup.childForceExpandHeight = true;
+            _rowsContainer = containerObj.transform;
+
+            // Bottom Tooltip Banner (Dark-Iron)
+            _tooltipObj = new GameObject("TooltipBanner", typeof(RectTransform), typeof(Image));
+            _tooltipObj.transform.SetParent(dialogCard.transform, false);
+            RectTransform tooltipRect = _tooltipObj.GetComponent<RectTransform>();
             tooltipRect.anchorMin = new Vector2(0f, 0f);
             tooltipRect.anchorMax = new Vector2(1f, 0f);
             tooltipRect.pivot = new Vector2(0.5f, 0f);
-            tooltipRect.anchoredPosition = new Vector2(0f, 10f);
-            tooltipRect.sizeDelta = new Vector2(-40f, 36f);
+            tooltipRect.anchoredPosition = new Vector2(0f, 16f);
+            tooltipRect.sizeDelta = new Vector2(-40f, 44f);
+            MedievalUITheme.ApplyIronPanel(_tooltipObj.GetComponent<Image>());
 
-            Image tooltipBg = _tooltipObj.AddComponent<Image>();
-            tooltipBg.color = new Color(0.08f, 0.07f, 0.05f, 0.95f);
-
-            Outline tooltipBorder = _tooltipObj.AddComponent<Outline>();
-            tooltipBorder.effectColor = new Color(0.6f, 0.5f, 0.2f, 0.8f);
-
-            GameObject tooltipTextObj = new GameObject("TooltipText");
+            GameObject tooltipTextObj = new GameObject("TooltipText", typeof(RectTransform), typeof(TextMeshProUGUI));
             tooltipTextObj.transform.SetParent(_tooltipObj.transform, false);
-            RectTransform tooltipTextRect = tooltipTextObj.AddComponent<RectTransform>();
+            RectTransform tooltipTextRect = tooltipTextObj.GetComponent<RectTransform>();
             tooltipTextRect.anchorMin = Vector2.zero;
             tooltipTextRect.anchorMax = Vector2.one;
-            tooltipTextRect.offsetMin = new Vector2(10f, 2f);
-            tooltipTextRect.offsetMax = new Vector2(-10f, -2f);
+            tooltipTextRect.offsetMin = new Vector2(14f, 4f);
+            tooltipTextRect.offsetMax = new Vector2(-14f, -4f);
 
-            _tooltipText = tooltipTextObj.AddComponent<TextMeshProUGUI>();
-            _tooltipText.fontSize = 11.5f;
+            _tooltipText = tooltipTextObj.GetComponent<TextMeshProUGUI>();
+            _tooltipText.fontSize = 12f;
             _tooltipText.alignment = TextAlignmentOptions.MidlineLeft;
-            _tooltipText.color = new Color(0.95f, 0.95f, 0.95f);
+            _tooltipText.color = MedievalUITheme.IvoryLight;
             _tooltipText.textWrappingMode = TextWrappingModes.Normal;
+            _tooltipText.raycastTarget = false;
 
             _tooltipObj.SetActive(false);
             _panel.SetActive(false);
+        }
+
+        private static void StretchFull(RectTransform rect)
+        {
+            if (rect == null) return;
+            rect.anchorMin = Vector2.zero;
+            rect.anchorMax = Vector2.one;
+            rect.offsetMin = Vector2.zero;
+            rect.offsetMax = Vector2.zero;
         }
     }
 }

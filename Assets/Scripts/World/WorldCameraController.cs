@@ -1,5 +1,6 @@
 using UnityEngine;
 using UnityEngine.InputSystem;
+using HommClone.UI;
 
 namespace HommClone.World
 {
@@ -73,6 +74,8 @@ namespace HommClone.World
 
         private void LateUpdate()
         {
+            if (MedievalUITheme.IsAnyModalOpen()) return;
+
             HandleInputs();
 
             if (followHero && targetHero != null)
@@ -84,6 +87,8 @@ namespace HommClone.World
 
         private void HandleInputs()
         {
+            if (MedievalUITheme.IsAnyModalOpen()) return;
+
             float moveX = 0f;
             float moveZ = 0f;
 

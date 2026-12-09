@@ -560,3 +560,80 @@ Run one complete two-instance session (**Unity Editor as Host P1** + **Standalon
    - Click **Recruit** and verify all 7 tier rows (`T1`–`T7`) display side-by-side Base (Left) and Upgraded (Right) cards inside the left scroll with zero permanent right-side panel.
    - Right-click or hover `[?]` on both Base and Upgraded cards to verify the floating dark-iron stat tooltip appears beside the scroll and hides on exit.
    - Click Base (and Upgraded once upgraded dwelling is built), adjust `- / + / Max` in the compact bottom Recruit Footer, and click **Recruit**: confirm zero `NullReferenceException` even for tiers using fallback upgraded `CreatureData`, Gold deducts properly, shared reserves update, and troops enter the Visiting Hero or Town Garrison.
+
+
+## Phase 4d — Hero Level-Up UI, Right-Click Hero Sheet, Adventure Skill Tree & `Logistics` Cleanup
+- **Status:** Implemented; ready for manual Play Mode visual verification in Unity Editor.
+- **Protected Systems:** Zero `.unity`, `.prefab`, `.asset`, `.meta`, combat math, networking, or save scripts touched. All existing variable names, serialized enum values (`SecondarySkillType.Logistics = 0`), and enemy inspection / stealth / scouting rules preserved intact.
+
+### Changes Applied
+1. **Safe `Logistics` Exclusion & Spaced Skill Naming (`Assets/Scripts/Heroes/SecondarySkill.cs`):**
+   - Kept `SecondarySkillType.Logistics = 0` untouched for serialization compatibility and added `SecondarySkillSlot.IsSelectableSkill(SecondarySkillType)` (`type != SecondarySkillType.Logistics`) plus `FormatSkillType(SecondarySkillType)` (formatting `DestructiveMagic` → `Destructive Magic`, `LightMagic` → `Light Magic`, `DarkMagic` → `Dark Magic`).
+   - Kept `AdventureSkillTree.cs`'s movement/pathfinding/scouting token branches intact.
+2. **64×64 Procedural Stat, Button, Skill, Perk & Adventure Node Icons + Escape Guard (`Assets/Scripts/UI/MedievalUITheme.cs`):**
+   - Added cached 64×64 `FullRect`/`Clamp` RGBA procedural sprites (with `Resources/UI/<Name>` override lookup first) for all 6 Hero Stats (`Attack`, `Defense`, `Spell Power`, `Knowledge`, `Morale`, `Luck`), `Movement`, header buttons (`Artifacts`, `Skills`, `Skill Tree`), all Secondary Skills, Perks (`GetPerkIcon`), and Adventure Skill Tree nodes (`GetAdventureSkillIcon`).
+   - Added same-frame Escape consumption helpers (`ConsumeEscapeThisFrame()` / `WasEscapeConsumedThisFrame`) for deterministic modal close ordering.
+3. **Hero Level-Up UI Overhaul (`Assets/Scripts/UI/HeroLevelUpUI.cs`):**
+   - Excluded `SecondarySkillType.Logistics` from `GeneratePrimarySkillChoices` and perk rolls.
+   - Configured `ScaleWithScreenSize` (`1920×1080`, `matchWidthOrHeight = 0.5f`) and rebuilt as a centered HoMM V weathered-parchment & dark-iron dialog (`860×620`) with `HorizontalLayoutGroup`/`VerticalLayoutGroup` inner wells (eliminating left-border card overflow).
+   - Replaced blank yellow portraits and `"BA"` placeholder boxes with hero portrait / procedural faction crest fallback and distinct procedural skill/perk icons, added a styled empty-abilities notice card when 0 perks are eligible, styled the `+1 Stat` ribbon with procedural stat icon, golden selected-card border, and centered `CONFIRM` button.
+4. **Right-Click Hero Character Sheet Overhaul & `Skill Tree` Button (`Assets/Scripts/World/HeroCharacterSheetUI.cs`):**
+   - Configured `ScaleWithScreenSize` (`1920×1080`, `match 0.5`) and restyled into a centered HoMM V dark-iron, weathered-parchment, and tarnished-bronze Hero Sheet (`860×600`).
+   - Added a dedicated **`Skill Tree`** header button with procedural tree icon wired directly to `AdventureSkillTreeUI.GetOrCreateInstance().Show(_cachedHeroData)` alongside restyled `Artifacts`, `Skills`, and crimson wax-seal `X` buttons (all action buttons remain hidden on enemy hero inspection).
+   - Replaced rainbow `[ATK]`/`[DEF]`/`[SP]`/`[KNOW]`/`[MORALE]`/`[LUCK]` text tags with a 2×3 primary stat grid using procedural mini-icons, added a Level & XP progress bar, styled bronze-framed Movement Points bar, procedural faction crest portrait fallback, and 7 framed Town-style army slots with procedural creature fallback portraits.
+5. **Adventure Skill Tree, Hero Skills & Abilities & Same-Frame `Esc` Guard (`AdventureSkillTreeUI.cs`, `HeroSkillsAbilitiesUI.cs`, `WorldInGameMenuUI.cs`):**
+   - Upgraded `AdventureSkillTreeUI` from legacy `UI.Text` / `ConstantPixelSize` to `MedievalUITheme` + `TextMeshProUGUI` + `ScaleWithScreenSize` + procedural node icons, chunky prerequisite arrows, Roman cost badges, and crimson wax-seal `X` / `Esc` close.
+   - Updated `HeroSkillsAbilitiesUI` to filter out `SecondarySkillType.Logistics`, replace Unicode `➔` with procedural `ArrowRightSprite`, and apply `MedievalUITheme` + `ScaleWithScreenSize` + `Esc` close.
+   - Added a same-frame modal check in `WorldInGameMenuUI.Update()` so pressing `Esc` to close `AdventureSkillTreeUI`, `HeroSkillsAbilitiesUI`, or `HeroCharacterSheetUI` never opens the World Pause Menu on the same frame.
+
+### Manual Play Mode Visual Verification Steps
+1. **Compile Check:** Focus Unity Editor and confirm zero Console compile errors or warnings.
+2. **Right-Click Hero Sheet & New `Skill Tree` Button (`WorldMapScene`):**
+   - Right-click your Hero on the World Map (or click the bottom-left Hero HUD portrait) to open `HeroCharacterSheetUI`.
+   - Confirm HoMM V dark-iron/parchment styling, real portrait or procedural Faction Crest (no black box), 6 procedural stat mini-icons (no rainbow `[ATK]` tags), Level & XP bar, bronze-framed Movement bar, and 7 framed army slots with portraits.
+   - Click **`Artifacts`**, **`Skills`**, and **`Skill Tree`** in the header: confirm `Skill Tree` opens the restyled `AdventureSkillTreeUI` (TMP, procedural icons, prerequisite arrows, token counter, wax-seal `X`) and `Skills` opens the restyled `HeroSkillsAbilitiesUI` with zero `□` glyphs or `Logistics`.
+   - Press `Esc` while inside `AdventureSkillTreeUI`, `HeroSkillsAbilitiesUI`, or `HeroCharacterSheetUI`: confirm ONLY that active modal closes and the World Pause Menu does **not** pop open on the same frame.
+3. **Hero Level-Up UI & `Logistics` Exclusion:**
+   - Collect a Treasure Chest (choose XP) or win a neutral battle to trigger a Hero Level-Up.
+   - Confirm the Level-Up modal is perfectly centered with **zero** left-edge card overflow, hero portrait / faction crest displays cleanly, skill/ability cards display distinct procedural icons (zero `"BA"` boxes), skill names are spaced cleanly (e.g. `Basic Destructive Magic`), **`Logistics` never appears** in skill choices, empty abilities show the styled notice card instead of a blank void, and selecting a choice + clicking `CONFIRM` (or double-clicking) applies the skill/perk cleanly.
+4. **Enemy Hero Inspection Sanity Check:**
+   - Right-click an enemy hero on the World Map and confirm `Artifacts`, `Skills`, and `Skill Tree` buttons stay hidden and existing Scouting/Stealth/Vague army descriptors remain intact.
+
+
+## Phase 4e — Modal Camera Lock, Sub-Modal Back Navigation, Equipment & Chest Overhaul & `HeroSerge` Defaults
+- **Status:** Implemented; ready for manual Play Mode visual verification in Unity Editor.
+- **Protected Systems:** Zero `.unity`, `.prefab`, `.asset`, `.meta`, combat math, networking, or save core scripts edited. All existing variable names, serialized fields, equip/unequip logic, and chest reward callbacks preserved intact.
+
+### Changes Applied
+1. **`HeroSerge` Default Assets (`Assets/Resources/Heroes/HeroSerge.glb`, `Assets/Resources/UI/HeroSergeIcon.png`, `MedievalUITheme.cs`, `WorldHero.cs`, `HeroCharacterSheetUI.cs`, `HeroLevelUpUI.cs`):**
+   - Copied `Assets/Models/HeroSerge.glb` to `Assets/Resources/Heroes/HeroSerge.glb` and `Assets/UI/Sprites/Heroes/HeroSergeIcon.png` to `Assets/Resources/UI/HeroSergeIcon.png` (preserving original GUIDs; Unity auto-generates `.meta` on refresh).
+   - Added cached `MedievalUITheme.DefaultHeroPortrait` (loads `Sprite` or wraps `Texture2D`, with `#if UNITY_EDITOR AssetDatabase` fallback), `MedievalUITheme.GetHeroPortraitOrDefault(...)`, and `MedievalUITheme.LoadDefaultHeroModelPrefab()`.
+   - Updated `WorldHero.CreateHeroVisuals()` to instantiate `HeroSerge.glb` as the default 3D hero model when `Data.heroPrefab == null` (normalized to ~1.85 units height, feet grounded on tile, nested child colliders disabled, root `CapsuleCollider` guaranteed for map raycast picking, plus subtle P1 blue / P2 crimson ground ring), and defaulted unassigned hero portraits to `HeroSergeIcon` across `WorldHero`, `HeroCharacterSheetUI`, `HeroLevelUpUI`, and `HeroEquipmentUI`.
+2. **Full World Camera Lock While Modals Are Open (`MedievalUITheme.cs`, `WorldCameraController.cs`, `WorldInGameMenuUI.cs`):**
+   - Added `MedievalUITheme.IsAnyModalOpen()` covering `HeroCharacterSheetUI`, `AdventureSkillTreeUI`, `HeroSkillsAbilitiesUI`, `HeroEquipmentUI`, `TreasureChestUI`, `HeroLevelUpUI`, `TownScreenUI`, `WorldInGameMenuUI.IsMenuOpen`, and `MultiplayerChatUI.IsChatFocused`.
+   - Gated both `WorldCameraController.LateUpdate()` and `HandleInputs()` on `MedievalUITheme.IsAnyModalOpen()` so WASD/arrow panning, `F`/`Space` hero-snap, smooth-follow sliding, and mouse-wheel zoom are completely blocked whenever any modal or hero UI is open.
+   - Added `HeroEquipmentUI.IsOpen` and `TreasureChestUI.IsOpen` guards to `WorldInGameMenuUI.Update()`.
+3. **Sub-Modal Back Navigation & Same-Frame `Esc` Protection (`HeroCharacterSheetUI.cs`, `AdventureSkillTreeUI.cs`, `HeroSkillsAbilitiesUI.cs`, `HeroEquipmentUI.cs`):**
+   - Added optional `bool returnToHeroSheet = false` parameter to `Show(...)` on `AdventureSkillTreeUI`, `HeroSkillsAbilitiesUI`, and `HeroEquipmentUI`; `HeroCharacterSheetUI` passes `returnToHeroSheet: true` for all three header buttons.
+   - Closing any sub-modal via `X`, outside backdrop click, or `Esc` re-opens `HeroCharacterSheetUI` for the same hero cleanly; `MedievalUITheme.ConsumeEscapeThisFrame()` + `HeroCharacterSheetUI.Update()`'s `!MedievalUITheme.WasEscapeConsumedThisFrame` check prevent a single `Esc` press from closing both the sub-modal and Hero Sheet (or opening World Pause Menu) on the same frame.
+4. **HoMM V Equipment & Artifact Inventory Overhaul (`Assets/Scripts/UI/HeroEquipmentUI.cs`, `MedievalUITheme.cs`):**
+   - Added 10 cached 64×64 procedural slot silhouette icons (`GetArtifactSlotIcon` for `Head`, `Neck`, `Body`, `RightHand`, `LeftHand`, `RingLeft`, `RingRight`, `Cape`, `Feet`, `Pocket`) overrideable via `Resources/UI/Icon_Slot_<SlotType>`.
+   - Rebuilt `HeroEquipmentUI` with `ScaleWithScreenSize` (`1920×1080`, `match 0.5`), `sortingOrder = 101`, centered `1140×740` weathered-parchment & dark-iron layout (safe height for short Editor viewports), hero portrait badge (`HeroSergeIcon`), dark-iron Attributes strip with 7 procedural stat icons, 10 framed paperdoll slot cards (procedural silhouettes when empty, rarity-trimmed borders when equipped), scrollable `RectMask2D` + `GridLayoutGroup` backpack (fixing the left-clipped `CKPACK]` header and replacing flat green `[EQUIP]` boxes), and a screen-clamped pure-ASCII tooltip force-hidden on close/refresh.
+5. **HoMM V Treasure Chest Choice UI Overhaul (`Assets/Scripts/UI/TreasureChestUI.cs`, `MedievalUITheme.cs`):**
+   - Added cached 64×64 procedural `IconTreasureChest` and `IconExpStar` emblems in `MedievalUITheme.cs`.
+   - Upgraded `TreasureChestUI` from legacy `UI.Text` / `ConstantPixelSize` to `TextMeshProUGUI`, `ScaleWithScreenSize` (`1920×1080`, `match 0.5`), `sortingOrder = 101`, `IsOpen`, centered `660×390` parchment & dark-iron dialog with Treasure Chest header emblem, and two framed Gold (`IconGold`) & EXP (`IconExpStar`) choice cards replacing the flat yellow/blue Bootstrap buttons.
+
+### Manual Play Mode Visual Verification Steps
+1. **Compile & Asset Refresh:** Focus Unity Editor so Unity imports `Assets/Resources/Heroes/HeroSerge.glb` and `Assets/Resources/UI/HeroSergeIcon.png` and verify zero Console errors or warnings.
+2. **`HeroSerge` Default Visuals & Raycast Picking:**
+   - Launch `WorldMapScene`: confirm the Hero avatar spawns as the 3D `HeroSerge` model (grounded cleanly with P1 blue / P2 crimson ring, no cylinder/sphere) and both left-click selection and right-click Hero Sheet inspection work cleanly on the hero.
+   - Verify `HeroSergeIcon` appears as the default portrait in `HeroCharacterSheetUI`, `HeroEquipmentUI`, and `HeroLevelUpUI` (with zero black/blank portrait boxes).
+3. **Camera Lock While Modals Are Open:**
+   - Open `HeroCharacterSheetUI`, `HeroEquipmentUI`, `HeroSkillsAbilitiesUI`, `AdventureSkillTreeUI`, `TreasureChestUI`, `HeroLevelUpUI`, and `TownScreenUI` one by one.
+   - Try WASD, Arrow keys, `F`/`Space`, and Mouse Wheel scroll while each is open: confirm the World Map camera does **not** pan, slide, or zoom until all modals are closed.
+4. **Sub-Modal Back Navigation & `Esc` Behavior:**
+   - Right-click Hero -> click **Artifacts** (then close with `X` or `Esc`) -> confirm `HeroCharacterSheetUI` immediately re-opens and does **not** close on the same `Esc` press (nor does World Pause Menu open).
+   - Repeat for **Skills** and **Skill Tree** (both `X` and `Esc`). Press `Esc` once more on `HeroCharacterSheetUI` to return to the map.
+5. **Equipment & Treasure Chest UI Polish:**
+   - Inside **Artifacts**, confirm `HERO BACKPACK` header is unclipped, all 10 paperdoll slots display procedural silhouettes when empty and rarity-trimmed frames when equipped, equipping/unequipping updates the procedural Attributes strip cleanly, hovering shows a clamped pure-ASCII tooltip that disappears immediately on close, and bottom backpack scrolls cleanly even in a short Editor viewport.
+   - Walk onto a Treasure Chest on the World Map: confirm the centered parchment/iron dialog renders with the procedural Chest emblem and Gold / EXP choice cards, and both choices grant Gold or EXP (+ trigger Level-Up cleanly).

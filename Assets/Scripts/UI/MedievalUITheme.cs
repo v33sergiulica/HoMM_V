@@ -4,8 +4,14 @@ using System.Text;
 using UnityEngine;
 using UnityEngine.UI;
 using TMPro;
+using HommClone.Artifacts;
 using HommClone.Creatures;
+using HommClone.Heroes;
 using HommClone.Towns;
+using HommClone.World;
+#if UNITY_EDITOR
+using UnityEditor;
+#endif
 
 namespace HommClone.UI
 {
@@ -204,6 +210,154 @@ namespace HommClone.UI
         public static Sprite IconExitTown          => GetOrCreateSprite("Icon_ExitTown", BuildIconExitTown);
         public static Sprite IconMenu              => GetOrCreateSprite("Icon_Menu", BuildIconMenu);
         public static Sprite IconChat              => GetOrCreateSprite("Icon_Chat", BuildIconChat);
+
+        // Hero Character Sheet Stats & Action Buttons (64x64 RGBA, Resources/UI/<Name> overrideable)
+        public static Sprite IconStatAttack        => GetOrCreateSprite("Icon_Stat_Attack", BuildIconStatAttack);
+        public static Sprite IconStatDefense       => GetOrCreateSprite("Icon_Stat_Defense", BuildIconStatDefense);
+        public static Sprite IconStatSpellPower    => GetOrCreateSprite("Icon_Stat_SpellPower", BuildIconStatSpellPower);
+        public static Sprite IconStatKnowledge     => GetOrCreateSprite("Icon_Stat_Knowledge", BuildIconStatKnowledge);
+        public static Sprite IconStatMorale        => GetOrCreateSprite("Icon_Stat_Morale", BuildIconStatMorale);
+        public static Sprite IconStatLuck          => GetOrCreateSprite("Icon_Stat_Luck", BuildIconStatLuck);
+        public static Sprite IconMovement          => GetOrCreateSprite("Icon_Stat_Movement", BuildIconMovement);
+
+        public static Sprite IconArtifacts         => GetOrCreateSprite("Icon_Artifacts", BuildIconArtifacts);
+        public static Sprite IconSkills            => GetOrCreateSprite("Icon_Skills", BuildIconSkills);
+        public static Sprite IconSkillTree         => GetOrCreateSprite("Icon_SkillTree", BuildIconSkillTree);
+        public static Sprite IconTreasureChest     => GetOrCreateSprite("Icon_TreasureChest", BuildIconTreasureChest);
+        public static Sprite IconExpStar           => GetOrCreateSprite("Icon_ExpStar", BuildIconExpStar);
+
+        // Default Hero Assets (HeroSerge 3D model + HeroSergeIcon UI portrait with Texture2D wrapper & Editor fallback)
+        private static Sprite _cachedDefaultHeroPortrait;
+        private static bool _searchedDefaultHeroPortrait;
+        private static GameObject _cachedDefaultHeroPrefab;
+        private static bool _searchedDefaultHeroPrefab;
+
+        public static Sprite DefaultHeroPortrait
+        {
+            get
+            {
+                if (_cachedDefaultHeroPortrait != null) return _cachedDefaultHeroPortrait;
+                if (_searchedDefaultHeroPortrait) return null;
+                _searchedDefaultHeroPortrait = true;
+
+                Sprite spr = Resources.Load<Sprite>("UI/HeroSergeIcon");
+                if (spr == null)
+                {
+                    Texture2D tex = Resources.Load<Texture2D>("UI/HeroSergeIcon");
+                    if (tex != null)
+                    {
+                        spr = Sprite.Create(
+                            tex,
+                            new Rect(0f, 0f, tex.width, tex.height),
+                            new Vector2(0.5f, 0.5f),
+                            100f,
+                            0,
+                            SpriteMeshType.FullRect
+                        );
+                        spr.name = "HeroSergeIcon_RuntimeSprite";
+                    }
+                }
+#if UNITY_EDITOR
+                if (spr == null)
+                {
+                    spr = AssetDatabase.LoadAssetAtPath<Sprite>("Assets/UI/Sprites/Heroes/HeroSergeIcon.png");
+                    if (spr == null)
+                    {
+                        Texture2D editorTex = AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/UI/Sprites/Heroes/HeroSergeIcon.png");
+                        if (editorTex != null)
+                        {
+                            spr = Sprite.Create(
+                                editorTex,
+                                new Rect(0f, 0f, editorTex.width, editorTex.height),
+                                new Vector2(0.5f, 0.5f),
+                                100f,
+                                0,
+                                SpriteMeshType.FullRect
+                            );
+                            spr.name = "HeroSergeIcon_EditorSprite";
+                        }
+                    }
+                }
+#endif
+                _cachedDefaultHeroPortrait = spr;
+                return _cachedDefaultHeroPortrait;
+            }
+        }
+
+        public static GameObject LoadDefaultHeroModelPrefab()
+        {
+            if (_cachedDefaultHeroPrefab != null) return _cachedDefaultHeroPrefab;
+            if (_searchedDefaultHeroPrefab) return null;
+            _searchedDefaultHeroPrefab = true;
+
+            GameObject prefab = Resources.Load<GameObject>("Heroes/HeroSerge");
+#if UNITY_EDITOR
+            if (prefab == null)
+            {
+                prefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Models/HeroSerge.glb");
+            }
+#endif
+            _cachedDefaultHeroPrefab = prefab;
+            return _cachedDefaultHeroPrefab;
+        }
+
+        public static Sprite GetHeroPortraitOrDefault(Sprite customPortrait, Faction fallbackFaction)
+        {
+            if (customPortrait != null) return customPortrait;
+            Sprite defaultPortrait = DefaultHeroPortrait;
+            if (defaultPortrait != null) return defaultPortrait;
+            return GetFactionIcon(fallbackFaction);
+        }
+
+        // Centralized Modal-Open Gate (blocks World Camera pan/slide/zoom while any modal or hero UI is active)
+        public static bool IsAnyModalOpen()
+        {
+            if (HeroCharacterSheetUI.Instance != null && HeroCharacterSheetUI.Instance.IsOpen) return true;
+            if (AdventureSkillTreeUI.Instance != null && AdventureSkillTreeUI.Instance.IsOpen) return true;
+            if (HeroSkillsAbilitiesUI.Instance != null && HeroSkillsAbilitiesUI.Instance.IsOpen) return true;
+            if (HeroEquipmentUI.Instance != null && HeroEquipmentUI.Instance.IsOpen) return true;
+            if (TreasureChestUI.Instance != null && TreasureChestUI.Instance.IsOpen) return true;
+            if (HeroLevelUpUI.Instance != null && HeroLevelUpUI.Instance.IsOpen) return true;
+            if (Towns.UI.TownScreenUI.Instance != null && Towns.UI.TownScreenUI.Instance.IsOpen) return true;
+            if (WorldInGameMenuUI.Instance != null && WorldInGameMenuUI.Instance.IsMenuOpen) return true;
+            if (MultiplayerChatUI.Instance != null && MultiplayerChatUI.Instance.IsChatFocused) return true;
+            return false;
+        }
+
+        // Same-frame Escape consumption guard so closing a modal never opens World Pause Menu or closes parent sheet on the same frame
+        private static int _lastEscapeConsumedFrame = -1;
+        public static void ConsumeEscapeThisFrame() => _lastEscapeConsumedFrame = Time.frameCount;
+        public static bool WasEscapeConsumedThisFrame => _lastEscapeConsumedFrame == Time.frameCount;
+
+        public static Sprite GetArtifactSlotIcon(ArtifactSlotType slotType)
+        {
+            string key = $"Icon_Slot_{slotType}";
+            return GetOrCreateSprite(key, () => BuildIconArtifactSlot(slotType));
+        }
+
+        public static Sprite GetSecondarySkillIcon(SecondarySkillType skillType)
+        {
+            string key = $"Icon_Skill_{skillType}";
+            return GetOrCreateSprite(key, () => BuildIconSecondarySkill(skillType));
+        }
+
+        public static Sprite GetPerkIcon(HeroPerk perk)
+        {
+            if (perk == null) return IconSkills;
+            if (perk.Icon != null) return perk.Icon;
+            string key = $"Icon_Perk_{perk.PerkId}";
+            return GetOrCreateSprite(key, () => BuildIconPerk(perk));
+        }
+
+        public static Sprite GetAdventureSkillIcon(string nodeId)
+        {
+            if (string.IsNullOrEmpty(nodeId)) return IconSkillTree;
+            if (nodeId.StartsWith("logistics")) return GetOrCreateSprite("Icon_Adv_Move", () => BuildIconAdventureNode(0));
+            if (nodeId.StartsWith("pathfinding")) return GetOrCreateSprite("Icon_Adv_Path", () => BuildIconAdventureNode(1));
+            if (nodeId.StartsWith("scouting")) return GetOrCreateSprite("Icon_Adv_Scout", () => BuildIconAdventureNode(2));
+            if (nodeId.StartsWith("stealth")) return GetOrCreateSprite("Icon_Adv_Stealth", () => BuildIconAdventureNode(3));
+            return IconSkillTree;
+        }
 
         public static Sprite GetBuildingIcon(TownBuildingCategory category, int tier = 0)
         {
@@ -1912,6 +2066,504 @@ namespace HommClone.UI
 
                 default:
                     DrawDisc(tex, new Vector2(48, 48), 24f, BronzeBright);
+                    break;
+            }
+
+            return CreateClampedSprite(tex, Vector4.zero);
+        }
+
+        // =====================================================================
+        // HERO STAT, BUTTON, SECONDARY SKILL, PERK & ADVENTURE NODE ICONS (64x64)
+        // =====================================================================
+        private static void FillMedallionBackdrop(Texture2D tex, Color edgeCol, Color centerCol)
+        {
+            int s = tex.width;
+            float half = (s - 1) * 0.5f;
+            for (int y = 0; y < s; y++)
+            {
+                for (int x = 0; x < s; x++)
+                {
+                    float dx = (x - half) / half;
+                    float dy = (y - half) / half;
+                    float r = Mathf.Clamp01(1f - Mathf.Sqrt(dx * dx + dy * dy));
+                    tex.SetPixel(x, y, Color.Lerp(edgeCol, centerCol, r));
+                }
+            }
+        }
+
+        private static Sprite BuildIconStatAttack()
+        {
+            var tex = new Texture2D(64, 64, TextureFormat.RGBA32, false);
+            ClearTex(tex);
+            Color blade = new Color(0.92f, 0.94f, 0.98f, 1f);
+            Color hilt = GoldHighlight;
+            Color crimson = new Color(0.86f, 0.26f, 0.22f, 1f);
+            DrawDisc(tex, new Vector2(32, 32), 26f, new Color(0.28f, 0.10f, 0.09f, 0.95f));
+            DrawRing(tex, new Vector2(32, 32), 25f, 2.6f, BronzeBright);
+            DrawCapsule(tex, new Vector2(16, 16), new Vector2(48, 48), 3.2f, blade);
+            DrawCapsule(tex, new Vector2(48, 16), new Vector2(16, 48), 3.2f, blade);
+            DrawCapsule(tex, new Vector2(15, 25), new Vector2(25, 15), 2.8f, hilt);
+            DrawCapsule(tex, new Vector2(39, 15), new Vector2(49, 25), 2.8f, hilt);
+            DrawDisc(tex, new Vector2(32, 32), 4.5f, crimson);
+            return CreateClampedSprite(tex, Vector4.zero);
+        }
+
+        private static Sprite BuildIconStatDefense()
+        {
+            var tex = new Texture2D(64, 64, TextureFormat.RGBA32, false);
+            ClearTex(tex);
+            DrawDisc(tex, new Vector2(32, 32), 26f, new Color(0.10f, 0.19f, 0.30f, 0.95f));
+            DrawRing(tex, new Vector2(32, 32), 25f, 2.6f, BronzeBright);
+            DrawBox(tex, new Rect(18, 28, 28, 20), BronzeBright);
+            DrawTriangle(tex, new Vector2(18, 28), new Vector2(46, 28), new Vector2(32, 11), BronzeBright);
+            DrawBox(tex, new Rect(21, 30, 22, 16), new Color(0.24f, 0.48f, 0.78f, 1f));
+            DrawTriangle(tex, new Vector2(21, 30), new Vector2(43, 30), new Vector2(32, 15), new Color(0.18f, 0.38f, 0.64f, 1f));
+            DrawBox(tex, new Rect(30.5f, 18, 3f, 26f), GoldHighlight);
+            DrawBox(tex, new Rect(22, 34, 20, 3f), GoldHighlight);
+            return CreateClampedSprite(tex, Vector4.zero);
+        }
+
+        private static Sprite BuildIconStatSpellPower()
+        {
+            var tex = new Texture2D(64, 64, TextureFormat.RGBA32, false);
+            ClearTex(tex);
+            DrawDisc(tex, new Vector2(32, 32), 26f, new Color(0.22f, 0.11f, 0.30f, 0.95f));
+            DrawRing(tex, new Vector2(32, 32), 25f, 2.6f, BronzeBright);
+            DrawTriangle(tex, new Vector2(32, 54), new Vector2(16, 24), new Vector2(48, 24), new Color(0.68f, 0.32f, 0.96f, 1f));
+            DrawTriangle(tex, new Vector2(32, 11), new Vector2(46, 28), new Vector2(18, 28), new Color(0.52f, 0.22f, 0.80f, 1f));
+            DrawDisc(tex, new Vector2(32, 31), 9f, new Color(0.92f, 0.74f, 1f, 1f));
+            DrawDisc(tex, new Vector2(32, 31), 4.5f, IvoryLight);
+            return CreateClampedSprite(tex, Vector4.zero);
+        }
+
+        private static Sprite BuildIconStatKnowledge()
+        {
+            var tex = new Texture2D(64, 64, TextureFormat.RGBA32, false);
+            ClearTex(tex);
+            DrawDisc(tex, new Vector2(32, 32), 26f, new Color(0.10f, 0.24f, 0.28f, 0.95f));
+            DrawRing(tex, new Vector2(32, 32), 25f, 2.6f, BronzeBright);
+            // Open gilded tome
+            DrawBox(tex, new Rect(14, 18, 36, 28), BronzeDark);
+            DrawBox(tex, new Rect(16, 20, 15, 24), ParchmentLight);
+            DrawBox(tex, new Rect(33, 20, 15, 24), ParchmentLight);
+            DrawBox(tex, new Rect(31, 18, 2, 28), BronzeBright);
+            DrawBox(tex, new Rect(19, 36, 9, 2), InkDark);
+            DrawBox(tex, new Rect(19, 30, 9, 2), InkDark);
+            DrawBox(tex, new Rect(36, 36, 9, 2), InkDark);
+            DrawBox(tex, new Rect(36, 30, 9, 2), InkDark);
+            return CreateClampedSprite(tex, Vector4.zero);
+        }
+
+        private static Sprite BuildIconStatMorale()
+        {
+            var tex = new Texture2D(64, 64, TextureFormat.RGBA32, false);
+            ClearTex(tex);
+            DrawDisc(tex, new Vector2(32, 32), 26f, new Color(0.11f, 0.26f, 0.14f, 0.95f));
+            DrawRing(tex, new Vector2(32, 32), 25f, 2.6f, BronzeBright);
+            // War banner pennant
+            DrawCapsule(tex, new Vector2(20, 13), new Vector2(20, 52), 2.6f, GoldHighlight);
+            DrawTriangle(tex, new Vector2(21, 50), new Vector2(21, 24), new Vector2(51, 38), EmeraldBright);
+            DrawTriangle(tex, new Vector2(23, 45), new Vector2(23, 29), new Vector2(43, 38), GoldHighlight);
+            return CreateClampedSprite(tex, Vector4.zero);
+        }
+
+        private static Sprite BuildIconStatLuck()
+        {
+            var tex = new Texture2D(64, 64, TextureFormat.RGBA32, false);
+            ClearTex(tex);
+            DrawDisc(tex, new Vector2(32, 32), 26f, new Color(0.24f, 0.21f, 0.08f, 0.95f));
+            DrawRing(tex, new Vector2(32, 32), 25f, 2.6f, BronzeBright);
+            // Four-leaf golden clover
+            Color leaf = new Color(0.42f, 0.88f, 0.45f, 1f);
+            DrawDisc(tex, new Vector2(25, 40), 9.5f, leaf);
+            DrawDisc(tex, new Vector2(39, 40), 9.5f, leaf);
+            DrawDisc(tex, new Vector2(25, 26), 9.5f, leaf);
+            DrawDisc(tex, new Vector2(39, 26), 9.5f, leaf);
+            DrawDisc(tex, new Vector2(32, 33), 5.5f, GoldHighlight);
+            DrawCapsule(tex, new Vector2(32, 26), new Vector2(32, 12), 2.4f, EmeraldBright);
+            return CreateClampedSprite(tex, Vector4.zero);
+        }
+
+        private static Sprite BuildIconMovement()
+        {
+            var tex = new Texture2D(64, 64, TextureFormat.RGBA32, false);
+            ClearTex(tex);
+            // Winged travel boot / compass arrow
+            DrawDisc(tex, new Vector2(32, 32), 26f, new Color(0.14f, 0.22f, 0.14f, 0.95f));
+            DrawRing(tex, new Vector2(32, 32), 25f, 2.5f, BronzeBright);
+            DrawBox(tex, new Rect(22, 16, 12, 30), BronzeMid);
+            DrawBox(tex, new Rect(22, 16, 26, 11), BronzeBright);
+            DrawTriangle(tex, new Vector2(12, 42), new Vector2(26, 36), new Vector2(26, 48), GoldHighlight);
+            DrawTriangle(tex, new Vector2(14, 34), new Vector2(24, 30), new Vector2(24, 38), IvoryLight);
+            return CreateClampedSprite(tex, Vector4.zero);
+        }
+
+        private static Sprite BuildIconArtifacts()
+        {
+            var tex = new Texture2D(64, 64, TextureFormat.RGBA32, false);
+            ClearTex(tex);
+            // Golden chalice / jeweled crown emblem
+            DrawBox(tex, new Rect(20, 12, 24, 6), BronzeBright);
+            DrawBox(tex, new Rect(29, 18, 6, 14), BronzeMid);
+            DrawTriangle(tex, new Vector2(16, 50), new Vector2(48, 50), new Vector2(32, 26), GoldHighlight);
+            DrawBox(tex, new Rect(16, 46, 32, 6), GoldHighlight);
+            DrawDisc(tex, new Vector2(32, 42), 5.5f, WaxCrimsonBright);
+            return CreateClampedSprite(tex, Vector4.zero);
+        }
+
+        private static Sprite BuildIconSkills()
+        {
+            var tex = new Texture2D(64, 64, TextureFormat.RGBA32, false);
+            ClearTex(tex);
+            // Crossed sword and gilded spell scroll
+            DrawBox(tex, new Rect(14, 16, 26, 34), ParchmentMid);
+            DrawBox(tex, new Rect(12, 46, 30, 5), BronzeBright);
+            DrawBox(tex, new Rect(12, 13, 30, 5), BronzeBright);
+            DrawCapsule(tex, new Vector2(18, 16), new Vector2(52, 52), 3.2f, IvoryLight);
+            DrawCapsule(tex, new Vector2(40, 26), new Vector2(50, 16), 2.8f, GoldHighlight);
+            return CreateClampedSprite(tex, Vector4.zero);
+        }
+
+        private static Sprite BuildIconSkillTree()
+        {
+            var tex = new Texture2D(64, 64, TextureFormat.RGBA32, false);
+            ClearTex(tex);
+            // Branching gilded skill tree nodes
+            DrawCapsule(tex, new Vector2(32, 14), new Vector2(32, 34), 3.0f, BronzeBright);
+            DrawCapsule(tex, new Vector2(32, 34), new Vector2(16, 48), 2.6f, BronzeBright);
+            DrawCapsule(tex, new Vector2(32, 34), new Vector2(48, 48), 2.6f, BronzeBright);
+            DrawCapsule(tex, new Vector2(32, 34), new Vector2(32, 52), 2.6f, BronzeBright);
+            DrawDisc(tex, new Vector2(32, 14), 7.5f, GoldHighlight);
+            DrawDisc(tex, new Vector2(32, 34), 6.5f, BronzeBright);
+            DrawDisc(tex, new Vector2(16, 48), 6.5f, EmeraldBright);
+            DrawDisc(tex, new Vector2(32, 52), 6.5f, GoldHighlight);
+            DrawDisc(tex, new Vector2(48, 48), 6.5f, AzureGlow);
+            return CreateClampedSprite(tex, Vector4.zero);
+        }
+
+        private static Sprite BuildIconSecondarySkill(SecondarySkillType skillType)
+        {
+            var tex = new Texture2D(64, 64, TextureFormat.RGBA32, false);
+            ClearTex(tex);
+
+            switch (skillType)
+            {
+                case SecondarySkillType.Offense:
+                    FillMedallionBackdrop(tex, new Color(0.24f, 0.08f, 0.07f, 1f), new Color(0.46f, 0.14f, 0.10f, 1f));
+                    DrawCapsule(tex, new Vector2(12, 12), new Vector2(52, 52), 4.0f, IvoryLight);
+                    DrawCapsule(tex, new Vector2(52, 12), new Vector2(12, 52), 4.0f, IvoryLight);
+                    DrawCapsule(tex, new Vector2(12, 24), new Vector2(24, 12), 3.2f, GoldHighlight);
+                    DrawCapsule(tex, new Vector2(40, 12), new Vector2(52, 24), 3.2f, GoldHighlight);
+                    break;
+
+                case SecondarySkillType.Armorer:
+                    FillMedallionBackdrop(tex, new Color(0.10f, 0.16f, 0.26f, 1f), new Color(0.20f, 0.34f, 0.52f, 1f));
+                    DrawBox(tex, new Rect(14, 28, 36, 24), BronzeBright);
+                    DrawTriangle(tex, new Vector2(14, 28), new Vector2(50, 28), new Vector2(32, 8), BronzeBright);
+                    DrawBox(tex, new Rect(18, 30, 28, 19), new Color(0.32f, 0.44f, 0.58f, 1f));
+                    DrawTriangle(tex, new Vector2(18, 30), new Vector2(46, 30), new Vector2(32, 13), new Color(0.22f, 0.32f, 0.44f, 1f));
+                    DrawBox(tex, new Rect(30, 16, 4, 30), GoldHighlight);
+                    DrawBox(tex, new Rect(20, 35, 24, 4), GoldHighlight);
+                    break;
+
+                case SecondarySkillType.Leadership:
+                    FillMedallionBackdrop(tex, new Color(0.26f, 0.18f, 0.06f, 1f), new Color(0.48f, 0.34f, 0.11f, 1f));
+                    DrawBox(tex, new Rect(14, 14, 36, 9), GoldHighlight);
+                    DrawTriangle(tex, new Vector2(14, 23), new Vector2(28, 23), new Vector2(16, 48), GoldHighlight);
+                    DrawTriangle(tex, new Vector2(24, 23), new Vector2(40, 23), new Vector2(32, 54), GoldHighlight);
+                    DrawTriangle(tex, new Vector2(36, 23), new Vector2(50, 23), new Vector2(48, 48), GoldHighlight);
+                    DrawDisc(tex, new Vector2(32, 31), 5f, WaxCrimsonBright);
+                    break;
+
+                case SecondarySkillType.Luck:
+                    FillMedallionBackdrop(tex, new Color(0.08f, 0.24f, 0.12f, 1f), new Color(0.18f, 0.44f, 0.22f, 1f));
+                    DrawDisc(tex, new Vector2(24, 41), 11f, EmeraldBright);
+                    DrawDisc(tex, new Vector2(40, 41), 11f, EmeraldBright);
+                    DrawDisc(tex, new Vector2(24, 25), 11f, EmeraldBright);
+                    DrawDisc(tex, new Vector2(40, 25), 11f, EmeraldBright);
+                    DrawDisc(tex, new Vector2(32, 33), 6.5f, GoldHighlight);
+                    DrawCapsule(tex, new Vector2(32, 26), new Vector2(32, 8), 2.8f, GoldHighlight);
+                    break;
+
+                case SecondarySkillType.LightMagic:
+                    FillMedallionBackdrop(tex, new Color(0.28f, 0.22f, 0.08f, 1f), new Color(0.56f, 0.44f, 0.16f, 1f));
+                    for (int i = 0; i < 8; i++)
+                    {
+                        float a = i * Mathf.PI * 0.25f;
+                        Vector2 d = new Vector2(Mathf.Cos(a), Mathf.Sin(a));
+                        DrawCapsule(tex, new Vector2(32, 32), new Vector2(32, 32) + d * 24f, 2.8f, GoldHighlight);
+                    }
+                    DrawDisc(tex, new Vector2(32, 32), 13f, IvoryLight);
+                    DrawRing(tex, new Vector2(32, 32), 15f, 2.5f, GoldHighlight);
+                    break;
+
+                case SecondarySkillType.DarkMagic:
+                    FillMedallionBackdrop(tex, new Color(0.14f, 0.07f, 0.22f, 1f), new Color(0.32f, 0.14f, 0.48f, 1f));
+                    DrawDisc(tex, new Vector2(30, 32), 19f, new Color(0.76f, 0.48f, 1f, 1f));
+                    DrawDisc(tex, new Vector2(38, 35), 16f, new Color(0.18f, 0.09f, 0.28f, 1f));
+                    DrawDisc(tex, new Vector2(44, 22), 4.5f, WaxCrimsonBright);
+                    DrawDisc(tex, new Vector2(40, 46), 3.5f, IvoryLight);
+                    break;
+
+                case SecondarySkillType.DestructiveMagic:
+                    FillMedallionBackdrop(tex, new Color(0.28f, 0.08f, 0.04f, 1f), new Color(0.58f, 0.20f, 0.06f, 1f));
+                    DrawDisc(tex, new Vector2(32, 24), 16f, new Color(0.95f, 0.36f, 0.08f, 1f));
+                    DrawTriangle(tex, new Vector2(16, 26), new Vector2(48, 26), new Vector2(32, 56), new Color(1f, 0.52f, 0.10f, 1f));
+                    DrawTriangle(tex, new Vector2(22, 24), new Vector2(42, 24), new Vector2(32, 46), GoldHighlight);
+                    DrawDisc(tex, new Vector2(32, 24), 7f, IvoryLight);
+                    break;
+
+                default: // Logistics fallback for any legacy reference
+                    FillMedallionBackdrop(tex, new Color(0.12f, 0.20f, 0.12f, 1f), new Color(0.24f, 0.38f, 0.22f, 1f));
+                    DrawCapsule(tex, new Vector2(14, 32), new Vector2(44, 32), 4.5f, GoldHighlight);
+                    DrawTriangle(tex, new Vector2(54, 32), new Vector2(36, 18), new Vector2(36, 46), GoldHighlight);
+                    break;
+            }
+
+            return CreateClampedSprite(tex, Vector4.zero);
+        }
+
+        private static Sprite BuildIconPerk(HeroPerk perk)
+        {
+            var tex = new Texture2D(64, 64, TextureFormat.RGBA32, false);
+            ClearTex(tex);
+
+            string id = perk != null && !string.IsNullOrEmpty(perk.PerkId) ? perk.PerkId.ToLowerInvariant() : "";
+            bool isOffense = perk != null && perk.ParentSkill == SecondarySkillType.Offense;
+            FillMedallionBackdrop(
+                tex,
+                isOffense ? new Color(0.26f, 0.09f, 0.07f, 1f) : new Color(0.22f, 0.16f, 0.07f, 1f),
+                isOffense ? new Color(0.46f, 0.18f, 0.11f, 1f) : new Color(0.42f, 0.30f, 0.12f, 1f)
+            );
+
+            if (id.Contains("archery") || id.Contains("sharpshooter"))
+            {
+                DrawRing(tex, new Vector2(24, 32), 18f, 3.6f, GoldHighlight);
+                DrawCapsule(tex, new Vector2(14, 32), new Vector2(50, 32), 2.8f, IvoryLight);
+                DrawTriangle(tex, new Vector2(56, 32), new Vector2(44, 24), new Vector2(44, 40), GoldHighlight);
+                if (id.Contains("sharpshooter")) DrawRing(tex, new Vector2(48, 32), 10f, 2.2f, WaxCrimsonBright);
+            }
+            else if (id.Contains("tactics"))
+            {
+                // Tactical grid & advance arrows
+                DrawBox(tex, new Rect(12, 12, 16, 16), BronzeMid);
+                DrawBox(tex, new Rect(36, 12, 16, 16), BronzeMid);
+                DrawBox(tex, new Rect(12, 36, 16, 16), GoldHighlight);
+                DrawBox(tex, new Rect(36, 36, 16, 16), AzureGlow);
+            }
+            else if (id.Contains("frenzy") || id.Contains("retribution") || id.Contains("fervent"))
+            {
+                // Blazing sword strike
+                DrawTriangle(tex, new Vector2(14, 18), new Vector2(50, 18), new Vector2(32, 54), new Color(1f, 0.45f, 0.12f, 1f));
+                DrawCapsule(tex, new Vector2(32, 10), new Vector2(32, 52), 3.4f, IvoryLight);
+                DrawCapsule(tex, new Vector2(22, 22), new Vector2(42, 22), 3.0f, GoldHighlight);
+            }
+            else if (id.Contains("fear"))
+            {
+                // Dread eye / horned skull
+                DrawDisc(tex, new Vector2(32, 34), 17f, new Color(0.55f, 0.22f, 0.72f, 1f));
+                DrawDisc(tex, new Vector2(26, 36), 4.5f, IronDark);
+                DrawDisc(tex, new Vector2(38, 36), 4.5f, IronDark);
+                DrawDisc(tex, new Vector2(26, 36), 2.2f, WaxCrimsonBright);
+                DrawDisc(tex, new Vector2(38, 36), 2.2f, WaxCrimsonBright);
+            }
+            else if (id.Contains("rallying") || id.Contains("vanguard"))
+            {
+                // Radiant shield & star
+                DrawBox(tex, new Rect(18, 28, 28, 20), GoldHighlight);
+                DrawTriangle(tex, new Vector2(18, 28), new Vector2(46, 28), new Vector2(32, 10), GoldHighlight);
+                DrawDisc(tex, new Vector2(32, 34), 7f, EmeraldBright);
+            }
+            else
+            {
+                // Momentum / general heroic star crest
+                DrawCapsule(tex, new Vector2(12, 32), new Vector2(44, 32), 4f, GoldHighlight);
+                DrawTriangle(tex, new Vector2(54, 32), new Vector2(36, 18), new Vector2(36, 46), IvoryLight);
+            }
+
+            return CreateClampedSprite(tex, Vector4.zero);
+        }
+
+        private static Sprite BuildIconAdventureNode(int kind)
+        {
+            var tex = new Texture2D(64, 64, TextureFormat.RGBA32, false);
+            ClearTex(tex);
+
+            if (kind == 0) // Movement / Logistics branch
+            {
+                FillMedallionBackdrop(tex, new Color(0.10f, 0.20f, 0.12f, 1f), new Color(0.20f, 0.36f, 0.20f, 1f));
+                DrawBox(tex, new Rect(22, 14, 12, 32), BronzeMid);
+                DrawBox(tex, new Rect(22, 14, 26, 12), GoldHighlight);
+                DrawTriangle(tex, new Vector2(10, 44), new Vector2(24, 36), new Vector2(24, 50), IvoryLight);
+            }
+            else if (kind == 1) // PathFinding branch (compass rose)
+            {
+                FillMedallionBackdrop(tex, new Color(0.20f, 0.15f, 0.08f, 1f), new Color(0.36f, 0.28f, 0.14f, 1f));
+                DrawRing(tex, new Vector2(32, 32), 20f, 3.0f, BronzeBright);
+                DrawTriangle(tex, new Vector2(32, 54), new Vector2(25, 32), new Vector2(39, 32), GoldHighlight);
+                DrawTriangle(tex, new Vector2(32, 10), new Vector2(39, 32), new Vector2(25, 32), IvoryMuted);
+                DrawDisc(tex, new Vector2(32, 32), 4.5f, WaxCrimsonBright);
+            }
+            else if (kind == 2) // Scouting (spyglass / eagle eye)
+            {
+                FillMedallionBackdrop(tex, new Color(0.08f, 0.18f, 0.26f, 1f), new Color(0.16f, 0.34f, 0.48f, 1f));
+                DrawRing(tex, new Vector2(32, 32), 18f, 3.2f, AzureGlow);
+                DrawDisc(tex, new Vector2(32, 32), 11f, IvoryLight);
+                DrawDisc(tex, new Vector2(32, 32), 5.5f, IronDark);
+                DrawDisc(tex, new Vector2(29, 35), 2.5f, AzureGlow);
+            }
+            else // Stealth (shadow hood / dagger)
+            {
+                FillMedallionBackdrop(tex, new Color(0.12f, 0.10f, 0.18f, 1f), new Color(0.24f, 0.18f, 0.36f, 1f));
+                DrawTriangle(tex, new Vector2(32, 54), new Vector2(12, 16), new Vector2(52, 16), new Color(0.32f, 0.28f, 0.42f, 1f));
+                DrawTriangle(tex, new Vector2(32, 46), new Vector2(20, 22), new Vector2(44, 22), IronDark);
+                DrawDisc(tex, new Vector2(27, 34), 3.0f, AzureGlow);
+                DrawDisc(tex, new Vector2(37, 34), 3.0f, AzureGlow);
+            }
+
+            return CreateClampedSprite(tex, Vector4.zero);
+        }
+
+        // =====================================================================
+        // EQUIPMENT SLOT SILHOUETTES & TREASURE CHEST ICONS (64x64 RGBA)
+        // =====================================================================
+        private static Sprite BuildIconTreasureChest()
+        {
+            var tex = new Texture2D(64, 64, TextureFormat.RGBA32, false);
+            ClearTex(tex);
+            FillMedallionBackdrop(tex, new Color(0.20f, 0.13f, 0.06f, 1f), new Color(0.38f, 0.25f, 0.10f, 1f));
+
+            // Chest base (oak wood)
+            DrawBox(tex, new Rect(11, 13, 42, 24), new Color(0.42f, 0.24f, 0.10f, 1f));
+            // Curved arched lid
+            DrawBox(tex, new Rect(11, 35, 42, 11), new Color(0.54f, 0.32f, 0.13f, 1f));
+            DrawDisc(tex, new Vector2(20, 44), 9f, new Color(0.54f, 0.32f, 0.13f, 1f));
+            DrawDisc(tex, new Vector2(44, 44), 9f, new Color(0.54f, 0.32f, 0.13f, 1f));
+            DrawBox(tex, new Rect(20, 44, 24, 9), new Color(0.54f, 0.32f, 0.13f, 1f));
+
+            // Tarnished bronze straps & trim
+            DrawBox(tex, new Rect(11, 33, 42, 4), BronzeBright);
+            DrawBox(tex, new Rect(11, 13, 42, 3), BronzeMid);
+            DrawBox(tex, new Rect(15, 13, 4, 38), BronzeMid);
+            DrawBox(tex, new Rect(45, 13, 4, 38), BronzeMid);
+
+            // Golden lock clasp & radiant gleam
+            DrawBox(tex, new Rect(27, 26, 10, 13), GoldHighlight);
+            DrawDisc(tex, new Vector2(32, 31), 2.4f, IronDark);
+            DrawDisc(tex, new Vector2(32, 48), 3.0f, IvoryLight);
+
+            return CreateClampedSprite(tex, Vector4.zero);
+        }
+
+        private static Sprite BuildIconExpStar()
+        {
+            var tex = new Texture2D(64, 64, TextureFormat.RGBA32, false);
+            ClearTex(tex);
+            FillMedallionBackdrop(tex, new Color(0.08f, 0.16f, 0.28f, 1f), new Color(0.16f, 0.34f, 0.56f, 1f));
+
+            // Open tome base
+            DrawBox(tex, new Rect(12, 14, 19, 24), ParchmentMid);
+            DrawBox(tex, new Rect(33, 14, 19, 24), ParchmentLight);
+            DrawBox(tex, new Rect(30, 13, 4, 26), BronzeDark);
+
+            // Radiant Experience Star rising above the tome
+            DrawTriangle(tex, new Vector2(32, 57), new Vector2(25, 36), new Vector2(39, 36), GoldHighlight);
+            DrawTriangle(tex, new Vector2(32, 24), new Vector2(25, 45), new Vector2(39, 45), GoldHighlight);
+            DrawTriangle(tex, new Vector2(14, 41), new Vector2(32, 34), new Vector2(32, 48), AzureGlow);
+            DrawTriangle(tex, new Vector2(50, 41), new Vector2(32, 34), new Vector2(32, 48), AzureGlow);
+            DrawDisc(tex, new Vector2(32, 41), 6.5f, IvoryLight);
+
+            return CreateClampedSprite(tex, Vector4.zero);
+        }
+
+        private static Sprite BuildIconArtifactSlot(ArtifactSlotType slotType)
+        {
+            var tex = new Texture2D(64, 64, TextureFormat.RGBA32, false);
+            ClearTex(tex);
+            Color silLight = new Color(0.76f, 0.69f, 0.56f, 0.92f);
+            Color silMid   = new Color(0.56f, 0.48f, 0.36f, 0.90f);
+            Color silDark  = new Color(0.24f, 0.20f, 0.16f, 0.95f);
+
+            switch (slotType)
+            {
+                case ArtifactSlotType.Head:
+                    // Knight Great Helm
+                    DrawDisc(tex, new Vector2(32, 38), 16f, silLight);
+                    DrawBox(tex, new Rect(16, 16, 32, 22), silLight);
+                    DrawBox(tex, new Rect(20, 29, 24, 4), silDark);
+                    DrawBox(tex, new Rect(30, 17, 4, 16), silDark);
+                    DrawCapsule(tex, new Vector2(32, 54), new Vector2(32, 40), 2.5f, BronzeBright);
+                    break;
+
+                case ArtifactSlotType.Neck:
+                    // Ornate Amulet Pendant
+                    DrawRing(tex, new Vector2(32, 40), 14f, 2.4f, silMid);
+                    DrawTriangle(tex, new Vector2(32, 32), new Vector2(22, 20), new Vector2(42, 20), BronzeBright);
+                    DrawTriangle(tex, new Vector2(32, 10), new Vector2(22, 20), new Vector2(42, 20), BronzeBright);
+                    DrawDisc(tex, new Vector2(32, 20), 5.5f, AzureGlow);
+                    break;
+
+                case ArtifactSlotType.Body:
+                    // Plate Cuirass Breastplate
+                    DrawBox(tex, new Rect(16, 22, 32, 26), silLight);
+                    DrawDisc(tex, new Vector2(15, 44), 7f, silMid);
+                    DrawDisc(tex, new Vector2(49, 44), 7f, silMid);
+                    DrawTriangle(tex, new Vector2(18, 22), new Vector2(46, 22), new Vector2(32, 11), silMid);
+                    DrawDisc(tex, new Vector2(32, 48), 7f, silDark);
+                    DrawCapsule(tex, new Vector2(32, 16), new Vector2(32, 42), 1.8f, silDark);
+                    break;
+
+                case ArtifactSlotType.RightHand:
+                    // Broadsword
+                    DrawCapsule(tex, new Vector2(15, 15), new Vector2(50, 50), 3.6f, silLight);
+                    DrawTriangle(tex, new Vector2(54, 54), new Vector2(44, 52), new Vector2(52, 44), IvoryLight);
+                    DrawCapsule(tex, new Vector2(16, 30), new Vector2(30, 16), 3.2f, BronzeBright);
+                    DrawDisc(tex, new Vector2(13, 13), 4.0f, GoldHighlight);
+                    break;
+
+                case ArtifactSlotType.LeftHand:
+                    // Kite Shield
+                    DrawBox(tex, new Rect(15, 29, 34, 21), silLight);
+                    DrawTriangle(tex, new Vector2(15, 29), new Vector2(49, 29), new Vector2(32, 10), silLight);
+                    DrawBox(tex, new Rect(20, 31, 24, 15), silMid);
+                    DrawTriangle(tex, new Vector2(20, 31), new Vector2(44, 31), new Vector2(32, 16), silMid);
+                    DrawDisc(tex, new Vector2(32, 34), 5.0f, BronzeBright);
+                    break;
+
+                case ArtifactSlotType.RingLeft:
+                case ArtifactSlotType.RingRight:
+                    // Signet Ring (Left leans left gem, Right leans right gem)
+                    float gemX = slotType == ArtifactSlotType.RingLeft ? 28f : 36f;
+                    DrawRing(tex, new Vector2(32, 28), 15f, 4.2f, BronzeBright);
+                    DrawDisc(tex, new Vector2(gemX, 44), 7.5f, slotType == ArtifactSlotType.RingLeft ? AzureGlow : GoldHighlight);
+                    DrawDisc(tex, new Vector2(gemX - 1.5f, 46), 2.5f, IvoryLight);
+                    break;
+
+                case ArtifactSlotType.Cape:
+                    // Flowing Heraldic Mantle / Cloak
+                    DrawTriangle(tex, new Vector2(32, 54), new Vector2(12, 12), new Vector2(52, 12), silMid);
+                    DrawTriangle(tex, new Vector2(32, 49), new Vector2(19, 15), new Vector2(45, 15), silLight);
+                    DrawBox(tex, new Rect(21, 46, 22, 6), BronzeBright);
+                    DrawDisc(tex, new Vector2(32, 49), 4.0f, GoldHighlight);
+                    break;
+
+                case ArtifactSlotType.Feet:
+                    // Pair of Armored Greaves / Boots
+                    DrawBox(tex, new Rect(13, 18, 12, 30), silLight);
+                    DrawBox(tex, new Rect(13, 14, 18, 9), silMid);
+                    DrawBox(tex, new Rect(36, 18, 12, 30), silLight);
+                    DrawBox(tex, new Rect(36, 14, 18, 9), silMid);
+                    DrawBox(tex, new Rect(13, 44, 12, 4), BronzeBright);
+                    DrawBox(tex, new Rect(36, 44, 12, 4), BronzeBright);
+                    break;
+
+                case ArtifactSlotType.Pocket:
+                default:
+                    // Leather Belt Pouch / Relic Tome
+                    DrawBox(tex, new Rect(15, 13, 34, 34), silMid);
+                    DrawBox(tex, new Rect(19, 17, 26, 26), silLight);
+                    DrawBox(tex, new Rect(15, 44, 34, 6), BronzeBright);
+                    DrawDisc(tex, new Vector2(32, 30), 6.0f, GoldHighlight);
                     break;
             }
 
