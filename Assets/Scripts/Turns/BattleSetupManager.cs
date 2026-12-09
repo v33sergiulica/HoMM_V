@@ -5,6 +5,7 @@ using TMPro;
 using HommClone.Creatures;
 using HommClone.Turns;
 using HommClone.World;
+using HommClone.Combat.Sync;
 
 namespace HommClone.Turns
 {
@@ -62,7 +63,21 @@ namespace HommClone.Turns
 
         private void Awake()
         {
+            if (Instance != null && Instance != this)
+            {
+                Destroy(gameObject);
+                return;
+            }
             Instance = this;
+        }
+
+        private void OnDestroy()
+        {
+            if (Instance == this)
+            {
+                Network.GameNetManager.Instance?.NotifyBattleSetupUnloaded(this);
+                Instance = null;
+            }
         }
 
         private void Start()
@@ -212,6 +227,7 @@ namespace HommClone.Turns
 
                     // Start Deployment phase directly without Draft Lobby UI
                     StartDeployment();
+                    Network.GameNetManager.Instance?.NotifyBattleSetupReady(this);
                     return;
                 }
             }
@@ -219,6 +235,7 @@ namespace HommClone.Turns
             // Fallback: Enter standard Lobby UI if no World Map army exists
             _currentState = SetupState.Lobby;
             CreateLobbyUI();
+            Network.GameNetManager.Instance?.NotifyBattleSetupReady(this);
         }
 
         private void Update()
@@ -1207,6 +1224,23 @@ namespace HommClone.Turns
             }
 
             // Trigger combat start
+            Network.GameNetManager.Instance?.ResetBattleActionSequence();
+            Interaction.BattleInteractionManager.Instance?.ResetBattleSyncState();
+
+            var gameData = World.GameDataManager.Instance;
+            if (gameData != null && gameData.TryConsumePendingBattleRngSeed(out int syncedSeed))
+            {
+                BattleRng.InitializeShared(syncedSeed);
+                Debug.Log($"[BattleSetupManager] Seeded BattleRng with synchronized PvP seed: {syncedSeed}");
+            }
+            else
+            {
+                int localSeed = System.Guid.NewGuid().GetHashCode();
+                if (localSeed == 0) localSeed = 1;
+                BattleRng.InitializeShared(localSeed);
+                Debug.Log($"[BattleSetupManager] Seeded BattleRng with local seed: {localSeed}");
+            }
+
             if (_turnManager != null)
             {
                 _turnManager.StartBattle();

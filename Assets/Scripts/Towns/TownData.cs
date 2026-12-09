@@ -14,6 +14,8 @@ namespace HommClone.Towns
         public bool isUpgraded;
         public int availableCount;
 
+        public DwellingReserveEntry() { }
+
         public DwellingReserveEntry(int tier, bool isUpgraded, int count = 0)
         {
             this.tier = tier;

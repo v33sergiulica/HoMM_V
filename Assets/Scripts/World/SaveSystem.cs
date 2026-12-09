@@ -5,6 +5,7 @@ using UnityEngine;
 using UnityEngine.SceneManagement;
 using HommClone.Creatures;
 using HommClone.Towns;
+using HommClone.World.SaveSerialization;
 
 namespace HommClone.World
 {
@@ -39,17 +40,21 @@ namespace HommClone.World
         public float currentMovementPoints;
         public int level;
         public int currentXP;
+        public int xpToNextLevel;
         public int attack;
         public int defense;
         public int spellPower;
         public int knowledge;
         public Vector2Int worldPosition;
+        public bool isDead;
+        public int adventureSkillTokens;
         public List<ArmySlotSaveData> army = new List<ArmySlotSaveData>();
         public List<SecondarySkillSaveData> secondarySkills = new List<SecondarySkillSaveData>();
         public List<string> unlockedAdventureSkills = new List<string>();
         public List<string> unlockedPerks = new List<string>();
         public List<string> knownSpells = new List<string>();
         public List<string> equippedArtifactIds = new List<string>();
+        public List<string> backpackArtifactIds = new List<string>();
     }
 
     [Serializable]
@@ -62,7 +67,7 @@ namespace HommClone.World
         public Vector2Int gridPosition;
         public bool hasBuiltToday;
         public List<string> builtBuildingIds = new List<string>();
-        public List<DwellingReserveEntry> dwellingReserves = new List<DwellingReserveEntry>();
+        public List<DwellingReserveDto> dwellingReserves = new List<DwellingReserveDto>();
         public List<ArmySlotSaveData> garrisonArmy = new List<ArmySlotSaveData>();
     }
 
@@ -96,6 +101,7 @@ namespace HommClone.World
 
         public List<TownSaveData> worldTowns = new List<TownSaveData>();
         public List<GameDataManager.SavedMineData> savedMines = new List<GameDataManager.SavedMineData>();
+        public List<GameDataManager.SavedDwellingData> savedDwellings = new List<GameDataManager.SavedDwellingData>();
         public List<Vector2Int> collectedChests = new List<Vector2Int>();
         public List<Vector2Int> collectedPickables = new List<Vector2Int>();
         public List<Vector2Int> defeatedMonsters = new List<Vector2Int>();
@@ -168,13 +174,36 @@ namespace HommClone.World
                 currentWeek = gdm.currentWeek,
                 currentMonth = gdm.currentMonth,
                 activePlayerIndex = gdm.activePlayerIndex,
-                player1Resources = gdm.player1Resources,
-                player2Resources = gdm.player2Resources,
-                savedMines = new List<GameDataManager.SavedMineData>(gdm.savedMines),
-                collectedChests = new List<Vector2Int>(gdm.collectedChests),
-                collectedPickables = new List<Vector2Int>(gdm.collectedPickables),
-                defeatedMonsters = new List<Vector2Int>(gdm.defeatedMonsters)
+                player1Resources = CloneResources(gdm.player1Resources),
+                player2Resources = CloneResources(gdm.player2Resources),
+                savedMines = new List<GameDataManager.SavedMineData>(gdm.savedMines ?? new List<GameDataManager.SavedMineData>()),
+                savedDwellings = CloneSavedDwellings(gdm.savedDwellings),
+                collectedChests = new List<Vector2Int>(gdm.collectedChests ?? new List<Vector2Int>()),
+                collectedPickables = new List<Vector2Int>(gdm.collectedPickables ?? new List<Vector2Int>()),
+                defeatedMonsters = new List<Vector2Int>(gdm.defeatedMonsters ?? new List<Vector2Int>())
             };
+
+            // Snapshot live scene adventure dwellings (syncs to both save snapshot and GameDataManager)
+            WorldAdventureDwelling[] sceneDwellings = UnityEngine.Object.FindObjectsByType<WorldAdventureDwelling>(FindObjectsSortMode.None);
+            foreach (var dw in sceneDwellings)
+            {
+                if (dw == null) continue;
+                int safeCount = Mathf.Max(0, dw.AvailableCount);
+                gdm.SaveDwellingCount(dw.GridPosition, safeCount);
+                var existing = data.savedDwellings.Find(d => d != null && d.gridPosition == dw.GridPosition);
+                if (existing != null)
+                {
+                    existing.availableCount = safeCount;
+                }
+                else
+                {
+                    data.savedDwellings.Add(new GameDataManager.SavedDwellingData
+                    {
+                        gridPosition = dw.GridPosition,
+                        availableCount = safeCount
+                    });
+                }
+            }
 
             // Save Fog of War
             var fogManager = WorldFogOfWarManager.Instance;
@@ -190,38 +219,41 @@ namespace HommClone.World
 
             // Convert Towns
             data.worldTowns = new List<TownSaveData>();
-            foreach (var town in gdm.worldTowns)
+            if (gdm.worldTowns != null)
             {
-                if (town == null) continue;
-                TownSaveData tData = new TownSaveData
+                foreach (var town in gdm.worldTowns)
                 {
-                    townId = town.townId,
-                    townName = town.townName,
-                    faction = town.faction,
-                    ownerPlayerIndex = town.ownerPlayerIndex,
-                    gridPosition = town.gridPosition,
-                    hasBuiltToday = town.hasBuiltToday,
-                    builtBuildingIds = new List<string>(town.builtBuildingIds ?? new List<string>()),
-                    dwellingReserves = new List<DwellingReserveEntry>(town.dwellingReserves ?? new List<DwellingReserveEntry>()),
-                    garrisonArmy = new List<ArmySlotSaveData>()
-                };
-
-                if (town.garrisonArmy != null)
-                {
-                    foreach (var slot in town.garrisonArmy)
+                    if (town == null) continue;
+                    TownSaveData tData = new TownSaveData
                     {
-                        if (slot != null && slot.creatureData != null && slot.count > 0)
+                        townId = town.townId,
+                        townName = town.townName,
+                        faction = town.faction,
+                        ownerPlayerIndex = town.ownerPlayerIndex,
+                        gridPosition = town.gridPosition,
+                        hasBuiltToday = town.hasBuiltToday,
+                        builtBuildingIds = new List<string>(town.builtBuildingIds ?? new List<string>()),
+                        dwellingReserves = ConvertDwellingReservesToSave(town.dwellingReserves),
+                        garrisonArmy = new List<ArmySlotSaveData>()
+                    };
+
+                    if (town.garrisonArmy != null)
+                    {
+                        foreach (var slot in town.garrisonArmy)
                         {
-                            tData.garrisonArmy.Add(new ArmySlotSaveData(slot.creatureData.CreatureName, slot.count));
-                        }
-                        else
-                        {
-                            tData.garrisonArmy.Add(new ArmySlotSaveData("", 0));
+                            if (slot != null && slot.creatureData != null && slot.count > 0)
+                            {
+                                tData.garrisonArmy.Add(new ArmySlotSaveData(slot.creatureData.CreatureName, slot.count));
+                            }
+                            else
+                            {
+                                tData.garrisonArmy.Add(new ArmySlotSaveData("", 0));
+                            }
                         }
                     }
-                }
 
-                data.worldTowns.Add(tData);
+                    data.worldTowns.Add(tData);
+                }
             }
 
             // Convert Grid Tiles if Grid exists in Scene
@@ -288,6 +320,8 @@ namespace HommClone.World
                 // Load Settings
                 gdm.isGameLoadedFromSave = true;
                 gdm.loadedSaveData = data;
+                gdm.isReturningFromBattle = false;
+                gdm.ClearPendingSiege();
                 gdm.selectedMapPreset = data.mapPreset;
                 gdm.selectedMapSize = data.mapSize;
                 gdm.customSeed = data.seed;
@@ -295,40 +329,31 @@ namespace HommClone.World
                 gdm.currentWeek = data.currentWeek;
                 gdm.currentMonth = data.currentMonth;
                 gdm.activePlayerIndex = data.activePlayerIndex;
-                gdm.player1Resources = data.player1Resources;
-                gdm.player2Resources = data.player2Resources;
-                gdm.savedMines = new List<GameDataManager.SavedMineData>(data.savedMines);
-                gdm.collectedChests = new List<Vector2Int>(data.collectedChests);
-                gdm.collectedPickables = new List<Vector2Int>(data.collectedPickables);
-                gdm.defeatedMonsters = new List<Vector2Int>(data.defeatedMonsters);
+                gdm.player1Resources = CloneResources(data.player1Resources);
+                gdm.player2Resources = CloneResources(data.player2Resources);
+                gdm.savedMines = new List<GameDataManager.SavedMineData>(data.savedMines ?? new List<GameDataManager.SavedMineData>());
+                gdm.savedDwellings = CloneSavedDwellings(data.savedDwellings);
+                gdm.collectedChests = new List<Vector2Int>(data.collectedChests ?? new List<Vector2Int>());
+                gdm.collectedPickables = new List<Vector2Int>(data.collectedPickables ?? new List<Vector2Int>());
+                gdm.defeatedMonsters = new List<Vector2Int>(data.defeatedMonsters ?? new List<Vector2Int>());
 
                 // Restore Heroes
                 RestoreHeroFromSave(gdm.player1Hero, data.player1Hero);
                 RestoreHeroFromSave(gdm.player2Hero, data.player2Hero);
+                if (gdm.player1Hero != null) gdm.player1Faction = gdm.player1Hero.faction;
+                if (gdm.player2Hero != null) gdm.player2Faction = gdm.player2Hero.faction;
 
                 // Restore Towns
+                if (gdm.worldTowns == null) gdm.worldTowns = new List<TownData>();
                 gdm.worldTowns.Clear();
                 var allCreatures = GetAllCreatures();
-                foreach (var tData in data.worldTowns)
+                if (data.worldTowns != null)
                 {
-                    TownData t = new TownData(tData.townId, tData.townName, tData.faction, tData.ownerPlayerIndex, tData.gridPosition)
+                    foreach (var tData in data.worldTowns)
                     {
-                        hasBuiltToday = tData.hasBuiltToday,
-                        builtBuildingIds = new List<string>(tData.builtBuildingIds ?? new List<string>()),
-                        dwellingReserves = new List<DwellingReserveEntry>(tData.dwellingReserves ?? new List<DwellingReserveEntry>())
-                    };
-
-                    if (tData.garrisonArmy != null && tData.garrisonArmy.Count > 0)
-                    {
-                        t.garrisonArmy = new List<ArmySlot>();
-                        foreach (var gSlot in tData.garrisonArmy)
-                        {
-                            var cData = !string.IsNullOrEmpty(gSlot.creatureName) ? allCreatures.Find(c => c != null && c.CreatureName == gSlot.creatureName) : null;
-                            t.garrisonArmy.Add(new ArmySlot(cData, gSlot.count));
-                        }
+                        if (tData == null) continue;
+                        gdm.worldTowns.Add(RestoreTownFromSave(tData, allCreatures));
                     }
-
-                    gdm.worldTowns.Add(t);
                 }
 
                 Debug.Log($"[SaveSystem] Loaded save '{saveName}'. Transitioning to WorldMapScene...");
@@ -438,9 +463,10 @@ namespace HommClone.World
                 gdm.currentWeek = data.currentWeek;
                 gdm.currentMonth = data.currentMonth;
                 gdm.activePlayerIndex = data.activePlayerIndex;
-                gdm.player1Resources = data.player1Resources;
-                gdm.player2Resources = data.player2Resources;
+                gdm.player1Resources = CloneResources(data.player1Resources);
+                gdm.player2Resources = CloneResources(data.player2Resources);
                 gdm.savedMines = new List<GameDataManager.SavedMineData>(data.savedMines ?? new List<GameDataManager.SavedMineData>());
+                gdm.savedDwellings = CloneSavedDwellings(data.savedDwellings);
                 gdm.collectedChests = new List<Vector2Int>(data.collectedChests ?? new List<Vector2Int>());
                 gdm.collectedPickables = new List<Vector2Int>(data.collectedPickables ?? new List<Vector2Int>());
                 gdm.defeatedMonsters = new List<Vector2Int>(data.defeatedMonsters ?? new List<Vector2Int>());
@@ -448,47 +474,34 @@ namespace HommClone.World
                 // Restore Heroes
                 RestoreHeroFromSave(gdm.player1Hero, data.player1Hero);
                 RestoreHeroFromSave(gdm.player2Hero, data.player2Hero);
+                if (gdm.player1Hero != null) gdm.player1Faction = gdm.player1Hero.faction;
+                if (gdm.player2Hero != null) gdm.player2Faction = gdm.player2Hero.faction;
 
                 // Restore Towns
+                if (gdm.worldTowns == null) gdm.worldTowns = new List<TownData>();
                 gdm.worldTowns.Clear();
                 var allCreatures = GetAllCreatures();
                 if (data.worldTowns != null)
                 {
                     foreach (var tData in data.worldTowns)
                     {
-                        TownData t = new TownData(tData.townId, tData.townName, tData.faction, tData.ownerPlayerIndex, tData.gridPosition)
-                        {
-                            hasBuiltToday = tData.hasBuiltToday,
-                            builtBuildingIds = new List<string>(tData.builtBuildingIds ?? new List<string>()),
-                            dwellingReserves = new List<DwellingReserveEntry>(tData.dwellingReserves ?? new List<DwellingReserveEntry>())
-                        };
-
-                        if (tData.garrisonArmy != null && tData.garrisonArmy.Count > 0)
-                        {
-                            t.garrisonArmy = new List<ArmySlot>();
-                            foreach (var gSlot in tData.garrisonArmy)
-                            {
-                                var cData = !string.IsNullOrEmpty(gSlot.creatureName) ? allCreatures.Find(c => c != null && c.CreatureName == gSlot.creatureName) : null;
-                                t.garrisonArmy.Add(new ArmySlot(cData, gSlot.count));
-                            }
-                        }
-
-                        gdm.worldTowns.Add(t);
+                        if (tData == null) continue;
+                        gdm.worldTowns.Add(RestoreTownFromSave(tData, allCreatures));
                     }
                 }
 
-                // If map not generated or seed different, regenerate map with exact seed!
-                var mapGen = UnityEngine.Object.FindFirstObjectByType<WorldMapGenerator>();
-                if (mapGen != null && (mapGen.CurrentSeed != data.seed || mapGen.CurrentPreset != data.mapPreset))
+                // If map not generated or seed/preset differs, generate map preserving synced town state
+                var mapGen = WorldMapGenerator.Instance ?? UnityEngine.Object.FindFirstObjectByType<WorldMapGenerator>();
+                if (mapGen != null && (!mapGen.HasGeneratedMap || mapGen.CurrentSeed != data.seed || mapGen.CurrentPreset != data.mapPreset))
                 {
-                    Debug.Log($"[SaveSystem] Regenerating map to match Host seed: {data.seed} (Preset: {data.mapPreset})");
-                    mapGen.GenerateMap(data.mapPreset, data.seed);
+                    Debug.Log($"[SaveSystem] Generating map to match Host seed: {data.seed} (Preset: {data.mapPreset})");
+                    mapGen.GenerateMap(data.mapPreset, data.seed, preserveExistingTownData: true);
                 }
 
-                // Synchronize World Map Scene Entities (Mines, Chests, Pickables, Heroes)
-                SynchronizeWorldEntities(data);
+                // Synchronize World Map Scene Entities (Heroes, Towns, Mines, Chests, Pickables, Monsters, Fog)
+                SynchronizeWorldEntities(data, gdm);
 
-                var mapMan = UnityEngine.Object.FindFirstObjectByType<WorldMapManager>();
+                var mapMan = WorldMapManager.Instance ?? UnityEngine.Object.FindFirstObjectByType<WorldMapManager>();
                 if (mapMan != null)
                 {
                     mapMan.FocusCameraOnActiveHero();
@@ -505,22 +518,385 @@ namespace HommClone.World
             }
         }
 
-        private static void SynchronizeWorldEntities(GameSaveData data)
+        /// <summary>
+        /// Host-authoritative merge for a Client (Player 2) turn submission.
+        /// Merges ONLY Player 2's resources, hero, P2-owned towns, P2 fog, and monotonic world deltas
+        /// while preserving Host-owned calendar, map configuration, Player 1 hero/resources/towns/fog.
+        /// </summary>
+        public static bool MergeClientTurnStateFromJson(string json, int clientPlayerIndex = 2)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(json) || clientPlayerIndex != 2) return false;
+                GameSaveData data = JsonUtility.FromJson<GameSaveData>(json);
+                if (data == null) return false;
+
+                var gdm = GameDataManager.GetOrCreateInstance();
+                if (gdm == null) return false;
+
+                MergeClientTurnDataOnly(data, gdm, clientPlayerIndex);
+                SynchronizeClientTurnEntities(data, gdm, clientPlayerIndex);
+
+                Debug.Log($"[SaveSystem] Merged Client (P{clientPlayerIndex}) turn state onto Host (Host Day {gdm.currentDay}, Active Player {gdm.activePlayerIndex}).");
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Debug.LogError($"[SaveSystem] Error merging client turn state from json: {ex.Message}");
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Applies pre-PvP battle synchronization directly into GameDataManager before loading BattleScene,
+        /// avoiding redundant WorldMap tile regeneration right before scene unload.
+        /// When received by Host from Client, merges ONLY Player 2 state (Host-authoritative).
+        /// When received by Client from Host, applies Host's full authoritative state.
+        /// </summary>
+        public static bool ApplyPreBattleSyncFromJson(string json, bool isFromClient, int clientPlayerIndex = 2)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(json)) return false;
+                GameSaveData data = JsonUtility.FromJson<GameSaveData>(json);
+                if (data == null) return false;
+
+                var gdm = GameDataManager.GetOrCreateInstance();
+                if (gdm == null) return false;
+
+                if (isFromClient)
+                {
+                    if (clientPlayerIndex != 2) return false;
+                    MergeClientTurnDataOnly(data, gdm, clientPlayerIndex);
+                    if (!string.IsNullOrEmpty(data.p2ExploredFog) && WorldFogOfWarManager.Instance != null)
+                    {
+                        WorldFogOfWarManager.Instance.LoadExploredString(clientPlayerIndex, data.p2ExploredFog);
+                    }
+                    Debug.Log($"[SaveSystem] Applied pre-PvP Client (P{clientPlayerIndex}) merge onto Host.");
+                    return true;
+                }
+
+                gdm.selectedMapPreset = data.mapPreset;
+                gdm.selectedMapSize = data.mapSize;
+                gdm.customSeed = data.seed;
+                gdm.currentDay = data.currentDay;
+                gdm.currentWeek = data.currentWeek;
+                gdm.currentMonth = data.currentMonth;
+                gdm.activePlayerIndex = data.activePlayerIndex;
+                gdm.player1Resources = CloneResources(data.player1Resources);
+                gdm.player2Resources = CloneResources(data.player2Resources);
+                gdm.savedMines = new List<GameDataManager.SavedMineData>(data.savedMines ?? new List<GameDataManager.SavedMineData>());
+                gdm.savedDwellings = CloneSavedDwellings(data.savedDwellings);
+                gdm.collectedChests = new List<Vector2Int>(data.collectedChests ?? new List<Vector2Int>());
+                gdm.collectedPickables = new List<Vector2Int>(data.collectedPickables ?? new List<Vector2Int>());
+                gdm.defeatedMonsters = new List<Vector2Int>(data.defeatedMonsters ?? new List<Vector2Int>());
+
+                RestoreHeroFromSave(gdm.player1Hero, data.player1Hero);
+                RestoreHeroFromSave(gdm.player2Hero, data.player2Hero);
+                if (gdm.player1Hero != null) gdm.player1Faction = gdm.player1Hero.faction;
+                if (gdm.player2Hero != null) gdm.player2Faction = gdm.player2Hero.faction;
+
+                if (gdm.worldTowns == null) gdm.worldTowns = new List<TownData>();
+                gdm.worldTowns.Clear();
+                var allCreatures = GetAllCreatures();
+                if (data.worldTowns != null)
+                {
+                    foreach (var tData in data.worldTowns)
+                    {
+                        if (tData == null) continue;
+                        gdm.worldTowns.Add(RestoreTownFromSave(tData, allCreatures));
+                    }
+                }
+
+                if (WorldFogOfWarManager.Instance != null)
+                {
+                    if (!string.IsNullOrEmpty(data.p1ExploredFog)) WorldFogOfWarManager.Instance.LoadExploredString(1, data.p1ExploredFog);
+                    if (!string.IsNullOrEmpty(data.p2ExploredFog)) WorldFogOfWarManager.Instance.LoadExploredString(2, data.p2ExploredFog);
+                }
+
+                Debug.Log($"[SaveSystem] Applied pre-PvP Host authoritative state on Client (Day {data.currentDay}, Active P{data.activePlayerIndex}).");
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Debug.LogError($"[SaveSystem] Error applying pre-battle sync from json: {ex.Message}");
+                return false;
+            }
+        }
+
+        private static void MergeClientTurnDataOnly(GameSaveData data, GameDataManager gdm, int clientPlayerIndex)
+        {
+            // 1. Merge Player 2 Resources only
+            if (data.player2Resources != null)
+            {
+                if (gdm.player2Resources == null) gdm.player2Resources = new PlayerResources();
+                gdm.player2Resources.gold = data.player2Resources.gold;
+                gdm.player2Resources.wood = data.player2Resources.wood;
+                gdm.player2Resources.ore = data.player2Resources.ore;
+                gdm.player2Resources.gems = data.player2Resources.gems;
+            }
+
+            // 2. Merge Player 2 Hero only
+            if (data.player2Hero != null)
+            {
+                RestoreHeroFromSave(gdm.player2Hero, data.player2Hero);
+                if (gdm.player2Hero != null) gdm.player2Faction = gdm.player2Hero.faction;
+            }
+
+            // 3. Merge Towns owned by Player 2 (or neutral towns claimed by Player 2); never overwrite Player 1 towns
+            if (data.worldTowns != null && gdm.worldTowns != null)
+            {
+                var allCreatures = GetAllCreatures();
+                foreach (var tData in data.worldTowns)
+                {
+                    if (tData == null || string.IsNullOrEmpty(tData.townId)) continue;
+                    var existingTown = gdm.worldTowns.Find(t => t != null && t.townId == tData.townId);
+                    if (existingTown == null) continue;
+
+                    bool isClientOwned = existingTown.ownerPlayerIndex == clientPlayerIndex;
+                    bool isNeutralClaimedByClient = existingTown.ownerPlayerIndex == 0 && tData.ownerPlayerIndex == clientPlayerIndex;
+                    if (!isClientOwned && !isNeutralClaimedByClient) continue;
+
+                    existingTown.ownerPlayerIndex = clientPlayerIndex;
+                    existingTown.hasBuiltToday = tData.hasBuiltToday;
+                    existingTown.builtBuildingIds = new List<string>(tData.builtBuildingIds ?? new List<string>());
+                    existingTown.dwellingReserves = RestoreDwellingReservesFromSave(tData.dwellingReserves);
+
+                    if (tData.garrisonArmy != null && tData.garrisonArmy.Count > 0)
+                    {
+                        existingTown.garrisonArmy = new List<ArmySlot>();
+                        foreach (var gSlot in tData.garrisonArmy)
+                        {
+                            if (gSlot == null)
+                            {
+                                existingTown.garrisonArmy.Add(new ArmySlot(null, 0));
+                                continue;
+                            }
+                            var cData = !string.IsNullOrEmpty(gSlot.creatureName)
+                                ? allCreatures.Find(c => c != null && c.CreatureName == gSlot.creatureName)
+                                : null;
+                            existingTown.garrisonArmy.Add(new ArmySlot(cData, gSlot.count));
+                        }
+                    }
+                }
+            }
+
+            // 4. Merge world deltas monotonically (union removals; only accept mines claimed by Player 2)
+            if (data.collectedChests != null)
+            {
+                foreach (var pos in data.collectedChests)
+                {
+                    gdm.MarkChestCollected(pos);
+                }
+            }
+
+            if (data.collectedPickables != null)
+            {
+                foreach (var pos in data.collectedPickables)
+                {
+                    gdm.MarkPickableCollected(pos);
+                }
+            }
+
+            if (data.defeatedMonsters != null)
+            {
+                foreach (var pos in data.defeatedMonsters)
+                {
+                    gdm.MarkMonsterDefeated(pos);
+                }
+            }
+
+            if (data.savedMines != null)
+            {
+                foreach (var mine in data.savedMines)
+                {
+                    if (mine != null && mine.ownerPlayerIndex == clientPlayerIndex)
+                    {
+                        gdm.SaveMineOwner(mine.gridPosition, clientPlayerIndex);
+                    }
+                }
+            }
+
+            if (data.savedDwellings != null)
+            {
+                if (gdm.savedDwellings == null) gdm.savedDwellings = new List<GameDataManager.SavedDwellingData>();
+                foreach (var dw in data.savedDwellings)
+                {
+                    if (dw == null) continue;
+                    int incomingCount = Mathf.Max(0, dw.availableCount);
+                    var existing = gdm.savedDwellings.Find(d => d != null && d.gridPosition == dw.gridPosition);
+                    if (existing != null)
+                    {
+                        existing.availableCount = Mathf.Min(Mathf.Max(0, existing.availableCount), incomingCount);
+                    }
+                    else
+                    {
+                        gdm.savedDwellings.Add(new GameDataManager.SavedDwellingData
+                        {
+                            gridPosition = dw.gridPosition,
+                            availableCount = incomingCount
+                        });
+                    }
+                }
+            }
+        }
+
+        private static void SynchronizeClientTurnEntities(GameSaveData data, GameDataManager gdm, int clientPlayerIndex)
+        {
+            if (data == null || gdm == null) return;
+
+            // 1. Sync only Player 2 hero position/death in scene
+            if (data.player2Hero != null)
+            {
+                WorldHero[] allHeroes = UnityEngine.Object.FindObjectsByType<WorldHero>(FindObjectsSortMode.None);
+                foreach (var h in allHeroes)
+                {
+                    if (h == null || h.PlayerIndex != clientPlayerIndex) continue;
+
+                    if (gdm.player2Hero != null && gdm.player2Hero.isDead)
+                    {
+                        UnityEngine.Object.Destroy(h.gameObject);
+                    }
+                    else if (data.player2Hero.worldPosition != new Vector2Int(-1, -1))
+                    {
+                        h.SetGridPosition(data.player2Hero.worldPosition);
+                    }
+                }
+            }
+
+            // 1b. Refresh scene towns owned by Player 2 (including newly claimed neutral towns)
+            WorldTown[] allTowns = UnityEngine.Object.FindObjectsByType<WorldTown>(FindObjectsSortMode.None);
+            foreach (var town in allTowns)
+            {
+                if (town == null) continue;
+                var townData = gdm.GetTownById(town.TownId) ?? gdm.GetTownAtPosition(town.GridPosition);
+                if (townData != null && townData.ownerPlayerIndex == clientPlayerIndex)
+                {
+                    town.RefreshFromGameData();
+                }
+            }
+
+            // 2. Sync only mines claimed by Player 2
+            if (data.savedMines != null)
+            {
+                WorldMine[] allMines = UnityEngine.Object.FindObjectsByType<WorldMine>(FindObjectsSortMode.None);
+                foreach (var mine in allMines)
+                {
+                    if (mine == null) continue;
+                    var saved = data.savedMines.Find(m => m != null && m.gridPosition == mine.GridPosition && m.ownerPlayerIndex == clientPlayerIndex);
+                    if (saved != null)
+                    {
+                        mine.SetOwner(clientPlayerIndex);
+                    }
+                }
+                UI.ResourceBarUI.Instance?.InvalidateMineCache();
+            }
+
+            // 2b. Sync adventure dwelling available counts monotonically (lowered when client recruited)
+            if (gdm.savedDwellings != null && gdm.savedDwellings.Count > 0)
+            {
+                WorldAdventureDwelling[] allDwellings = UnityEngine.Object.FindObjectsByType<WorldAdventureDwelling>(FindObjectsSortMode.None);
+                foreach (var dw in allDwellings)
+                {
+                    if (dw == null) continue;
+                    var saved = gdm.savedDwellings.Find(d => d != null && d.gridPosition == dw.GridPosition);
+                    if (saved != null)
+                    {
+                        int clamped = Mathf.Min(Mathf.Max(0, dw.AvailableCount), Mathf.Max(0, saved.availableCount));
+                        dw.SetAvailableCount(clamped);
+                        saved.availableCount = clamped;
+                    }
+                }
+            }
+
+            // 3. Remove newly collected chests, pickables, and defeated monsters
+            if (gdm.collectedChests != null && gdm.collectedChests.Count > 0)
+            {
+                WorldTreasureChest[] allChests = UnityEngine.Object.FindObjectsByType<WorldTreasureChest>(FindObjectsSortMode.None);
+                foreach (var chest in allChests)
+                {
+                    if (chest != null && gdm.collectedChests.Contains(chest.GridPosition))
+                    {
+                        UnityEngine.Object.Destroy(chest.gameObject);
+                    }
+                }
+            }
+
+            if (gdm.collectedPickables != null && gdm.collectedPickables.Count > 0)
+            {
+                WorldResourcePickable[] allPickables = UnityEngine.Object.FindObjectsByType<WorldResourcePickable>(FindObjectsSortMode.None);
+                foreach (var pick in allPickables)
+                {
+                    if (pick != null && gdm.collectedPickables.Contains(pick.GridPosition))
+                    {
+                        UnityEngine.Object.Destroy(pick.gameObject);
+                    }
+                }
+            }
+
+            if (gdm.defeatedMonsters != null && gdm.defeatedMonsters.Count > 0)
+            {
+                WorldMonsterStack[] allMonsters = UnityEngine.Object.FindObjectsByType<WorldMonsterStack>(FindObjectsSortMode.None);
+                foreach (var mon in allMonsters)
+                {
+                    if (mon != null && gdm.defeatedMonsters.Contains(mon.GridPosition))
+                    {
+                        UnityEngine.Object.Destroy(mon.gameObject);
+                    }
+                }
+            }
+
+            // 4. Sync only Player 2 Fog of War
+            if (!string.IsNullOrEmpty(data.p2ExploredFog))
+            {
+                var fog = WorldFogOfWarManager.GetOrCreateInstance();
+                if (fog != null)
+                {
+                    fog.LoadExploredString(clientPlayerIndex, data.p2ExploredFog);
+                }
+            }
+        }
+
+        private static void SynchronizeWorldEntities(GameSaveData data, GameDataManager gdm)
         {
             if (data == null) return;
 
-            // 1. Sync Heroes positions in scene
+            // 1. Sync Heroes positions and death state in scene
             WorldHero[] allHeroes = UnityEngine.Object.FindObjectsByType<WorldHero>(FindObjectsSortMode.None);
             foreach (var h in allHeroes)
             {
                 if (h == null) continue;
                 if (h.PlayerIndex == 1 && data.player1Hero != null)
                 {
-                    h.SetGridPosition(data.player1Hero.worldPosition);
+                    if (gdm != null && gdm.player1Hero != null && gdm.player1Hero.isDead)
+                    {
+                        UnityEngine.Object.Destroy(h.gameObject);
+                    }
+                    else
+                    {
+                        h.SetGridPosition(data.player1Hero.worldPosition);
+                    }
                 }
                 else if (h.PlayerIndex == 2 && data.player2Hero != null)
                 {
-                    h.SetGridPosition(data.player2Hero.worldPosition);
+                    if (gdm != null && gdm.player2Hero != null && gdm.player2Hero.isDead)
+                    {
+                        UnityEngine.Object.Destroy(h.gameObject);
+                    }
+                    else
+                    {
+                        h.SetGridPosition(data.player2Hero.worldPosition);
+                    }
+                }
+            }
+
+            // 1b. Re-bind all scene towns to updated GameDataManager.worldTowns
+            WorldTown[] allTowns = UnityEngine.Object.FindObjectsByType<WorldTown>(FindObjectsSortMode.None);
+            foreach (var town in allTowns)
+            {
+                if (town != null)
+                {
+                    town.RefreshFromGameData();
                 }
             }
 
@@ -531,10 +907,26 @@ namespace HommClone.World
                 foreach (var mine in allMines)
                 {
                     if (mine == null) continue;
-                    var saved = data.savedMines.Find(m => m.gridPosition == mine.GridPosition);
+                    var saved = data.savedMines.Find(m => m != null && m.gridPosition == mine.GridPosition);
                     if (saved != null)
                     {
                         mine.SetOwner(saved.ownerPlayerIndex);
+                    }
+                }
+            }
+            UI.ResourceBarUI.Instance?.InvalidateMineCache();
+
+            // 2b. Sync Adventure Dwellings available counts
+            if (data.savedDwellings != null && data.savedDwellings.Count > 0)
+            {
+                WorldAdventureDwelling[] allDwellings = UnityEngine.Object.FindObjectsByType<WorldAdventureDwelling>(FindObjectsSortMode.None);
+                foreach (var dw in allDwellings)
+                {
+                    if (dw == null) continue;
+                    var saved = data.savedDwellings.Find(d => d != null && d.gridPosition == dw.GridPosition);
+                    if (saved != null)
+                    {
+                        dw.SetAvailableCount(saved.availableCount);
                     }
                 }
             }
@@ -583,54 +975,160 @@ namespace HommClone.World
             {
                 if (!string.IsNullOrEmpty(data.p1ExploredFog)) fog.LoadExploredString(1, data.p1ExploredFog);
                 if (!string.IsNullOrEmpty(data.p2ExploredFog)) fog.LoadExploredString(2, data.p2ExploredFog);
+                fog.RefreshFogOfWar();
             }
+        }
+
+        private static List<GameDataManager.SavedDwellingData> CloneSavedDwellings(List<GameDataManager.SavedDwellingData> source)
+        {
+            var result = new List<GameDataManager.SavedDwellingData>();
+            if (source == null) return result;
+            foreach (var d in source)
+            {
+                if (d == null) continue;
+                result.Add(new GameDataManager.SavedDwellingData
+                {
+                    gridPosition = d.gridPosition,
+                    availableCount = Mathf.Max(0, d.availableCount)
+                });
+            }
+            return result;
+        }
+
+        private static PlayerResources CloneResources(PlayerResources source)
+        {
+            if (source == null) return new PlayerResources();
+            return new PlayerResources
+            {
+                gold = source.gold,
+                wood = source.wood,
+                ore = source.ore,
+                gems = source.gems
+            };
+        }
+
+        private static List<DwellingReserveDto> ConvertDwellingReservesToSave(List<DwellingReserveEntry> reserves)
+        {
+            var result = new List<DwellingReserveDto>();
+            if (reserves == null) return SaveSerializationRules.CreateDefaultDwellingReserves();
+
+            foreach (var entry in reserves)
+            {
+                if (entry == null) continue;
+                result.Add(new DwellingReserveDto(entry.tier, entry.isUpgraded, SaveSerializationRules.ClampNonNegative(entry.availableCount)));
+            }
+            return SaveSerializationRules.NormalizeDwellingReserves(result);
+        }
+
+        private static List<DwellingReserveEntry> RestoreDwellingReservesFromSave(List<DwellingReserveDto> savedReserves)
+        {
+            var normalized = SaveSerializationRules.NormalizeDwellingReserves(savedReserves);
+            var result = new List<DwellingReserveEntry>(normalized.Count);
+            foreach (var entry in normalized)
+            {
+                result.Add(new DwellingReserveEntry(entry.tier, entry.isUpgraded, entry.availableCount));
+            }
+            return result;
+        }
+
+        private static TownData RestoreTownFromSave(TownSaveData tData, List<CreatureData> allCreatures)
+        {
+            TownData t = new TownData(tData.townId, tData.townName, tData.faction, tData.ownerPlayerIndex, tData.gridPosition)
+            {
+                hasBuiltToday = tData.hasBuiltToday,
+                builtBuildingIds = new List<string>(tData.builtBuildingIds ?? new List<string>()),
+                dwellingReserves = RestoreDwellingReservesFromSave(tData.dwellingReserves)
+            };
+
+            if (tData.garrisonArmy != null && tData.garrisonArmy.Count > 0)
+            {
+                t.garrisonArmy = new List<ArmySlot>();
+                foreach (var gSlot in tData.garrisonArmy)
+                {
+                    if (gSlot == null)
+                    {
+                        t.garrisonArmy.Add(new ArmySlot(null, 0));
+                        continue;
+                    }
+                    var cData = !string.IsNullOrEmpty(gSlot.creatureName)
+                        ? allCreatures.Find(c => c != null && c.CreatureName == gSlot.creatureName)
+                        : null;
+                    t.garrisonArmy.Add(new ArmySlot(cData, gSlot.count));
+                }
+            }
+
+            return t;
         }
 
         private static HeroSaveData ConvertHeroToSave(HeroData hero)
         {
             if (hero == null) return new HeroSaveData();
+            int safeLevel = SaveSerializationRules.ClampLevel(hero.level);
             HeroSaveData s = new HeroSaveData
             {
                 heroName = hero.heroName,
                 faction = hero.faction,
                 nativeTownId = hero.nativeTownId,
-                maxMovementPoints = hero.maxMovementPoints,
+                maxMovementPoints = SaveSerializationRules.ResolveMaxMovementPoints(hero.maxMovementPoints),
                 currentMovementPoints = hero.currentMovementPoints,
-                level = hero.level,
-                currentXP = hero.currentXP,
+                level = safeLevel,
+                currentXP = SaveSerializationRules.ClampNonNegative(hero.currentXP),
+                xpToNextLevel = SaveSerializationRules.ResolveXpToNextLevel(hero.xpToNextLevel, safeLevel),
                 attack = hero.attack,
                 defense = hero.defense,
                 spellPower = hero.spellPower,
                 knowledge = hero.knowledge,
                 worldPosition = hero.worldPosition,
-                unlockedAdventureSkills = new List<string>(hero.unlockedAdventureSkills),
-                unlockedPerks = new List<string>(hero.unlockedPerks)
+                isDead = hero.isDead,
+                adventureSkillTokens = SaveSerializationRules.ClampNonNegative(hero.adventureSkillTokens),
+                unlockedAdventureSkills = new List<string>(hero.unlockedAdventureSkills ?? new List<string>()),
+                unlockedPerks = new List<string>(hero.unlockedPerks ?? new List<string>())
             };
 
-            foreach (var slot in hero.army)
+            if (hero.army != null)
             {
-                if (slot != null && slot.creatureData != null)
+                foreach (var slot in hero.army)
                 {
-                    s.army.Add(new ArmySlotSaveData(slot.creatureData.CreatureName, slot.count));
+                    if (slot != null && slot.creatureData != null)
+                    {
+                        s.army.Add(new ArmySlotSaveData(slot.creatureData.CreatureName, slot.count));
+                    }
                 }
             }
 
-            foreach (var skill in hero.secondarySkills)
+            if (hero.secondarySkills != null)
             {
-                if (skill != null)
+                foreach (var skill in hero.secondarySkills)
                 {
-                    s.secondarySkills.Add(new SecondarySkillSaveData { skillType = skill.type.ToString(), rank = (int)skill.rank });
+                    if (skill != null)
+                    {
+                        s.secondarySkills.Add(new SecondarySkillSaveData { skillType = skill.type.ToString(), rank = (int)skill.rank });
+                    }
                 }
             }
 
-            foreach (var spell in hero.knownSpells)
+            if (hero.knownSpells != null)
             {
-                if (spell != null) s.knownSpells.Add(spell.SpellName);
+                foreach (var spell in hero.knownSpells)
+                {
+                    if (spell != null) s.knownSpells.Add(spell.SpellName);
+                }
             }
 
-            foreach (var a in hero.equippedArtifacts)
+            if (hero.equippedArtifacts != null)
             {
-                if (a != null) s.equippedArtifactIds.Add(a.id);
+                foreach (var a in hero.equippedArtifacts)
+                {
+                    if (a != null && !string.IsNullOrEmpty(a.id)) s.equippedArtifactIds.Add(a.id);
+                }
+            }
+
+            if (hero.backpack != null)
+            {
+                foreach (var a in hero.backpack)
+                {
+                    if (a != null && !string.IsNullOrEmpty(a.id)) s.backpackArtifactIds.Add(a.id);
+                }
             }
 
             return s;
@@ -661,60 +1159,93 @@ namespace HommClone.World
         private static void RestoreHeroFromSave(HeroData hero, HeroSaveData s)
         {
             if (hero == null || s == null) return;
+            int safeLevel = SaveSerializationRules.ClampLevel(s.level);
             hero.heroName = s.heroName;
             hero.faction = s.faction;
             hero.nativeTownId = s.nativeTownId;
-            hero.maxMovementPoints = s.maxMovementPoints;
-            hero.currentMovementPoints = s.currentMovementPoints;
-            hero.level = s.level;
-            hero.currentXP = s.currentXP;
+            hero.maxMovementPoints = SaveSerializationRules.ResolveMaxMovementPoints(s.maxMovementPoints);
+            hero.currentMovementPoints = s.currentMovementPoints < 0f ? 0f : s.currentMovementPoints;
+            hero.level = safeLevel;
+            hero.currentXP = SaveSerializationRules.ClampNonNegative(s.currentXP);
+            hero.xpToNextLevel = SaveSerializationRules.ResolveXpToNextLevel(s.xpToNextLevel, safeLevel);
             hero.attack = s.attack;
             hero.defense = s.defense;
             hero.spellPower = s.spellPower;
             hero.knowledge = s.knowledge;
             hero.worldPosition = s.worldPosition;
+            hero.isDead = s.isDead;
+            hero.adventureSkillTokens = SaveSerializationRules.ClampNonNegative(s.adventureSkillTokens);
             hero.unlockedAdventureSkills = new List<string>(s.unlockedAdventureSkills ?? new List<string>());
             hero.unlockedPerks = new List<string>(s.unlockedPerks ?? new List<string>());
 
             // Reconnect Creature Data ScriptableObjects
             var allCreatures = GetAllCreatures();
+            if (hero.army == null) hero.army = new List<ArmySlot>();
             hero.army.Clear();
-            foreach (var slotSave in s.army)
+            if (s.army != null)
             {
-                if (string.IsNullOrEmpty(slotSave.creatureName) || slotSave.count <= 0) continue;
-                var cData = allCreatures.Find(c => c != null && c.CreatureName == slotSave.creatureName);
-                if (cData != null)
+                foreach (var slotSave in s.army)
                 {
-                    hero.army.Add(new ArmySlot(cData, slotSave.count));
+                    if (slotSave == null || string.IsNullOrEmpty(slotSave.creatureName) || slotSave.count <= 0) continue;
+                    var cData = allCreatures.Find(c => c != null && c.CreatureName == slotSave.creatureName);
+                    if (cData != null)
+                    {
+                        hero.army.Add(new ArmySlot(cData, slotSave.count));
+                    }
                 }
             }
 
             // Restore Secondary Skills
+            if (hero.secondarySkills == null) hero.secondarySkills = new List<HommClone.Heroes.SecondarySkillSlot>();
             hero.secondarySkills.Clear();
-            foreach (var skSave in s.secondarySkills)
+            if (s.secondarySkills != null)
             {
-                if (Enum.TryParse<HommClone.Heroes.SecondarySkillType>(skSave.skillType, out var type))
+                foreach (var skSave in s.secondarySkills)
                 {
-                    hero.secondarySkills.Add(new HommClone.Heroes.SecondarySkillSlot(type, (HommClone.Heroes.SkillRank)skSave.rank));
+                    if (skSave != null && Enum.TryParse<HommClone.Heroes.SecondarySkillType>(skSave.skillType, out var type))
+                    {
+                        hero.secondarySkills.Add(new HommClone.Heroes.SecondarySkillSlot(type, (HommClone.Heroes.SkillRank)skSave.rank));
+                    }
                 }
             }
 
             // Restore Spells
             var allSpells = new List<HommClone.Spells.Spell>(Resources.FindObjectsOfTypeAll<HommClone.Spells.Spell>());
+            if (hero.knownSpells == null) hero.knownSpells = new List<HommClone.Spells.Spell>();
             hero.knownSpells.Clear();
-            foreach (var spName in s.knownSpells)
+            if (s.knownSpells != null)
             {
-                var sp = allSpells.Find(s => s != null && s.SpellName == spName);
-                if (sp != null) hero.knownSpells.Add(sp);
+                foreach (var spName in s.knownSpells)
+                {
+                    var sp = allSpells.Find(spell => spell != null && spell.SpellName == spName);
+                    if (sp != null) hero.knownSpells.Add(sp);
+                }
             }
 
-            // Restore Artifacts
+            // Restore Equipped & Backpack Artifacts using the same ArtifactData.id lookup
             var allArtifacts = HommClone.Artifacts.ArtifactCatalog.GetAllArtifacts();
+            if (hero.equippedArtifacts == null) hero.equippedArtifacts = new List<HommClone.Artifacts.ArtifactData>();
             hero.equippedArtifacts.Clear();
-            foreach (var aId in s.equippedArtifactIds)
+            if (s.equippedArtifactIds != null)
             {
-                var art = allArtifacts.Find(a => a != null && a.id == aId);
-                if (art != null) hero.equippedArtifacts.Add(art);
+                foreach (var aId in s.equippedArtifactIds)
+                {
+                    if (string.IsNullOrEmpty(aId)) continue;
+                    var art = allArtifacts.Find(a => a != null && a.id == aId);
+                    if (art != null) hero.equippedArtifacts.Add(art);
+                }
+            }
+
+            if (hero.backpack == null) hero.backpack = new List<HommClone.Artifacts.ArtifactData>();
+            hero.backpack.Clear();
+            if (s.backpackArtifactIds != null)
+            {
+                foreach (var aId in s.backpackArtifactIds)
+                {
+                    if (string.IsNullOrEmpty(aId)) continue;
+                    var art = allArtifacts.Find(a => a != null && a.id == aId);
+                    if (art != null) hero.backpack.Add(art);
+                }
             }
         }
     }

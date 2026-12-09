@@ -42,26 +42,119 @@ namespace HommClone.World
 
         public WorldMapPreset CurrentPreset => defaultPreset;
         public int CurrentSeed => customSeed;
+        public bool HasGeneratedMap { get; private set; }
 
         private void Awake()
         {
+            if (Instance != null && Instance != this)
+            {
+                Destroy(gameObject);
+                return;
+            }
             Instance = this;
             _gridManager = FindFirstObjectByType<WorldGridManager>();
         }
 
-        private void Start()
+        private void OnDestroy()
+        {
+            if (Instance == this)
+            {
+                Instance = null;
+            }
+        }
+
+        public void InitializeWorldMap(bool preserveExistingState = false)
         {
             var gdm = GameDataManager.GetOrCreateInstance();
-            if (gdm != null)
-            {
-                if (gdm.isGameLoadedFromSave && gdm.loadedSaveData != null)
-                {
-                    GenerateFromSaveData(gdm.loadedSaveData);
-                    return;
-                }
+            if (gdm == null) return;
 
-                GenerateMap(gdm.selectedMapPreset, gdm.customSeed);
+            if (gdm.isGameLoadedFromSave && gdm.loadedSaveData != null)
+            {
+                GenerateFromSaveData(gdm.loadedSaveData);
+                return;
             }
+
+            bool shouldPreserve = preserveExistingState || gdm.isReturningFromBattle;
+            GenerateMap(gdm.selectedMapPreset, gdm.customSeed, preserveExistingTownData: shouldPreserve);
+
+            if (shouldPreserve)
+            {
+                ApplyPersistedWorldState(gdm);
+            }
+        }
+
+        private void ApplyPersistedWorldState(GameDataManager gdm)
+        {
+            if (gdm == null) return;
+
+            if (gdm.collectedChests != null && gdm.collectedChests.Count > 0)
+            {
+                foreach (var c in FindObjectsByType<WorldTreasureChest>(FindObjectsSortMode.None))
+                {
+                    if (c != null && gdm.collectedChests.Contains(c.GridPosition))
+                    {
+                        Destroy(c.gameObject);
+                    }
+                }
+            }
+
+            if (gdm.collectedPickables != null && gdm.collectedPickables.Count > 0)
+            {
+                foreach (var p in FindObjectsByType<WorldResourcePickable>(FindObjectsSortMode.None))
+                {
+                    if (p != null && gdm.collectedPickables.Contains(p.GridPosition))
+                    {
+                        Destroy(p.gameObject);
+                    }
+                }
+            }
+
+            if (gdm.defeatedMonsters != null && gdm.defeatedMonsters.Count > 0)
+            {
+                foreach (var m in FindObjectsByType<WorldMonsterStack>(FindObjectsSortMode.None))
+                {
+                    if (m != null && gdm.defeatedMonsters.Contains(m.GridPosition))
+                    {
+                        Destroy(m.gameObject);
+                    }
+                }
+            }
+
+            if (gdm.savedMines != null && gdm.savedMines.Count > 0)
+            {
+                foreach (var mine in FindObjectsByType<WorldMine>(FindObjectsSortMode.None))
+                {
+                    if (mine == null) continue;
+                    var sm = gdm.savedMines.Find(s => s != null && s.gridPosition == mine.GridPosition);
+                    if (sm != null)
+                    {
+                        mine.SetOwner(sm.ownerPlayerIndex);
+                    }
+                }
+            }
+
+            if (gdm.savedDwellings != null && gdm.savedDwellings.Count > 0)
+            {
+                foreach (var dw in FindObjectsByType<WorldAdventureDwelling>(FindObjectsSortMode.None))
+                {
+                    if (dw == null) continue;
+                    var sd = gdm.savedDwellings.Find(s => s != null && s.gridPosition == dw.GridPosition);
+                    if (sd != null)
+                    {
+                        dw.SetAvailableCount(sd.availableCount);
+                    }
+                }
+            }
+
+            foreach (var town in FindObjectsByType<WorldTown>(FindObjectsSortMode.None))
+            {
+                if (town != null)
+                {
+                    town.RefreshFromGameData();
+                }
+            }
+
+            UI.ResourceBarUI.Instance?.InvalidateMineCache();
         }
 
         public void GenerateFromSaveData(GameSaveData saveData)
@@ -69,45 +162,72 @@ namespace HommClone.World
             if (saveData == null) return;
             Debug.Log($"[WorldMapGenerator] Reconstructing map from Save '{saveData.saveName}'...");
 
-            GenerateMap(saveData.mapPreset, saveData.seed);
+            GenerateMap(saveData.mapPreset, saveData.seed, preserveExistingTownData: true);
 
             // Hide/Destroy collected entities
-            var allChests = FindObjectsByType<WorldTreasureChest>(FindObjectsSortMode.None);
-            foreach (var c in allChests)
+            if (saveData.collectedChests != null)
             {
-                if (c != null && saveData.collectedChests.Contains(c.GridPosition))
+                var allChests = FindObjectsByType<WorldTreasureChest>(FindObjectsSortMode.None);
+                foreach (var c in allChests)
                 {
-                    Destroy(c.gameObject);
+                    if (c != null && saveData.collectedChests.Contains(c.GridPosition))
+                    {
+                        Destroy(c.gameObject);
+                    }
                 }
             }
 
-            var allPickables = FindObjectsByType<WorldResourcePickable>(FindObjectsSortMode.None);
-            foreach (var p in allPickables)
+            if (saveData.collectedPickables != null)
             {
-                if (p != null && saveData.collectedPickables.Contains(p.GridPosition))
+                var allPickables = FindObjectsByType<WorldResourcePickable>(FindObjectsSortMode.None);
+                foreach (var p in allPickables)
                 {
-                    Destroy(p.gameObject);
+                    if (p != null && saveData.collectedPickables.Contains(p.GridPosition))
+                    {
+                        Destroy(p.gameObject);
+                    }
                 }
             }
 
-            var allMonsters = FindObjectsByType<WorldMonsterStack>(FindObjectsSortMode.None);
-            foreach (var m in allMonsters)
+            if (saveData.defeatedMonsters != null)
             {
-                if (m != null && saveData.defeatedMonsters.Contains(m.GridPosition))
+                var allMonsters = FindObjectsByType<WorldMonsterStack>(FindObjectsSortMode.None);
+                foreach (var m in allMonsters)
                 {
-                    Destroy(m.gameObject);
+                    if (m != null && saveData.defeatedMonsters.Contains(m.GridPosition))
+                    {
+                        Destroy(m.gameObject);
+                    }
                 }
             }
 
             // Restore Mines
-            var allMines = FindObjectsByType<WorldMine>(FindObjectsSortMode.None);
-            foreach (var mine in allMines)
+            if (saveData.savedMines != null)
             {
-                if (mine == null) continue;
-                var sm = saveData.savedMines.Find(s => s.gridPosition == mine.GridPosition);
-                if (sm != null)
+                var allMines = FindObjectsByType<WorldMine>(FindObjectsSortMode.None);
+                foreach (var mine in allMines)
                 {
-                    mine.ClaimMine(sm.ownerPlayerIndex);
+                    if (mine == null) continue;
+                    var sm = saveData.savedMines.Find(s => s != null && s.gridPosition == mine.GridPosition);
+                    if (sm != null)
+                    {
+                        mine.SetOwner(sm.ownerPlayerIndex);
+                    }
+                }
+            }
+
+            // Restore Adventure Dwellings available counts (backward-compatible with older saves)
+            if (saveData.savedDwellings != null && saveData.savedDwellings.Count > 0)
+            {
+                var allDwellings = FindObjectsByType<WorldAdventureDwelling>(FindObjectsSortMode.None);
+                foreach (var dw in allDwellings)
+                {
+                    if (dw == null) continue;
+                    var sd = saveData.savedDwellings.Find(s => s != null && s.gridPosition == dw.GridPosition);
+                    if (sd != null)
+                    {
+                        dw.SetAvailableCount(sd.availableCount);
+                    }
                 }
             }
 
@@ -116,28 +236,44 @@ namespace HommClone.World
             foreach (var town in allTowns)
             {
                 if (town == null) continue;
-                town.InitializeTown();
-                var st = saveData.worldTowns.Find(t => t.gridPosition == town.GridPosition || t.townId == town.TownId);
-                if (st != null)
-                {
-                    town.ClaimTown(st.ownerPlayerIndex);
-                }
+                town.RefreshFromGameData();
             }
 
-            // Place Heroes at exact saved positions
+            // Place Heroes at exact saved positions (or remove if dead)
             var heroes = FindObjectsByType<WorldHero>(FindObjectsSortMode.None);
             foreach (var h in heroes)
             {
                 if (h == null) continue;
                 if (h.PlayerIndex == 1 && saveData.player1Hero != null)
                 {
-                    h.SetPlayerIndexAndPosition(1, saveData.player1Hero.worldPosition);
+                    if (saveData.player1Hero.isDead) Destroy(h.gameObject);
+                    else h.SetPlayerIndexAndPosition(1, saveData.player1Hero.worldPosition);
                 }
                 else if (h.PlayerIndex == 2 && saveData.player2Hero != null)
                 {
-                    h.SetPlayerIndexAndPosition(2, saveData.player2Hero.worldPosition);
+                    if (saveData.player2Hero.isDead) Destroy(h.gameObject);
+                    else h.SetPlayerIndexAndPosition(2, saveData.player2Hero.worldPosition);
                 }
             }
+
+            var gdm = GameDataManager.GetOrCreateInstance();
+            if (gdm != null)
+            {
+                gdm.p1ExploredFog = saveData.p1ExploredFog ?? "";
+                gdm.p2ExploredFog = saveData.p2ExploredFog ?? "";
+                gdm.isGameLoadedFromSave = false;
+                gdm.loadedSaveData = null;
+            }
+
+            var fog = WorldFogOfWarManager.GetOrCreateInstance();
+            if (fog != null)
+            {
+                if (!string.IsNullOrEmpty(saveData.p1ExploredFog)) fog.LoadExploredString(1, saveData.p1ExploredFog);
+                if (!string.IsNullOrEmpty(saveData.p2ExploredFog)) fog.LoadExploredString(2, saveData.p2ExploredFog);
+                fog.RefreshFogOfWar();
+            }
+
+            UI.ResourceBarUI.Instance?.InvalidateMineCache();
         }
 
         private void Update()
@@ -184,20 +320,26 @@ namespace HommClone.World
             {
                 gdm.worldTowns.Clear();
                 gdm.savedMines.Clear();
+                gdm.savedDwellings.Clear();
                 gdm.collectedChests.Clear();
                 gdm.collectedPickables.Clear();
                 gdm.defeatedMonsters.Clear();
+                gdm.p1ExploredFog = "";
+                gdm.p2ExploredFog = "";
             }
 
+            HasGeneratedMap = false;
+            UI.ResourceBarUI.Instance?.InvalidateMineCache();
             Debug.Log("[WorldMapGenerator] Entire World Map cleared successfully! (All tiles, towns, mines, structures, and monsters removed)");
         }
 
-        public void GenerateMap(WorldMapPreset preset, int seed = -1)
+        public void GenerateMap(WorldMapPreset preset, int seed = -1, bool preserveExistingTownData = false)
         {
             defaultPreset = preset;
             int mapSize = (int)preset;
             int finalSeed = seed >= 0 ? seed : (useRandomSeed ? Random.Range(1000, 999999) : customSeed);
             customSeed = finalSeed;
+            HasGeneratedMap = true;
             Random.InitState(finalSeed);
 
             Debug.Log($"[WorldMapGenerator] Generating Procedural Map: {preset} ({mapSize}x{mapSize}) with Seed {finalSeed}...");
@@ -299,7 +441,7 @@ namespace HommClone.World
             occupiedTiles.Add(p2Entrance);
 
             // 5. Spawn Towns
-            SpawnTowns(p1TownPos, p2TownPos);
+            SpawnTowns(p1TownPos, p2TownPos, preserveExistingTownData);
 
             // 6. Spawn Heroes at Town Entrances
             SpawnHeroes(p1Entrance, p2Entrance);
@@ -319,7 +461,9 @@ namespace HommClone.World
             // 11. Spawn Treasure Chests & Resource Pickables (Only on guaranteed free tiles)
             SpawnTreasuresAndPickables(mapSize, occupiedTiles);
 
-            // 12. Focus Camera, Refresh UI, and Apply Fog of War
+            // 12. Invalidate mine cache, Focus Camera, Refresh UI, and Apply Fog of War
+            UI.ResourceBarUI.Instance?.InvalidateMineCache();
+
             var mapManager = WorldMapManager.Instance ?? FindFirstObjectByType<WorldMapManager>();
             if (mapManager != null)
             {
@@ -330,6 +474,22 @@ namespace HommClone.World
             var fog = WorldFogOfWarManager.GetOrCreateInstance();
             if (fog != null)
             {
+                if (!preserveExistingTownData)
+                {
+                    var gdmForFog = GameDataManager.Instance;
+                    if (gdmForFog != null)
+                    {
+                        gdmForFog.p1ExploredFog = "";
+                        gdmForFog.p2ExploredFog = "";
+                    }
+                    fog.ResetFogData();
+                }
+                else
+                {
+                    fog.InitializeFogData();
+                    fog.RestoreExploredFromGameData();
+                }
+                fog.RevealInitialVisionForAllPlayers();
                 fog.RefreshFogOfWar();
             }
 
@@ -411,6 +571,7 @@ namespace HommClone.World
             if (cat != null)
             {
                 cat.name = $"{categoryName}_OLD";
+                cat.gameObject.SetActive(false);
                 if (Application.isPlaying) Destroy(cat.gameObject);
                 else DestroyImmediate(cat.gameObject);
             }
@@ -433,32 +594,51 @@ namespace HommClone.World
 
             foreach (var child in children)
             {
+                child.SetActive(false);
                 if (Application.isPlaying) Destroy(child);
                 else DestroyImmediate(child);
             }
         }
         #endregion
 
-        private void SpawnTowns(Vector2Int p1Pos, Vector2Int p2Pos)
+        private void SpawnTowns(Vector2Int p1Pos, Vector2Int p2Pos, bool preserveExistingTownData = false)
         {
             var gdm = GameDataManager.GetOrCreateInstance();
             Faction p1Faction = (gdm != null && gdm.player1Hero != null) ? gdm.player1Hero.faction : Faction.Haven;
             Faction p2Faction = (gdm != null && gdm.player2Hero != null) ? gdm.player2Hero.faction : Faction.Necropolis;
+            int p1Owner = 1;
+            int p2Owner = 2;
+            string p1Name = $"{p1Faction} Citadel";
+            string p2Name = $"{p2Faction} Stronghold";
 
             if (gdm != null)
             {
-                if (!gdm.isGameLoadedFromSave || gdm.worldTowns == null || gdm.worldTowns.Count == 0)
+                bool shouldPreserve = (preserveExistingTownData || gdm.isGameLoadedFromSave) && gdm.worldTowns != null && gdm.worldTowns.Count > 0;
+                if (!shouldPreserve)
                 {
+                    if (gdm.worldTowns == null) gdm.worldTowns = new List<TownData>();
                     gdm.worldTowns.Clear();
-                    gdm.worldTowns.Add(new TownData("town_p1", $"{p1Faction} Citadel", p1Faction, 1, p1Pos));
-                    gdm.worldTowns.Add(new TownData("town_p2", $"{p2Faction} Stronghold", p2Faction, 2, p2Pos));
+                    gdm.worldTowns.Add(new TownData("town_p1", p1Name, p1Faction, 1, p1Pos));
+                    gdm.worldTowns.Add(new TownData("town_p2", p2Name, p2Faction, 2, p2Pos));
                 }
                 else
                 {
                     var savedT1 = gdm.GetTownById("town_p1") ?? gdm.GetTownAtPosition(p1Pos);
-                    if (savedT1 != null) { savedT1.gridPosition = p1Pos; p1Faction = savedT1.faction; }
+                    if (savedT1 != null)
+                    {
+                        savedT1.gridPosition = p1Pos;
+                        p1Faction = savedT1.faction;
+                        p1Owner = savedT1.ownerPlayerIndex;
+                        if (!string.IsNullOrEmpty(savedT1.townName)) p1Name = savedT1.townName;
+                    }
                     var savedT2 = gdm.GetTownById("town_p2") ?? gdm.GetTownAtPosition(p2Pos);
-                    if (savedT2 != null) { savedT2.gridPosition = p2Pos; p2Faction = savedT2.faction; }
+                    if (savedT2 != null)
+                    {
+                        savedT2.gridPosition = p2Pos;
+                        p2Faction = savedT2.faction;
+                        p2Owner = savedT2.ownerPlayerIndex;
+                        if (!string.IsNullOrEmpty(savedT2.townName)) p2Name = savedT2.townName;
+                    }
                 }
             }
 
@@ -468,13 +648,13 @@ namespace HommClone.World
             GameObject t1Obj = new GameObject($"Town_{p1Faction}_P1 [X:{p1Pos.x}, Y:{p1Pos.y}]");
             t1Obj.transform.SetParent(townCat, false);
             var townComp1 = t1Obj.AddComponent<WorldTown>();
-            townComp1.SetPositionAndOwner(p1Pos, 1, "town_p1", $"{p1Faction} Citadel", p1Faction);
+            townComp1.SetPositionAndOwner(p1Pos, p1Owner, "town_p1", p1Name, p1Faction);
 
             // P2 Town Object
             GameObject t2Obj = new GameObject($"Town_{p2Faction}_P2 [X:{p2Pos.x}, Y:{p2Pos.y}]");
             t2Obj.transform.SetParent(townCat, false);
             var townComp2 = t2Obj.AddComponent<WorldTown>();
-            townComp2.SetPositionAndOwner(p2Pos, 2, "town_p2", $"{p2Faction} Stronghold", p2Faction);
+            townComp2.SetPositionAndOwner(p2Pos, p2Owner, "town_p2", p2Name, p2Faction);
         }
 
         private void SpawnHeroes(Vector2Int p1Pos, Vector2Int p2Pos)
@@ -662,27 +842,30 @@ namespace HommClone.World
             ClearCategory("[CHESTS & PICKABLES]");
             ClearCategory("[HEROES]");
 
-            // Cleanup any stray orphan entities in scene
+            // Cleanup any stray orphan entities in scene (deactivate immediately so deferred Destroy cannot leak into same-frame FindObjectsByType)
+            foreach (var hero in FindObjectsByType<WorldHero>(FindObjectsSortMode.None))
+                if (hero.transform.parent == null || !hero.transform.IsChildOf(transform)) { hero.gameObject.SetActive(false); if (Application.isPlaying) Destroy(hero.gameObject); else DestroyImmediate(hero.gameObject); }
+
             foreach (var town in FindObjectsByType<WorldTown>(FindObjectsSortMode.None))
-                if (town.transform.parent == null || !town.transform.IsChildOf(transform)) { if (Application.isPlaying) Destroy(town.gameObject); else DestroyImmediate(town.gameObject); }
+                if (town.transform.parent == null || !town.transform.IsChildOf(transform)) { town.gameObject.SetActive(false); if (Application.isPlaying) Destroy(town.gameObject); else DestroyImmediate(town.gameObject); }
 
             foreach (var mine in FindObjectsByType<WorldMine>(FindObjectsSortMode.None))
-                if (mine.transform.parent == null || !mine.transform.IsChildOf(transform)) { if (Application.isPlaying) Destroy(mine.gameObject); else DestroyImmediate(mine.gameObject); }
+                if (mine.transform.parent == null || !mine.transform.IsChildOf(transform)) { mine.gameObject.SetActive(false); if (Application.isPlaying) Destroy(mine.gameObject); else DestroyImmediate(mine.gameObject); }
 
             foreach (var dw in FindObjectsByType<WorldAdventureDwelling>(FindObjectsSortMode.None))
-                if (dw.transform.parent == null || !dw.transform.IsChildOf(transform)) { if (Application.isPlaying) Destroy(dw.gameObject); else DestroyImmediate(dw.gameObject); }
+                if (dw.transform.parent == null || !dw.transform.IsChildOf(transform)) { dw.gameObject.SetActive(false); if (Application.isPlaying) Destroy(dw.gameObject); else DestroyImmediate(dw.gameObject); }
 
             foreach (var shrine in FindObjectsByType<WorldSpellShrine>(FindObjectsSortMode.None))
-                if (shrine.transform.parent == null || !shrine.transform.IsChildOf(transform)) { if (Application.isPlaying) Destroy(shrine.gameObject); else DestroyImmediate(shrine.gameObject); }
+                if (shrine.transform.parent == null || !shrine.transform.IsChildOf(transform)) { shrine.gameObject.SetActive(false); if (Application.isPlaying) Destroy(shrine.gameObject); else DestroyImmediate(shrine.gameObject); }
 
             foreach (var chest in FindObjectsByType<WorldTreasureChest>(FindObjectsSortMode.None))
-                if (chest.transform.parent == null || !chest.transform.IsChildOf(transform)) { if (Application.isPlaying) Destroy(chest.gameObject); else DestroyImmediate(chest.gameObject); }
+                if (chest.transform.parent == null || !chest.transform.IsChildOf(transform)) { chest.gameObject.SetActive(false); if (Application.isPlaying) Destroy(chest.gameObject); else DestroyImmediate(chest.gameObject); }
 
             foreach (var pick in FindObjectsByType<WorldResourcePickable>(FindObjectsSortMode.None))
-                if (pick.transform.parent == null || !pick.transform.IsChildOf(transform)) { if (Application.isPlaying) Destroy(pick.gameObject); else DestroyImmediate(pick.gameObject); }
+                if (pick.transform.parent == null || !pick.transform.IsChildOf(transform)) { pick.gameObject.SetActive(false); if (Application.isPlaying) Destroy(pick.gameObject); else DestroyImmediate(pick.gameObject); }
 
             foreach (var mon in FindObjectsByType<WorldMonsterStack>(FindObjectsSortMode.None))
-                if (mon.transform.parent == null || !mon.transform.IsChildOf(transform)) { if (Application.isPlaying) Destroy(mon.gameObject); else DestroyImmediate(mon.gameObject); }
+                if (mon.transform.parent == null || !mon.transform.IsChildOf(transform)) { mon.gameObject.SetActive(false); if (Application.isPlaying) Destroy(mon.gameObject); else DestroyImmediate(mon.gameObject); }
 
             // Cleanup any stray orphan tiles in scene
             if (_gridManager != null)

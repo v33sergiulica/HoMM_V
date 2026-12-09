@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
 using HommClone.Creatures;
+using HommClone.World.TurnLogic;
 
 namespace HommClone.World
 {
@@ -369,6 +370,49 @@ namespace HommClone.World
         public Vector2Int pendingBattleMonsterPosition = new Vector2Int(-1, -1);
         public bool isReturningFromBattle = false;
         public bool battleWon = false;
+        public string pendingSiegeTownId = "";
+        public Vector2Int pendingSiegeTownPosition = new Vector2Int(-1, -1);
+        public int pendingSiegeAttackerPlayerIndex = 0;
+
+        public bool HasPendingSiege => !string.IsNullOrEmpty(pendingSiegeTownId);
+
+        public void ClearPendingSiege()
+        {
+            pendingSiegeTownId = "";
+            pendingSiegeTownPosition = new Vector2Int(-1, -1);
+            pendingSiegeAttackerPlayerIndex = 0;
+        }
+
+        [System.NonSerialized] private int _pendingBattleRngSeed = 0;
+        [System.NonSerialized] private bool _hasPendingBattleRngSeed = false;
+
+        public bool HasPendingBattleRngSeed => _hasPendingBattleRngSeed;
+
+        public void SetPendingBattleRngSeed(int seed)
+        {
+            _pendingBattleRngSeed = seed;
+            _hasPendingBattleRngSeed = true;
+        }
+
+        public bool TryConsumePendingBattleRngSeed(out int seed)
+        {
+            if (_hasPendingBattleRngSeed)
+            {
+                seed = _pendingBattleRngSeed;
+                _pendingBattleRngSeed = 0;
+                _hasPendingBattleRngSeed = false;
+                return true;
+            }
+
+            seed = 0;
+            return false;
+        }
+
+        public void ClearPendingBattleRngSeed()
+        {
+            _pendingBattleRngSeed = 0;
+            _hasPendingBattleRngSeed = false;
+        }
 
         [Header("Hotseat Multiplayer State")]
         public int activePlayerIndex = 1;
@@ -402,6 +446,8 @@ namespace HommClone.World
             customSeed = seed;
             isGameLoadedFromSave = false;
             loadedSaveData = null;
+            p1ExploredFog = "";
+            p2ExploredFog = "";
             player1Faction = p1Faction;
             player2Faction = p2Faction;
 
@@ -412,6 +458,8 @@ namespace HommClone.World
             isPvPBattle = false;
             isReturningFromBattle = false;
             battleWon = false;
+            ClearPendingSiege();
+            ClearPendingBattleRngSeed();
 
             int startingGold = isHard ? 1000 : 2500;
             int startingRes = isHard ? 10 : 20;
@@ -429,11 +477,16 @@ namespace HommClone.World
         public void ResetSavedState()
         {
             savedMines.Clear();
+            savedDwellings.Clear();
             worldTowns.Clear();
             collectedChests.Clear();
             collectedPickables.Clear();
             defeatedMonsters.Clear();
+            p1ExploredFog = "";
+            p2ExploredFog = "";
             pendingBattleEnemyArmy.Clear();
+            ClearPendingSiege();
+            ClearPendingBattleRngSeed();
 
             Faction p1Faction = player1Faction;
             Faction p2Faction = player2Faction;
@@ -493,7 +546,17 @@ namespace HommClone.World
             public int ownerPlayerIndex;
         }
 
+        [System.Serializable]
+        public class SavedDwellingData
+        {
+            public Vector2Int gridPosition;
+            public int availableCount;
+        }
+
         public List<SavedMineData> savedMines = new List<SavedMineData>();
+        public List<SavedDwellingData> savedDwellings = new List<SavedDwellingData>();
+        public string p1ExploredFog = "";
+        public string p2ExploredFog = "";
         public List<HommClone.Towns.TownData> worldTowns = new List<HommClone.Towns.TownData>();
         public List<Vector2Int> collectedChests = new List<Vector2Int>();
         public List<Vector2Int> collectedPickables = new List<Vector2Int>();
@@ -576,50 +639,70 @@ namespace HommClone.World
             return existing != null ? existing.ownerPlayerIndex : defaultOwner;
         }
 
+        public void SaveDwellingCount(Vector2Int pos, int count)
+        {
+            int safeCount = Mathf.Max(0, count);
+            if (savedDwellings == null) savedDwellings = new List<SavedDwellingData>();
+            var existing = savedDwellings.Find(d => d != null && d.gridPosition == pos);
+            if (existing != null)
+            {
+                existing.availableCount = safeCount;
+            }
+            else
+            {
+                savedDwellings.Add(new SavedDwellingData { gridPosition = pos, availableCount = safeCount });
+            }
+        }
+
         public void ProcessDailyIncome()
         {
-            // 1. Mines Income
+            var mineSources = new List<MineIncomeSource>();
             WorldMine[] mines = FindObjectsByType<WorldMine>(FindObjectsSortMode.None);
             foreach (var mine in mines)
             {
                 if (mine == null) continue;
                 int owner = GetSavedMineOwner(mine.GridPosition, mine.OwnerPlayerIndex);
-                if (owner == 0) continue;
+                if (owner <= 0) continue;
 
-                PlayerResources targetRes = (owner == 1) ? player1Resources : player2Resources;
-
-                if (targetRes != null)
+                TurnResourceKind kind;
+                switch (mine.Type)
                 {
-                    int finalIncome = mine.Income;
-                    switch (mine.Type)
-                    {
-                        case ResourceType.Gold: targetRes.gold += finalIncome; break;
-                        case ResourceType.Wood: targetRes.wood += finalIncome; break;
-                        case ResourceType.Ore: targetRes.ore += finalIncome; break;
-                        case ResourceType.Gems: targetRes.gems += finalIncome; break;
-                    }
-                    Debug.Log($"[GameDataManager] Daily Income: Player {owner} received +{finalIncome} {mine.Type} from mine at {mine.GridPosition}!");
+                    case ResourceType.Gold: kind = TurnResourceKind.Gold; break;
+                    case ResourceType.Wood: kind = TurnResourceKind.Wood; break;
+                    case ResourceType.Ore: kind = TurnResourceKind.Ore; break;
+                    case ResourceType.Gems: kind = TurnResourceKind.Gems; break;
+                    default: continue;
                 }
+
+                mineSources.Add(new MineIncomeSource(owner, kind, mine.Income));
             }
 
-            // 2. Towns Income (Town Hall, City Hall, Capitol)
+            var townSources = new List<TownIncomeSource>();
             if (worldTowns != null)
             {
                 foreach (var town in worldTowns)
                 {
                     if (town == null || town.ownerPlayerIndex <= 0) continue;
-                    PlayerResources targetRes = (town.ownerPlayerIndex == 1) ? player1Resources : player2Resources;
-                    if (targetRes != null)
-                    {
-                        int townIncome = town.GetDailyIncome();
-                        if (townIncome > 0)
-                        {
-                            targetRes.gold += townIncome;
-                            Debug.Log($"[GameDataManager] Town Daily Income: Player {town.ownerPlayerIndex} received +{townIncome} Gold from '{town.townName}'!");
-                        }
-                    }
+                    townSources.Add(new TownIncomeSource(town.ownerPlayerIndex, town.GetDailyIncome()));
                 }
             }
+
+            TurnEconomyRules.CalculateDailyIncome(mineSources, townSources, out ResourceAmounts p1Income, out ResourceAmounts p2Income);
+
+            ApplyIncomeDelta(player1Resources, p1Income, 1);
+            ApplyIncomeDelta(player2Resources, p2Income, 2);
+        }
+
+        private static void ApplyIncomeDelta(PlayerResources targetRes, ResourceAmounts delta, int playerIndex)
+        {
+            if (targetRes == null) return;
+            if (delta.Gold == 0 && delta.Wood == 0 && delta.Ore == 0 && delta.Gems == 0) return;
+
+            targetRes.gold += delta.Gold;
+            targetRes.wood += delta.Wood;
+            targetRes.ore += delta.Ore;
+            targetRes.gems += delta.Gems;
+            Debug.Log($"[GameDataManager] Daily Income: Player {playerIndex} received +{delta.Gold} Gold, +{delta.Wood} Wood, +{delta.Ore} Ore, +{delta.Gems} Gems.");
         }
 
         private void Awake()
@@ -634,6 +717,14 @@ namespace HommClone.World
             DontDestroyOnLoad(gameObject);
             InitializeStarterArmies();
             InitializeDefaultTowns();
+        }
+
+        private void OnDestroy()
+        {
+            if (Instance == this)
+            {
+                Instance = null;
+            }
         }
 
         public static GameDataManager GetOrCreateInstance()
@@ -676,6 +767,12 @@ namespace HommClone.World
             if (player1Hero == null) player1Hero = new HeroData();
             if (player2Hero == null) player2Hero = new HeroData();
 
+            if (player1Hero.army == null) player1Hero.army = new List<ArmySlot>();
+            if (player2Hero.army == null) player2Hero.army = new List<ArmySlot>();
+
+            if (_hasInitializedArmiesOnce) return;
+            _hasInitializedArmiesOnce = true;
+
             player1Hero.heroName = "Lord Christian";
             player1Hero.faction = HommClone.Creatures.Faction.Haven;
             player1Hero.nativeTownId = "town_p1";
@@ -683,12 +780,6 @@ namespace HommClone.World
             player2Hero.heroName = "Sandro the Necromancer";
             player2Hero.faction = HommClone.Creatures.Faction.Necropolis;
             player2Hero.nativeTownId = "town_p2";
-
-            if (player1Hero.army == null) player1Hero.army = new List<ArmySlot>();
-            if (player2Hero.army == null) player2Hero.army = new List<ArmySlot>();
-
-            if (_hasInitializedArmiesOnce) return;
-            _hasInitializedArmiesOnce = true;
 
             if (player1Hero.unlockedAdventureSkills == null) player1Hero.unlockedAdventureSkills = new List<string>();
             if (player2Hero.unlockedAdventureSkills == null) player2Hero.unlockedAdventureSkills = new List<string>();
@@ -759,9 +850,10 @@ namespace HommClone.World
 
         public void ProcessDaySkip()
         {
-            currentDay++;
-            currentWeek = ((currentDay - 1) / 7) + 1;
-            currentMonth = ((currentDay - 1) / 28) + 1;
+            CalendarState nextCalendar = TurnEconomyRules.AdvanceCalendar(currentDay);
+            currentDay = nextCalendar.Day;
+            currentWeek = nextCalendar.Week;
+            currentMonth = nextCalendar.Month;
 
             // Award daily production from all owned mines and towns for all players
             ProcessDailyIncome();
@@ -774,7 +866,7 @@ namespace HommClone.World
                     if (town == null) continue;
                     town.ProcessDailyTurn();
                     // Day 1 of new week (e.g. Day 8, Day 15, Day 22)
-                    if ((currentDay - 1) % 7 == 0)
+                    if (nextCalendar.IsNewWeek)
                     {
                         town.ProcessWeeklyGrowth();
                     }
@@ -796,28 +888,6 @@ namespace HommClone.World
             {
                 hero.currentMovementPoints = hero.maxMovementPoints;
             }
-        }
-
-        public void AdvanceDay()
-        {
-            currentDay++;
-            if (currentDay > 7)
-            {
-                currentDay = 1;
-                currentWeek++;
-                if (currentWeek > 4)
-                {
-                    currentWeek = 1;
-                    currentMonth++;
-                }
-
-                // Weekly resource income
-                player1Resources.gold += 1000;
-                player2Resources.gold += 1000;
-            }
-
-            ResetHeroMovement(player1Hero);
-            ResetHeroMovement(player2Hero);
         }
     }
 }

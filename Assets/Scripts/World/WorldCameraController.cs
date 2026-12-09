@@ -1,5 +1,6 @@
 using UnityEngine;
 using UnityEngine.InputSystem;
+using HommClone.UI;
 
 namespace HommClone.World
 {
@@ -21,11 +22,24 @@ namespace HommClone.World
         [SerializeField] private bool followHero = true;
 
         private Camera _cam;
+        private float _currentZoomHeight;
+
+        private void Awake()
+        {
+            _currentZoomHeight = Mathf.Clamp(defaultOffset.y, minZoom, maxZoom);
+        }
+
+        private Vector3 GetCurrentOffset()
+        {
+            float y = _currentZoomHeight > 0.01f ? _currentZoomHeight : Mathf.Clamp(defaultOffset.y, minZoom, maxZoom);
+            return new Vector3(defaultOffset.x, y, defaultOffset.z);
+        }
 
         private void Start()
         {
             _cam = GetComponent<Camera>();
             if (_cam == null) _cam = Camera.main;
+            _currentZoomHeight = Mathf.Clamp(defaultOffset.y, minZoom, maxZoom);
 
             if (targetHero == null)
             {
@@ -35,34 +49,46 @@ namespace HommClone.World
 
             if (targetHero != null)
             {
-                transform.position = targetHero.position + defaultOffset;
+                transform.position = targetHero.position + GetCurrentOffset();
                 transform.rotation = Quaternion.Euler(55f, 0f, 0f);
             }
         }
 
-        public void SetTargetHero(Transform heroTransform)
+        public void SetTargetHero(Transform heroTransform, bool snap = true)
         {
             targetHero = heroTransform;
             followHero = true;
-            if (targetHero != null)
+            if (snap && targetHero != null)
             {
-                transform.position = targetHero.position + defaultOffset;
+                transform.position = targetHero.position + GetCurrentOffset();
+                transform.rotation = Quaternion.Euler(55f, 0f, 0f);
             }
+        }
+
+        public void FollowHeroSmooth(Transform heroTransform)
+        {
+            if (heroTransform == null) return;
+            targetHero = heroTransform;
+            followHero = true;
         }
 
         private void LateUpdate()
         {
+            if (MedievalUITheme.IsAnyModalOpen()) return;
+
             HandleInputs();
 
             if (followHero && targetHero != null)
             {
-                Vector3 targetPos = targetHero.position + defaultOffset;
+                Vector3 targetPos = targetHero.position + GetCurrentOffset();
                 transform.position = Vector3.Lerp(transform.position, targetPos, Time.deltaTime * 5f);
             }
         }
 
         private void HandleInputs()
         {
+            if (MedievalUITheme.IsAnyModalOpen()) return;
+
             float moveX = 0f;
             float moveZ = 0f;
 
@@ -92,9 +118,9 @@ namespace HommClone.World
                 float scroll = Mouse.current.scroll.ReadValue().y;
                 if (Mathf.Abs(scroll) > 0.01f)
                 {
+                    _currentZoomHeight = Mathf.Clamp(_currentZoomHeight - Mathf.Sign(scroll) * zoomSpeed * 0.8f, minZoom, maxZoom);
                     Vector3 pos = transform.position;
-                    pos.y -= Mathf.Sign(scroll) * zoomSpeed * 0.8f;
-                    pos.y = Mathf.Clamp(pos.y, minZoom, maxZoom);
+                    pos.y = _currentZoomHeight;
                     transform.position = pos;
                 }
             }

@@ -1,0 +1,14 @@
+{
+    "name": "HommClone.World.SaveSerialization",
+    "rootNamespace": "HommClone.World.SaveSerialization",
+    "references": [],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": true
+}

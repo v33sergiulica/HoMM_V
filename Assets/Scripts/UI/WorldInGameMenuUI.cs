@@ -7,13 +7,13 @@ using TMPro;
 using UnityEngine.InputSystem;
 using UnityEngine.SceneManagement;
 using HommClone.World;
+using HommClone.Network;
 
 namespace HommClone.UI
 {
     /// <summary>
-    /// In-game adventure map HUD menu button and Pause/Save/Load/Settings modal.
-    /// Accessible via the bottom-right HUD button or ESC key.
-    /// Supports multiple named save files, temporary QuickSave, and save file deletion.
+    /// In-game adventure map HUD MENU badge (tucked cleanly beside the ornate bottom-right radial wheel)
+    /// and themed Dark-Iron & Tarnished-Bronze Pause/Save/Load/Settings modal.
     /// </summary>
     public class WorldInGameMenuUI : MonoBehaviour
     {
@@ -29,6 +29,26 @@ namespace HommClone.UI
         private TextMeshProUGUI _noSavesText;
 
         private bool _isMenuOpen = false;
+        private bool _hudVisible = true;
+
+        public bool IsMenuOpen =>
+            _isMenuOpen ||
+            (_modalPanelObj != null && _modalPanelObj.activeSelf) ||
+            (_customSaveModalObj != null && _customSaveModalObj.activeSelf) ||
+            (_savesSubPanelObj != null && _savesSubPanelObj.activeSelf);
+
+        public void SetHudVisible(bool visible)
+        {
+            _hudVisible = visible;
+            if (!visible)
+            {
+                CloseMenu();
+            }
+            if (_menuButtonObj != null)
+            {
+                _menuButtonObj.SetActive(visible);
+            }
+        }
 
         public static WorldInGameMenuUI GetOrCreateInstance()
         {
@@ -57,6 +77,23 @@ namespace HommClone.UI
 
         private void Update()
         {
+            if (!_hudVisible || (Towns.UI.TownScreenUI.Instance != null && Towns.UI.TownScreenUI.Instance.IsOpen))
+            {
+                return;
+            }
+
+            // Guard #2: Never trigger World Pause Menu on the same frame Escape closes a Hero / Skill / Equipment / Chest / Level-Up modal
+            if (MedievalUITheme.WasEscapeConsumedThisFrame ||
+                (HeroCharacterSheetUI.Instance != null && HeroCharacterSheetUI.Instance.IsOpen) ||
+                (AdventureSkillTreeUI.Instance != null && AdventureSkillTreeUI.Instance.IsOpen) ||
+                (HeroSkillsAbilitiesUI.Instance != null && HeroSkillsAbilitiesUI.Instance.IsOpen) ||
+                (HeroEquipmentUI.Instance != null && HeroEquipmentUI.Instance.IsOpen) ||
+                (TreasureChestUI.Instance != null && TreasureChestUI.Instance.IsOpen) ||
+                (HeroLevelUpUI.Instance != null && HeroLevelUpUI.Instance.IsOpen))
+            {
+                return;
+            }
+
             if (Keyboard.current != null && Keyboard.current.escapeKey.wasPressedThisFrame)
             {
                 if (_customSaveModalObj != null && _customSaveModalObj.activeSelf)
@@ -97,42 +134,39 @@ namespace HommClone.UI
         {
             if (_canvasObj != null) return;
 
-            _canvasObj = new GameObject("InGameMenu_Canvas");
-            Canvas canvas = _canvasObj.AddComponent<Canvas>();
+            _canvasObj = new GameObject("InGameMenu_Canvas", typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
+            Canvas canvas = _canvasObj.GetComponent<Canvas>();
             canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-            canvas.sortingOrder = 50; // Above standard world map UI
+            canvas.sortingOrder = 50;
 
-            CanvasScaler scaler = _canvasObj.AddComponent<CanvasScaler>();
-            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-            scaler.referenceResolution = new Vector2(1920, 1080);
-            scaler.matchWidthOrHeight = 0.5f;
+            MedievalUITheme.ConfigureCanvasScaler(_canvasObj.GetComponent<CanvasScaler>());
 
-            _canvasObj.AddComponent<GraphicRaycaster>();
-
-            // 1. Bottom-Right HUD Button [ ⚙ MENU ]
+            // 1. Compact Dark-Iron/Bronze MENU Badge tucked neatly to the LEFT of the bottom-right radial wheel
+            // Radial wheel spans X [-360..-10]; docking MENU (126x40) at X -385 leaves ~25px clean gap with zero overlap.
             _menuButtonObj = CreateUIElement("Btn_OpenMenuHUD", _canvasObj.transform);
             var btnRect = _menuButtonObj.GetComponent<RectTransform>();
             btnRect.anchorMin = new Vector2(1f, 0f);
             btnRect.anchorMax = new Vector2(1f, 0f);
             btnRect.pivot = new Vector2(1f, 0f);
-            btnRect.anchoredPosition = new Vector2(-25f, 25f);
-            btnRect.sizeDelta = new Vector2(160, 52);
+            btnRect.anchoredPosition = new Vector2(-385f, 18f);
+            btnRect.sizeDelta = new Vector2(126f, 40f);
 
-            var btnImg = _menuButtonObj.AddComponent<Image>();
-            btnImg.color = new Color(0.12f, 0.16f, 0.24f, 0.95f);
-
+            _menuButtonObj.AddComponent<Image>();
             var hudBtn = _menuButtonObj.AddComponent<Button>();
-            var colors = hudBtn.colors;
-            colors.highlightedColor = new Color(0.25f, 0.35f, 0.55f, 1f);
-            colors.pressedColor = new Color(0.08f, 0.12f, 0.18f, 1f);
-            hudBtn.colors = colors;
             hudBtn.onClick.AddListener(ToggleMenu);
 
-            var btnText = CreateText("Label", _menuButtonObj.transform, "<b><color=#FFD700>[ ⚙ ]</color> MENU</b>", 20, Vector2.zero, btnRect.sizeDelta);
-            btnText.text = "<b><color=#FFD700>[*]</color> MENU</b>";
+            var sh = _menuButtonObj.AddComponent<Shadow>();
+            sh.effectColor = new Color(0f, 0f, 0f, 0.72f);
+            sh.effectDistance = new Vector2(2f, -3f);
+
+            var btnText = CreateText("Label", _menuButtonObj.transform, "<b>MENU</b>", 15.5f, Vector2.zero, btnRect.sizeDelta);
             btnText.alignment = TextAlignmentOptions.Center;
 
-            // 2. Main In-Game Menu Modal (Dim backdrop + Center Card)
+            MedievalUITheme.ApplyIronButton(hudBtn, btnText);
+            MedievalUITheme.AttachButtonLeftIcon(hudBtn, MedievalUITheme.IconMenu, 20f, 12f);
+            _menuButtonObj.SetActive(_hudVisible);
+
+            // 2. Main In-Game Menu Modal (Dim backdrop + Dark-Iron & Bronze Center Card)
             _modalPanelObj = CreateUIElement("InGameMenuModal", _canvasObj.transform);
             var modalRect = _modalPanelObj.GetComponent<RectTransform>();
             modalRect.anchorMin = Vector2.zero;
@@ -140,39 +174,38 @@ namespace HommClone.UI
             modalRect.sizeDelta = Vector2.zero;
 
             var backdropImg = _modalPanelObj.AddComponent<Image>();
-            backdropImg.color = new Color(0.04f, 0.05f, 0.08f, 0.75f); // Dim backdrop
+            backdropImg.color = new Color(0.03f, 0.02f, 0.02f, 0.76f);
 
             GameObject cardObj = CreateUIElement("Card", _modalPanelObj.transform);
             var cardRect = cardObj.GetComponent<RectTransform>();
             cardRect.anchorMin = new Vector2(0.5f, 0.5f);
             cardRect.anchorMax = new Vector2(0.5f, 0.5f);
-            cardRect.sizeDelta = new Vector2(460, 580);
-            var cardImg = cardObj.AddComponent<Image>();
-            cardImg.color = new Color(0.10f, 0.13f, 0.19f, 0.98f);
+            cardRect.sizeDelta = new Vector2(460f, 560f);
+            MedievalUITheme.ApplyIronPanel(cardObj.AddComponent<Image>());
 
             var vLayout = cardObj.AddComponent<VerticalLayoutGroup>();
-            vLayout.padding = new RectOffset(35, 35, 35, 35);
-            vLayout.spacing = 13;
+            vLayout.padding = new RectOffset(34, 34, 30, 30);
+            vLayout.spacing = 11f;
             vLayout.childAlignment = TextAnchor.MiddleCenter;
             vLayout.childControlHeight = true;
             vLayout.childControlWidth = true;
             vLayout.childForceExpandHeight = false;
             vLayout.childForceExpandWidth = true;
 
-            // Title
-            var title = CreateText("Title", cardObj.transform, "<b><color=#FFD700>GAME MENU</color></b>", 28, Vector2.zero, new Vector2(380, 45));
+            var title = CreateText("Title", cardObj.transform, $"<b><color={MedievalUITheme.HexGold}>GAME MENU</color></b>", 26f, Vector2.zero, new Vector2(380f, 40f));
             title.alignment = TextAlignmentOptions.Center;
             var titleLayout = title.gameObject.AddComponent<LayoutElement>();
-            titleLayout.minHeight = 45;
-            titleLayout.preferredHeight = 45;
+            titleLayout.minHeight = 40f;
+            titleLayout.preferredHeight = 40f;
 
-            // Menu Buttons
-            CreateModalButton(cardObj.transform, "SAVE GAME (CUSTOM NAME)", new Color(0.78f, 0.60f, 0.15f), OpenCustomSaveDialog);
-            CreateModalButton(cardObj.transform, "QUICK SAVE (F5) [TEMP]", new Color(0.18f, 0.58f, 0.30f), OnQuickSaveClicked);
-            CreateModalButton(cardObj.transform, "LOAD GAME", new Color(0.20f, 0.55f, 0.90f), OnOpenLoadBrowserClicked);
-            CreateModalButton(cardObj.transform, "SETTINGS", new Color(0.35f, 0.40f, 0.45f), OnSettingsClicked);
-            CreateModalButton(cardObj.transform, "QUIT TO MAIN MENU", new Color(0.70f, 0.22f, 0.22f), OnQuitToMainMenuClicked);
-            CreateModalButton(cardObj.transform, "RESUME GAME", new Color(0.28f, 0.32f, 0.40f), CloseMenu);
+            MedievalUITheme.CreateOrnateDivider(cardObj.transform, 10f);
+
+            CreateModalButton(cardObj.transform, "SAVE CAMPAIGN", OpenCustomSaveDialog, primary: true);
+            CreateModalButton(cardObj.transform, "QUICK SAVE (F5)", OnQuickSaveClicked);
+            CreateModalButton(cardObj.transform, "LOAD SAVED GAME", OnOpenLoadBrowserClicked);
+            CreateModalButton(cardObj.transform, "SETTINGS", OnSettingsClicked);
+            CreateModalButton(cardObj.transform, "QUIT TO MAIN MENU", OnQuitToMainMenuClicked, destructive: true);
+            CreateModalButton(cardObj.transform, "RESUME GAME", CloseMenu);
 
             // 3. Custom Save Name Modal
             CreateCustomSaveModal();
@@ -192,51 +225,47 @@ namespace HommClone.UI
             rect.sizeDelta = Vector2.zero;
 
             var bg = _customSaveModalObj.AddComponent<Image>();
-            bg.color = new Color(0.04f, 0.05f, 0.08f, 0.80f);
+            bg.color = new Color(0.03f, 0.02f, 0.02f, 0.80f);
 
             GameObject card = CreateUIElement("SaveCard", _customSaveModalObj.transform);
             var cRect = card.GetComponent<RectTransform>();
             cRect.anchorMin = new Vector2(0.5f, 0.5f);
             cRect.anchorMax = new Vector2(0.5f, 0.5f);
-            cRect.sizeDelta = new Vector2(540, 360);
-            var cImg = card.AddComponent<Image>();
-            cImg.color = new Color(0.10f, 0.13f, 0.19f, 0.98f);
+            cRect.sizeDelta = new Vector2(540f, 350f);
+            MedievalUITheme.ApplyIronPanel(card.AddComponent<Image>());
 
             var vLayout = card.AddComponent<VerticalLayoutGroup>();
-            vLayout.padding = new RectOffset(35, 35, 30, 30);
-            vLayout.spacing = 16;
+            vLayout.padding = new RectOffset(34, 34, 28, 28);
+            vLayout.spacing = 14f;
             vLayout.childAlignment = TextAnchor.MiddleCenter;
             vLayout.childControlHeight = false;
             vLayout.childControlWidth = true;
 
-            var title = CreateText("Title", card.transform, "<b><color=#FFD700>SAVE CAMPAIGN</color></b>", 26, Vector2.zero, new Vector2(460, 40));
+            var title = CreateText("Title", card.transform, $"<b><color={MedievalUITheme.HexGold}>SAVE CAMPAIGN</color></b>", 25f, Vector2.zero, new Vector2(460f, 38f));
             title.alignment = TextAlignmentOptions.Center;
 
-            var desc = CreateText("Desc", card.transform, "<color=#CCCCCC>Enter a custom name for your save file:</color>", 16, Vector2.zero, new Vector2(460, 30));
+            MedievalUITheme.CreateOrnateDivider(card.transform, 8f);
+
+            var desc = CreateText("Desc", card.transform, $"<color={MedievalUITheme.HexMuted}>Enter a name for your saved chronicle:</color>", 15.5f, Vector2.zero, new Vector2(460f, 26f));
             desc.alignment = TextAlignmentOptions.Center;
 
-            // Input Field container
             GameObject inputObj = TMP_DefaultControls.CreateInputField(new TMP_DefaultControls.Resources());
             inputObj.name = "SaveNameInputField";
             inputObj.transform.SetParent(card.transform, false);
             var iRect = inputObj.GetComponent<RectTransform>();
-            iRect.sizeDelta = new Vector2(460, 50);
+            iRect.sizeDelta = new Vector2(460f, 48f);
 
             _saveNameInputField = inputObj.GetComponent<TMP_InputField>();
             _saveNameInputField.text = "Campaign_Save_1";
-            _saveNameInputField.textComponent.fontSize = 18;
-            _saveNameInputField.textComponent.color = Color.white;
+            _saveNameInputField.textComponent.fontSize = 18f;
             _saveNameInputField.textComponent.alignment = TextAlignmentOptions.MidlineLeft;
+            MedievalUITheme.StyleInputField(_saveNameInputField);
 
-            var inputBg = inputObj.GetComponent<Image>();
-            if (inputBg != null) inputBg.color = new Color(0.06f, 0.08f, 0.12f, 1f);
-
-            // Button Row
             GameObject btnRow = CreateUIElement("BtnRow", card.transform);
             var rRect = btnRow.GetComponent<RectTransform>();
-            rRect.sizeDelta = new Vector2(460, 52);
+            rRect.sizeDelta = new Vector2(460f, 50f);
             var hLayout = btnRow.AddComponent<HorizontalLayoutGroup>();
-            hLayout.spacing = 15;
+            hLayout.spacing = 14f;
             hLayout.childAlignment = TextAnchor.MiddleCenter;
             hLayout.childControlWidth = true;
             hLayout.childControlHeight = true;
@@ -245,27 +274,25 @@ namespace HommClone.UI
 
             // Save Confirm Button
             GameObject saveBtnObj = CreateUIElement("Btn_SaveConfirm", btnRow.transform);
-            var sBtnImg = saveBtnObj.AddComponent<Image>();
-            sBtnImg.color = new Color(0.78f, 0.60f, 0.15f);
+            saveBtnObj.AddComponent<Image>();
             var sBtn = saveBtnObj.AddComponent<Button>();
             sBtn.onClick.AddListener(OnConfirmCustomSave);
-            var sTxt = CreateText("Label", saveBtnObj.transform, "<b>SAVE NOW</b>", 18, Vector2.zero, new Vector2(220, 50));
+            var sTxt = CreateText("Label", saveBtnObj.transform, "<b>SAVE NOW</b>", 17f, Vector2.zero, new Vector2(220f, 48f));
             sTxt.alignment = TextAlignmentOptions.Center;
-            sTxt.raycastTarget = false;
+            MedievalUITheme.ApplyIronButton(sBtn, sTxt, primaryAccent: true);
 
-            // Cancel Button
+            // Cancel Button (clean ASCII "< CANCEL", zero missing-glyph boxes)
             GameObject cancelBtnObj = CreateUIElement("Btn_SaveCancel", btnRow.transform);
-            var cBtnImg = cancelBtnObj.AddComponent<Image>();
-            cBtnImg.color = new Color(0.35f, 0.40f, 0.45f);
+            cancelBtnObj.AddComponent<Image>();
             var cBtn = cancelBtnObj.AddComponent<Button>();
             cBtn.onClick.AddListener(() =>
             {
                 _customSaveModalObj.SetActive(false);
                 if (_modalPanelObj != null) _modalPanelObj.SetActive(true);
             });
-            var cTxt = CreateText("Label", cancelBtnObj.transform, "<b>◀ CANCEL</b>", 18, Vector2.zero, new Vector2(220, 50));
+            var cTxt = CreateText("Label", cancelBtnObj.transform, "<b>< CANCEL</b>", 17f, Vector2.zero, new Vector2(220f, 48f));
             cTxt.alignment = TextAlignmentOptions.Center;
-            cTxt.raycastTarget = false;
+            MedievalUITheme.ApplyIronButton(cBtn, cTxt);
 
             _customSaveModalObj.SetActive(false);
         }
@@ -279,76 +306,95 @@ namespace HommClone.UI
             rect.sizeDelta = Vector2.zero;
 
             var bg = _savesSubPanelObj.AddComponent<Image>();
-            bg.color = new Color(0.04f, 0.05f, 0.08f, 0.80f);
+            bg.color = new Color(0.03f, 0.02f, 0.02f, 0.80f);
 
             GameObject card = CreateUIElement("LoadCard", _savesSubPanelObj.transform);
             var cRect = card.GetComponent<RectTransform>();
             cRect.anchorMin = new Vector2(0.5f, 0.5f);
             cRect.anchorMax = new Vector2(0.5f, 0.5f);
-            cRect.sizeDelta = new Vector2(720, 580);
-            var img = card.AddComponent<Image>();
-            img.color = new Color(0.09f, 0.12f, 0.17f, 0.98f);
+            cRect.sizeDelta = new Vector2(720f, 580f);
+            MedievalUITheme.ApplyIronPanel(card.AddComponent<Image>());
 
-            var title = CreateText("Title", card.transform, "<b><color=#44AAFF>LOAD SAVED GAME</color></b>", 26, new Vector2(0f, 240f), new Vector2(620, 45));
+            var title = CreateText("Title", card.transform, $"<b><color={MedievalUITheme.HexGold}>LOAD SAVED CHRONICLE</color></b>", 25f, new Vector2(0f, 244f), new Vector2(620f, 42f));
             title.alignment = TextAlignmentOptions.Center;
 
-            // Scroll container
-            GameObject scrollObj = CreateUIElement("ScrollContainer", card.transform);
-            var sRect = scrollObj.GetComponent<RectTransform>();
-            sRect.anchoredPosition = new Vector2(0f, 15f);
-            sRect.sizeDelta = new Vector2(640, 380);
-            var sImg = scrollObj.AddComponent<Image>();
-            sImg.color = new Color(0.05f, 0.07f, 0.10f, 0.9f);
+            // Scrollable Inner Well Container with RectMask2D
+            GameObject scrollWellObj = CreateUIElement("ScrollWell", card.transform);
+            var swRect = scrollWellObj.GetComponent<RectTransform>();
+            swRect.anchoredPosition = new Vector2(0f, 12f);
+            swRect.sizeDelta = new Vector2(648f, 386f);
+            MedievalUITheme.ApplyInnerWell(scrollWellObj.AddComponent<Image>());
+            var scrollRect = scrollWellObj.AddComponent<ScrollRect>();
+            scrollRect.horizontal = false;
+            scrollRect.vertical = true;
+            scrollRect.movementType = ScrollRect.MovementType.Clamped;
 
-            var vList = scrollObj.AddComponent<VerticalLayoutGroup>();
-            vList.padding = new RectOffset(10, 10, 10, 10);
-            vList.spacing = 8;
+            GameObject vpObj = CreateUIElement("Viewport", scrollWellObj.transform);
+            var vpRect = vpObj.GetComponent<RectTransform>();
+            vpRect.anchorMin = Vector2.zero;
+            vpRect.anchorMax = Vector2.one;
+            vpRect.offsetMin = new Vector2(6f, 6f);
+            vpRect.offsetMax = new Vector2(-6f, -6f);
+            vpObj.AddComponent<RectMask2D>();
+            scrollRect.viewport = vpRect;
+
+            GameObject contentObj = CreateUIElement("Content", vpObj.transform);
+            var ctRect = contentObj.GetComponent<RectTransform>();
+            ctRect.anchorMin = new Vector2(0f, 1f);
+            ctRect.anchorMax = new Vector2(1f, 1f);
+            ctRect.pivot = new Vector2(0.5f, 1f);
+            ctRect.anchoredPosition = Vector2.zero;
+            ctRect.sizeDelta = Vector2.zero;
+
+            var vList = contentObj.AddComponent<VerticalLayoutGroup>();
+            vList.padding = new RectOffset(6, 6, 6, 6);
+            vList.spacing = 8f;
             vList.childAlignment = TextAnchor.UpperCenter;
             vList.childControlHeight = false;
             vList.childControlWidth = true;
             vList.childForceExpandWidth = true;
-            _saveListContent = scrollObj.transform;
 
-            _noSavesText = CreateText("NoSavesText", scrollObj.transform, "No save files found.", 20, Vector2.zero, new Vector2(500, 45));
+            var fitter = contentObj.AddComponent<ContentSizeFitter>();
+            fitter.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+
+            scrollRect.content = ctRect;
+            _saveListContent = contentObj.transform;
+
+            _noSavesText = CreateText("NoSavesText", contentObj.transform, "No saved chronicles found.", 18f, Vector2.zero, new Vector2(500f, 45f));
             _noSavesText.alignment = TextAlignmentOptions.Center;
-            _noSavesText.color = Color.gray;
+            _noSavesText.color = MedievalUITheme.IvoryMuted;
 
-            var btnBack = CreateModalButton(card.transform, "BACK TO MENU", new Color(0.35f, 0.40f, 0.45f), () =>
+            var btnBack = CreateModalButton(card.transform, "< BACK TO MENU", () =>
             {
                 if (_savesSubPanelObj != null) _savesSubPanelObj.SetActive(false);
                 if (_modalPanelObj != null) _modalPanelObj.SetActive(true);
             });
             var bRect = btnBack.GetComponent<RectTransform>();
-            bRect.anchoredPosition = new Vector2(0f, -235f);
-            bRect.sizeDelta = new Vector2(260, 48);
+            bRect.anchoredPosition = new Vector2(0f, -236f);
+            bRect.sizeDelta = new Vector2(260f, 48f);
 
             _savesSubPanelObj.SetActive(false);
         }
 
-        private Button CreateModalButton(Transform parent, string label, Color color, UnityEngine.Events.UnityAction onClick)
+        private Button CreateModalButton(Transform parent, string label, UnityEngine.Events.UnityAction onClick, bool primary = false, bool destructive = false)
         {
             GameObject go = CreateUIElement($"Btn_{label.Replace(" ", "")}", parent);
             var rect = go.GetComponent<RectTransform>();
-            rect.sizeDelta = new Vector2(390, 52);
+            rect.sizeDelta = new Vector2(390f, 50f);
 
             var layout = go.AddComponent<LayoutElement>();
-            layout.minHeight = 52;
-            layout.preferredHeight = 52;
-            layout.flexibleHeight = 0;
+            layout.minHeight = 50f;
+            layout.preferredHeight = 50f;
+            layout.flexibleHeight = 0f;
 
-            var img = go.AddComponent<Image>();
-            img.color = color;
+            go.AddComponent<Image>();
             var btn = go.AddComponent<Button>();
-
-            var colors = btn.colors;
-            colors.highlightedColor = color * 1.25f;
-            colors.pressedColor = color * 0.75f;
-            btn.colors = colors;
             btn.onClick.AddListener(onClick);
 
-            var txt = CreateText("Label", go.transform, $"<b>{label}</b>", 18, Vector2.zero, rect.sizeDelta);
+            var txt = CreateText("Label", go.transform, $"<b>{label}</b>", 17f, Vector2.zero, rect.sizeDelta);
             txt.alignment = TextAlignmentOptions.Center;
-            txt.raycastTarget = false;
+
+            MedievalUITheme.ApplyIronButton(btn, txt, primaryAccent: primary, destructiveAccent: destructive);
             return btn;
         }
 
@@ -369,7 +415,7 @@ namespace HommClone.UI
             var txt = go.AddComponent<TextMeshProUGUI>();
             txt.text = content;
             txt.fontSize = size;
-            txt.color = Color.white;
+            txt.color = MedievalUITheme.IvoryLight;
             txt.alignment = TextAlignmentOptions.MidlineLeft;
             txt.raycastTarget = false;
             return txt;
@@ -402,7 +448,6 @@ namespace HommClone.UI
                 saveName = "Campaign_Save";
             }
 
-            // Remove any invalid file characters
             foreach (char c in Path.GetInvalidFileNameChars())
             {
                 saveName = saveName.Replace(c, '_');
@@ -411,7 +456,7 @@ namespace HommClone.UI
             bool saved = SaveSystem.SaveGame(saveName);
             if (saved)
             {
-                WorldNotificationUI.ShowNotification("GAME SAVED", $"Campaign <b>'{saveName}'</b> saved successfully!", accentColor: new Color(0.78f, 0.60f, 0.15f));
+                WorldNotificationUI.ShowNotification("GAME SAVED", $"Campaign <b>'{saveName}'</b> saved successfully!", accentColor: MedievalUITheme.BronzeBright);
             }
 
             CloseMenu();
@@ -422,7 +467,7 @@ namespace HommClone.UI
             bool saved = SaveSystem.SaveGame("QuickSave");
             if (saved)
             {
-                WorldNotificationUI.ShowNotification("QUICK SAVE CREATED", "<b>QuickSave</b> created! (Auto-clears when ending turn)", accentColor: new Color(0.2f, 0.9f, 0.4f));
+                WorldNotificationUI.ShowNotification("QUICK SAVE CREATED", "<b>QuickSave</b> created! (Auto-clears when ending turn)", accentColor: MedievalUITheme.EmeraldBright);
             }
             CloseMenu();
         }
@@ -439,10 +484,13 @@ namespace HommClone.UI
         {
             if (_saveListContent == null) return;
 
+            var toRemove = new List<GameObject>();
             foreach (Transform child in _saveListContent)
             {
-                if (child.gameObject != _noSavesText.gameObject) Destroy(child.gameObject);
+                if (_noSavesText != null && child.gameObject == _noSavesText.gameObject) continue;
+                toRemove.Add(child.gameObject);
             }
+            for (int i = 0; i < toRemove.Count; i++) Destroy(toRemove[i]);
 
             var saves = SaveSystem.GetAvailableSaves();
             if (saves.Count == 0)
@@ -456,23 +504,37 @@ namespace HommClone.UI
                 {
                     GameObject item = CreateUIElement($"SaveEntry_{s.saveName}", _saveListContent);
                     var iRect = item.GetComponent<RectTransform>();
-                    iRect.sizeDelta = new Vector2(610, 56);
+                    iRect.sizeDelta = new Vector2(616f, 58f);
 
                     var iLayout = item.AddComponent<LayoutElement>();
-                    iLayout.minHeight = 56;
-                    iLayout.preferredHeight = 56;
+                    iLayout.minHeight = 58f;
+                    iLayout.preferredHeight = 58f;
 
-                    var iImg = item.AddComponent<Image>();
-                    iImg.color = new Color(0.13f, 0.17f, 0.24f, 1f);
+                    MedievalUITheme.ApplyIronPanel(item.AddComponent<Image>());
 
                     bool isQuick = (s.saveName == "QuickSave" || s.fileName == "QuickSave");
-                    string quickBadge = isQuick ? " <color=#44FF88>[QUICK SAVE]</color>" : "";
+                    string quickBadge = isQuick ? $" <color={MedievalUITheme.HexEmerald}>[QUICK SAVE]</color>" : "";
 
-                    var label = CreateText("Info", item.transform, $"<b>{s.saveName}</b>{quickBadge}\n<size=75%><color=#88DDFF>Day {s.day} (W{s.week}/M{s.month}) • {s.p1HeroName} vs {s.p2HeroName} • {s.timestamp}</color></size>", 16, new Vector2(15f, 0f), new Vector2(420, 50));
+                    string safeName = MedievalUITheme.SanitizeAscii(s.saveName);
+                    string safeP1 = MedievalUITheme.SanitizeAscii(s.p1HeroName);
+                    string safeP2 = MedievalUITheme.SanitizeAscii(s.p2HeroName);
+                    string safeTime = MedievalUITheme.SanitizeAscii(s.timestamp);
+
+                    var label = CreateText(
+                        "Info",
+                        item.transform,
+                        $"<color={MedievalUITheme.HexGold}><b>{safeName}</b></color>{quickBadge}\n<size=78%><color={MedievalUITheme.HexMuted}>Day {s.day} (W{s.week}/M{s.month}) | {safeP1} vs {safeP2} | {safeTime}</color></size>",
+                        15f,
+                        Vector2.zero,
+                        Vector2.zero
+                    );
+                    var lblRect = label.GetComponent<RectTransform>();
+                    lblRect.anchorMin = new Vector2(0f, 0f);
+                    lblRect.anchorMax = new Vector2(1f, 1f);
+                    lblRect.offsetMin = new Vector2(16f, 4f);
+                    lblRect.offsetMax = new Vector2(-175f, -4f);
                     label.alignment = TextAlignmentOptions.MidlineLeft;
-                    label.raycastTarget = false;
 
-                    // Action buttons (Load & Delete)
                     string sName = s.saveName;
 
                     // Load Button
@@ -481,20 +543,20 @@ namespace HommClone.UI
                     lRect.anchorMin = new Vector2(1f, 0.5f);
                     lRect.anchorMax = new Vector2(1f, 0.5f);
                     lRect.pivot = new Vector2(1f, 0.5f);
-                    lRect.anchoredPosition = new Vector2(-65f, 0f);
-                    lRect.sizeDelta = new Vector2(90, 38);
-                    var lImg = loadBtnObj.AddComponent<Image>();
-                    lImg.color = new Color(0.20f, 0.55f, 0.90f);
+                    lRect.anchoredPosition = new Vector2(-72f, 0f);
+                    lRect.sizeDelta = new Vector2(92f, 38f);
+                    loadBtnObj.AddComponent<Image>();
                     var lBtn = loadBtnObj.AddComponent<Button>();
                     lBtn.onClick.AddListener(() =>
                     {
-                        WorldNotificationUI.ShowNotification("LOADING...", $"Loading <b>{sName}</b>...", accentColor: new Color(0.2f, 0.7f, 1f));
+                        GameNetManager.Instance?.SetModeHotseat();
+                        WorldNotificationUI.ShowNotification("LOADING...", $"Loading <b>{MedievalUITheme.SanitizeAscii(sName)}</b>...", accentColor: MedievalUITheme.GoldHighlight);
                         CloseMenu();
                         SaveSystem.LoadGame(sName);
                     });
-                    var lTxt = CreateText("Label", loadBtnObj.transform, "<b>LOAD</b>", 15, Vector2.zero, lRect.sizeDelta);
+                    var lTxt = CreateText("Label", loadBtnObj.transform, "<b>LOAD</b>", 14.5f, Vector2.zero, lRect.sizeDelta);
                     lTxt.alignment = TextAlignmentOptions.Center;
-                    lTxt.raycastTarget = false;
+                    MedievalUITheme.ApplyIronButton(lBtn, lTxt, primaryAccent: true);
 
                     // Delete Button
                     GameObject delBtnObj = CreateUIElement("Btn_DeleteItem", item.transform);
@@ -502,31 +564,31 @@ namespace HommClone.UI
                     dRect.anchorMin = new Vector2(1f, 0.5f);
                     dRect.anchorMax = new Vector2(1f, 0.5f);
                     dRect.pivot = new Vector2(1f, 0.5f);
-                    dRect.anchoredPosition = new Vector2(-10f, 0f);
-                    dRect.sizeDelta = new Vector2(45, 38);
-                    var dImg = delBtnObj.AddComponent<Image>();
-                    dImg.color = new Color(0.75f, 0.22f, 0.22f);
+                    dRect.anchoredPosition = new Vector2(-14f, 0f);
+                    dRect.sizeDelta = new Vector2(50f, 38f);
+                    delBtnObj.AddComponent<Image>();
                     var dBtn = delBtnObj.AddComponent<Button>();
                     dBtn.onClick.AddListener(() =>
                     {
                         SaveSystem.DeleteSave(sName);
                         RefreshSaveList();
                     });
-                    var dTxt = CreateText("Label", delBtnObj.transform, "<b>DEL</b>", 14, Vector2.zero, dRect.sizeDelta);
+                    var dTxt = CreateText("Label", delBtnObj.transform, "<b>DEL</b>", 13.5f, Vector2.zero, dRect.sizeDelta);
                     dTxt.alignment = TextAlignmentOptions.Center;
-                    dTxt.raycastTarget = false;
+                    MedievalUITheme.ApplyIronButton(dBtn, dTxt, destructiveAccent: true);
                 }
             }
         }
 
         private void OnSettingsClicked()
         {
-            WorldNotificationUI.ShowNotification("SETTINGS", "Master Volume: 100% | Fullscreen: Enabled", accentColor: new Color(0.8f, 0.8f, 0.8f));
+            WorldNotificationUI.ShowNotification("SETTINGS", "Master Volume: 100% | Fullscreen: Enabled", accentColor: MedievalUITheme.BronzeBright);
         }
 
         private void OnQuitToMainMenuClicked()
         {
             Debug.Log("[WorldInGameMenuUI] Returning to MainMenuScene...");
+            GameNetManager.Instance?.SetModeHotseat();
             SceneManager.LoadScene(0);
         }
         #endregion

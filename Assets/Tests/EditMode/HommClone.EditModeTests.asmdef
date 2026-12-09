@@ -1,0 +1,28 @@
+{
+    "name": "HommClone.EditModeTests",
+    "rootNamespace": "HommClone.Tests.EditMode",
+    "references": [
+        "UnityEngine.TestRunner",
+        "UnityEditor.TestRunner",
+        "HommClone.Network.Framing",
+        "HommClone.World.TurnLogic",
+        "HommClone.World.SaveSerialization",
+        "HommClone.Network.Sync",
+        "HommClone.Combat.Sync"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": true,
+    "precompiledReferences": [
+        "nunit.framework.dll"
+    ],
+    "autoReferenced": false,
+    "defineConstraints": [
+        "UNITY_INCLUDE_TESTS"
+    ],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

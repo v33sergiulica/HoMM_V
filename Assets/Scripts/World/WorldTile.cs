@@ -177,22 +177,18 @@ namespace HommClone.World
         {
             _fogState = state;
             EnsureComponents();
-            if (_tileRenderer != null)
+            if (_tileRenderer == null) return;
+
+            if (state == TileFogState.Unexplored)
             {
-                MaterialPropertyBlock block = new MaterialPropertyBlock();
-                _tileRenderer.GetPropertyBlock(block);
-
-                Color tint = state switch
-                {
-                    TileFogState.Unexplored => new Color(0.02f, 0.02f, 0.03f, 1f),
-                    TileFogState.Explored => new Color(0.85f, 0.85f, 0.88f, 1f),
-                    _ => Color.white
-                };
-
-                block.SetColor("_BaseColor", tint);
-                block.SetColor("_Color", tint);
-                _tileRenderer.SetPropertyBlock(block);
+                _tileRenderer.sharedMaterial = MaterialUtils.GetUnexploredFogMaterial();
+                _tileRenderer.SetPropertyBlock(null);
+                return;
             }
+
+            // Classic HoMM V shroud: both Explored and Visible tiles render at full terrain brightness
+            _tileRenderer.sharedMaterial = MaterialUtils.GetTerrainMaterial(tileType);
+            _tileRenderer.SetPropertyBlock(null);
         }
 
         public void ResetHighlight()

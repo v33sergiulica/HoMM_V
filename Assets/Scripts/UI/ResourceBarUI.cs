@@ -1,24 +1,31 @@
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
 using TMPro;
+using HommClone.Creatures;
 using HommClone.World;
 
 namespace HommClone.UI
 {
     /// <summary>
-    /// Top Overlay Resource HUD displaying current player resources (Gold, Wood, Ore, Crystals),
-    /// daily income rates (+X/day), and World Day counter.
+    /// Centered HoMM V Dark-Iron & Tarnished-Bronze Top Resource Ribbon displaying
+    /// active player faction badge, Gold, Wood, Ore, Gems (+daily income), and Month/Week/Day calendar.
     /// </summary>
     public class ResourceBarUI : MonoBehaviour
     {
         public static ResourceBarUI Instance { get; private set; }
 
         private GameObject _canvasObj;
+        private Image _playerFactionIcon;
+        private TextMeshProUGUI _playerTagText;
         private TextMeshProUGUI _goldText;
         private TextMeshProUGUI _woodText;
         private TextMeshProUGUI _oreText;
         private TextMeshProUGUI _gemsText;
         private TextMeshProUGUI _dayText;
+
+        private readonly List<WorldMine> _cachedMines = new List<WorldMine>();
+        private bool _mineCacheDirty = true;
 
         private void Awake()
         {
@@ -29,6 +36,47 @@ namespace HommClone.UI
             }
             Instance = this;
             CreateHUD();
+        }
+
+        private void OnDestroy()
+        {
+            if (Instance == this)
+            {
+                Instance = null;
+            }
+        }
+
+        public void InvalidateMineCache()
+        {
+            _mineCacheDirty = true;
+        }
+
+        private void RefreshMineCacheIfNeeded()
+        {
+            if (!_mineCacheDirty)
+            {
+                for (int i = 0; i < _cachedMines.Count; i++)
+                {
+                    if (_cachedMines[i] == null)
+                    {
+                        _mineCacheDirty = true;
+                        break;
+                    }
+                }
+            }
+
+            if (!_mineCacheDirty) return;
+
+            _cachedMines.Clear();
+            var mines = FindObjectsByType<WorldMine>(FindObjectsSortMode.None);
+            if (mines != null)
+            {
+                for (int i = 0; i < mines.Length; i++)
+                {
+                    if (mines[i] != null) _cachedMines.Add(mines[i]);
+                }
+            }
+            _mineCacheDirty = false;
         }
 
         private void Start()
@@ -70,11 +118,12 @@ namespace HommClone.UI
             var res = gameData.GetActiveResources();
             if (res == null) return;
 
-            // Calculate daily income rates from owned mines for active player
+            RefreshMineCacheIfNeeded();
             int dailyGold = 0, dailyWood = 0, dailyOre = 0, dailyGems = 0;
-            var mines = FindObjectsByType<WorldMine>(FindObjectsSortMode.None);
-            foreach (var m in mines)
+            for (int i = 0; i < _cachedMines.Count; i++)
             {
+                var m = _cachedMines[i];
+                if (m == null) continue;
                 int owner = gameData.GetSavedMineOwner(m.GridPosition, m.OwnerPlayerIndex);
                 if (owner == activePlayer)
                 {
@@ -82,107 +131,140 @@ namespace HommClone.UI
                     {
                         case ResourceType.Gold: dailyGold += m.DailyIncome; break;
                         case ResourceType.Wood: dailyWood += m.DailyIncome; break;
-                        case ResourceType.Ore: dailyOre += m.DailyIncome; break;
+                        case ResourceType.Ore:  dailyOre  += m.DailyIncome; break;
                         case ResourceType.Gems: dailyGems += m.DailyIncome; break;
                     }
                 }
             }
 
-            string pTag = activePlayer == 1 ? "<color=#44AAFF><b>[ P1 HAVEN ]</b></color>" : "<color=#FF5555><b>[ P2 NECRO ]</b></color>";
-            if (_goldText != null) _goldText.text = $"{pTag} <color=#FFDD44><b>GOLD:</b></color> {res.gold:N0} <size=75%>(+{(dailyGold > 0 ? dailyGold.ToString() : "0")}/day)</size>";
-            if (_woodText != null) _woodText.text = $"<color=#DDAA66><b>WOOD:</b></color> {res.wood:N0} <size=75%>(+{(dailyWood > 0 ? dailyWood.ToString() : "0")}/day)</size>";
-            if (_oreText != null) _oreText.text = $"<color=#AABBCC><b>ORE:</b></color> {res.ore:N0} <size=75%>(+{(dailyOre > 0 ? dailyOre.ToString() : "0")}/day)</size>";
-            if (_gemsText != null) _gemsText.text = $"<color=#66EEEE><b>GEMS:</b></color> {res.gems:N0} <size=75%>(+{(dailyGems > 0 ? dailyGems.ToString() : "0")}/day)</size>";
-            if (_dayText != null) _dayText.text = $"<color=#FFCC00><b>DAY:</b></color> {gameData.currentDay} <size=75%>(M{gameData.currentMonth} W{gameData.currentWeek})</size>";
+            HeroData activeHero = activePlayer == 2 ? gameData.player2Hero : gameData.player1Hero;
+            Faction activeFaction = activeHero != null
+                ? activeHero.faction
+                : (activePlayer == 2 ? Faction.Necropolis : Faction.Haven);
+
+            if (_playerFactionIcon != null)
+            {
+                _playerFactionIcon.sprite = MedievalUITheme.GetFactionIcon(activeFaction);
+            }
+
+            if (_playerTagText != null)
+            {
+                string pCol = activePlayer == 1 ? MedievalUITheme.HexAzure : MedievalUITheme.HexCrimson;
+                _playerTagText.text = $"<color={pCol}><b>P{activePlayer} {activeFaction.ToString().ToUpperInvariant()}</b></color>";
+            }
+
+            if (_goldText != null) _goldText.text = FormatResourceVal(MedievalUITheme.HexGold, res.gold, dailyGold);
+            if (_woodText != null) _woodText.text = FormatResourceVal(MedievalUITheme.HexWood, res.wood, dailyWood);
+            if (_oreText  != null) _oreText.text  = FormatResourceVal(MedievalUITheme.HexOre,  res.ore,  dailyOre);
+            if (_gemsText != null) _gemsText.text = FormatResourceVal(MedievalUITheme.HexGems, res.gems, dailyGems);
+            if (_dayText  != null) _dayText.text  = $"<color={MedievalUITheme.HexGold}><b>Day {gameData.currentDay}</b></color> <size=80%><color={MedievalUITheme.HexMuted}>(W{gameData.currentWeek} M{gameData.currentMonth})</color></size>";
+        }
+
+        private static string FormatResourceVal(string hexColor, int amount, int daily)
+        {
+            string incomeColor = daily > 0 ? MedievalUITheme.HexEmerald : MedievalUITheme.HexMuted;
+            return $"<color={hexColor}><b>{amount:N0}</b></color> <size=78%><color={incomeColor}>(+{daily}/d)</color></size>";
         }
 
         private void CreateHUD()
         {
             if (_canvasObj != null) return;
 
-            _canvasObj = new GameObject("ResourceBar_Canvas");
+            _canvasObj = new GameObject("ResourceBar_Canvas", typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
             _canvasObj.transform.SetParent(transform, false);
 
-            Canvas canvas = _canvasObj.AddComponent<Canvas>();
+            Canvas canvas = _canvasObj.GetComponent<Canvas>();
             canvas.renderMode = RenderMode.ScreenSpaceOverlay;
             canvas.sortingOrder = 90;
-            _canvasObj.AddComponent<CanvasScaler>();
-            _canvasObj.AddComponent<GraphicRaycaster>();
 
-            // Top Bar Panel Container
-            GameObject barObj = new GameObject("TopBarPanel");
+            // ScaleWithScreenSize (1920x1080, match 0.5) guarantees zero off-screen clipping on any aspect ratio
+            MedievalUITheme.ConfigureCanvasScaler(_canvasObj.GetComponent<CanvasScaler>());
+
+            // Sleek Centered Dark-Iron + Tarnished-Bronze HoMM V Top Ribbon (X: 12%..88%, Y: top 46px)
+            GameObject barObj = new GameObject("TopResourceRibbon", typeof(RectTransform), typeof(Image), typeof(Shadow));
             barObj.transform.SetParent(_canvasObj.transform, false);
-            RectTransform barRect = barObj.AddComponent<RectTransform>();
-            barRect.anchorMin = new Vector2(0f, 1f);
-            barRect.anchorMax = new Vector2(1f, 1f);
+            RectTransform barRect = barObj.GetComponent<RectTransform>();
+            barRect.anchorMin = new Vector2(0.11f, 1f);
+            barRect.anchorMax = new Vector2(0.89f, 1f);
             barRect.pivot = new Vector2(0.5f, 1f);
-            barRect.anchoredPosition = Vector2.zero;
-            barRect.sizeDelta = new Vector2(0f, 36f);
+            barRect.anchoredPosition = new Vector2(0f, -2f);
+            barRect.sizeDelta = new Vector2(0f, 46f);
 
-            Image barBg = barObj.AddComponent<Image>();
-            barBg.color = new Color(0.08f, 0.1f, 0.14f, 0.92f); // Dark Gold Slate
+            MedievalUITheme.ApplyIronPanel(barObj.GetComponent<Image>());
 
-            // Horizontal Layout Container
-            GameObject layoutObj = new GameObject("Layout");
+            Shadow sh = barObj.GetComponent<Shadow>();
+            sh.effectColor = new Color(0f, 0f, 0f, 0.72f);
+            sh.effectDistance = new Vector2(0f, -4f);
+
+            // Responsive Horizontal Layout inside Ribbon
+            GameObject layoutObj = new GameObject("RibbonLayout", typeof(RectTransform), typeof(HorizontalLayoutGroup));
             layoutObj.transform.SetParent(barObj.transform, false);
-            RectTransform layRect = layoutObj.AddComponent<RectTransform>();
+            RectTransform layRect = layoutObj.GetComponent<RectTransform>();
             layRect.anchorMin = Vector2.zero;
             layRect.anchorMax = Vector2.one;
-            layRect.offsetMin = new Vector2(15f, 2f);
-            layRect.offsetMax = new Vector2(-15f, -2f);
+            layRect.offsetMin = new Vector2(14f, 6f);
+            layRect.offsetMax = new Vector2(-14f, -6f);
 
-            HorizontalLayoutGroup horiz = layoutObj.AddComponent<HorizontalLayoutGroup>();
-            horiz.spacing = 15;
+            HorizontalLayoutGroup horiz = layoutObj.GetComponent<HorizontalLayoutGroup>();
+            horiz.spacing = 10f;
+            horiz.childAlignment = TextAnchor.MiddleCenter;
             horiz.childControlWidth = true;
             horiz.childControlHeight = true;
+            horiz.childForceExpandWidth = true;
+            horiz.childForceExpandHeight = true;
 
-            _goldText = CreateResourceLabel(layoutObj, "GoldText");
-            _woodText = CreateResourceLabel(layoutObj, "WoodText");
-            _oreText = CreateResourceLabel(layoutObj, "OreText");
-            _gemsText = CreateResourceLabel(layoutObj, "GemsText");
-            _dayText = CreateResourceLabel(layoutObj, "DayText");
+            // 1. Active Player Faction Crest Slot
+            _playerTagText = CreateRibbonSlot(layoutObj.transform, "PlayerSlot", MedievalUITheme.GetFactionIcon(Faction.Haven), out _playerFactionIcon, 1.05f);
 
-            // Quit / Exit Game Button
-            GameObject quitObj = new GameObject("QuitButton");
-            quitObj.transform.SetParent(layoutObj.transform, false);
-            Image qImg = quitObj.AddComponent<Image>();
-            qImg.color = new Color(0.8f, 0.2f, 0.2f, 0.9f);
-            Button qBtn = quitObj.AddComponent<Button>();
-            qBtn.onClick.AddListener(() => {
-                var mapManager = FindFirstObjectByType<WorldMapManager>();
-                if (mapManager != null) mapManager.QuitGame();
-                else
-                {
-                    #if UNITY_EDITOR
-                    UnityEditor.EditorApplication.isPlaying = false;
-                    #else
-                    Application.Quit();
-                    #endif
-                }
-            });
+            // 2. Resource Slots with Procedural Icons
+            _goldText = CreateRibbonSlot(layoutObj.transform, "GoldSlot", MedievalUITheme.IconGold, out _, 1.15f);
+            _woodText = CreateRibbonSlot(layoutObj.transform, "WoodSlot", MedievalUITheme.IconWood, out _, 1.00f);
+            _oreText  = CreateRibbonSlot(layoutObj.transform, "OreSlot",  MedievalUITheme.IconOre,  out _, 1.00f);
+            _gemsText = CreateRibbonSlot(layoutObj.transform, "GemsSlot", MedievalUITheme.IconGems, out _, 1.00f);
 
-            GameObject qTextObj = new GameObject("QuitText");
-            qTextObj.transform.SetParent(quitObj.transform, false);
-            RectTransform qtRect = qTextObj.AddComponent<RectTransform>();
-            qtRect.anchorMin = Vector2.zero;
-            qtRect.anchorMax = Vector2.one;
-            qtRect.offsetMin = Vector2.zero;
-            qtRect.offsetMax = Vector2.zero;
-            var qTxt = qTextObj.AddComponent<TextMeshProUGUI>();
-            qTxt.text = "<b>EXIT GAME (ESC)</b>";
-            qTxt.fontSize = 11;
-            qTxt.color = Color.white;
-            qTxt.alignment = TextAlignmentOptions.Center;
+            // 3. Calendar Slot (Day / Week / Month)
+            _dayText  = CreateRibbonSlot(layoutObj.transform, "CalendarSlot", MedievalUITheme.IconCalendar, out _, 1.18f);
         }
 
-        private TextMeshProUGUI CreateResourceLabel(GameObject parent, string name)
+        private TextMeshProUGUI CreateRibbonSlot(Transform parent, string name, Sprite iconSprite, out Image iconImageOut, float flexWeight)
         {
-            GameObject obj = new GameObject(name);
-            obj.transform.SetParent(parent.transform, false);
-            var text = obj.AddComponent<TextMeshProUGUI>();
-            text.fontSize = 12;
-            text.color = Color.white;
-            text.alignment = TextAlignmentOptions.Center;
+            GameObject slotObj = new GameObject(name, typeof(RectTransform), typeof(Image), typeof(LayoutElement));
+            slotObj.transform.SetParent(parent, false);
+            MedievalUITheme.ApplyInnerWell(slotObj.GetComponent<Image>());
+
+            LayoutElement le = slotObj.GetComponent<LayoutElement>();
+            le.minWidth = 110f;
+            le.flexibleWidth = flexWeight;
+
+            GameObject icObj = new GameObject("Icon", typeof(RectTransform), typeof(Image));
+            icObj.transform.SetParent(slotObj.transform, false);
+            RectTransform icRect = icObj.GetComponent<RectTransform>();
+            icRect.anchorMin = new Vector2(0f, 0.5f);
+            icRect.anchorMax = new Vector2(0f, 0.5f);
+            icRect.pivot = new Vector2(0f, 0.5f);
+            icRect.anchoredPosition = new Vector2(9f, 0f);
+            icRect.sizeDelta = new Vector2(22f, 22f);
+
+            iconImageOut = icObj.GetComponent<Image>();
+            iconImageOut.sprite = iconSprite;
+            iconImageOut.preserveAspect = true;
+            iconImageOut.raycastTarget = false;
+
+            GameObject txtObj = new GameObject("Text", typeof(RectTransform), typeof(TextMeshProUGUI));
+            txtObj.transform.SetParent(slotObj.transform, false);
+            RectTransform tRect = txtObj.GetComponent<RectTransform>();
+            tRect.anchorMin = Vector2.zero;
+            tRect.anchorMax = Vector2.one;
+            tRect.offsetMin = new Vector2(36f, 0f);
+            tRect.offsetMax = new Vector2(-6f, 0f);
+
+            var text = txtObj.GetComponent<TextMeshProUGUI>();
+            text.fontSize = 13.5f;
+            text.color = MedievalUITheme.IvoryLight;
+            text.alignment = TextAlignmentOptions.MidlineLeft;
+            text.textWrappingMode = TextWrappingModes.NoWrap;
+            text.overflowMode = TextOverflowModes.Ellipsis;
+            text.raycastTarget = false;
             return text;
         }
     }

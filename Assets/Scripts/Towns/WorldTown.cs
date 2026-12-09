@@ -15,6 +15,7 @@ namespace HommClone.Towns
 
         private TownData _townData;
         private GameObject _flagBannerObj;
+        private bool _isInitialized;
 
         public string TownId => townId;
         public string TownName => _townData != null ? _townData.townName : townName;
@@ -24,18 +25,22 @@ namespace HommClone.Towns
         public Vector2Int EntrancePosition => new Vector2Int(gridPosition.x, Mathf.Max(0, gridPosition.y - 1));
         public TownData Data => _townData;
 
-        private void Awake()
+        private void Start()
         {
+            if (_isInitialized) return;
+            _isInitialized = true;
             InitializeTown();
             SyncWorldPosition();
             CreateVisuals();
         }
 
-        private void Start()
+        public void RefreshFromGameData()
         {
+            _isInitialized = true;
             InitializeTown();
             SyncWorldPosition();
             CreateVisuals();
+            UpdateBannerColor();
         }
 
         public void SyncWorldPosition()
@@ -85,6 +90,7 @@ namespace HommClone.Towns
             if (!string.IsNullOrEmpty(tId)) this.townId = tId;
             if (!string.IsNullOrEmpty(tName)) this.townName = tName;
             this.faction = f;
+            _isInitialized = true;
 
             SyncWorldPosition();
             InitializeTown();
@@ -286,20 +292,12 @@ namespace HommClone.Towns
                 // Enemy Town -> Siege / Battle Trigger!
                 Debug.Log($"[WorldTown] Hero entered enemy town '{TownName}' (Player {ownerPlayerIndex})! Initiating Siege Battle...");
                 // Transfer garrison into temporary enemy battle encounter if not empty
-                if (_townData != null && _townData.garrisonArmy != null && _townData.garrisonArmy.Exists(s => s != null && s.count > 0))
+                if (_townData != null && _townData.garrisonArmy != null && _townData.garrisonArmy.Exists(s => s != null && s.creatureData != null && s.count > 0))
                 {
-                    if (manager != null)
-                    {
-                        manager.pendingBattleEnemyArmy = new List<ArmySlot>(_townData.garrisonArmy);
-                        manager.pendingBattleMonsterPosition = gridPosition;
-                    }
-                    var mapManager = FindFirstObjectByType<WorldMapManager>();
+                    var mapManager = WorldMapManager.Instance ?? FindFirstObjectByType<WorldMapManager>();
                     if (mapManager != null)
                     {
-                        mapManager.TriggerCustomBattle(manager.pendingBattleEnemyArmy, gridPosition, () =>
-                        {
-                            ClaimTown(activePlayer);
-                        });
+                        mapManager.TriggerSiegeBattle(TownId, gridPosition, activePlayer, _townData.garrisonArmy);
                     }
                 }
                 else

@@ -3,7 +3,6 @@ using UnityEngine;
 using UnityEngine.UI;
 using TMPro;
 using System.Collections;
-using Unity.Netcode;
 using HommClone.World;
 using HommClone.Network;
 
@@ -25,7 +24,6 @@ namespace HommClone.UI
         private TextMeshProUGUI _timelineText;
         private TextMeshProUGUI _spinnerDotText;
         private TextMeshProUGUI _netStatusText;
-        private Button _btnForcePass;
 
         private bool _isShowing = false;
         private Coroutine _spinnerCoroutine;
@@ -127,7 +125,7 @@ namespace HommClone.UI
             var cRect = cardObj.AddComponent<RectTransform>();
             cRect.anchorMin = new Vector2(0.5f, 0.5f);
             cRect.anchorMax = new Vector2(0.5f, 0.5f);
-            cRect.sizeDelta = new Vector2(820, 480);
+            cRect.sizeDelta = new Vector2(820, 420);
 
             var cImg = cardObj.AddComponent<Image>();
             cImg.color = new Color(0.06f, 0.08f, 0.12f, 0.95f);
@@ -164,26 +162,6 @@ namespace HommClone.UI
             var tipText = CreateText("Tip", cardObj.transform, "<size=80%><color=#778899>Tip: Think about resource allocation and building priorities for your next turn.</color></size>", 15, 26);
             tipText.alignment = TextAlignmentOptions.Center;
 
-            // 7. Force Turn / Pass Button (Emergency Override)
-            GameObject btnObj = new GameObject("BtnForceTurn");
-            btnObj.transform.SetParent(cardObj.transform, false);
-            var btnRect = btnObj.AddComponent<RectTransform>();
-            btnRect.sizeDelta = new Vector2(340, 44);
-            var btnLayout = btnObj.AddComponent<LayoutElement>();
-            btnLayout.minHeight = 44;
-            btnLayout.preferredHeight = 44;
-            btnLayout.flexibleWidth = 0;
-
-            var btnImg = btnObj.AddComponent<Image>();
-            btnImg.color = new Color(0.25f, 0.45f, 0.65f, 0.9f);
-
-            _btnForcePass = btnObj.AddComponent<Button>();
-            _btnForcePass.onClick.AddListener(OnForcePassClicked);
-
-            var btnTxt = CreateText("Label", btnObj.transform, "<b>[ CLAIM TURN / FORCE PASS ]</b>", 17, 44);
-            btnTxt.alignment = TextAlignmentOptions.Center;
-            btnTxt.color = Color.white;
-
             // Default hidden
             _canvasGroup.alpha = 0f;
             _canvasGroup.blocksRaycasts = false;
@@ -191,25 +169,39 @@ namespace HommClone.UI
             _canvasObj.SetActive(false);
         }
 
-        private void OnForcePassClicked()
+        public void ShowPendingTurnConfirmation(int day, int week, int month)
         {
-            Debug.Log("[TurnWaitingOverlayUI] Force Pass clicked! Switching turn to local player...");
-            var gdm = GameDataManager.GetOrCreateInstance();
-            var net = GameNetManager.GetOrCreateInstance();
-            if (gdm != null && net != null)
+            if (_canvasObj == null) CreateOverlayUI();
+
+            _isShowing = true;
+            _canvasObj.SetActive(true);
+
+            if (_canvasGroup != null)
             {
-                gdm.activePlayerIndex = net.LocalPlayerIndex;
-                net.BroadcastTurnToAll();
-
-                var mapMan = WorldMapManager.Instance ?? FindFirstObjectByType<WorldMapManager>();
-                if (mapMan != null)
-                {
-                    mapMan.FocusCameraOnActiveHero();
-                    mapMan.UpdateUI();
-                }
-
-                HideWaiting();
+                _canvasGroup.alpha = 1f;
+                _canvasGroup.blocksRaycasts = true;
+                _canvasGroup.interactable = true;
             }
+
+            if (_titleText != null)
+            {
+                _titleText.text = "<b><color=#FFD700>ENDING TURN</color></b>";
+            }
+
+            if (_playerStatusText != null)
+            {
+                _playerStatusText.text = "Waiting for <color=#44AAFF><b>Host (Player 1)</b></color> to confirm turn transition...";
+            }
+
+            if (_timelineText != null)
+            {
+                _timelineText.text = $"<color=#88DDFF>Day {day}</color> <size=85%>(Month {month}, Week {week})</size>";
+            }
+
+            UpdateNetworkStatusText();
+
+            if (_spinnerCoroutine != null) StopCoroutine(_spinnerCoroutine);
+            _spinnerCoroutine = StartCoroutine(SpinnerRoutine());
         }
 
         public void ShowWaiting(int activePlayerIndex, int day, int week, int month)
@@ -224,6 +216,11 @@ namespace HommClone.UI
                 _canvasGroup.alpha = 1f;
                 _canvasGroup.blocksRaycasts = true;
                 _canvasGroup.interactable = true;
+            }
+
+            if (_titleText != null)
+            {
+                _titleText.text = "<b><color=#FFD700>WAITING FOR OPPONENT</color></b>";
             }
 
             string pTag = activePlayerIndex == 1 

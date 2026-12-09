@@ -8,6 +8,31 @@ namespace HommClone.World
         private static readonly Dictionary<string, Material> _materialPalette = new Dictionary<string, Material>();
         private static readonly Dictionary<WorldTileType, Material> _terrainMaterials = new Dictionary<WorldTileType, Material>();
         private static Material _templateMaterial;
+        private static Material _unexploredFogMaterial;
+
+        public static Material GetUnexploredFogMaterial()
+        {
+            if (_unexploredFogMaterial != null) return _unexploredFogMaterial;
+
+            Shader unlitShader = Shader.Find("Universal Render Pipeline/Unlit")
+                              ?? Shader.Find("Unlit/Color")
+                              ?? Shader.Find("Sprites/Default");
+
+            _unexploredFogMaterial = unlitShader != null
+                ? new Material(unlitShader)
+                : new Material(GetTemplateMaterial());
+
+            _unexploredFogMaterial.name = "Mat_FogOfWar_Unexplored";
+            Color shroudColor = new Color(0.03f, 0.03f, 0.05f, 1f);
+
+            if (_unexploredFogMaterial.HasProperty("_BaseMap")) _unexploredFogMaterial.SetTexture("_BaseMap", null);
+            if (_unexploredFogMaterial.HasProperty("_MainTex")) _unexploredFogMaterial.SetTexture("_MainTex", null);
+            if (_unexploredFogMaterial.HasProperty("_BaseColor")) _unexploredFogMaterial.SetColor("_BaseColor", shroudColor);
+            if (_unexploredFogMaterial.HasProperty("_Color")) _unexploredFogMaterial.SetColor("_Color", shroudColor);
+            _unexploredFogMaterial.color = shroudColor;
+
+            return _unexploredFogMaterial;
+        }
 
         private static Material GetTemplateMaterial()
         {
@@ -115,9 +140,16 @@ namespace HommClone.World
                             if (baseMat.HasProperty("_BaseMap")) baseMat.SetTexture("_BaseMap", dirtTex);
                             if (baseMat.HasProperty("_MainTex")) baseMat.SetTexture("_MainTex", dirtTex);
                         }
-                        Color mountTone = new Color(0.38f, 0.36f, 0.35f, 1f);
+                        else
+                        {
+                            if (baseMat.HasProperty("_BaseMap")) baseMat.SetTexture("_BaseMap", null);
+                            if (baseMat.HasProperty("_MainTex")) baseMat.SetTexture("_MainTex", null);
+                        }
+                        Color mountTone = new Color(0.26f, 0.25f, 0.28f, 1f);
                         if (baseMat.HasProperty("_BaseColor")) baseMat.SetColor("_BaseColor", mountTone);
                         if (baseMat.HasProperty("_Color")) baseMat.SetColor("_Color", mountTone);
+                        if (baseMat.HasProperty("_Smoothness")) baseMat.SetFloat("_Smoothness", 0.1f);
+                        if (baseMat.HasProperty("_Glossiness")) baseMat.SetFloat("_Glossiness", 0.1f);
                     }
                     break;
             }
