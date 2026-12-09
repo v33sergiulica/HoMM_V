@@ -10,8 +10,8 @@ using HommClone.Network;
 namespace HommClone.UI
 {
     /// <summary>
-    /// In-game multiplayer text chat system with animated message log,
-    /// player faction color tags, and Enter-key input focus.
+    /// In-game multiplayer text chat system with dark-iron & bronze HoMM V styling,
+    /// procedural chat icon badge (zero Unicode missing-glyph boxes), and Enter-key focus.
     /// </summary>
     public class MultiplayerChatUI : MonoBehaviour
     {
@@ -23,7 +23,7 @@ namespace HommClone.UI
         private TextMeshProUGUI _chatLogText;
         private ScrollRect _scrollRect;
 
-        private List<string> _messages = new List<string>();
+        private readonly List<string> _messages = new List<string>();
         private const int MaxMessages = 50;
         private bool _isOpen = false;
         private Coroutine _autoHideCoroutine;
@@ -126,7 +126,6 @@ namespace HommClone.UI
             if (!ShouldShowChat()) return;
             if (Keyboard.current == null) return;
 
-            // Press Enter to focus chat input
             if (Keyboard.current.enterKey.wasPressedThisFrame || Keyboard.current.numpadEnterKey.wasPressedThisFrame)
             {
                 if (!_isOpen)
@@ -138,7 +137,6 @@ namespace HommClone.UI
                     SubmitMessage();
                 }
             }
-            // Press Escape to cancel / close chat
             else if (Keyboard.current.escapeKey.wasPressedThisFrame && _isOpen)
             {
                 CloseChat();
@@ -160,75 +158,67 @@ namespace HommClone.UI
             EnsureEventSystem();
             if (_canvasObj != null) Destroy(_canvasObj);
 
-            _canvasObj = new GameObject("ChatCanvas");
+            _canvasObj = new GameObject("ChatCanvas", typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster), typeof(CanvasGroup));
             _canvasObj.transform.SetParent(transform, false);
 
-            var canvas = _canvasObj.AddComponent<Canvas>();
+            var canvas = _canvasObj.GetComponent<Canvas>();
             canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-            canvas.sortingOrder = 50; // Above general HUD, below TownScreenUI (95) and modals
+            canvas.sortingOrder = 50;
 
-            var scaler = _canvasObj.AddComponent<CanvasScaler>();
-            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-            scaler.referenceResolution = new Vector2(1920, 1080);
-            scaler.matchWidthOrHeight = 0.5f;
-
-            _canvasObj.AddComponent<GraphicRaycaster>();
-            _chatGroup = _canvasObj.AddComponent<CanvasGroup>();
+            MedievalUITheme.ConfigureCanvasScaler(_canvasObj.GetComponent<CanvasScaler>());
+            _chatGroup = _canvasObj.GetComponent<CanvasGroup>();
 
             // Container in Bottom-Left
-            GameObject container = new GameObject("ChatContainer");
+            GameObject container = new GameObject("ChatContainer", typeof(RectTransform), typeof(Image));
             container.transform.SetParent(_canvasObj.transform, false);
-            var contRect = container.AddComponent<RectTransform>();
+            var contRect = container.GetComponent<RectTransform>();
             contRect.anchorMin = new Vector2(0f, 0f);
             contRect.anchorMax = new Vector2(0f, 0f);
             contRect.pivot = new Vector2(0f, 0f);
-            contRect.anchoredPosition = new Vector2(25f, 65f);
-            contRect.sizeDelta = new Vector2(420f, 220f);
+            contRect.anchoredPosition = new Vector2(24f, 66f);
+            contRect.sizeDelta = new Vector2(410f, 210f);
 
-            var contImg = container.AddComponent<Image>();
-            contImg.color = new Color(0.04f, 0.05f, 0.08f, 0.70f);
+            var contImg = container.GetComponent<Image>();
+            MedievalUITheme.ApplyIronPanel(contImg);
+            contImg.color = new Color(1f, 1f, 1f, 0.88f);
 
             // Chat Message Log (Scrollable)
-            GameObject scrollObj = new GameObject("ChatScrollView");
+            GameObject scrollObj = new GameObject("ChatScrollView", typeof(RectTransform), typeof(ScrollRect));
             scrollObj.transform.SetParent(container.transform, false);
-            var scrollRectTransform = scrollObj.AddComponent<RectTransform>();
+            var scrollRectTransform = scrollObj.GetComponent<RectTransform>();
             scrollRectTransform.anchorMin = new Vector2(0f, 0f);
             scrollRectTransform.anchorMax = new Vector2(1f, 1f);
-            scrollRectTransform.offsetMin = new Vector2(10f, 45f);
-            scrollRectTransform.offsetMax = new Vector2(-10f, -10f);
+            scrollRectTransform.offsetMin = new Vector2(12f, 46f);
+            scrollRectTransform.offsetMax = new Vector2(-12f, -12f);
 
-            _scrollRect = scrollObj.AddComponent<ScrollRect>();
+            _scrollRect = scrollObj.GetComponent<ScrollRect>();
             _scrollRect.horizontal = false;
             _scrollRect.vertical = true;
             _scrollRect.movementType = ScrollRect.MovementType.Clamped;
 
-            // Viewport
-            GameObject viewport = new GameObject("Viewport");
+            GameObject viewport = new GameObject("Viewport", typeof(RectTransform), typeof(RectMask2D));
             viewport.transform.SetParent(scrollObj.transform, false);
-            var vpRect = viewport.AddComponent<RectTransform>();
+            var vpRect = viewport.GetComponent<RectTransform>();
             vpRect.anchorMin = Vector2.zero;
             vpRect.anchorMax = Vector2.one;
             vpRect.sizeDelta = Vector2.zero;
-            viewport.AddComponent<RectMask2D>();
             _scrollRect.viewport = vpRect;
 
-            // Content
-            GameObject content = new GameObject("Content");
+            GameObject content = new GameObject("Content", typeof(RectTransform));
             content.transform.SetParent(viewport.transform, false);
-            var cRect = content.AddComponent<RectTransform>();
+            var cRect = content.GetComponent<RectTransform>();
             cRect.anchorMin = new Vector2(0f, 0f);
             cRect.anchorMax = new Vector2(1f, 1f);
             cRect.pivot = new Vector2(0f, 0f);
             cRect.sizeDelta = Vector2.zero;
             _scrollRect.content = cRect;
 
-            // Text Mesh Pro Log
-            GameObject logObj = new GameObject("LogText");
+            GameObject logObj = new GameObject("LogText", typeof(RectTransform), typeof(TextMeshProUGUI));
             logObj.transform.SetParent(content.transform, false);
-            _chatLogText = logObj.AddComponent<TextMeshProUGUI>();
-            _chatLogText.fontSize = 14;
+            _chatLogText = logObj.GetComponent<TextMeshProUGUI>();
+            _chatLogText.fontSize = 13.5f;
             _chatLogText.alignment = TextAlignmentOptions.BottomLeft;
-            _chatLogText.color = Color.white;
+            _chatLogText.color = MedievalUITheme.IvoryLight;
             _chatLogText.lineSpacing = 1.2f;
 
             var logRect = logObj.GetComponent<RectTransform>();
@@ -237,46 +227,42 @@ namespace HommClone.UI
             logRect.sizeDelta = Vector2.zero;
 
             // Chat Input Field Container
-            GameObject inputObj = new GameObject("ChatInputField");
+            GameObject inputObj = new GameObject("ChatInputField", typeof(RectTransform), typeof(Image));
             inputObj.transform.SetParent(container.transform, false);
-            var inRect = inputObj.AddComponent<RectTransform>();
+            var inRect = inputObj.GetComponent<RectTransform>();
             inRect.anchorMin = new Vector2(0f, 0f);
             inRect.anchorMax = new Vector2(1f, 0f);
             inRect.pivot = new Vector2(0.5f, 0f);
-            inRect.anchoredPosition = new Vector2(0f, 8f);
-            inRect.sizeDelta = new Vector2(-20f, 32f);
+            inRect.anchoredPosition = new Vector2(0f, 10f);
+            inRect.sizeDelta = new Vector2(-24f, 32f);
 
-            var inBg = inputObj.AddComponent<Image>();
-            inBg.color = new Color(0.12f, 0.14f, 0.18f, 0.95f);
+            var inBg = inputObj.GetComponent<Image>();
+            MedievalUITheme.ApplyInnerWell(inBg);
 
-            // Text Area Viewport for Input Field
-            GameObject textAreaObj = new GameObject("TextArea");
+            GameObject textAreaObj = new GameObject("TextArea", typeof(RectTransform), typeof(RectMask2D));
             textAreaObj.transform.SetParent(inputObj.transform, false);
-            var textAreaRect = textAreaObj.AddComponent<RectTransform>();
+            var textAreaRect = textAreaObj.GetComponent<RectTransform>();
             textAreaRect.anchorMin = Vector2.zero;
             textAreaRect.anchorMax = Vector2.one;
             textAreaRect.offsetMin = new Vector2(8f, 2f);
             textAreaRect.offsetMax = new Vector2(-8f, -2f);
-            textAreaObj.AddComponent<RectMask2D>();
 
-            // Text Component
-            GameObject textObj = new GameObject("Text");
+            GameObject textObj = new GameObject("Text", typeof(RectTransform), typeof(TextMeshProUGUI));
             textObj.transform.SetParent(textAreaObj.transform, false);
-            var textComp = textObj.AddComponent<TextMeshProUGUI>();
-            textComp.fontSize = 14;
-            textComp.color = Color.white;
+            var textComp = textObj.GetComponent<TextMeshProUGUI>();
+            textComp.fontSize = 13.5f;
+            textComp.color = MedievalUITheme.IvoryLight;
             textComp.alignment = TextAlignmentOptions.MidlineLeft;
             var tRect = textObj.GetComponent<RectTransform>();
             tRect.anchorMin = Vector2.zero;
             tRect.anchorMax = Vector2.one;
             tRect.sizeDelta = Vector2.zero;
 
-            // Placeholder Component
-            GameObject phObj = new GameObject("Placeholder");
+            GameObject phObj = new GameObject("Placeholder", typeof(RectTransform), typeof(TextMeshProUGUI));
             phObj.transform.SetParent(textAreaObj.transform, false);
-            var phComp = phObj.AddComponent<TextMeshProUGUI>();
-            phComp.fontSize = 14;
-            phComp.color = new Color(0.6f, 0.6f, 0.65f, 0.6f);
+            var phComp = phObj.GetComponent<TextMeshProUGUI>();
+            phComp.fontSize = 13.5f;
+            phComp.color = new Color(0.74f, 0.68f, 0.58f, 0.55f);
             phComp.text = "Press Enter to chat...";
             phComp.alignment = TextAlignmentOptions.MidlineLeft;
             var phRect = phObj.GetComponent<RectTransform>();
@@ -291,43 +277,42 @@ namespace HommClone.UI
             _chatInput.placeholder = phComp;
             _chatInput.characterLimit = 120;
             _chatInput.interactable = true;
-            _chatInput.onSubmit.AddListener((val) => SubmitMessage());
+            _chatInput.onSubmit.AddListener((_) => SubmitMessage());
 
-            // Add Welcome System Message
-            AddSystemMessage("Multiplayer Chat connected. Press [Enter] or click 💬 to chat.");
+            // Clean ASCII welcome message (zero Unicode emoji missing-glyph boxes)
+            AddSystemMessage("Multiplayer Chat connected. Press [Enter] or click [Chat] to message.");
             SetChatFaded(true);
 
-            // Chat Toggle Button (for mouse users)
-            GameObject toggleBtnObj = new GameObject("ChatToggleBtn");
+            // Chat Toggle Button with procedural Chat Scroll icon
+            GameObject toggleBtnObj = new GameObject("ChatToggleBtn", typeof(RectTransform), typeof(Image), typeof(Button));
             toggleBtnObj.transform.SetParent(_canvasObj.transform, false);
-            var toggleRect = toggleBtnObj.AddComponent<RectTransform>();
+            var toggleRect = toggleBtnObj.GetComponent<RectTransform>();
             toggleRect.anchorMin = new Vector2(0f, 0f);
             toggleRect.anchorMax = new Vector2(0f, 0f);
             toggleRect.pivot = new Vector2(0f, 0f);
-            toggleRect.anchoredPosition = new Vector2(25f, 25f);
-            toggleRect.sizeDelta = new Vector2(90f, 32f);
+            toggleRect.anchoredPosition = new Vector2(24f, 24f);
+            toggleRect.sizeDelta = new Vector2(104f, 34f);
 
-            var toggleImg = toggleBtnObj.AddComponent<Image>();
-            toggleImg.color = new Color(0.12f, 0.15f, 0.22f, 0.85f);
-
-            var toggleBtn = toggleBtnObj.AddComponent<Button>();
+            var toggleBtn = toggleBtnObj.GetComponent<Button>();
             toggleBtn.onClick.AddListener(() =>
             {
                 if (!_isOpen) OpenChat();
                 else CloseChat();
             });
 
-            GameObject toggleTxtObj = new GameObject("Label");
+            GameObject toggleTxtObj = new GameObject("Label", typeof(RectTransform), typeof(TextMeshProUGUI));
             toggleTxtObj.transform.SetParent(toggleBtnObj.transform, false);
-            var toggleTxt = toggleTxtObj.AddComponent<TextMeshProUGUI>();
-            toggleTxt.text = "💬 Chat";
-            toggleTxt.fontSize = 13;
-            toggleTxt.color = Color.white;
+            var toggleTxt = toggleTxtObj.GetComponent<TextMeshProUGUI>();
+            toggleTxt.text = "<b>Chat</b>";
+            toggleTxt.fontSize = 13.5f;
             toggleTxt.alignment = TextAlignmentOptions.Center;
             var tLblRect = toggleTxtObj.GetComponent<RectTransform>();
             tLblRect.anchorMin = Vector2.zero;
             tLblRect.anchorMax = Vector2.one;
             tLblRect.sizeDelta = Vector2.zero;
+
+            MedievalUITheme.ApplyIronButton(toggleBtn, toggleTxt);
+            MedievalUITheme.AttachButtonLeftIcon(toggleBtn, MedievalUITheme.IconChat, 18f, 10f);
         }
 
         public void OpenChat()
@@ -370,13 +355,11 @@ namespace HommClone.UI
                 int localPlayer = (net != null && net.IsConnected) ? net.LocalPlayerIndex : 1;
                 string senderName = localPlayer == 1 ? "Lord Christian" : "Sandro";
 
-                // Broadcast over network
                 if (net != null && net.IsConnected)
                 {
                     net.BroadcastChatMessage(text);
                 }
 
-                // Add to local chat
                 AddChatMessage(localPlayer, senderName, text);
             }
             CloseChat();
@@ -392,14 +375,14 @@ namespace HommClone.UI
 
         public void AddChatMessage(int playerIndex, string name, string text)
         {
-            string colTag = playerIndex == 1 ? "<color=#00D2FF>" : "<color=#FF5555>";
-            string formatted = $"{colTag}<b>[{name}]</b>:</color> {text}";
+            string colTag = playerIndex == 1 ? $"<color={MedievalUITheme.HexAzure}>" : $"<color={MedievalUITheme.HexCrimson}>";
+            string formatted = $"{colTag}<b>[{MedievalUITheme.SanitizeAscii(name)}]</b>:</color> {MedievalUITheme.SanitizeAscii(text)}";
             AppendLog(formatted);
         }
 
         public void AddSystemMessage(string text)
         {
-            string formatted = $"<color=#FFD700><b>[SYSTEM]</b></color> <i>{text}</i>";
+            string formatted = $"<color={MedievalUITheme.HexGold}><b>[SYSTEM]</b></color> <i>{MedievalUITheme.SanitizeAscii(text)}</i>";
             AppendLog(formatted);
         }
 
@@ -416,7 +399,6 @@ namespace HommClone.UI
                 _chatLogText.text = string.Join("\n", _messages);
             }
 
-            // Auto scroll to bottom
             if (_scrollRect != null)
             {
                 Canvas.ForceUpdateCanvases();
@@ -428,7 +410,7 @@ namespace HommClone.UI
         {
             if (_chatGroup != null)
             {
-                _chatGroup.alpha = faded ? 0.35f : 1f;
+                _chatGroup.alpha = faded ? 0.42f : 1f;
             }
         }
 
@@ -440,12 +422,12 @@ namespace HommClone.UI
             {
                 if (_chatGroup != null)
                 {
-                    _chatGroup.alpha = Mathf.Lerp(1f, 0.35f, elapsed);
+                    _chatGroup.alpha = Mathf.Lerp(1f, 0.42f, elapsed);
                 }
                 elapsed += Time.deltaTime;
                 yield return null;
             }
-            if (!_isOpen && _chatGroup != null) _chatGroup.alpha = 0.35f;
+            if (!_isOpen && _chatGroup != null) _chatGroup.alpha = 0.42f;
         }
     }
 }

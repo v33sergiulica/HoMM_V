@@ -444,3 +444,119 @@ Run one complete two-instance session (**Unity Editor as Host P1** + **Standalon
 ### Verification Checklist (Manual in Unity Play Mode)
 1. Start a fresh Hotseat match (e.g., Medium 26×26 or Large 36×36), end Player 1's turn, and inspect Player 2's Day 1 map.
 2. Confirm Player 2 ONLY sees the vision radius around P2's Necropolis hero and P2's town, with **zero** disconnected circular patches of grass/road elsewhere on the map.
+
+
+## Phase 4 — HoMM V UI Visual & Layout Overhaul (Theme, Main Menu, Town Screens & World HUD)
+- **Status:** Implemented; ready for manual Play Mode visual verification in Unity Editor.
+- **Protected Systems:** Zero `.unity`, `.prefab`, `.asset`, `.meta` (manual), or core gameplay/network/save scripts (`CreatureStack`, `TurnManager`, `GameNetManager`, `SaveSystem`) were edited. All `[SerializeField]` bindings and callbacks on `MainMenuUI` remain intact.
+
+### Changes Applied
+1. **StreamingAssets Main Menu Video (`Assets/StreamingAssets/MainMenuBg.mp4`):**
+   - Created `Assets/StreamingAssets/` and moved the root `.mp4` video to `Assets/StreamingAssets/MainMenuBg.mp4` for runtime `VideoPlayer` loading.
+2. **Centralized HoMM V uGUI Stylesheet & Procedural Art Generator (`Assets/Scripts/UI/MedievalUITheme.cs`):**
+   - Centralized medieval-fantasy palette (weathered parchment `#DEC9A4`/`#C8AE80`, beveled dark iron `#1C1814`, recessed charcoal inner wells `#16120F`, tarnished bronze/gold `#B8924A`/`#F5D378`, crimson wax-seal `#8C2626`, dark ink `#1F160E`, warm ivory `#F2E6CE`).
+   - Built runtime-cached procedural 9-slice chrome (`SpriteMeshType.FullRect`, `TextureWrapMode.Clamp`, Unity `!= null` cache validation) and 64x64 anti-aliased RGBA mini-icons (Gold, Wood, Ore, Gems, Calendar, Close `X`, Left/Right Chevrons, Lock, Checkmark, Build Hammer, Recruit Swords/Shield, Exit Gate, Menu Gear, Chat Scroll, Building Category icons, Faction Crests, and Tier 1–7 Creature Silhouettes).
+   - Added automatic `Resources.Load<Sprite>("UI/<AssetName>")` override lookup before every procedural fallback so custom painted art dropped into `Assets/Resources/UI/` replaces procedural assets with zero code changes, plus `SanitizeAscii` to eliminate all `□` missing-glyph boxes.
+3. **Main Menu Overhaul (`Assets/Scripts/UI/MainMenuUI.cs`):**
+   - Wired full-screen looping muted `VideoPlayer` + `RenderTexture` + `RawImage` (`AspectMode.EnvelopeParent`), verifying `File.Exists` before prepare, keeping the procedural dark-fantasy sunset backdrop visible (`RawImage` alpha `0`) until the first decoded video frame arrives, and releasing/destroying the `RenderTexture` in `OnDestroy()`.
+   - Added a soft edge vignette overlay, moved the gilded `HEROES V / OF MIGHT & MAGIC` title crest to top-left, docked a compact weathered parchment scroll menu in bottom-left (`X: 56..446, Y: 48..488`) so the central knight-vs-demon clash remains completely unobstructed, placed a subtle `Version` label in bottom-right, and themed all 5 sub-panels (Hotseat, Online Multiplayer, Quick Duel, Load Saved Game, Settings).
+4. **Town Screen, Building Tree & Creature Recruitment Overhaul (`TownScreenUI.cs`, `TownBuildingTreeUI.cs`, `TownRecruitmentUI.cs`):**
+   - Added `Resources.Load<Sprite>("UI/TownBg_" + factionName)` custom town backdrop hook (falling back to a subtle edge vignette over the live 3D town/world view).
+   - Docked both Building Tree and Creature Recruitment as compact left-side weathered parchment scrolls (`anchorMin=(0,0), anchorMax=(0.45,1), offsetMin=(24,208), offsetMax=(0,-68)`), guaranteeing zero overlap with the Top Town Header (`Y >= 1022`), Bottom 7-Slot Garrison/Visiting Hero Army Bar (`Y <= 196`), and Bottom-Right Town Action Panel (`X: 1520..1900, Y: 12..196`).
+   - Restyled Building Tree with crimson wax-seal `X` button, construction status pill, scrollable/masked dark inner well displaying 4 vertical Civic/Arcane chains (downward bronze connector arrows) alongside Tier 1–7 Dwelling upgrade pairs (rightward bronze connector arrows), Built/Buildable/Locked borders + procedural badges, and a pinned bottom building inspector with procedural resource cost icons.
+   - Restyled Creature Recruitment (`Hire Creatures`) with non-blocking layout, scrollable/masked 7-tier dwelling rows (silhouette badge, `Available / +Weekly` growth, gold coin cost, `-` / `+` / `Max` / `Recruit` controls), top-right-anchored Stat & Ability Preview Card (`anchor=(0.45,1), pivot=(0,1), pos=(14,-68)`), and a framed parchment empty state with a direct **Open Building Tree** button.
+5. **World Top Resource Ribbon, `MENU` Badge & Chat Glyph Cleanup (`ResourceBarUI.cs`, `WorldInGameMenuUI.cs`, `MultiplayerChatUI.cs`):**
+   - Configured `ScaleWithScreenSize` (`1920x1080`, `matchWidthOrHeight = 0.5f`) on `ResourceBarUI` (fixing off-screen left clipping), replaced the flat grey bar and redundant red `EXIT GAME (ESC)` strip with a centered dark-iron + bronze HoMM V resource ribbon showing active player faction crest, Gold, Wood, Ore, Gems (+ daily income) with procedural icons, and Day/Week/Month.
+   - Kept the ornate bottom-right radial wheel untouched and docked a compact dark-iron/bronze `MENU` badge with procedural gear icon neatly to its left (`anchoredPosition=(-385, 18)`), themed the Pause/Save/Load modals, and replaced `💬` in `MultiplayerChatUI` with a procedural chat scroll icon.
+
+### Manual Play Mode Visual Verification Steps
+1. **Compile & Asset Refresh:**
+   - Focus Unity Editor, let Unity import `Assets/StreamingAssets/MainMenuBg.mp4` and compile scripts, and confirm **zero** Console compile errors or warnings.
+2. **Main Menu (`Assets/Scenes/MainMenuScene.unity`):**
+   - Enter Play Mode on `MainMenuScene`.
+   - Confirm `MainMenuBg.mp4` plays smoothly full-screen, loops seamlessly, plays **muted** (`VideoAudioOutputMode.None`), and transitions in cleanly over the sunset backdrop with **no** initial white/black decode flash.
+   - Confirm the gilded `HEROES V / OF MIGHT & MAGIC` title crest sits cleanly in the top-left sky, the weathered parchment scroll menu sits compactly in the bottom-left with dark-ink buttons, bronze dividers, and amber hover highlights (leaving the central knight-vs-demon fight unobstructed), and the `Version` label sits in the bottom-right.
+   - Click each menu item (`New Campaign (Hotseat)`, `Online Multiplayer`, `Quick Duel Arena`, `Load Saved Game`, `Settings`) and confirm every sub-panel renders in matching dark-iron + bronze + recessed inner wells with all navigation/back callbacks working.
+3. **World Top Resource Ribbon & Bottom-Right `MENU` Badge (`WorldMapScene`):**
+   - Start a New Campaign (Hotseat) to enter `WorldMapScene`.
+   - Test both `16:9` (`1920x1080`) and resized `Free Aspect` Game View windows: confirm the centered top dark-iron resource ribbon displays Player Faction Crest, **Gold, Wood, Ore, Gems** (+ daily income), and **Day / Week / Month** with procedural icons and **zero** off-screen clipping, and that the old bright-red top-right `EXIT GAME (ESC)` strip is gone.
+   - Inspect the bottom-right corner: confirm the ornate radial wheel is completely intact and the restyled dark-iron/bronze `MENU` badge (with gear icon, zero `[*]`) sits cleanly to the left of the wheel with **zero** overlap. Press `ESC` and click `MENU` to verify Save, Quick Save, Load, and Resume work cleanly with zero `□` glyphs.
+4. **Town Screen, Building Tree & Creature Recruitment:**
+   - Enter the starting town on `WorldMapScene` to open `TownScreenUI`.
+   - Confirm the Top Town Header, Bottom 7-Slot Garrison & Visiting Hero Army Bar, and Bottom-Right Action Panel (`Build`, `Recruit`, `Prev Town`, `Next Town`, `Exit Town`) all display procedural icons with **zero** `□` missing-glyph boxes.
+   - **Building Tree:** Confirm the weathered parchment scroll docks cleanly on the left (`~44%` width) with **zero** overlap against the top header or bottom 7-slot army bar, leaving the right half of the screen open. Hover and construct buildings (e.g., `Fort`, `Peasant Hut`) and verify procedural downward/rightward bronze connector arrows, Checkmark/Lock badges, and the pinned bottom inspector card (with procedural Gold/Wood/Ore/Gems cost chips) update immediately.
+   - **Creature Recruitment:** Click **Recruit** before building dwellings (or on a town without dwellings) to verify the framed parchment empty state and its **Open Building Tree** button; once dwellings are built, verify tier rows show silhouette badges, `Reserve / +Weekly`, Gold coin cost, `-` / `+` / `Max` / `Recruit` stepper controls, and that clicking any row opens the non-overlapping Stat & Ability Preview Card flush beside the top-right edge of the parchment panel while all 7 bottom Garrison/Hero slots remain visible and interactive.
+
+
+## Phase 4b — Town Screen Refinement (HoMM V 8x5 Icon-Only Building Tree, Solid Backdrop & World HUD Isolation)
+- **Status:** Implemented; ready for manual Play Mode visual verification in Unity Editor.
+- **Scope:** Strictly limited to 5 UI scripts (`MedievalUITheme.cs`, `WorldInGameMenuUI.cs`, `TownScreenUI.cs`, `TownBuildingTreeUI.cs`, `TownRecruitmentUI.cs`) + `PROGRESS.md`. Zero `.unity`, `.prefab`, `.asset`, `.meta`, combat, network, or save files modified.
+
+### Changes Applied
+1. **Per-Building 96x96 Procedural Icons & HoMM V Tile State Frames (`Assets/Scripts/UI/MedievalUITheme.cs`):**
+   - Added distinct 96x96 procedural medieval icons via `GetSpecificBuildingIcon(building, faction)` (checking `Resources/UI/Icon_Bldg_<Faction>_<Type>` and `Resources/UI/Icon_Bldg_<Type>` first) for every building: `VillageHall`, `TownHall`, `CityHall`, `Capitol`, `Fort`, `Citadel`, `Castle`, `MageGuild1`–`MageGuild5` (with distinct level rune pips), `Tavern`, `Blacksmith`, `Marketplace`, `ResourceSilo`, `FactionSpecial1` (`Necromancy Amplifier`), plus faction-specific Haven & Necropolis Tier 1–7 creature dwelling icons with gilded double-chevron upgrade crests.
+   - Added thin 5–6px bordered HoMM V tile state frames (`TileFrameBuilt` emerald, `TileFrameBuildable` royal-blue/gilded glow, `TileFrameLocked` muted sepia stone) and chunky parchment-gold connector arrows (`ArrowDownChunky`, `ArrowRightChunky`).
+2. **World HUD Hiding & Clean Town Entry (`Assets/Scripts/UI/WorldInGameMenuUI.cs`, `Assets/Scripts/Towns/UI/TownScreenUI.cs`):**
+   - Added `WorldInGameMenuUI.SetHudVisible(bool)` and suppressed World `Esc` menu toggle while `TownScreenUI.IsOpen`.
+   - Added an opaque 100% solid full-screen dark medieval backdrop (`#151210` with subtle Haven/Necropolis tint) covering the entire Town canvas behind all panels (preserving the optional `Resources/UI/TownBg_<Faction>` painted/animated art layer above it).
+   - Added safe ScreenSpace World HUD hiding in `TownScreenUI`: disables only active non-`WorldSpace` scene canvases (explicitly excluding `TownScreenUI`, `TownBuildingTreeUI`, `TownRecruitmentUI`, `WorldNotificationUI`, `TurnAnnouncementUI`, `TurnWaitingOverlayUI`, `ResourceBarUI`, `WorldInGameMenuUI`, and `MultiplayerChatUI`) alongside hiding `ResourceBarUI` and `WorldInGameMenuUI`, and restores all hidden canvases on `CloseTownScreen()` and `OnDestroy()`.
+   - Removed auto-opening of Building Tree / Recruitment on Town entry: entering Town now shows the clean Town stronghold view, top header bar, streamlined `136px` bottom 7-slot Garrison/Hero bar, and compact `400x136` bottom-right action panel (`Build`, `Recruit`, `< Prev`, `Next >`, `Exit Town`). Enforced strict mutual exclusivity between `Build` and `Recruit`, plus `Esc` handling inside Town.
+3. **Full-Height 80%-Width 8x5 Icon-Only Building Tree (`Assets/Scripts/Towns/UI/TownBuildingTreeUI.cs`):**
+   - Replaced the split text-heavy layout and bulky bottom inspector box with a centered `80%`-width (`1536x858`) weathered parchment scroll cleanly inset between Top Header (`Y >= 1024`) and Bottom Bar (`Y <= 148`).
+   - Built an `8x5` grid of **`116x116 px` pure icon-only square tiles** (with `104x104` ~88% icon fill inside thin 6px borders, zero text clutter inside tiles) spanning the full `772px` height (`5*116 + 4*40px` chunky arrow gaps + `32px` pad = `772px`, zero dead space, `ScrollRect` + `RectMask2D` overflow safety).
+   - Connected prerequisite upgrades with chunky parchment-gold downward and rightward arrows, emerald/royal-blue/stone state borders, and a floating dark-iron/bronze hover tooltip (matching top of `ref_homm5_town_tree.jpg`) clamped cleanly within screen bounds.
+4. **Centered `Hire Creatures` Panel (`Assets/Scripts/Towns/UI/TownRecruitmentUI.cs`):**
+   - Redesigned as a clean centered `72%`-width (`1382x858`) parchment panel opened **only** when clicking `Recruit`, featuring large `74x74` creature portraits, `Available / +Weekly` growth, gold cost with coin icon, `- / + / Max / Recruit` controls, a self-contained right-side stat & ability preview pane (`118x118` portrait), and a clean centered empty state with an **Open Building Tree** button.
+
+### Manual Play Mode Visual Verification Steps
+1. **Compile Check:** Focus Unity Editor and verify zero Console compile errors or warnings.
+2. **Clean Town Entry & Zero World Bleed-Through:**
+   - Enter a Town from `WorldMapScene` (test both Haven and Necropolis if desired).
+   - Confirm the raw 3D World Map is 100% hidden behind the opaque dark medieval backdrop, the World radial wheel and `MENU` badge do **not** poke through anywhere, and neither Building Tree nor Recruitment auto-opens on entry.
+   - Confirm the streamlined `136px` bottom 7-slot Garrison/Hero bar and `400x136` bottom-right `Build / Recruit / Prev / Next / Exit Town` panel have clean spacing and zero overlap.
+   - Exit Town (via `Exit Town` button or `Esc`) and confirm the World Map radial wheel, `MENU` badge, and top `ResourceBarUI` restore cleanly.
+3. **8x5 Icon-Only Building Tree & Hover Tooltip:**
+   - Inside Town, click **Build**: confirm ONLY the `80%`-width weathered parchment Building Tree opens (zero Recruitment UI visible).
+   - Verify all 5 rows of `116x116` icon-only square tiles fill the parchment well top-to-bottom cleanly on `1920x1080` with distinct procedural icons (zero text inside tiles), chunky gold downward & rightward arrows, emerald Built frames + checkmark badge, bright royal-blue Buildable glow, and muted stone Locked tiles + lock badge.
+   - Hover tiles in top, middle, and bottom rows: confirm the dark-iron floating tooltip flips cleanly above/below without clipping off-screen and shows Building Name, Description, procedural Resource Cost icons, Required Town Level / Prerequisites, and Build Status.
+   - Click a buildable tile (e.g., `Fort` or `Peasant Hut`) and confirm it constructs immediately, deducts resources, and refreshes tile states + top header.
+4. **Strict Mutual Exclusivity & `Hire Creatures` Panel:**
+   - Click **Recruit** while Building Tree is open: confirm Building Tree closes and ONLY the centered `Hire Creatures` parchment panel opens.
+   - If no dwellings are built, confirm the clean empty state card and **Open Building Tree** button switch cleanly back to Build.
+   - After constructing a dwelling, click **Recruit** and confirm the `74x74` creature portrait rows, `- / + / Max / Recruit` controls, integrated right-side stat preview pane, and garrison/visiting hero unit delivery all work cleanly with zero `□` glyphs.
+
+
+## Phase 4c — Town Left-Half Layout Polish (5x6 Progressive Building Tree & 7-Tier Base/Upgraded Hire Creatures)
+- **Status:** Implemented; ready for manual Play Mode visual verification in Unity Editor.
+- **Scope:** Strictly 3 UI scripts (`TownScreenUI.cs`, `TownBuildingTreeUI.cs`, `TownRecruitmentUI.cs`) + `PROGRESS.md`. Zero `.unity`, `.prefab`, `.asset`, `.meta`, combat, network, or save scripts touched.
+
+### Changes Applied
+1. **Bottom Army Bar Auto-Hide During Left-Half Modals (`Assets/Scripts/Towns/UI/TownScreenUI.cs`):**
+   - Cached `_bottomArmyPanelObj` and updated `UpdateCenterEmblemVisibility()` so the bottom Garrison/Hero Army Bar hides whenever `TownBuildingTreeUI` or `TownRecruitmentUI` is open (allowing both left parchment scrolls to extend cleanly to the bottom edge of the screen without collision) and restores immediately when closed, while the bottom-right Town Action Panel remains always visible and clickable.
+2. **Responsive 5×6 Progressive Icon-Only Building Tree (`Assets/Scripts/Towns/UI/TownBuildingTreeUI.cs`):**
+   - Anchored strictly to the left side (`anchorMin=(0,0), anchorMax=(0.43,1), offsetMin=(16,10), offsetMax=(0,-60)`), leaving the entire right `57%` open.
+   - Packed all 30 Haven / 31 Necropolis buildings into **5 columns × 6 rows** using **1 progressive in-place tile per dwelling tier (T1–T7)**:
+     - Col 0: `VillageHall -> TownHall -> CityHall -> Capitol`, `Tavern`, `Blacksmith`
+     - Col 1: `Fort -> Citadel -> Castle`, `Marketplace -> ResourceSilo`, `FactionSpecial1` (Necropolis)
+     - Col 2: `MageGuild1 -> MageGuild2 -> MageGuild3 -> MageGuild4 -> MageGuild5`
+     - Col 3: Dwellings `T1 -> T2 -> T3 -> T4` (progressive Base → Upgraded → Built)
+     - Col 4: Dwellings `T5 -> T6 -> T7` (progressive Base → Upgraded → Built)
+   - Computed tile size (capped at `122px`) and chunky downward arrow gaps responsively from the actual inner-well viewport rect (re-fitting on viewport resize) so all 6 rows fit top-to-bottom with zero clipping at any aspect ratio, drawing downward arrows strictly for real same-column prerequisites.
+3. **Left-Half 7-Tier Base/Upgraded `Hire Creatures` & Null-Safe Fallback (`Assets/Scripts/Towns/UI/TownRecruitmentUI.cs`):**
+   - Anchored strictly to the left half (`anchorMin=(0,0), anchorMax=(0.47,1), offsetMin=(16,10), offsetMax=(0,-60)`), leaving the right `53%` completely open.
+   - Stacked all 7 creature tiers (`T1`–`T7`) vertically with responsive row heights computed from viewport height, each row showing **Base (Left)** and **Upgraded (Right)** cards sharing the tier's growth pool when upgraded (`DeductSharedTierReserve`).
+   - Added deterministic null-safe `ResolveUpgradedCreature(town, tier, baseCreature)` guarded against null/empty `SaveSystem.GetAllCreatures()` so clicking Recruit or inspecting stats on a fallback upgraded slot never throws `NullReferenceException`.
+   - Replaced the permanent right-side panel with a compact **Pinned Recruit Footer** (`- / Qty / + / Max / Gold / Recruit`, or `Open Building Tree` notice when 0 dwellings are built) inside the left scroll and a sleek floating dark-iron stat/ability tooltip on right-click or `[?]` badge hover.
+
+### Manual Play Mode Visual Verification Steps
+1. **Compile Check:** Focus Unity Editor and verify zero Console errors/warnings.
+2. **Left-Half Alignment & Bottom Army Bar Toggle:**
+   - Enter a Town: confirm the bottom Garrison/Hero Army Bar is visible on clean Town entry.
+   - Click **Build** (and then **Recruit**): confirm the bottom Garrison/Hero Army Bar hides cleanly while either left-half parchment scroll is open, both scrolls reach from the bottom edge to the Top Header Bar leaving the entire right half open, the bottom-right Action Panel stays visible and clickable, and closing the scroll restores the bottom Army Bar immediately.
+3. **5×6 Progressive Building Tree (Responsive Fit & In-Place Upgrades):**
+   - Test both `1920x1080` (`16:9`) and resized `Free Aspect` Game View windows: confirm all 6 rows × 5 columns fit cleanly top-to-bottom with **zero** clipped bottom row and chunky downward arrows only on true same-column prerequisites.
+   - Construct a Base dwelling (e.g., `Peasant Hut` / `Graveyard`): confirm the tile switches in-place to show the Upgraded dwelling with a small top-right emerald Base-built check badge, and building the Upgrade turns the tile fully emerald Built.
+4. **Left-Half 7-Tier `Hire Creatures` & Fallback Safety:**
+   - Click **Recruit** and verify all 7 tier rows (`T1`–`T7`) display side-by-side Base (Left) and Upgraded (Right) cards inside the left scroll with zero permanent right-side panel.
+   - Right-click or hover `[?]` on both Base and Upgraded cards to verify the floating dark-iron stat tooltip appears beside the scroll and hides on exit.
+   - Click Base (and Upgraded once upgraded dwelling is built), adjust `- / + / Max` in the compact bottom Recruit Footer, and click **Recruit**: confirm zero `NullReferenceException` even for tiers using fallback upgraded `CreatureData`, Gold deducts properly, shared reserves update, and troops enter the Visiting Hero or Town Garrison.
