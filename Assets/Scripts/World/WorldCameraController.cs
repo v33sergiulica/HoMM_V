@@ -1,12 +1,16 @@
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
 using HommClone.UI;
 
 namespace HommClone.World
 {
     /// <summary>
-    /// Smooth World Map camera controller with WASD panning, mouse edge-pan, scroll zoom, and Hero follow.
-    /// Uses Unity's New Input System package.
+    /// Mouse-first HoMM V-style World Map camera controller:
+    /// - Guarded screen-edge / corner panning along flattened camera XZ axes (no WASD)
+    /// - Right-click + drag (>= 6 px) smooth yaw orbit around the ground focal point
+    /// - Scroll-wheel zoom along the camera look axis
+    /// - Tight framing (~42-47 deg pitch) and forested border wall clamping
     /// </summary>
     public class WorldCameraController : MonoBehaviour
     {
@@ -21,12 +25,59 @@ namespace HommClone.World
         [SerializeField] private Transform targetHero;
         [SerializeField] private bool followHero = true;
 
+        private const float GroundPlaneY = 0.10f;
+        private const float EdgePanMarginPx = 20f;
+        private const float RightDragThresholdPx = 6f;
+        private const float RotateDegreesPerPixel = 0.28f;
+        private const float TightMinDistance = 6.5f;
+        private const float TightMaxDistance = 16.5f;
+        private const float DefaultZoomDistance = 11.2f;
+        private const float MinPitchDeg = 42.5f;
+        private const float MaxPitchDeg = 47.5f;
+
         private Camera _cam;
         private float _currentZoomHeight;
 
+        private WorldGridManager _gridManager;
+        private Vector3 _focalPoint = new Vector3(6f, GroundPlaneY, 6f);
+        private Vector3 _smoothFocusTarget;
+        private bool _isSmoothFocusingPoint;
+        private float _currentYaw = 0f;
+        private float _currentZoomDistance = DefaultZoomDistance;
+        private float _targetZoomDistance = DefaultZoomDistance;
+
+        // RMB drag rotation state (cleared ONLY in LateUpdate to prevent Update() execution-order races)
+        private bool _rmbTracking;
+        private Vector2 _rmbDownPos;
+        private Vector2 _rmbLastPos;
+        private bool _isRightDragRotating;
+        private bool _rmbDragConsumed;
+        private bool _externalUiDragActive;
+
+        public bool IsRightDragRotating => _isRightDragRotating;
+
+        public bool WasRightDragConsumedThisFrame
+        {
+            get
+            {
+                if (_rmbDragConsumed) return true;
+                if (_rmbTracking && Mouse.current != null)
+                {
+                    Vector2 cur = Mouse.current.position.ReadValue();
+                    if (Vector2.Distance(cur, _rmbDownPos) >= RightDragThresholdPx)
+                    {
+                        return true;
+                    }
+                }
+                return false;
+            }
+        }
+
         private void Awake()
         {
-            _currentZoomHeight = Mathf.Clamp(defaultOffset.y, minZoom, maxZoom);
+            _currentZoomDistance = Mathf.Clamp(DefaultZoomDistance, GetMinDistance(), GetMaxDistance());
+            _targetZoomDistance = _currentZoomDistance;
+            _currentZoomHeight = ComputeCameraHeight(_currentZoomDistance);
             ApplyObsidianCameraBackdrop();
         }
 
@@ -41,16 +92,29 @@ namespace HommClone.World
             }
         }
 
-        private Vector3 GetCurrentOffset()
+        private float GetMinDistance() => Mathf.Max(TightMinDistance, Mathf.Min(minZoom, TightMinDistance));
+        private float GetMaxDistance() => Mathf.Clamp(TightMaxDistance, GetMinDistance() + 2f, Mathf.Max(TightMaxDistance, maxZoom));
+
+        private float ComputePitch(float distance)
         {
-            float y = _currentZoomHeight > 0.01f ? _currentZoomHeight : Mathf.Clamp(defaultOffset.y, minZoom, maxZoom);
-            return new Vector3(defaultOffset.x, y, defaultOffset.z);
+            float t = Mathf.InverseLerp(GetMinDistance(), GetMaxDistance(), distance);
+            return Mathf.Lerp(MinPitchDeg, MaxPitchDeg, t);
+        }
+
+        private float ComputeCameraHeight(float distance)
+        {
+            float pitchRad = ComputePitch(distance) * Mathf.Deg2Rad;
+            return GroundPlaneY + Mathf.Sin(pitchRad) * distance;
         }
 
         private void Start()
         {
             ApplyObsidianCameraBackdrop();
-            _currentZoomHeight = Mathf.Clamp(defaultOffset.y, minZoom, maxZoom);
+            _gridManager = FindFirstObjectByType<WorldGridManager>();
+
+            _currentZoomDistance = Mathf.Clamp(DefaultZoomDistance, GetMinDistance(), GetMaxDistance());
+            _targetZoomDistance = _currentZoomDistance;
+            _currentZoomHeight = ComputeCameraHeight(_currentZoomDistance);
 
             if (targetHero == null)
             {
@@ -60,8 +124,8 @@ namespace HommClone.World
 
             if (targetHero != null)
             {
-                transform.position = targetHero.position + GetCurrentOffset();
-                transform.rotation = Quaternion.Euler(55f, 0f, 0f);
+                _focalPoint = ClampFocalPointToMap(new Vector3(targetHero.position.x, GroundPlaneY, targetHero.position.z));
+                ApplyCameraTransformImmediate();
             }
         }
 
@@ -69,10 +133,11 @@ namespace HommClone.World
         {
             targetHero = heroTransform;
             followHero = true;
+            _isSmoothFocusingPoint = false;
             if (snap && targetHero != null)
             {
-                transform.position = targetHero.position + GetCurrentOffset();
-                transform.rotation = Quaternion.Euler(55f, 0f, 0f);
+                _focalPoint = ClampFocalPointToMap(new Vector3(targetHero.position.x, GroundPlaneY, targetHero.position.z));
+                ApplyCameraTransformImmediate();
             }
         }
 
@@ -81,60 +146,271 @@ namespace HommClone.World
             if (heroTransform == null) return;
             targetHero = heroTransform;
             followHero = true;
+            _isSmoothFocusingPoint = false;
+        }
+
+        public void FocusOnWorldPoint(Vector3 worldPos, bool snap = false)
+        {
+            followHero = false;
+            Vector3 clamped = ClampFocalPointToMap(new Vector3(worldPos.x, GroundPlaneY, worldPos.z));
+            if (snap)
+            {
+                _isSmoothFocusingPoint = false;
+                _focalPoint = clamped;
+                ApplyCameraTransformImmediate();
+            }
+            else
+            {
+                _smoothFocusTarget = clamped;
+                _isSmoothFocusingPoint = true;
+            }
+        }
+
+        public void SetExternalUiDragActive(bool active)
+        {
+            _externalUiDragActive = active;
+        }
+
+        public bool TryProjectViewportToGround(out Vector3 bl, out Vector3 tl, out Vector3 tr, out Vector3 br)
+        {
+            bl = tl = tr = br = Vector3.zero;
+            if (_cam == null) _cam = GetComponent<Camera>() ?? Camera.main;
+            if (_cam == null) return false;
+
+            Plane groundPlane = new Plane(Vector3.up, new Vector3(0f, GroundPlaneY, 0f));
+            bool ok = true;
+            ok &= RaycastGroundPlane(_cam.ViewportPointToRay(new Vector3(0f, 0f, 0f)), groundPlane, out bl);
+            ok &= RaycastGroundPlane(_cam.ViewportPointToRay(new Vector3(0f, 1f, 0f)), groundPlane, out tl);
+            ok &= RaycastGroundPlane(_cam.ViewportPointToRay(new Vector3(1f, 1f, 0f)), groundPlane, out tr);
+            ok &= RaycastGroundPlane(_cam.ViewportPointToRay(new Vector3(1f, 0f, 0f)), groundPlane, out br);
+            return ok;
+        }
+
+        private static bool RaycastGroundPlane(Ray ray, Plane plane, out Vector3 hitPoint)
+        {
+            if (plane.Raycast(ray, out float enter) && enter > 0f)
+            {
+                hitPoint = ray.GetPoint(enter);
+                return true;
+            }
+            // Fallback projection if ray is near horizon
+            Vector3 dir = ray.direction;
+            if (Mathf.Abs(dir.y) < 0.01f) dir.y = -0.01f;
+            float t = Mathf.Clamp((GroundPlaneY - ray.origin.y) / dir.y, 1f, 200f);
+            hitPoint = ray.origin + dir * t;
+            hitPoint.y = GroundPlaneY;
+            return true;
+        }
+
+        private void Update()
+        {
+            if (MedievalUITheme.IsAnyModalOpen())
+            {
+                _isRightDragRotating = false;
+                return;
+            }
+
+            HandleMouseRotationAndZoom();
         }
 
         private void LateUpdate()
         {
-            if (MedievalUITheme.IsAnyModalOpen()) return;
+            bool modalOpen = MedievalUITheme.IsAnyModalOpen();
 
-            HandleInputs();
-
-            if (followHero && targetHero != null)
+            if (!modalOpen)
             {
-                Vector3 targetPos = targetHero.position + GetCurrentOffset();
-                transform.position = Vector3.Lerp(transform.position, targetPos, Time.deltaTime * 5f);
+                HandleEdgePanningAndShortcuts();
+
+                if (followHero && targetHero != null)
+                {
+                    Vector3 desired = ClampFocalPointToMap(new Vector3(targetHero.position.x, GroundPlaneY, targetHero.position.z));
+                    _focalPoint = Vector3.Lerp(_focalPoint, desired, Time.deltaTime * 6.5f);
+                }
+                else if (_isSmoothFocusingPoint)
+                {
+                    Vector3 desired = ClampFocalPointToMap(_smoothFocusTarget);
+                    _focalPoint = Vector3.Lerp(_focalPoint, desired, Time.deltaTime * 9f);
+                    if (Vector3.SqrMagnitude(_focalPoint - desired) < 0.01f)
+                    {
+                        _focalPoint = desired;
+                        _isSmoothFocusingPoint = false;
+                    }
+                }
+
+                _currentZoomDistance = Mathf.Lerp(_currentZoomDistance, _targetZoomDistance, Time.deltaTime * 11f);
+                _currentZoomHeight = ComputeCameraHeight(_currentZoomDistance);
+                _focalPoint = ClampFocalPointToMap(_focalPoint);
+                ApplyCameraTransformImmediate();
+            }
+
+            // Guard 1: Clear RMB drag state ONLY in LateUpdate (after all Update() scripts read WasRightDragConsumedThisFrame)
+            if (Mouse.current == null || !Mouse.current.rightButton.isPressed)
+            {
+                _rmbTracking = false;
+                _isRightDragRotating = false;
+                _rmbDragConsumed = false;
             }
         }
 
-        private void HandleInputs()
+        private void HandleMouseRotationAndZoom()
         {
-            if (MedievalUITheme.IsAnyModalOpen()) return;
+            if (Mouse.current == null) return;
 
-            float moveX = 0f;
-            float moveZ = 0f;
+            Vector2 mousePos = Mouse.current.position.ReadValue();
+            bool pointerInsideScreen = mousePos.x >= 0f && mousePos.x <= Screen.width && mousePos.y >= 0f && mousePos.y <= Screen.height;
+            bool overUI = EventSystem.current != null && EventSystem.current.IsPointerOverGameObject();
 
-            if (Keyboard.current != null)
+            // Right-Click + Drag (>= 6 px) yaw orbit around ground focal point
+            if (Mouse.current.rightButton.wasPressedThisFrame)
             {
-                if (Keyboard.current.wKey.isPressed || Keyboard.current.upArrowKey.isPressed) moveZ += 1f;
-                if (Keyboard.current.sKey.isPressed || Keyboard.current.downArrowKey.isPressed) moveZ -= 1f;
-                if (Keyboard.current.dKey.isPressed || Keyboard.current.rightArrowKey.isPressed) moveX += 1f;
-                if (Keyboard.current.aKey.isPressed || Keyboard.current.leftArrowKey.isPressed) moveX -= 1f;
-
-                if (Keyboard.current.fKey.wasPressedThisFrame || Keyboard.current.spaceKey.wasPressedThisFrame)
+                if (Application.isFocused && pointerInsideScreen && !overUI && !_externalUiDragActive)
                 {
-                    followHero = true;
+                    _rmbTracking = true;
+                    _rmbDownPos = mousePos;
+                    _rmbLastPos = mousePos;
+                    _isRightDragRotating = false;
+                    _rmbDragConsumed = false;
+                }
+                else
+                {
+                    _rmbTracking = false;
+                    _isRightDragRotating = false;
                 }
             }
-
-            if (moveX != 0 || moveZ != 0)
+            else if (_rmbTracking && Mouse.current.rightButton.isPressed)
             {
-                followHero = false; // Disable auto follow when player manual pans
-                Vector3 moveDir = new Vector3(moveX, 0f, moveZ).normalized;
-                transform.position += moveDir * panSpeed * Time.deltaTime;
+                if (!_isRightDragRotating)
+                {
+                    if (Vector2.Distance(mousePos, _rmbDownPos) >= RightDragThresholdPx)
+                    {
+                        _isRightDragRotating = true;
+                        _rmbDragConsumed = true;
+                        _rmbLastPos = mousePos;
+                    }
+                }
+
+                if (_isRightDragRotating)
+                {
+                    float deltaX = mousePos.x - _rmbLastPos.x;
+                    _currentYaw = Mathf.Repeat(_currentYaw + deltaX * RotateDegreesPerPixel + 180f, 360f) - 180f;
+                    _rmbLastPos = mousePos;
+                }
+            }
+            else if (!Mouse.current.rightButton.isPressed)
+            {
+                // Keep _rmbDragConsumed alive until LateUpdate() so WorldMapManager.Update() reads it safely
+                _isRightDragRotating = false;
             }
 
-            // Scroll Zoom
-            if (Mouse.current != null)
+            // Scroll Wheel Zoom along look axis (ignored over UI / outside viewport)
+            if (Application.isFocused && pointerInsideScreen && !overUI)
             {
                 float scroll = Mouse.current.scroll.ReadValue().y;
                 if (Mathf.Abs(scroll) > 0.01f)
                 {
-                    _currentZoomHeight = Mathf.Clamp(_currentZoomHeight - Mathf.Sign(scroll) * zoomSpeed * 0.8f, minZoom, maxZoom);
-                    Vector3 pos = transform.position;
-                    pos.y = _currentZoomHeight;
-                    transform.position = pos;
+                    float zoomStep = Mathf.Sign(scroll) * (zoomSpeed * 0.22f);
+                    _targetZoomDistance = Mathf.Clamp(_targetZoomDistance - zoomStep, GetMinDistance(), GetMaxDistance());
                 }
             }
+        }
+
+        private void HandleEdgePanningAndShortcuts()
+        {
+            // Keep Space/F quick re-center on hero (WASD & Arrow keyboard panning removed)
+            if (Keyboard.current != null && (Keyboard.current.fKey.wasPressedThisFrame || Keyboard.current.spaceKey.wasPressedThisFrame))
+            {
+                if (targetHero != null)
+                {
+                    followHero = true;
+                    _isSmoothFocusingPoint = false;
+                }
+            }
+
+            if (Mouse.current == null) return;
+            if (!Application.isFocused) return;
+            if (_isRightDragRotating || _externalUiDragActive) return;
+
+            Vector2 mousePos = Mouse.current.position.ReadValue();
+            if (mousePos.x < 0f || mousePos.x > Screen.width || mousePos.y < 0f || mousePos.y > Screen.height)
+            {
+                return;
+            }
+
+            if (EventSystem.current != null && EventSystem.current.IsPointerOverGameObject())
+            {
+                return;
+            }
+
+            float panX = 0f;
+            float panZ = 0f;
+
+            if (mousePos.x <= EdgePanMarginPx) panX -= 1f;
+            else if (mousePos.x >= Screen.width - EdgePanMarginPx) panX += 1f;
+
+            if (mousePos.y <= EdgePanMarginPx) panZ -= 1f;
+            else if (mousePos.y >= Screen.height - EdgePanMarginPx) panZ += 1f;
+
+            if (panX != 0f || panZ != 0f)
+            {
+                followHero = false;
+                _isSmoothFocusingPoint = false;
+
+                Quaternion yawRot = Quaternion.Euler(0f, _currentYaw, 0f);
+                Vector3 flatForward = yawRot * Vector3.forward;
+                Vector3 flatRight = yawRot * Vector3.right;
+                Vector3 moveDir = (flatRight * panX + flatForward * panZ).normalized;
+
+                float zoomFactor = Mathf.Lerp(0.78f, 1.18f, Mathf.InverseLerp(GetMinDistance(), GetMaxDistance(), _currentZoomDistance));
+                _focalPoint += moveDir * (panSpeed * zoomFactor * Time.deltaTime);
+                _focalPoint = ClampFocalPointToMap(_focalPoint);
+            }
+        }
+
+        private void ApplyCameraTransformImmediate()
+        {
+            float pitch = ComputePitch(_currentZoomDistance);
+            Quaternion rot = Quaternion.Euler(pitch, _currentYaw, 0f);
+            Vector3 forward = rot * Vector3.forward;
+
+            transform.rotation = rot;
+            transform.position = _focalPoint - forward * _currentZoomDistance;
+        }
+
+        private Vector3 ClampFocalPointToMap(Vector3 point)
+        {
+            point.y = GroundPlaneY;
+
+            if (_gridManager == null) _gridManager = FindFirstObjectByType<WorldGridManager>();
+            if (_gridManager == null || _gridManager.Width <= 2 || _gridManager.Height <= 2) return point;
+
+            float tileSize = _gridManager.TileSize;
+            float maxWorldX = (_gridManager.Width - 1) * tileSize;
+            float maxWorldZ = (_gridManager.Height - 1) * tileSize;
+
+            // Tighten clamp margin around forested border walls based on current zoom so map fills the screen
+            float zoomT = Mathf.InverseLerp(GetMinDistance(), GetMaxDistance(), _currentZoomDistance);
+            float insetTilesX = Mathf.Lerp(1.8f, 3.8f, zoomT);
+            float insetTilesZ = Mathf.Lerp(1.6f, 3.4f, zoomT);
+
+            float minX = insetTilesX * tileSize;
+            float maxX = maxWorldX - insetTilesX * tileSize;
+            float minZ = insetTilesZ * tileSize;
+            float maxZ = maxWorldZ - insetTilesZ * tileSize;
+
+            if (minX > maxX)
+            {
+                float midX = maxWorldX * 0.5f;
+                minX = maxX = midX;
+            }
+            if (minZ > maxZ)
+            {
+                float midZ = maxWorldZ * 0.5f;
+                minZ = maxZ = midZ;
+            }
+
+            point.x = Mathf.Clamp(point.x, minX, maxX);
+            point.z = Mathf.Clamp(point.z, minZ, maxZ);
+            return point;
         }
     }
 }

@@ -24,6 +24,23 @@ namespace HommClone.World
         private bool[,] _p2Explored;
         private int _gridWidth = 25;
         private int _gridHeight = 25;
+        private readonly HashSet<Vector2Int> _lastVisibleTiles = new HashSet<Vector2Int>();
+
+        public event System.Action OnFogOfWarRefreshed;
+
+        public TileFogState GetTileFogState(Vector2Int pos)
+        {
+            if (!enableFogOfWar) return TileFogState.Visible;
+            if (pos.x < 0 || pos.x >= _gridWidth || pos.y < 0 || pos.y >= _gridHeight) return TileFogState.Unexplored;
+            if (_lastVisibleTiles.Contains(pos)) return TileFogState.Visible;
+
+            bool[,] explored = GetExploredGrid(GetLocalPlayerIndex());
+            if (explored != null && explored.GetLength(0) == _gridWidth && explored.GetLength(1) == _gridHeight && explored[pos.x, pos.y])
+            {
+                return TileFogState.Explored;
+            }
+            return TileFogState.Unexplored;
+        }
 
         // Feathered bilinear Fog of War overlay plane (worldY = +0.13f, zero parallax, no collider, no shadows)
         private const float FogPlaneWorldY = 0.13f;
@@ -331,6 +348,8 @@ namespace HommClone.World
 
             // 1 & 2. Gather vision sources, mark directly visible tiles, and update explored status
             HashSet<Vector2Int> visibleTiles = RevealVisionIntoExplored(localPlayer, explored);
+            _lastVisibleTiles.Clear();
+            foreach (var vt in visibleTiles) _lastVisibleTiles.Add(vt);
 
             // 3. Apply Fog state to all grid tiles
             for (int x = 0; x < _gridWidth; x++)
@@ -365,6 +384,8 @@ namespace HommClone.World
 
             // 6. Persist explored fog to GameDataManager across scene transitions
             SyncExploredToGameData();
+
+            OnFogOfWarRefreshed?.Invoke();
         }
 
         /// <summary>
@@ -618,6 +639,7 @@ namespace HommClone.World
                 if (t != null) SetObjectRenderersEnabled(t.gameObject, true);
 
             WorldTerrainVisuals.Instance?.RevealAllObstacles();
+            OnFogOfWarRefreshed?.Invoke();
         }
 
         #region Feathered Bilinear Fog Overlay

@@ -159,6 +159,7 @@ namespace HommClone.UI
         public static Sprite DarkIronPanelSprite   => GetOrCreateSprite("Panel_DarkIron", BuildDarkIronPanelSprite);
         public static Sprite BronzeFrameSprite     => GetOrCreateSprite("Panel_BronzeFrame", BuildBronzeFrameSprite);
         public static Sprite InnerWellSprite       => GetOrCreateSprite("Panel_InnerWell", BuildInnerWellSprite);
+        public static Sprite MinimapFrameSprite    => GetOrCreateSprite("Frame_Minimap", BuildMinimapFrameSprite);
 
         public static Sprite BtnScrollNormal       => GetOrCreateSprite("Btn_Scroll_Normal", () => BuildScrollButtonSprite(0));
         public static Sprite BtnScrollHover        => GetOrCreateSprite("Btn_Scroll_Hover", () => BuildScrollButtonSprite(1));
@@ -542,6 +543,12 @@ namespace HommClone.UI
         {
             string key = "Icon_Faction_" + faction;
             return GetOrCreateSprite(key, () => BuildIconFaction(faction));
+        }
+
+        public static Sprite GetTownPortraitSprite(Faction faction)
+        {
+            string key = "TownPortrait_" + faction;
+            return GetOrCreateSprite(key, () => BuildTownPortraitSprite(faction));
         }
 
         public static Sprite GetCreaturePlaceholderIcon(Faction faction, int tier, bool isUpgraded = false)
@@ -2735,6 +2742,116 @@ namespace HommClone.UI
                 DrawCapsule(tex, new Vector2(18, 31), new Vector2(32, 46), 3.8f, mainCol);
                 DrawCapsule(tex, new Vector2(46, 31), new Vector2(32, 46), 3.8f, mainCol);
             }
+
+            return CreateClampedSprite(tex, Vector4.zero);
+        }
+
+        private static Sprite BuildMinimapFrameSprite()
+        {
+            const int s = 64;
+            var tex = new Texture2D(s, s, TextureFormat.RGBA32, false);
+            Color32[] px = new Color32[s * s];
+
+            Color outerRim   = new Color(0.08f, 0.07f, 0.06f, 1f);
+            Color silverEdge = new Color(0.58f, 0.56f, 0.52f, 1f);
+            Color bronzeTrim = new Color(0.72f, 0.57f, 0.30f, 1f);
+            Color ironBody   = new Color(0.14f, 0.12f, 0.10f, 1f);
+            Color innerBevel = new Color(0.32f, 0.25f, 0.16f, 1f);
+            Color wellDark   = new Color(0.05f, 0.04f, 0.04f, 0.98f);
+
+            for (int y = 0; y < s; y++)
+            {
+                for (int x = 0; x < s; x++)
+                {
+                    int d = Mathf.Min(Mathf.Min(x, s - 1 - x), Mathf.Min(y, s - 1 - y));
+                    Color c;
+                    if (d <= 1) c = outerRim;
+                    else if (d == 2) c = silverEdge;
+                    else if (d <= 4) c = ironBody;
+                    else if (d == 5) c = bronzeTrim;
+                    else if (d <= 7) c = ironBody;
+                    else if (d == 8) c = innerBevel;
+                    else c = wellDark;
+
+                    // Subtle metallic corner filigree rivets
+                    bool inCorner = (x < 10 || x >= s - 10) && (y < 10 || y >= s - 10);
+                    if (inCorner && d >= 2 && d <= 7)
+                    {
+                        float cx = x < s / 2 ? 5f : s - 6f;
+                        float cy = y < s / 2 ? 5f : s - 6f;
+                        float r = Vector2.Distance(new Vector2(x, y), new Vector2(cx, cy));
+                        if (r < 2.3f) c = GoldHighlight;
+                        else if (r < 3.4f) c = BronzeDark;
+                    }
+
+                    px[y * s + x] = c;
+                }
+            }
+
+            tex.SetPixels32(px);
+            return CreateClampedSprite(tex, new Vector4(12f, 12f, 12f, 12f));
+        }
+
+        private static Sprite BuildTownPortraitSprite(Faction faction)
+        {
+            const int s = 128;
+            var tex = new Texture2D(s, s, TextureFormat.RGBA32, false);
+
+            bool isNecro = faction == Faction.Necropolis;
+            Color skyTop    = isNecro ? new Color(0.09f, 0.13f, 0.14f, 1f) : new Color(0.18f, 0.28f, 0.44f, 1f);
+            Color skyBottom = isNecro ? new Color(0.16f, 0.25f, 0.22f, 1f) : new Color(0.55f, 0.45f, 0.30f, 1f);
+            Color groundCol = isNecro ? new Color(0.13f, 0.14f, 0.12f, 1f) : new Color(0.19f, 0.30f, 0.13f, 1f);
+            Color wallLight = isNecro ? new Color(0.32f, 0.36f, 0.38f, 1f) : new Color(0.76f, 0.72f, 0.64f, 1f);
+            Color wallMid   = isNecro ? new Color(0.22f, 0.25f, 0.27f, 1f) : new Color(0.58f, 0.54f, 0.47f, 1f);
+            Color wallDark  = isNecro ? new Color(0.12f, 0.14f, 0.16f, 1f) : new Color(0.36f, 0.32f, 0.27f, 1f);
+            Color roofCol   = isNecro ? new Color(0.14f, 0.42f, 0.36f, 1f) : new Color(0.18f, 0.36f, 0.68f, 1f);
+            Color glowCol   = isNecro ? new Color(0.38f, 0.92f, 0.70f, 1f) : GoldHighlight;
+
+            // Gradient sky + grounded hillside backdrop
+            Color32[] bg = new Color32[s * s];
+            for (int y = 0; y < s; y++)
+            {
+                float t = y / (float)(s - 1);
+                Color rowCol = y < 28 ? Color.Lerp(groundCol * 0.8f, groundCol, y / 28f) : Color.Lerp(skyBottom, skyTop, (t - 0.22f) / 0.78f);
+                Color32 c32 = rowCol;
+                int row = y * s;
+                for (int x = 0; x < s; x++) bg[row + x] = c32;
+            }
+            tex.SetPixels32(bg);
+
+            // Sun / pale moon aura behind citadel
+            DrawDisc(tex, new Vector2(64f, 84f), 26f, new Color(glowCol.r, glowCol.g, glowCol.b, 0.22f));
+            DrawDisc(tex, new Vector2(64f, 84f), 14f, new Color(glowCol.r, glowCol.g, glowCol.b, 0.36f));
+
+            // Rear central keep + spire
+            DrawBox(tex, new Rect(46, 26, 36, 56), wallLight);
+            DrawBox(tex, new Rect(64, 26, 18, 56), wallMid);
+            DrawTriangle(tex, new Vector2(64, 114), new Vector2(44, 82), new Vector2(84, 82), roofCol);
+            DrawCapsule(tex, new Vector2(64, 110), new Vector2(64, 121), 1.6f, glowCol);
+
+            // Flanking left & right fortress towers
+            DrawBox(tex, new Rect(20, 24, 22, 46), wallLight);
+            DrawBox(tex, new Rect(31, 24, 11, 46), wallMid);
+            DrawTriangle(tex, new Vector2(31, 92), new Vector2(18, 70), new Vector2(44, 70), roofCol);
+
+            DrawBox(tex, new Rect(86, 24, 22, 46), wallLight);
+            DrawBox(tex, new Rect(97, 24, 11, 46), wallMid);
+            DrawTriangle(tex, new Vector2(97, 92), new Vector2(84, 70), new Vector2(110, 70), roofCol);
+
+            // Outer curtain wall + battlements
+            DrawBox(tex, new Rect(14, 20, 100, 26), wallMid);
+            DrawBox(tex, new Rect(14, 20, 100, 5), wallDark);
+            for (int bx = 16; bx <= 104; bx += 12)
+            {
+                DrawBox(tex, new Rect(bx, 46, 7, 6), wallLight);
+            }
+
+            // Arched main castle gate + glowing windows
+            DrawBox(tex, new Rect(55, 20, 18, 17), wallDark);
+            DrawDisc(tex, new Vector2(64, 37), 9f, wallDark);
+            DrawBox(tex, new Rect(60, 56, 8, 12), glowCol);
+            DrawBox(tex, new Rect(28, 50, 6, 9), glowCol);
+            DrawBox(tex, new Rect(94, 50, 6, 9), glowCol);
 
             return CreateClampedSprite(tex, Vector4.zero);
         }
