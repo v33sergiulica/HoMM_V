@@ -385,17 +385,32 @@ namespace HommClone.World
             tileCatObj.transform.SetParent(_gridManager.transform, false);
             Transform tileCat = tileCatObj.transform;
 
-            // 3. Define Town Coordinates
-            Vector2Int p1TownPos = new Vector2Int(3, 3);
-            Vector2Int p1Entrance = new Vector2Int(3, 2);
+            // 3. Reserve Town Coordinates & Footprints strictly inside opposite quadrants BEFORE obstacles/water
+            int halfSize = mapSize / 2;
+            Vector2Int p1TownPos = ResolveQuadrantTownPosition(
+                preferred: new Vector2Int(3, 3),
+                minX: 2, maxX: Mathf.Max(2, halfSize - 1),
+                minY: 3, maxY: Mathf.Max(3, halfSize - 1),
+                mapSize: mapSize
+            );
+            Vector2Int p1Entrance = new Vector2Int(p1TownPos.x, p1TownPos.y - 1);
 
-            Vector2Int p2TownPos = new Vector2Int(mapSize - 4, mapSize - 4);
-            Vector2Int p2Entrance = new Vector2Int(mapSize - 4, mapSize - 5);
+            Vector2Int p2TownPos = ResolveQuadrantTownPosition(
+                preferred: new Vector2Int(mapSize - 4, mapSize - 4),
+                minX: halfSize, maxX: Mathf.Max(halfSize, mapSize - 3),
+                minY: halfSize + 1, maxY: Mathf.Max(halfSize + 1, mapSize - 3),
+                mapSize: mapSize
+            );
+            Vector2Int p2Entrance = new Vector2Int(p2TownPos.x, p2TownPos.y - 1);
 
-            // 4. Generate Road Network & Terrain Biomes
+            HashSet<Vector2Int> reservedTownTiles = new HashSet<Vector2Int>();
+            ReserveTownFootprint(reservedTownTiles, p1TownPos, p1Entrance, mapSize);
+            ReserveTownFootprint(reservedTownTiles, p2TownPos, p2Entrance, mapSize);
+
+            // 4. Generate Road Network & Terrain Biomes (strictly respecting carved town footprints)
             HashSet<Vector2Int> roadTiles = BuildRoadNetwork(mapSize, p1Entrance, p2Entrance);
-            HashSet<Vector2Int> mountainTiles = BuildMountainBorders(mapSize, roadTiles, p1TownPos, p2TownPos);
-            HashSet<Vector2Int> waterTiles = BuildRiversAndLakes(mapSize, roadTiles, mountainTiles, p1TownPos, p2TownPos);
+            HashSet<Vector2Int> mountainTiles = BuildMountainBorders(mapSize, roadTiles, reservedTownTiles);
+            HashSet<Vector2Int> waterTiles = BuildRiversAndLakes(mapSize, roadTiles, mountainTiles, reservedTownTiles, p1TownPos, p2TownPos);
 
             var gdmBiome = GameDataManager.Instance;
             Faction p1BiomeFaction = gdmBiome != null ? gdmBiome.player1Faction : Faction.Haven;
@@ -530,7 +545,62 @@ namespace HommClone.World
             return roads;
         }
 
-        private HashSet<Vector2Int> BuildMountainBorders(int size, HashSet<Vector2Int> roads, Vector2Int p1Town, Vector2Int p2Town)
+        private static Vector2Int ResolveQuadrantTownPosition(Vector2Int preferred, int minX, int maxX, int minY, int maxY, int mapSize)
+        {
+            int clampedMinX = Mathf.Clamp(minX, 1, mapSize - 2);
+            int clampedMaxX = Mathf.Clamp(maxX, clampedMinX, mapSize - 2);
+            int clampedMinY = Mathf.Clamp(minY, 2, mapSize - 2);
+            int clampedMaxY = Mathf.Clamp(maxY, clampedMinY, mapSize - 2);
+
+            if (preferred.x >= clampedMinX && preferred.x <= clampedMaxX &&
+                preferred.y >= clampedMinY && preferred.y <= clampedMaxY)
+            {
+                return preferred;
+            }
+
+            // Fallback search strictly clamped inside the player's assigned quadrant
+            Vector2Int best = new Vector2Int(
+                Mathf.Clamp(preferred.x, clampedMinX, clampedMaxX),
+                Mathf.Clamp(preferred.y, clampedMinY, clampedMaxY)
+            );
+            float bestDist = float.MaxValue;
+            for (int x = clampedMinX; x <= clampedMaxX; x++)
+            {
+                for (int y = clampedMinY; y <= clampedMaxY; y++)
+                {
+                    // Ensure south entrance (x, y - 1) also stays inside valid interior bounds
+                    if (y - 1 < 1) continue;
+                    float dist = Vector2Int.Distance(new Vector2Int(x, y), preferred);
+                    if (dist < bestDist)
+                    {
+                        bestDist = dist;
+                        best = new Vector2Int(x, y);
+                    }
+                }
+            }
+            return best;
+        }
+
+        private static void ReserveTownFootprint(HashSet<Vector2Int> reserved, Vector2Int townPos, Vector2Int entrancePos, int mapSize)
+        {
+            // Reserve citadel center, south entrance (x, y - 1), and immediate courtyard clearance so obstacles/water never overlap
+            reserved.Add(townPos);
+            reserved.Add(entrancePos);
+            for (int dx = -1; dx <= 1; dx++)
+            {
+                for (int dy = -1; dy <= 1; dy++)
+                {
+                    int nx = townPos.x + dx;
+                    int ny = townPos.y + dy;
+                    if (nx > 0 && nx < mapSize - 1 && ny > 0 && ny < mapSize - 1)
+                    {
+                        reserved.Add(new Vector2Int(nx, ny));
+                    }
+                }
+            }
+        }
+
+        private HashSet<Vector2Int> BuildMountainBorders(int size, HashSet<Vector2Int> roads, HashSet<Vector2Int> reservedTownTiles)
         {
             HashSet<Vector2Int> mountains = new HashSet<Vector2Int>();
 
@@ -539,7 +609,7 @@ namespace HommClone.World
                 for (int y = 0; y < size; y++)
                 {
                     Vector2Int pos = new Vector2Int(x, y);
-                    if (roads.Contains(pos) || pos == p1Town || pos == p2Town) continue;
+                    if (roads.Contains(pos) || (reservedTownTiles != null && reservedTownTiles.Contains(pos))) continue;
 
                     // Natural outer boundary walls
                     if (x == 0 || y == 0 || x == size - 1 || y == size - 1)
@@ -552,7 +622,7 @@ namespace HommClone.World
             return mountains;
         }
 
-        private HashSet<Vector2Int> BuildRiversAndLakes(int size, HashSet<Vector2Int> roads, HashSet<Vector2Int> mountains, Vector2Int p1Town, Vector2Int p2Town)
+        private HashSet<Vector2Int> BuildRiversAndLakes(int size, HashSet<Vector2Int> roads, HashSet<Vector2Int> mountains, HashSet<Vector2Int> reservedTownTiles, Vector2Int p1Town, Vector2Int p2Town)
         {
             HashSet<Vector2Int> waters = new HashSet<Vector2Int>();
 
@@ -561,7 +631,7 @@ namespace HommClone.World
                 for (int y = 0; y < size; y++)
                 {
                     Vector2Int pos = new Vector2Int(x, y);
-                    if (roads.Contains(pos) || mountains.Contains(pos) || pos == p1Town || pos == p2Town) continue;
+                    if (roads.Contains(pos) || mountains.Contains(pos) || (reservedTownTiles != null && reservedTownTiles.Contains(pos))) continue;
 
                     float n = Mathf.PerlinNoise(x * 0.18f + 12.4f, y * 0.18f + 16.7f);
                     if (n < 0.22f && Vector2Int.Distance(pos, p1Town) > 4 && Vector2Int.Distance(pos, p2Town) > 4)
