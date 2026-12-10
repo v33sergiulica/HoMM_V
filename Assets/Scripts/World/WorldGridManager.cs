@@ -98,6 +98,7 @@ namespace HommClone.World
         [ContextMenu("Clear World Map Grid")]
         public void ClearWorldGrid()
         {
+            WorldTerrainVisuals.Instance?.CleanupRuntimeVisuals();
             _grid.Clear();
             List<GameObject> children = new List<GameObject>();
             foreach (Transform child in transform)

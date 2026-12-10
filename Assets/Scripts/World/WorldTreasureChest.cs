@@ -60,30 +60,29 @@ namespace HommClone.World
 
         private void SetupChestVisuals()
         {
-            if (transform.childCount > 0)
+            if (transform.Find("ChestVisualRoot") != null)
             {
+                SetupFloatingBanner();
                 return;
             }
 
-            var allObjects = Resources.FindObjectsOfTypeAll<GameObject>();
-            GameObject chestPrefab = System.Array.Find(allObjects, go => go != null && (go.name == "Mesh_Chest_01_Mobile" || go.name == "Mesh_Chest_01_PBR"));
-            if (chestPrefab != null)
+            // Clear any raw placeholder visual children while preserving floating banner
+            var toDestroy = new System.Collections.Generic.List<GameObject>();
+            foreach (Transform child in transform)
             {
-                GameObject inst = Instantiate(chestPrefab, transform);
-                inst.name = "ChestModel";
-                inst.transform.localPosition = Vector3.zero;
-                inst.transform.localScale = Vector3.one * 0.8f;
-                return;
+                if (child != null && child.name != "ChestFloatingBanner")
+                {
+                    toDestroy.Add(child.gameObject);
+                }
+            }
+            for (int i = 0; i < toDestroy.Count; i++)
+            {
+                toDestroy[i].SetActive(false);
+                if (Application.isPlaying) Destroy(toDestroy[i]);
+                else DestroyImmediate(toDestroy[i]);
             }
 
-            GameObject box = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            box.name = "ChestModel";
-            box.transform.SetParent(transform, false);
-            box.transform.localPosition = new Vector3(0f, 0.25f, 0f);
-            box.transform.localScale = new Vector3(0.6f, 0.5f, 0.45f);
-            var rBox = box.GetComponent<Renderer>();
-            if (rBox != null) MaterialUtils.SetRendererColor(rBox, new Color(0.55f, 0.35f, 0.15f));
-
+            WorldPropVisuals.BuildTreasureChestVisual(transform, groundLocalY: WorldPropVisuals.WalkableGroundY);
             SetupFloatingBanner();
         }
 

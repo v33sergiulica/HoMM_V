@@ -1,0 +1,1069 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.Rendering;
+using HommClone.Creatures;
+
+namespace HommClone.World
+{
+    /// <summary>
+    /// Procedural stylized low-poly URP 3D visual builder for World Map landmarks and pickups
+    /// with Resources/Props/&lt;Key&gt; override hooks, safe cache validation, per-instance flag tinting,
+    /// and clean runtime asset disposal.
+    /// All procedural models are bottom-anchored at local y = 0 so placing the root at localY = +0.10f
+    /// (or +0.10f - heightOffset) seats every landmark flush on walkable ground (worldY = +0.10f).
+    /// </summary>
+    public static class WorldPropVisuals
+    {
+        public const float WalkableGroundY = 0.10f;
+
+        private static readonly Dictionary<string, Mesh> _meshCache = new Dictionary<string, Mesh>(32);
+        private static readonly Dictionary<string, Material> _materialCache = new Dictionary<string, Material>(48);
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetCachesOnDomainReload()
+        {
+            _meshCache.Clear();
+            _materialCache.Clear();
+        }
+
+        public static void CleanupRuntimeAssets()
+        {
+            foreach (var kvp in _meshCache)
+            {
+                if (kvp.Value != null) SafeDestroy(kvp.Value);
+            }
+            _meshCache.Clear();
+
+            foreach (var kvp in _materialCache)
+            {
+                if (kvp.Value != null) SafeDestroy(kvp.Value);
+            }
+            _materialCache.Clear();
+        }
+
+        // =====================================================================
+        // GUARD 1: PER-INSTANCE OWNERSHIP FLAG TINTING (MaterialPropertyBlock)
+        // =====================================================================
+        public static Color GetPlayerOwnerColor(int ownerPlayerIndex)
+        {
+            if (ownerPlayerIndex == 1) return new Color(0.14f, 0.48f, 0.96f, 1f); // P1 Royal Blue
+            if (ownerPlayerIndex == 2) return new Color(0.92f, 0.20f, 0.20f, 1f); // P2 Crimson
+            return new Color(0.56f, 0.56f, 0.58f, 1f);                            // Neutral Slate
+        }
+
+        public static void ApplyOwnerFlagColor(Renderer flagRenderer, int ownerPlayerIndex)
+        {
+            if (flagRenderer == null) return;
+            Color c = GetPlayerOwnerColor(ownerPlayerIndex);
+            flagRenderer.sharedMaterial = GetMaterial("FlagClothBase", Color.white, smoothness: 0.16f, metallic: 0.0f);
+
+            MaterialPropertyBlock block = new MaterialPropertyBlock();
+            flagRenderer.GetPropertyBlock(block);
+            block.SetColor("_BaseColor", c);
+            block.SetColor("_Color", c);
+            flagRenderer.SetPropertyBlock(block);
+        }
+
+        // =====================================================================
+        // 1. TOWNS (Props/Town_Haven, Props/Town_Necropolis)
+        // Compact ~1.76 footprint with -Z gatehouse clear of EntrancePosition (0, -1.20)
+        // =====================================================================
+        public static GameObject BuildTownVisual(Transform parent, Faction faction, out GameObject flagBannerObj, float groundLocalY = WalkableGroundY)
+        {
+            flagBannerObj = null;
+
+            string key = faction == Faction.Necropolis ? "Props/Town_Necropolis" : $"Props/Town_{faction}";
+            GameObject overrideInst = TrySpawnOverridePrefab(key, parent, groundLocalY);
+            if (overrideInst != null)
+            {
+                overrideInst.name = "TownVisualRoot";
+                flagBannerObj = FindOrAttachFlagBanner(overrideInst.transform, new Vector3(0f, 2.0f, 0f));
+                return overrideInst;
+            }
+
+            GameObject root = new GameObject("TownVisualRoot");
+            root.transform.SetParent(parent, false);
+            root.transform.localPosition = new Vector3(0f, groundLocalY, 0f);
+
+            bool isNecro = faction == Faction.Necropolis;
+            if (isNecro)
+            {
+                BuildNecropolisCitadel(root.transform, out flagBannerObj);
+            }
+            else
+            {
+                BuildHavenCitadel(root.transform, faction == Faction.Academy, out flagBannerObj);
+            }
+
+            return root;
+        }
+
+        private static void BuildHavenCitadel(Transform root, bool isAcademy, out GameObject flagBannerObj)
+        {
+            Material plinthMat = GetMaterial("Haven_Plinth", new Color(0.45f, 0.42f, 0.36f, 1f), 0.12f, 0f);
+            Material wallMat   = isAcademy
+                ? GetMaterial("Academy_Marble", new Color(0.84f, 0.83f, 0.78f, 1f), 0.22f, 0f)
+                : GetMaterial("Haven_Stone", new Color(0.75f, 0.70f, 0.60f, 1f), 0.16f, 0f);
+            Material trimMat   = GetMaterial("Haven_StoneTrim", new Color(0.62f, 0.56f, 0.47f, 1f), 0.14f, 0f);
+            Material roofMat   = isAcademy
+                ? GetMaterial("Academy_Roof", new Color(0.18f, 0.52f, 0.78f, 1f), 0.24f, 0.08f)
+                : GetMaterial("Haven_RoyalBlue", new Color(0.15f, 0.34f, 0.68f, 1f), 0.22f, 0.06f);
+            Material goldMat   = GetMaterial("Haven_Gold", new Color(0.88f, 0.72f, 0.26f, 1f), 0.55f, 0.55f);
+            Material gateDark  = GetMaterial("Arch_Dark", new Color(0.11f, 0.09f, 0.08f, 1f), 0.08f, 0f);
+            Material poleMat   = GetMaterial("Iron_Pole", new Color(0.32f, 0.32f, 0.35f, 1f), 0.30f, 0.45f);
+
+            // Foundation plinth (1.76 x 0.10 x 1.76 — compact & clear of EntrancePosition at -1.20)
+            AddPart(root, "Plinth", GetUnitBoxMesh(), plinthMat, new Vector3(0f, 0f, 0f), new Vector3(1.76f, 0.10f, 1.76f));
+
+            // Stone curtain wall perimeter (half-extent 0.68)
+            AddPart(root, "Wall_North", GetUnitBoxMesh(), wallMat, new Vector3(0f, 0.10f, 0.66f), new Vector3(1.36f, 0.56f, 0.18f));
+            AddPart(root, "Wall_East",  GetUnitBoxMesh(), wallMat, new Vector3(0.66f, 0.10f, 0f), new Vector3(0.18f, 0.56f, 1.36f));
+            AddPart(root, "Wall_West",  GetUnitBoxMesh(), wallMat, new Vector3(-0.66f, 0.10f, 0f), new Vector3(0.18f, 0.56f, 1.36f));
+            AddPart(root, "Wall_SouthL", GetUnitBoxMesh(), wallMat, new Vector3(-0.44f, 0.10f, -0.66f), new Vector3(0.46f, 0.56f, 0.18f));
+            AddPart(root, "Wall_SouthR", GetUnitBoxMesh(), wallMat, new Vector3(0.44f, 0.10f, -0.66f), new Vector3(0.46f, 0.56f, 0.18f));
+
+            // Crenellations along curtain walls
+            for (int i = -2; i <= 2; i++)
+            {
+                float off = i * 0.24f;
+                AddPart(root, "MerlonN", GetUnitBoxMesh(), trimMat, new Vector3(off, 0.66f, 0.66f), new Vector3(0.11f, 0.09f, 0.19f));
+                AddPart(root, "MerlonE", GetUnitBoxMesh(), trimMat, new Vector3(0.66f, 0.66f, off), new Vector3(0.19f, 0.09f, 0.11f));
+                AddPart(root, "MerlonW", GetUnitBoxMesh(), trimMat, new Vector3(-0.66f, 0.66f, off), new Vector3(0.19f, 0.09f, 0.11f));
+            }
+
+            // 4 Corner Watchtowers with pitched royal-blue conical roofs & golden finials
+            Vector2[] corners =
+            {
+                new Vector2(-0.68f, -0.68f),
+                new Vector2( 0.68f, -0.68f),
+                new Vector2(-0.68f,  0.68f),
+                new Vector2( 0.68f,  0.68f)
+            };
+            for (int i = 0; i < corners.Length; i++)
+            {
+                Vector3 c = new Vector3(corners[i].x, 0.10f, corners[i].y);
+                AddPart(root, $"CornerTower_{i}", GetCylinder8Mesh(), wallMat, c, new Vector3(0.36f, 0.88f, 0.36f));
+                AddPart(root, $"CornerRim_{i}", GetCylinder8Mesh(), trimMat, c + new Vector3(0f, 0.84f, 0f), new Vector3(0.41f, 0.08f, 0.41f));
+                AddPart(root, $"CornerRoof_{i}", GetCone8Mesh(), roofMat, c + new Vector3(0f, 0.92f, 0f), new Vector3(0.44f, 0.46f, 0.44f));
+                AddPart(root, $"CornerFinial_{i}", GetCone8Mesh(), goldMat, c + new Vector3(0f, 1.36f, 0f), new Vector3(0.06f, 0.14f, 0.06f));
+            }
+
+            // Arched Stone Gatehouse facing -Z toward EntrancePosition (front at -0.84, clear of hero at -1.20)
+            AddPart(root, "Gatehouse", GetUnitBoxMesh(), wallMat, new Vector3(0f, 0.10f, -0.71f), new Vector3(0.56f, 0.74f, 0.26f));
+            AddPart(root, "GateRoof", GetGableRoofMesh(), roofMat, new Vector3(0f, 0.84f, -0.71f), new Vector3(0.60f, 0.24f, 0.30f));
+            AddPart(root, "GateArch", GetUnitBoxMesh(), gateDark, new Vector3(0f, 0.10f, -0.78f), new Vector3(0.28f, 0.42f, 0.14f));
+            AddPart(root, "GateCrest", GetUnitBoxMesh(), goldMat, new Vector3(0f, 0.60f, -0.84f), new Vector3(0.14f, 0.16f, 0.04f));
+
+            // Stepped Central Citadel Keep + Cathedral Spire
+            AddPart(root, "KeepLower", GetUnitBoxMesh(), wallMat, new Vector3(0f, 0.10f, 0.04f), new Vector3(0.88f, 0.94f, 0.86f));
+            AddPart(root, "KeepUpper", GetUnitBoxMesh(), trimMat, new Vector3(0f, 1.04f, 0.04f), new Vector3(0.58f, 0.44f, 0.58f));
+            AddPart(root, "KeepGoldTrim", GetUnitBoxMesh(), goldMat, new Vector3(0f, 1.46f, 0.04f), new Vector3(0.62f, 0.05f, 0.62f));
+            AddPart(root, "KeepSpire", GetCone8Mesh(), roofMat, new Vector3(0f, 1.50f, 0.04f), new Vector3(0.62f, 0.64f, 0.62f));
+
+            // Tall Central Flagpole & Player-Colored Swallowtail Pennant
+            AddPart(root, "FlagPole", GetCylinder8Mesh(), poleMat, new Vector3(0f, 2.08f, 0.04f), new Vector3(0.035f, 0.46f, 0.035f));
+            flagBannerObj = AddPart(root, "OwnerFlag", GetSwallowtailFlagMesh(), GetMaterial("FlagClothBase", Color.white, 0.16f, 0f), new Vector3(0f, 2.28f, 0.04f), new Vector3(0.55f, 0.26f, 0.04f));
+        }
+
+        private static void BuildNecropolisCitadel(Transform root, out GameObject flagBannerObj)
+        {
+            Material obsidianBase = GetMaterial("Necro_Base", new Color(0.14f, 0.14f, 0.17f, 1f), 0.18f, 0.10f);
+            Material obsidianWall = GetMaterial("Necro_Wall", new Color(0.20f, 0.19f, 0.24f, 1f), 0.22f, 0.12f);
+            Material charcoalRoof = GetMaterial("Necro_Roof", new Color(0.11f, 0.12f, 0.15f, 1f), 0.28f, 0.18f);
+            Material boneMat      = GetMaterial("Necro_Bone", new Color(0.64f, 0.62f, 0.54f, 1f), 0.16f, 0f);
+            Material necroGlow    = GetMaterial("Necro_CoreGlow", new Color(0.22f, 0.90f, 0.48f, 1f), 0.55f, 0.1f, emission: new Color(0.18f, 0.85f, 0.42f) * 1.4f);
+            Material gateDark     = GetMaterial("Arch_Dark", new Color(0.06f, 0.06f, 0.08f, 1f), 0.08f, 0f);
+            Material poleMat      = GetMaterial("Iron_Pole", new Color(0.26f, 0.26f, 0.30f, 1f), 0.30f, 0.45f);
+
+            // Jagged Dark Obsidian Base (1.76 x 0.10 x 1.76)
+            AddPart(root, "Plinth", GetUnitBoxMesh(), obsidianBase, new Vector3(0f, 0f, 0f), new Vector3(1.76f, 0.10f, 1.76f));
+
+            // Dark Perimeter Walls
+            AddPart(root, "Wall_North", GetUnitBoxMesh(), obsidianWall, new Vector3(0f, 0.10f, 0.66f), new Vector3(1.36f, 0.58f, 0.18f));
+            AddPart(root, "Wall_East",  GetUnitBoxMesh(), obsidianWall, new Vector3(0.66f, 0.10f, 0f), new Vector3(0.18f, 0.58f, 1.36f));
+            AddPart(root, "Wall_West",  GetUnitBoxMesh(), obsidianWall, new Vector3(-0.66f, 0.10f, 0f), new Vector3(0.18f, 0.58f, 1.36f));
+            AddPart(root, "Wall_SouthL", GetUnitBoxMesh(), obsidianWall, new Vector3(-0.44f, 0.10f, -0.66f), new Vector3(0.46f, 0.58f, 0.18f));
+            AddPart(root, "Wall_SouthR", GetUnitBoxMesh(), obsidianWall, new Vector3(0.44f, 0.10f, -0.66f), new Vector3(0.46f, 0.58f, 0.18f));
+
+            // Jagged Wall Spikes
+            for (int i = -2; i <= 2; i++)
+            {
+                float off = i * 0.24f;
+                AddPart(root, "SpikeN", GetCone8Mesh(), charcoalRoof, new Vector3(off, 0.68f, 0.66f), new Vector3(0.10f, 0.22f, 0.10f));
+                AddPart(root, "SpikeE", GetCone8Mesh(), charcoalRoof, new Vector3(0.66f, 0.68f, off), new Vector3(0.10f, 0.22f, 0.10f));
+                AddPart(root, "SpikeW", GetCone8Mesh(), charcoalRoof, new Vector3(-0.66f, 0.68f, off), new Vector3(0.10f, 0.22f, 0.10f));
+            }
+
+            // 4 Spiked Gothic Corner Towers
+            Vector2[] corners =
+            {
+                new Vector2(-0.68f, -0.68f),
+                new Vector2( 0.68f, -0.68f),
+                new Vector2(-0.68f,  0.68f),
+                new Vector2( 0.68f,  0.68f)
+            };
+            for (int i = 0; i < corners.Length; i++)
+            {
+                Vector3 c = new Vector3(corners[i].x, 0.10f, corners[i].y);
+                AddPart(root, $"GothicTower_{i}", GetCylinder8Mesh(), obsidianWall, c, new Vector3(0.34f, 0.96f, 0.34f));
+                AddPart(root, $"GothicSpire_{i}", GetCone8Mesh(), charcoalRoof, c + new Vector3(0f, 0.96f, 0f), new Vector3(0.38f, 0.62f, 0.38f));
+            }
+
+            // Spiked Bone-and-Obsidian Gatehouse facing -Z
+            AddPart(root, "Gatehouse", GetUnitBoxMesh(), obsidianWall, new Vector3(0f, 0.10f, -0.71f), new Vector3(0.56f, 0.78f, 0.26f));
+            AddPart(root, "GateArch", GetUnitBoxMesh(), gateDark, new Vector3(0f, 0.10f, -0.78f), new Vector3(0.28f, 0.44f, 0.14f));
+            AddPart(root, "GateHornL", GetCone8Mesh(), boneMat, new Vector3(-0.22f, 0.88f, -0.71f), new Vector3(0.10f, 0.30f, 0.10f), Quaternion.Euler(0f, 0f, 14f));
+            AddPart(root, "GateHornR", GetCone8Mesh(), boneMat, new Vector3( 0.22f, 0.88f, -0.71f), new Vector3(0.10f, 0.30f, 0.10f), Quaternion.Euler(0f, 0f, -14f));
+
+            // Central Obsidian & Bone Spire with Glowing Necrotic Core
+            AddPart(root, "KeepBase", GetUnitBoxMesh(), obsidianWall, new Vector3(0f, 0.10f, 0.04f), new Vector3(0.84f, 0.88f, 0.84f));
+            AddPart(root, "KeepRibL", GetUnitBoxMesh(), boneMat, new Vector3(-0.34f, 0.98f, 0.04f), new Vector3(0.10f, 0.55f, 0.14f), Quaternion.Euler(0f, 0f, -12f));
+            AddPart(root, "KeepRibR", GetUnitBoxMesh(), boneMat, new Vector3( 0.34f, 0.98f, 0.04f), new Vector3(0.10f, 0.55f, 0.14f), Quaternion.Euler(0f, 0f, 12f));
+            AddPart(root, "NecroCore", GetOctaCrystalMesh(), necroGlow, new Vector3(0f, 1.32f, 0.04f), new Vector3(0.28f, 0.42f, 0.28f));
+            AddPart(root, "CentralSpire", GetCone8Mesh(), charcoalRoof, new Vector3(0f, 1.54f, 0.04f), new Vector3(0.42f, 0.70f, 0.42f));
+
+            // Tall Flagpole & Player-Colored Pennant
+            AddPart(root, "FlagPole", GetCylinder8Mesh(), poleMat, new Vector3(0f, 2.15f, 0.04f), new Vector3(0.035f, 0.44f, 0.035f));
+            flagBannerObj = AddPart(root, "OwnerFlag", GetSwallowtailFlagMesh(), GetMaterial("FlagClothBase", Color.white, 0.16f, 0f), new Vector3(0f, 2.34f, 0.04f), new Vector3(0.55f, 0.26f, 0.04f));
+        }
+
+        // =====================================================================
+        // 2. TREASURE CHEST (Props/Chest)
+        // =====================================================================
+        public static GameObject BuildTreasureChestVisual(Transform parent, float groundLocalY = WalkableGroundY)
+        {
+            GameObject overrideInst = TrySpawnOverridePrefab("Props/Chest", parent, groundLocalY);
+            if (overrideInst != null)
+            {
+                overrideInst.name = "ChestVisualRoot";
+                return overrideInst;
+            }
+
+            GameObject root = new GameObject("ChestVisualRoot");
+            root.transform.SetParent(parent, false);
+            root.transform.localPosition = new Vector3(0f, groundLocalY, 0f);
+
+            Material oakMat   = GetMaterial("Chest_Oak", new Color(0.35f, 0.20f, 0.10f, 1f), 0.18f, 0f);
+            Material lidMat   = GetMaterial("Chest_LidOak", new Color(0.41f, 0.24f, 0.12f, 1f), 0.22f, 0f);
+            Material goldBand = GetMaterial("Chest_GoldTrim", new Color(0.90f, 0.72f, 0.22f, 1f), 0.62f, 0.65f, emission: new Color(0.18f, 0.12f, 0.02f));
+            Material lockMat  = GetMaterial("Chest_BrassLock", new Color(0.98f, 0.82f, 0.30f, 1f), 0.70f, 0.75f, emission: new Color(0.24f, 0.17f, 0.03f));
+
+            // Dark oak lower box seated at y = 0
+            AddPart(root.transform, "ChestBody", GetUnitBoxMesh(), oakMat, new Vector3(0f, 0f, 0f), new Vector3(0.68f, 0.34f, 0.46f));
+
+            // Pitched/arched barrel lid
+            AddPart(root.transform, "ChestLid", GetArchedLidMesh(), lidMat, new Vector3(0f, 0.34f, 0f), new Vector3(0.70f, 0.18f, 0.48f));
+
+            // Metallic gold trim bands wrapping body & arched lid
+            AddPart(root.transform, "RimBand", GetUnitBoxMesh(), goldBand, new Vector3(0f, 0.31f, 0f), new Vector3(0.72f, 0.055f, 0.50f));
+            AddPart(root.transform, "StrapL", GetUnitBoxMesh(), goldBand, new Vector3(-0.22f, 0f, 0f), new Vector3(0.065f, 0.35f, 0.49f));
+            AddPart(root.transform, "StrapR", GetUnitBoxMesh(), goldBand, new Vector3( 0.22f, 0f, 0f), new Vector3(0.065f, 0.35f, 0.49f));
+            AddPart(root.transform, "LidStrapL", GetArchedLidMesh(), goldBand, new Vector3(-0.22f, 0.34f, 0f), new Vector3(0.07f, 0.195f, 0.50f));
+            AddPart(root.transform, "LidStrapR", GetArchedLidMesh(), goldBand, new Vector3( 0.22f, 0.34f, 0f), new Vector3(0.07f, 0.195f, 0.50f));
+
+            // Front brass lockplate facing -Z
+            AddPart(root.transform, "LockPlate", GetUnitBoxMesh(), lockMat, new Vector3(0f, 0.22f, -0.245f), new Vector3(0.14f, 0.16f, 0.04f));
+
+            // Subtle rotation for natural adventure-map presentation
+            root.transform.localRotation = Quaternion.Euler(0f, -16f, 0f);
+            return root;
+        }
+
+        // =====================================================================
+        // 3. SPELL SHRINE (Props/Shrine)
+        // =====================================================================
+        public static GameObject BuildSpellShrineVisual(Transform parent, Color crystalColor, float groundLocalY = WalkableGroundY)
+        {
+            GameObject overrideInst = TrySpawnOverridePrefab("Props/Shrine", parent, groundLocalY);
+            if (overrideInst != null)
+            {
+                overrideInst.name = "ShrineVisualRoot";
+                return overrideInst;
+            }
+
+            GameObject root = new GameObject("ShrineVisualRoot");
+            root.transform.SetParent(parent, false);
+            root.transform.localPosition = new Vector3(0f, groundLocalY, 0f);
+
+            Material stoneBase = GetMaterial("Shrine_StoneBase", new Color(0.42f, 0.43f, 0.47f, 1f), 0.16f, 0f);
+            Material stoneTop  = GetMaterial("Shrine_StoneTop", new Color(0.55f, 0.56f, 0.60f, 1f), 0.20f, 0f);
+            Material runeBand  = GetMaterial("Shrine_RuneGold", new Color(0.84f, 0.72f, 0.34f, 1f), 0.48f, 0.4f);
+
+            string crystalKey = $"Shrine_Crystal_{ColorUtility.ToHtmlStringRGB(crystalColor)}";
+            Material crystalMat = GetMaterial(crystalKey, crystalColor, smoothness: 0.75f, metallic: 0.10f, emission: crystalColor * 1.15f);
+
+            // Stepped circular ancient stone dais
+            AddPart(root.transform, "DaisStep1", GetCylinder8Mesh(), stoneBase, new Vector3(0f, 0f, 0f), new Vector3(1.12f, 0.12f, 1.12f));
+            AddPart(root.transform, "DaisStep2", GetCylinder8Mesh(), stoneTop,  new Vector3(0f, 0.12f, 0f), new Vector3(0.84f, 0.10f, 0.84f));
+            AddPart(root.transform, "DaisPedestal", GetCylinder8Mesh(), stoneBase, new Vector3(0f, 0.22f, 0f), new Vector3(0.32f, 0.22f, 0.32f));
+            AddPart(root.transform, "RuneRing", GetCylinder8Mesh(), runeBand, new Vector3(0f, 0.42f, 0f), new Vector3(0.36f, 0.04f, 0.36f));
+
+            // 4 Carved Rune Obelisk Pillars framing the floating crystal
+            for (int i = 0; i < 4; i++)
+            {
+                float angle = (i * 90f + 45f) * Mathf.Deg2Rad;
+                Vector3 p = new Vector3(Mathf.Cos(angle) * 0.42f, 0.12f, Mathf.Sin(angle) * 0.42f);
+                Quaternion rot = Quaternion.Euler(0f, -(i * 90f + 45f), 0f);
+                AddPart(root.transform, $"RunePillar_{i}", GetUnitBoxMesh(), stoneBase, p, new Vector3(0.14f, 0.62f, 0.14f), rot);
+                AddPart(root.transform, $"RuneCap_{i}", GetCone8Mesh(), stoneTop, p + new Vector3(0f, 0.62f, 0f), new Vector3(0.16f, 0.14f, 0.16f), rot);
+                AddPart(root.transform, $"RuneTrim_{i}", GetUnitBoxMesh(), runeBand, p + new Vector3(0f, 0.44f, 0f), new Vector3(0.16f, 0.045f, 0.16f), rot);
+            }
+
+            // Floating Faceted Arcane Crystal with subtle hover & spin
+            GameObject crystal = AddPart(root.transform, "ArcaneCrystal", GetOctaCrystalMesh(), crystalMat, new Vector3(0f, 0.88f, 0f), new Vector3(0.30f, 0.46f, 0.30f));
+            crystal.AddComponent<ShrineCrystalAnimator>();
+
+            return root;
+        }
+
+        // =====================================================================
+        // 4. MINES & SAWMILLS (Props/Mine_<ResourceType>)
+        // =====================================================================
+        public static GameObject BuildMineVisual(Transform parent, ResourceType mineType, out Renderer flagRenderer, float groundLocalY = WalkableGroundY)
+        {
+            flagRenderer = null;
+
+            string key = $"Props/Mine_{mineType}";
+            GameObject overrideInst = TrySpawnOverridePrefab(key, parent, groundLocalY);
+            if (overrideInst != null)
+            {
+                overrideInst.name = "MineVisualRoot";
+                GameObject flagObj = FindOrAttachFlagBanner(overrideInst.transform, new Vector3(0.38f, 0.72f, 0.34f));
+                flagRenderer = flagObj != null ? flagObj.GetComponent<Renderer>() : null;
+                return overrideInst;
+            }
+
+            GameObject root = new GameObject("MineVisualRoot");
+            root.transform.SetParent(parent, false);
+            root.transform.localPosition = new Vector3(0f, groundLocalY, 0f);
+
+            if (mineType == ResourceType.Wood)
+            {
+                BuildSawmill(root.transform, out flagRenderer);
+            }
+            else
+            {
+                BuildRockPortalMine(root.transform, mineType.ToString(), out flagRenderer);
+            }
+
+            return root;
+        }
+
+        private static void BuildSawmill(Transform root, out Renderer flagRenderer)
+        {
+            Material deckMat   = GetMaterial("Wood_Plank", new Color(0.46f, 0.31f, 0.17f, 1f), 0.12f, 0f);
+            Material timberMat = GetMaterial("Wood_Timber", new Color(0.38f, 0.24f, 0.12f, 1f), 0.12f, 0f);
+            Material logEndMat = GetMaterial("Wood_CutEnd", new Color(0.76f, 0.60f, 0.38f, 1f), 0.10f, 0f);
+            Material roofMat   = GetMaterial("Sawmill_Roof", new Color(0.54f, 0.24f, 0.14f, 1f), 0.16f, 0f);
+            Material ironMat   = GetMaterial("Iron_Steel", new Color(0.48f, 0.50f, 0.54f, 1f), 0.45f, 0.60f);
+
+            // Timber base deck
+            AddPart(root, "Deck", GetUnitBoxMesh(), deckMat, new Vector3(0f, 0f, 0f), new Vector3(1.06f, 0.08f, 0.96f));
+
+            // 4 Support Posts + Pitched Timber Mill Roof
+            Vector2[] posts = { new Vector2(-0.36f, -0.26f), new Vector2(0.36f, -0.26f), new Vector2(-0.36f, 0.30f), new Vector2(0.36f, 0.30f) };
+            for (int i = 0; i < posts.Length; i++)
+            {
+                AddPart(root, $"Post_{i}", GetUnitBoxMesh(), timberMat, new Vector3(posts[i].x, 0.08f, posts[i].y), new Vector3(0.09f, 0.48f, 0.09f));
+            }
+            AddPart(root, "MillBackWall", GetUnitBoxMesh(), deckMat, new Vector3(0f, 0.08f, 0.30f), new Vector3(0.76f, 0.48f, 0.08f));
+            AddPart(root, "MillRoof", GetGableRoofMesh(), roofMat, new Vector3(0f, 0.54f, 0.02f), new Vector3(0.92f, 0.36f, 0.78f));
+
+            // Saw Bench + Circular Blade Accent
+            AddPart(root, "SawBench", GetUnitBoxMesh(), timberMat, new Vector3(-0.08f, 0.08f, 0.02f), new Vector3(0.46f, 0.18f, 0.22f));
+            AddPart(root, "SawBlade", GetCylinder8Mesh(), ironMat, new Vector3(-0.08f, 0.28f, 0.02f), new Vector3(0.24f, 0.03f, 0.24f), Quaternion.Euler(90f, 0f, 0f));
+
+            // Stacked Cut Timber Logs beside mill
+            Vector3[] logPositions =
+            {
+                new Vector3(0.26f, 0.14f, -0.14f),
+                new Vector3(0.40f, 0.14f, -0.14f),
+                new Vector3(0.33f, 0.24f, -0.14f)
+            };
+            for (int i = 0; i < logPositions.Length; i++)
+            {
+                AddPart(root, $"MillLog_{i}", GetCylinder8Mesh(), timberMat, logPositions[i], new Vector3(0.13f, 0.44f, 0.13f), Quaternion.Euler(90f, 0f, 0f));
+                AddPart(root, $"MillLogEnd_{i}", GetCylinder8Mesh(), logEndMat, logPositions[i] + new Vector3(0f, 0f, -0.01f), new Vector3(0.11f, 0.02f, 0.11f), Quaternion.Euler(90f, 0f, 0f));
+            }
+
+            // Capture Flagpole & Per-Instance Pennant
+            AddPart(root, "FlagPole", GetCylinder8Mesh(), ironMat, new Vector3(-0.42f, 0.08f, -0.36f), new Vector3(0.04f, 1.06f, 0.04f));
+            GameObject flagObj = AddPart(root, "FlagTop", GetSwallowtailFlagMesh(), GetMaterial("FlagClothBase", Color.white, 0.16f, 0f), new Vector3(-0.42f, 0.90f, -0.36f), new Vector3(0.40f, 0.20f, 0.035f));
+            flagRenderer = flagObj.GetComponent<Renderer>();
+        }
+
+        private static void BuildRockPortalMine(Transform root, string mineralKey, out Renderer flagRenderer)
+        {
+            Material rockMat   = GetMaterial("Mine_Rock", new Color(0.38f, 0.39f, 0.41f, 1f), 0.15f, 0f);
+            Material rockDark  = GetMaterial("Mine_RockDark", new Color(0.27f, 0.28f, 0.31f, 1f), 0.14f, 0f);
+            Material tunnelMat = GetMaterial("Arch_Dark", new Color(0.07f, 0.07f, 0.09f, 1f), 0.06f, 0f);
+            Material timberMat = GetMaterial("Wood_Timber", new Color(0.40f, 0.25f, 0.13f, 1f), 0.12f, 0f);
+            Material railMat   = GetMaterial("Iron_Steel", new Color(0.50f, 0.52f, 0.56f, 1f), 0.48f, 0.65f);
+            Material veinMat   = GetMineralAccentMaterial(mineralKey);
+
+            // Rocky hillside mound behind portal
+            AddPart(root, "MineHillMain", GetFacetedRockMesh(31), rockMat, new Vector3(0f, 0f, 0.18f), new Vector3(1.12f, 0.88f, 0.82f));
+            AddPart(root, "MineHillLeft", GetFacetedRockMesh(59), rockDark, new Vector3(-0.34f, 0f, 0.08f), new Vector3(0.58f, 0.60f, 0.58f));
+            AddPart(root, "MineHillRight", GetFacetedRockMesh(83), rockDark, new Vector3(0.36f, 0f, 0.12f), new Vector3(0.56f, 0.54f, 0.54f));
+
+            // Heavy Timber-Framed Mine Entrance Arch facing -Z
+            AddPart(root, "TunnelOpening", GetUnitBoxMesh(), tunnelMat, new Vector3(0f, 0.02f, -0.14f), new Vector3(0.40f, 0.46f, 0.24f));
+            AddPart(root, "ArchPostL", GetUnitBoxMesh(), timberMat, new Vector3(-0.23f, 0f, -0.22f), new Vector3(0.09f, 0.52f, 0.11f));
+            AddPart(root, "ArchPostR", GetUnitBoxMesh(), timberMat, new Vector3( 0.23f, 0f, -0.22f), new Vector3(0.09f, 0.52f, 0.11f));
+            AddPart(root, "ArchBeam",  GetUnitBoxMesh(), timberMat, new Vector3(0f, 0.48f, -0.22f), new Vector3(0.62f, 0.10f, 0.13f));
+
+            // Wooden Railway Sleepers + Steel Tracks leading out of portal
+            for (int i = 0; i < 4; i++)
+            {
+                float z = -0.22f - (i * 0.12f);
+                AddPart(root, $"Tie_{i}", GetUnitBoxMesh(), timberMat, new Vector3(0f, 0f, z), new Vector3(0.32f, 0.025f, 0.045f));
+            }
+            AddPart(root, "RailL", GetUnitBoxMesh(), railMat, new Vector3(-0.10f, 0.025f, -0.40f), new Vector3(0.025f, 0.025f, 0.46f));
+            AddPart(root, "RailR", GetUnitBoxMesh(), railMat, new Vector3( 0.10f, 0.025f, -0.40f), new Vector3(0.025f, 0.025f, 0.46f));
+
+            // Ore Cart resting on tracks filled with color-coded mineral payload
+            AddPart(root, "OreCartBody", GetUnitBoxMesh(), timberMat, new Vector3(0f, 0.05f, -0.44f), new Vector3(0.26f, 0.17f, 0.30f));
+            AddPart(root, "OreCartRim",  GetUnitBoxMesh(), railMat, new Vector3(0f, 0.21f, -0.44f), new Vector3(0.28f, 0.03f, 0.32f));
+
+            bool isCrystalLike = mineralKey == "Gems" || mineralKey == "Crystal";
+            Mesh payloadMesh = isCrystalLike ? GetOctaCrystalMesh() : GetFacetedRockMesh(113);
+            AddPart(root, "CartPayload", payloadMesh, veinMat, new Vector3(0f, 0.22f, -0.44f), isCrystalLike ? new Vector3(0.16f, 0.22f, 0.16f) : new Vector3(0.24f, 0.16f, 0.24f));
+
+            // Flanking Color-Coded Mineral Veins / Crystals at portal rocks
+            AddPart(root, "VeinL", payloadMesh, veinMat, new Vector3(-0.36f, 0.16f, -0.18f), isCrystalLike ? new Vector3(0.14f, 0.26f, 0.14f) : new Vector3(0.20f, 0.18f, 0.20f), Quaternion.Euler(10f, 20f, 18f));
+            AddPart(root, "VeinR", payloadMesh, veinMat, new Vector3( 0.38f, 0.12f, -0.16f), isCrystalLike ? new Vector3(0.13f, 0.22f, 0.13f) : new Vector3(0.18f, 0.16f, 0.18f), Quaternion.Euler(-8f, -35f, -15f));
+
+            // Capture Flagpole & Per-Instance Pennant
+            AddPart(root, "FlagPole", GetCylinder8Mesh(), railMat, new Vector3(0.36f, 0.28f, 0.12f), new Vector3(0.04f, 0.92f, 0.04f));
+            GameObject flagObj = AddPart(root, "FlagTop", GetSwallowtailFlagMesh(), GetMaterial("FlagClothBase", Color.white, 0.16f, 0f), new Vector3(0.36f, 0.98f, 0.12f), new Vector3(0.40f, 0.20f, 0.035f));
+            flagRenderer = flagObj.GetComponent<Renderer>();
+        }
+
+        // =====================================================================
+        // 5. ADVENTURE DWELLING (Props/Dwelling)
+        // Seated at localY = 0.10f - heightOffset so worldY sits cleanly at +0.10f
+        // =====================================================================
+        public static GameObject BuildDwellingVisual(Transform parent, Faction faction, float groundLocalY)
+        {
+            GameObject overrideInst = TrySpawnOverridePrefab("Props/Dwelling", parent, groundLocalY);
+            if (overrideInst != null)
+            {
+                overrideInst.name = "DwellingVisualRoot";
+                return overrideInst;
+            }
+
+            GameObject root = new GameObject("DwellingVisualRoot");
+            root.transform.SetParent(parent, false);
+            root.transform.localPosition = new Vector3(0f, groundLocalY, 0f);
+
+            bool isNecro = faction == Faction.Necropolis;
+            Material baseMat  = isNecro ? GetMaterial("Necro_Base", new Color(0.17f, 0.18f, 0.21f, 1f), 0.15f, 0f) : GetMaterial("Haven_Plinth", new Color(0.48f, 0.45f, 0.39f, 1f), 0.12f, 0f);
+            Material wallMat  = isNecro ? GetMaterial("Necro_Wall", new Color(0.24f, 0.23f, 0.28f, 1f), 0.18f, 0f) : GetMaterial("Dwelling_Plaster", new Color(0.78f, 0.72f, 0.61f, 1f), 0.14f, 0f);
+            Material woodMat  = GetMaterial("Wood_Timber", new Color(0.38f, 0.24f, 0.12f, 1f), 0.12f, 0f);
+            Material roofMat  = isNecro
+                ? GetMaterial("Dwelling_NecroRoof", new Color(0.14f, 0.30f, 0.25f, 1f), 0.20f, 0.05f)
+                : GetMaterial("Dwelling_HavenRoof", new Color(0.66f, 0.25f, 0.15f, 1f), 0.18f, 0f);
+            Material doorMat  = GetMaterial("Arch_Dark", new Color(0.10f, 0.08f, 0.07f, 1f), 0.08f, 0f);
+            Material crestMat = isNecro
+                ? GetMaterial("Necro_CoreGlow", new Color(0.22f, 0.90f, 0.48f, 1f), 0.55f, 0.1f, emission: new Color(0.16f, 0.78f, 0.38f))
+                : GetMaterial("Haven_Gold", new Color(0.88f, 0.72f, 0.26f, 1f), 0.55f, 0.55f);
+
+            // Stone courtyard platform
+            AddPart(root.transform, "Courtyard", GetCylinder8Mesh(), baseMat, new Vector3(0f, 0f, 0f), new Vector3(1.10f, 0.08f, 1.10f));
+
+            // Main fortified barracks / crypt hall
+            AddPart(root.transform, "HallBody", GetUnitBoxMesh(), wallMat, new Vector3(-0.08f, 0.08f, 0.02f), new Vector3(0.68f, 0.46f, 0.58f));
+            AddPart(root.transform, "HallBeam", GetUnitBoxMesh(), woodMat, new Vector3(-0.08f, 0.50f, 0.02f), new Vector3(0.72f, 0.06f, 0.62f));
+            AddPart(root.transform, "HallRoof", GetGableRoofMesh(), roofMat, new Vector3(-0.08f, 0.54f, 0.02f), new Vector3(0.78f, 0.34f, 0.66f));
+            AddPart(root.transform, "Doorway",  GetUnitBoxMesh(), doorMat, new Vector3(-0.08f, 0.08f, -0.27f), new Vector3(0.20f, 0.30f, 0.05f));
+
+            // Flanking watchtower / crypt spire
+            AddPart(root.transform, "WatchTower", GetCylinder8Mesh(), wallMat, new Vector3(0.32f, 0.08f, 0.14f), new Vector3(0.30f, 0.72f, 0.30f));
+            AddPart(root.transform, "TowerRoof",  GetCone8Mesh(), roofMat, new Vector3(0.32f, 0.80f, 0.14f), new Vector3(0.38f, 0.38f, 0.38f));
+            AddPart(root.transform, "CrestAccent", GetOctaCrystalMesh(), crestMat, new Vector3(0.32f, 1.18f, 0.14f), new Vector3(0.08f, 0.12f, 0.08f));
+
+            return root;
+        }
+
+        // =====================================================================
+        // 6. RESOURCE PILES (Props/Resource_<ResourceType>)
+        // =====================================================================
+        public static GameObject BuildResourcePileVisual(Transform parent, ResourceType resourceType, float groundLocalY = WalkableGroundY)
+        {
+            return BuildResourcePileVisualByKey(parent, resourceType.ToString(), groundLocalY);
+        }
+
+        public static GameObject BuildResourcePileVisualByKey(Transform parent, string resourceKey, float groundLocalY = WalkableGroundY)
+        {
+            string path = $"Props/Resource_{resourceKey}";
+            GameObject overrideInst = TrySpawnOverridePrefab(path, parent, groundLocalY);
+            if (overrideInst != null)
+            {
+                overrideInst.name = "ResourcePileVisual";
+                return overrideInst;
+            }
+
+            GameObject root = new GameObject("ResourcePileVisual");
+            root.transform.SetParent(parent, false);
+            root.transform.localPosition = new Vector3(0f, groundLocalY, 0f);
+
+            // Subtle earthen/stone base disc seated cleanly at y = 0 (worldY = +0.10f)
+            Material padMat = GetMaterial("Pickup_DirtPad", new Color(0.32f, 0.27f, 0.20f, 1f), 0.10f, 0f);
+            AddPart(root.transform, "BasePad", GetCylinder8Mesh(), padMat, new Vector3(0f, 0f, 0f), new Vector3(0.76f, 0.03f, 0.76f));
+
+            switch (resourceKey)
+            {
+                case "Gold":
+                    BuildGoldPile(root.transform);
+                    break;
+                case "Wood":
+                    BuildWoodPile(root.transform);
+                    break;
+                case "Ore":
+                    BuildOrePile(root.transform);
+                    break;
+                case "Gems":
+                    BuildGemsPile(root.transform);
+                    break;
+                case "Crystal":
+                    BuildCrystalPile(root.transform);
+                    break;
+                case "Sulfur":
+                    BuildSulfurPile(root.transform);
+                    break;
+                case "Mercury":
+                    BuildMercuryPile(root.transform);
+                    break;
+                default:
+                    BuildGoldPile(root.transform);
+                    break;
+            }
+
+            return root;
+        }
+
+        private static void BuildGoldPile(Transform root)
+        {
+            Material goldBar  = GetMaterial("Res_GoldBar", new Color(0.96f, 0.78f, 0.18f, 1f), 0.72f, 0.80f, emission: new Color(0.18f, 0.13f, 0.02f));
+            Material goldCoin = GetMaterial("Res_GoldCoin", new Color(0.99f, 0.85f, 0.28f, 1f), 0.68f, 0.75f);
+
+            // Pyramid stack of 3 gleaming gold bars
+            AddPart(root, "GoldBar1", GetUnitBoxMesh(), goldBar, new Vector3(-0.12f, 0.03f,  0.04f), new Vector3(0.20f, 0.10f, 0.34f), Quaternion.Euler(0f, 14f, 0f));
+            AddPart(root, "GoldBar2", GetUnitBoxMesh(), goldBar, new Vector3( 0.12f, 0.03f,  0.02f), new Vector3(0.20f, 0.10f, 0.34f), Quaternion.Euler(0f, -10f, 0f));
+            AddPart(root, "GoldBar3", GetUnitBoxMesh(), goldBar, new Vector3( 0.00f, 0.13f,  0.03f), new Vector3(0.20f, 0.10f, 0.34f), Quaternion.Euler(0f, 4f, 0f));
+
+            // Flanking golden coin stacks
+            AddPart(root, "CoinStack1", GetCylinder8Mesh(), goldCoin, new Vector3(-0.22f, 0.03f, -0.18f), new Vector3(0.16f, 0.11f, 0.16f));
+            AddPart(root, "CoinStack2", GetCylinder8Mesh(), goldCoin, new Vector3( 0.20f, 0.03f, -0.16f), new Vector3(0.15f, 0.08f, 0.15f));
+            AddPart(root, "CoinStack3", GetCylinder8Mesh(), goldCoin, new Vector3( 0.02f, 0.03f, -0.22f), new Vector3(0.14f, 0.06f, 0.14f));
+        }
+
+        private static void BuildWoodPile(Transform root)
+        {
+            Material barkMat = GetMaterial("Wood_Timber", new Color(0.40f, 0.24f, 0.12f, 1f), 0.12f, 0f);
+            Material endMat  = GetMaterial("Wood_CutEnd", new Color(0.78f, 0.62f, 0.38f, 1f), 0.10f, 0f);
+            Material strapMat = GetMaterial("Leather_Strap", new Color(0.18f, 0.13f, 0.09f, 1f), 0.15f, 0f);
+
+            // Bound pyramid of 5 cut timber logs
+            Vector3[] logs =
+            {
+                new Vector3(-0.18f, 0.10f, -0.26f),
+                new Vector3( 0.00f, 0.10f, -0.26f),
+                new Vector3( 0.18f, 0.10f, -0.26f),
+                new Vector3(-0.09f, 0.24f, -0.26f),
+                new Vector3( 0.09f, 0.24f, -0.26f)
+            };
+            for (int i = 0; i < logs.Length; i++)
+            {
+                AddPart(root, $"Log_{i}", GetCylinder8Mesh(), barkMat, logs[i], new Vector3(0.16f, 0.54f, 0.16f), Quaternion.Euler(90f, 0f, 0f));
+                AddPart(root, $"LogEndF_{i}", GetCylinder8Mesh(), endMat, logs[i] + new Vector3(0f, 0f, -0.005f), new Vector3(0.13f, 0.015f, 0.13f), Quaternion.Euler(90f, 0f, 0f));
+                AddPart(root, $"LogEndB_{i}", GetCylinder8Mesh(), endMat, logs[i] + new Vector3(0f, 0f, 0.535f), new Vector3(0.13f, 0.015f, 0.13f), Quaternion.Euler(90f, 0f, 0f));
+            }
+            AddPart(root, "StrapF", GetUnitBoxMesh(), strapMat, new Vector3(0f, 0.04f, -0.10f), new Vector3(0.56f, 0.26f, 0.04f));
+            AddPart(root, "StrapB", GetUnitBoxMesh(), strapMat, new Vector3(0f, 0.04f,  0.12f), new Vector3(0.56f, 0.26f, 0.04f));
+        }
+
+        private static void BuildOrePile(Transform root)
+        {
+            Material oreDark  = GetMaterial("Res_OreDark", new Color(0.32f, 0.35f, 0.40f, 1f), 0.32f, 0.42f);
+            Material oreLight = GetMaterial("Res_OreSteel", new Color(0.50f, 0.54f, 0.60f, 1f), 0.44f, 0.55f);
+
+            AddPart(root, "OreChunk1", GetFacetedRockMesh(19), oreDark,  new Vector3(-0.12f, 0.02f,  0.04f), new Vector3(0.42f, 0.34f, 0.38f), Quaternion.Euler(0f, 18f, 0f));
+            AddPart(root, "OreChunk2", GetFacetedRockMesh(43), oreLight, new Vector3( 0.16f, 0.02f, -0.06f), new Vector3(0.34f, 0.28f, 0.32f), Quaternion.Euler(0f, 74f, 0f));
+            AddPart(root, "OreChunk3", GetFacetedRockMesh(67), oreLight, new Vector3( 0.02f, 0.14f,  0.06f), new Vector3(0.28f, 0.24f, 0.26f), Quaternion.Euler(12f, 140f, 8f));
+            AddPart(root, "OreChunk4", GetFacetedRockMesh(97), oreDark,  new Vector3(-0.14f, 0.02f, -0.18f), new Vector3(0.22f, 0.17f, 0.22f), Quaternion.Euler(0f, -45f, 0f));
+        }
+
+        private static void BuildGemsPile(Transform root)
+        {
+            Material rubyMat    = GetMaterial("Res_GemRuby", new Color(0.92f, 0.16f, 0.28f, 1f), 0.78f, 0.15f, emission: new Color(0.50f, 0.06f, 0.12f));
+            Material emeraldMat = GetMaterial("Res_GemEmerald", new Color(0.14f, 0.86f, 0.42f, 1f), 0.78f, 0.15f, emission: new Color(0.06f, 0.46f, 0.18f));
+            Material cyanMat    = GetMaterial("Res_GemCyan", new Color(0.18f, 0.88f, 0.96f, 1f), 0.80f, 0.15f, emission: new Color(0.08f, 0.48f, 0.56f));
+
+            AddPart(root, "GemCenter", GetOctaCrystalMesh(), cyanMat,    new Vector3( 0.00f, 0.24f,  0.00f), new Vector3(0.24f, 0.44f, 0.24f), Quaternion.Euler(4f, 20f, -6f));
+            AddPart(root, "GemRuby",   GetOctaCrystalMesh(), rubyMat,    new Vector3(-0.18f, 0.18f, -0.06f), new Vector3(0.19f, 0.34f, 0.19f), Quaternion.Euler(14f, -30f, 22f));
+            AddPart(root, "GemEmer",   GetOctaCrystalMesh(), emeraldMat, new Vector3( 0.18f, 0.18f,  0.05f), new Vector3(0.18f, 0.32f, 0.18f), Quaternion.Euler(-12f, 45f, -24f));
+            AddPart(root, "GemSmall",  GetOctaCrystalMesh(), rubyMat,    new Vector3( 0.06f, 0.14f, -0.18f), new Vector3(0.14f, 0.24f, 0.14f), Quaternion.Euler(20f, 15f, -14f));
+        }
+
+        private static void BuildCrystalPile(Transform root)
+        {
+            Material azureMat  = GetMaterial("Res_CrystalAzure", new Color(0.32f, 0.62f, 0.98f, 1f), 0.82f, 0.15f, emission: new Color(0.14f, 0.32f, 0.62f));
+            Material violetMat = GetMaterial("Res_CrystalViolet", new Color(0.64f, 0.36f, 0.96f, 1f), 0.82f, 0.15f, emission: new Color(0.28f, 0.14f, 0.54f));
+
+            AddPart(root, "QuartzTall", GetOctaCrystalMesh(), azureMat,  new Vector3(0f, 0.28f, 0f), new Vector3(0.22f, 0.54f, 0.22f));
+            AddPart(root, "QuartzL",    GetOctaCrystalMesh(), violetMat, new Vector3(-0.16f, 0.20f, -0.06f), new Vector3(0.16f, 0.38f, 0.16f), Quaternion.Euler(12f, 10f, 24f));
+            AddPart(root, "QuartzR",    GetOctaCrystalMesh(), azureMat,  new Vector3( 0.16f, 0.18f,  0.08f), new Vector3(0.15f, 0.34f, 0.15f), Quaternion.Euler(-14f, -20f, -22f));
+        }
+
+        private static void BuildSulfurPile(Transform root)
+        {
+            Material sulfurBright = GetMaterial("Res_SulfurBright", new Color(0.95f, 0.78f, 0.16f, 1f), 0.20f, 0f, emission: new Color(0.14f, 0.10f, 0.01f));
+            Material sulfurAmber  = GetMaterial("Res_SulfurAmber", new Color(0.80f, 0.56f, 0.10f, 1f), 0.16f, 0f);
+
+            AddPart(root, "SulfurMound1", GetFacetedRockMesh(131), sulfurBright, new Vector3(-0.08f, 0.02f,  0.02f), new Vector3(0.42f, 0.32f, 0.38f));
+            AddPart(root, "SulfurMound2", GetFacetedRockMesh(157), sulfurAmber,  new Vector3( 0.16f, 0.02f, -0.08f), new Vector3(0.32f, 0.24f, 0.30f));
+            AddPart(root, "SulfurMound3", GetFacetedRockMesh(181), sulfurBright, new Vector3( 0.04f, 0.14f,  0.06f), new Vector3(0.24f, 0.20f, 0.24f));
+        }
+
+        private static void BuildMercuryPile(Transform root)
+        {
+            Material bronzeMat = GetMaterial("Res_MercuryBronze", new Color(0.68f, 0.52f, 0.26f, 1f), 0.58f, 0.65f);
+            Material liquidMat = GetMaterial("Res_MercuryLiquid", new Color(0.72f, 0.88f, 0.98f, 1f), 0.88f, 0.50f, emission: new Color(0.22f, 0.34f, 0.45f));
+
+            Vector2[] flasks = { new Vector2(-0.14f, 0.04f), new Vector2(0.14f, -0.04f), new Vector2(0.02f, -0.14f) };
+            float[] scales = { 1.0f, 0.86f, 0.74f };
+            for (int i = 0; i < flasks.Length; i++)
+            {
+                float sc = scales[i];
+                Vector3 p = new Vector3(flasks[i].x, 0.03f, flasks[i].y);
+                AddPart(root, $"FlaskBody_{i}", GetCylinder8Mesh(), liquidMat, p, new Vector3(0.22f * sc, 0.24f * sc, 0.22f * sc));
+                AddPart(root, $"FlaskNeck_{i}", GetCylinder8Mesh(), bronzeMat, p + new Vector3(0f, 0.24f * sc, 0f), new Vector3(0.10f * sc, 0.10f * sc, 0.10f * sc));
+                AddPart(root, $"FlaskRing_{i}", GetCylinder8Mesh(), bronzeMat, p + new Vector3(0f, 0.21f * sc, 0f), new Vector3(0.24f * sc, 0.04f * sc, 0.24f * sc));
+            }
+        }
+
+        private static Material GetMineralAccentMaterial(string mineralKey)
+        {
+            switch (mineralKey)
+            {
+                case "Gold":    return GetMaterial("Res_GoldBar", new Color(0.96f, 0.78f, 0.18f, 1f), 0.72f, 0.80f, emission: new Color(0.18f, 0.13f, 0.02f));
+                case "Gems":    return GetMaterial("Res_GemCyan", new Color(0.18f, 0.88f, 0.96f, 1f), 0.80f, 0.15f, emission: new Color(0.08f, 0.48f, 0.56f));
+                case "Crystal": return GetMaterial("Res_CrystalAzure", new Color(0.32f, 0.62f, 0.98f, 1f), 0.82f, 0.15f, emission: new Color(0.14f, 0.32f, 0.62f));
+                case "Sulfur":  return GetMaterial("Res_SulfurBright", new Color(0.95f, 0.78f, 0.16f, 1f), 0.20f, 0f);
+                case "Mercury": return GetMaterial("Res_MercuryLiquid", new Color(0.72f, 0.88f, 0.98f, 1f), 0.88f, 0.50f, emission: new Color(0.22f, 0.34f, 0.45f));
+                default:        return GetMaterial("Res_OreSteel", new Color(0.50f, 0.54f, 0.60f, 1f), 0.44f, 0.55f);
+            }
+        }
+
+        // =====================================================================
+        // OVERRIDE PREFAB HOOK & PART INSTANTIATION
+        // =====================================================================
+        private static GameObject TrySpawnOverridePrefab(string resourcePath, Transform parent, float groundLocalY)
+        {
+            GameObject prefab = Resources.Load<GameObject>(resourcePath);
+            if (prefab == null) return null;
+
+            GameObject inst = UnityEngine.Object.Instantiate(prefab, parent);
+            inst.transform.localPosition = new Vector3(0f, groundLocalY, 0f);
+            inst.transform.localRotation = Quaternion.identity;
+
+            // Strip nested colliders so root entity Collider owns picking; enforce shadows
+            Collider[] cols = inst.GetComponentsInChildren<Collider>(true);
+            for (int i = 0; i < cols.Length; i++)
+            {
+                if (cols[i] != null)
+                {
+                    cols[i].enabled = false;
+                    SafeDestroy(cols[i]);
+                }
+            }
+
+            Renderer[] rens = inst.GetComponentsInChildren<Renderer>(true);
+            for (int i = 0; i < rens.Length; i++)
+            {
+                if (rens[i] == null) continue;
+                rens[i].shadowCastingMode = ShadowCastingMode.On;
+                rens[i].receiveShadows = true;
+            }
+
+            return inst;
+        }
+
+        private static GameObject FindOrAttachFlagBanner(Transform root, Vector3 fallbackLocalPos)
+        {
+            Transform found = FindChildRecursive(root, "OwnerFlag") ?? FindChildRecursive(root, "FlagTop") ?? FindChildRecursive(root, "Flag");
+            if (found != null && found.GetComponent<Renderer>() != null)
+            {
+                return found.gameObject;
+            }
+
+            Material poleMat = GetMaterial("Iron_Pole", new Color(0.32f, 0.32f, 0.35f, 1f), 0.30f, 0.45f);
+            AddPart(root, "FlagPole", GetCylinder8Mesh(), poleMat, fallbackLocalPos - new Vector3(0f, 0.30f, 0f), new Vector3(0.035f, 0.55f, 0.035f));
+            return AddPart(root, "OwnerFlag", GetSwallowtailFlagMesh(), GetMaterial("FlagClothBase", Color.white, 0.16f, 0f), fallbackLocalPos, new Vector3(0.46f, 0.22f, 0.035f));
+        }
+
+        private static Transform FindChildRecursive(Transform parent, string name)
+        {
+            foreach (Transform child in parent)
+            {
+                if (child.name == name) return child;
+                Transform nested = FindChildRecursive(child, name);
+                if (nested != null) return nested;
+            }
+            return null;
+        }
+
+        private static GameObject AddPart(Transform parent, string partName, Mesh mesh, Material mat, Vector3 localPos, Vector3 localScale, Quaternion? localRot = null)
+        {
+            GameObject go = new GameObject(partName);
+            go.transform.SetParent(parent, false);
+            go.transform.localPosition = localPos;
+            go.transform.localRotation = localRot ?? Quaternion.identity;
+            go.transform.localScale = localScale;
+
+            MeshFilter mf = go.AddComponent<MeshFilter>();
+            mf.sharedMesh = mesh;
+
+            MeshRenderer mr = go.AddComponent<MeshRenderer>();
+            mr.sharedMaterial = mat;
+            mr.shadowCastingMode = ShadowCastingMode.On;
+            mr.receiveShadows = true;
+            return go;
+        }
+
+        // =====================================================================
+        // GUARD 3: SAFE CACHED MATERIAL & MESH FACTORIES (ALIVE CHECKED)
+        // =====================================================================
+        private static Material GetMaterial(string key, Color color, float smoothness, float metallic, Color? emission = null)
+        {
+            if (_materialCache.TryGetValue(key, out Material cached) && cached != null)
+            {
+                return cached;
+            }
+
+            Material mat = MaterialUtils.CreateURPLitMaterial($"Mat_WorldProp_{key}", color, mainTex: null, smoothness: smoothness, metallic: metallic);
+            if (emission.HasValue && mat.HasProperty("_EmissionColor"))
+            {
+                mat.EnableKeyword("_EMISSION");
+                mat.SetColor("_EmissionColor", emission.Value);
+            }
+
+            _materialCache[key] = mat;
+            return mat;
+        }
+
+        private static Mesh GetOrCreateMesh(string key, Func<Mesh> builder)
+        {
+            if (_meshCache.TryGetValue(key, out Mesh cached) && cached != null)
+            {
+                return cached;
+            }
+
+            Mesh created = builder();
+            _meshCache[key] = created;
+            return created;
+        }
+
+        private static Mesh GetUnitBoxMesh() => GetOrCreateMesh("UnitBoxBottom", BuildUnitBoxBottomAnchored);
+        private static Mesh GetCylinder8Mesh() => GetOrCreateMesh("Cylinder8Bottom", () => BuildCylinderBottomAnchored(8));
+        private static Mesh GetCone8Mesh() => GetOrCreateMesh("Cone8Bottom", () => BuildConeBottomAnchored(8));
+        private static Mesh GetGableRoofMesh() => GetOrCreateMesh("GableRoof", BuildGableRoofMesh);
+        private static Mesh GetArchedLidMesh() => GetOrCreateMesh("ArchedLid", BuildArchedLidMesh);
+        private static Mesh GetOctaCrystalMesh() => GetOrCreateMesh("OctaCrystal", BuildOctaCrystalMesh);
+        private static Mesh GetSwallowtailFlagMesh() => GetOrCreateMesh("SwallowtailFlag", BuildSwallowtailFlagMesh);
+        private static Mesh GetFacetedRockMesh(int seed) => GetOrCreateMesh($"FacetedRock_{seed}", () => BuildFacetedRockMesh(seed));
+
+        private static Mesh BuildUnitBoxBottomAnchored()
+        {
+            List<Vector3> v = new List<Vector3>(36);
+            List<int> t = new List<int>(36);
+
+            Vector3 p000 = new Vector3(-0.5f, 0f, -0.5f);
+            Vector3 p100 = new Vector3( 0.5f, 0f, -0.5f);
+            Vector3 p110 = new Vector3( 0.5f, 1f, -0.5f);
+            Vector3 p010 = new Vector3(-0.5f, 1f, -0.5f);
+            Vector3 p001 = new Vector3(-0.5f, 0f,  0.5f);
+            Vector3 p101 = new Vector3( 0.5f, 0f,  0.5f);
+            Vector3 p111 = new Vector3( 0.5f, 1f,  0.5f);
+            Vector3 p011 = new Vector3(-0.5f, 1f,  0.5f);
+
+            AddQuad(v, t, p000, p010, p110, p100); // Front -Z
+            AddQuad(v, t, p101, p111, p011, p001); // Back +Z
+            AddQuad(v, t, p001, p011, p010, p000); // Left -X
+            AddQuad(v, t, p100, p110, p111, p101); // Right +X
+            AddQuad(v, t, p010, p011, p111, p110); // Top +Y
+            AddQuad(v, t, p001, p000, p100, p101); // Bottom -Y
+
+            return FinalizeMesh("Mesh_Prop_UnitBox", v, t);
+        }
+
+        private static Mesh BuildCylinderBottomAnchored(int sides)
+        {
+            List<Vector3> v = new List<Vector3>();
+            List<int> t = new List<int>();
+            float step = Mathf.PI * 2f / sides;
+            Vector3 topCenter = new Vector3(0f, 1f, 0f);
+            Vector3 botCenter = new Vector3(0f, 0f, 0f);
+
+            for (int i = 0; i < sides; i++)
+            {
+                float a0 = i * step;
+                float a1 = (i + 1) * step;
+                Vector3 b0 = new Vector3(Mathf.Cos(a0) * 0.5f, 0f, Mathf.Sin(a0) * 0.5f);
+                Vector3 b1 = new Vector3(Mathf.Cos(a1) * 0.5f, 0f, Mathf.Sin(a1) * 0.5f);
+                Vector3 t0 = new Vector3(b0.x, 1f, b0.z);
+                Vector3 t1 = new Vector3(b1.x, 1f, b1.z);
+
+                AddTri(v, t, b0, t0, t1);
+                AddTri(v, t, b0, t1, b1);
+                AddTri(v, t, topCenter, t1, t0);
+                AddTri(v, t, botCenter, b0, b1);
+            }
+
+            return FinalizeMesh("Mesh_Prop_Cylinder", v, t);
+        }
+
+        private static Mesh BuildConeBottomAnchored(int sides)
+        {
+            List<Vector3> v = new List<Vector3>();
+            List<int> t = new List<int>();
+            float step = Mathf.PI * 2f / sides;
+            Vector3 tip = new Vector3(0f, 1f, 0f);
+            Vector3 botCenter = Vector3.zero;
+
+            for (int i = 0; i < sides; i++)
+            {
+                float a0 = i * step;
+                float a1 = (i + 1) * step;
+                Vector3 b0 = new Vector3(Mathf.Cos(a0) * 0.5f, 0f, Mathf.Sin(a0) * 0.5f);
+                Vector3 b1 = new Vector3(Mathf.Cos(a1) * 0.5f, 0f, Mathf.Sin(a1) * 0.5f);
+
+                AddTri(v, t, b0, tip, b1);
+                AddTri(v, t, botCenter, b0, b1);
+            }
+
+            return FinalizeMesh("Mesh_Prop_Cone", v, t);
+        }
+
+        private static Mesh BuildGableRoofMesh()
+        {
+            List<Vector3> v = new List<Vector3>();
+            List<int> t = new List<int>();
+
+            Vector3 fl = new Vector3(-0.5f, 0f, -0.5f);
+            Vector3 fr = new Vector3( 0.5f, 0f, -0.5f);
+            Vector3 ft = new Vector3( 0.0f, 1f, -0.5f);
+            Vector3 bl = new Vector3(-0.5f, 0f,  0.5f);
+            Vector3 br = new Vector3( 0.5f, 0f,  0.5f);
+            Vector3 bt = new Vector3( 0.0f, 1f,  0.5f);
+
+            AddTri(v, t, fl, ft, fr);            // Front gable -Z
+            AddTri(v, t, br, bt, bl);            // Back gable +Z
+            AddQuad(v, t, bl, bt, ft, fl);       // Left slope
+            AddQuad(v, t, fr, ft, bt, br);       // Right slope
+            AddQuad(v, t, bl, fl, fr, br);       // Bottom
+
+            return FinalizeMesh("Mesh_Prop_GableRoof", v, t);
+        }
+
+        private static Mesh BuildArchedLidMesh()
+        {
+            // Half-cylinder barrel-vault along X axis, width [-0.5..0.5], depth [-0.5..0.5], height [0..1]
+            List<Vector3> v = new List<Vector3>();
+            List<int> t = new List<int>();
+            const int segs = 6;
+            Vector3 lc = new Vector3(-0.5f, 0f, 0f);
+            Vector3 rc = new Vector3( 0.5f, 0f, 0f);
+
+            for (int i = 0; i < segs; i++)
+            {
+                float a0 = Mathf.PI * i / segs;
+                float a1 = Mathf.PI * (i + 1) / segs;
+                float z0 = -Mathf.Cos(a0) * 0.5f;
+                float y0 = Mathf.Sin(a0);
+                float z1 = -Mathf.Cos(a1) * 0.5f;
+                float y1 = Mathf.Sin(a1);
+
+                Vector3 l0 = new Vector3(-0.5f, y0, z0);
+                Vector3 l1 = new Vector3(-0.5f, y1, z1);
+                Vector3 r0 = new Vector3( 0.5f, y0, z0);
+                Vector3 r1 = new Vector3( 0.5f, y1, z1);
+
+                AddQuad(v, t, l0, l1, r1, r0);
+                AddTri(v, t, lc, l1, l0);
+                AddTri(v, t, rc, r0, r1);
+            }
+
+            return FinalizeMesh("Mesh_Prop_ArchedLid", v, t);
+        }
+
+        private static Mesh BuildOctaCrystalMesh()
+        {
+            List<Vector3> v = new List<Vector3>();
+            List<int> t = new List<int>();
+            const int sides = 6;
+            float step = Mathf.PI * 2f / sides;
+            Vector3 top = new Vector3(0f, 0.5f, 0f);
+            Vector3 bot = new Vector3(0f, -0.5f, 0f);
+
+            for (int i = 0; i < sides; i++)
+            {
+                float a0 = i * step;
+                float a1 = (i + 1) * step;
+                Vector3 m0 = new Vector3(Mathf.Cos(a0) * 0.5f, 0.08f, Mathf.Sin(a0) * 0.5f);
+                Vector3 m1 = new Vector3(Mathf.Cos(a1) * 0.5f, 0.08f, Mathf.Sin(a1) * 0.5f);
+
+                AddTri(v, t, m0, top, m1);
+                AddTri(v, t, m1, bot, m0);
+            }
+
+            return FinalizeMesh("Mesh_Prop_OctaCrystal", v, t);
+        }
+
+        private static Mesh BuildSwallowtailFlagMesh()
+        {
+            // Flag extending along +X from pole at x = 0 to x = 1, centered vertically [-0.5..0.5], thin Z [-0.5..0.5]
+            List<Vector3> v = new List<Vector3>();
+            List<int> t = new List<int>();
+
+            Vector3 p0 = new Vector3(0f, -0.5f, -0.5f);
+            Vector3 p1 = new Vector3(0f,  0.5f, -0.5f);
+            Vector3 p2 = new Vector3(1f,  0.42f, -0.5f);
+            Vector3 p3 = new Vector3(0.76f, 0f, -0.5f);
+            Vector3 p4 = new Vector3(1f, -0.42f, -0.5f);
+
+            Vector3 q0 = new Vector3(0f, -0.5f,  0.5f);
+            Vector3 q1 = new Vector3(0f,  0.5f,  0.5f);
+            Vector3 q2 = new Vector3(1f,  0.42f,  0.5f);
+            Vector3 q3 = new Vector3(0.76f, 0f,  0.5f);
+            Vector3 q4 = new Vector3(1f, -0.42f,  0.5f);
+
+            // Front -Z
+            AddTri(v, t, p0, p1, p3);
+            AddTri(v, t, p1, p2, p3);
+            AddTri(v, t, p0, p3, p4);
+
+            // Back +Z
+            AddTri(v, t, q0, q3, q1);
+            AddTri(v, t, q1, q3, q2);
+            AddTri(v, t, q0, q4, q3);
+
+            // Edges
+            AddQuad(v, t, p1, q1, q2, p2);
+            AddQuad(v, t, p4, q4, q0, p0);
+            AddQuad(v, t, p0, q0, q1, p1);
+
+            return FinalizeMesh("Mesh_Prop_SwallowtailFlag", v, t);
+        }
+
+        private static Mesh BuildFacetedRockMesh(int seed)
+        {
+            List<Vector3> v = new List<Vector3>();
+            List<int> t = new List<int>();
+
+            float phi = (1f + Mathf.Sqrt(5f)) * 0.5f;
+            Vector3[] raw =
+            {
+                new Vector3(-1,  phi,  0), new Vector3( 1,  phi,  0), new Vector3(-1, -phi,  0), new Vector3( 1, -phi,  0),
+                new Vector3( 0, -1,  phi), new Vector3( 0,  1,  phi), new Vector3( 0, -1, -phi), new Vector3( 0,  1, -phi),
+                new Vector3( phi,  0, -1), new Vector3( phi,  0,  1), new Vector3(-phi,  0, -1), new Vector3(-phi,  0,  1)
+            };
+
+            System.Random rng = new System.Random(seed);
+            Vector3[] disp = new Vector3[raw.Length];
+            for (int i = 0; i < raw.Length; i++)
+            {
+                Vector3 n = raw[i].normalized;
+                float j = 0.80f + (float)rng.NextDouble() * 0.36f;
+                Vector3 p = new Vector3(n.x * 0.5f * j, (n.y * 0.5f + 0.42f) * j, n.z * 0.5f * j);
+                if (p.y < 0f) p.y = 0f;
+                disp[i] = p;
+            }
+
+            int[] faces =
+            {
+                0,11,5,  0,5,1,   0,1,7,   0,7,10,  0,10,11,
+                1,5,9,   5,11,4,  11,10,2, 10,7,6,  7,1,8,
+                3,9,4,   3,4,2,   3,2,6,   3,6,8,   3,8,9,
+                4,9,5,   2,4,11,  6,2,10,  8,6,7,   9,8,1
+            };
+
+            Vector3 center = new Vector3(0f, 0.35f, 0f);
+            for (int i = 0; i < faces.Length; i += 3)
+            {
+                Vector3 a = disp[faces[i]];
+                Vector3 b = disp[faces[i + 1]];
+                Vector3 c = disp[faces[i + 2]];
+                if (Vector3.Dot(Vector3.Cross(b - a, c - a), ((a + b + c) * (1f / 3f)) - center) < 0f)
+                {
+                    AddTri(v, t, a, c, b);
+                }
+                else
+                {
+                    AddTri(v, t, a, b, c);
+                }
+            }
+
+            return FinalizeMesh($"Mesh_Prop_Rock_{seed}", v, t);
+        }
+
+        private static void AddTri(List<Vector3> verts, List<int> tris, Vector3 a, Vector3 b, Vector3 c)
+        {
+            int i = verts.Count;
+            verts.Add(a);
+            verts.Add(b);
+            verts.Add(c);
+            tris.Add(i);
+            tris.Add(i + 1);
+            tris.Add(i + 2);
+        }
+
+        private static void AddQuad(List<Vector3> verts, List<int> tris, Vector3 a, Vector3 b, Vector3 c, Vector3 d)
+        {
+            AddTri(verts, tris, a, b, c);
+            AddTri(verts, tris, a, c, d);
+        }
+
+        private static Mesh FinalizeMesh(string meshName, List<Vector3> verts, List<int> tris)
+        {
+            Mesh mesh = new Mesh { name = meshName };
+            mesh.SetVertices(verts);
+            mesh.SetTriangles(tris, 0);
+            mesh.RecalculateNormals();
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+
+        private static void SafeDestroy(UnityEngine.Object obj)
+        {
+            if (obj == null) return;
+            if (Application.isPlaying) UnityEngine.Object.Destroy(obj);
+            else UnityEngine.Object.DestroyImmediate(obj);
+        }
+
+        /// <summary>
+        /// Lightweight idle bob & gentle spin for Spell Shrine arcane crystals.
+        /// </summary>
+        private class ShrineCrystalAnimator : MonoBehaviour
+        {
+            private float _baseY;
+            private float _phase;
+
+            private void Start()
+            {
+                _baseY = transform.localPosition.y;
+                _phase = (transform.position.x + transform.position.z) * 0.7f;
+            }
+
+            private void Update()
+            {
+                transform.Rotate(0f, 38f * Time.deltaTime, 0f, Space.Self);
+                Vector3 p = transform.localPosition;
+                p.y = _baseY + Mathf.Sin(Time.time * 2.2f + _phase) * 0.045f;
+                transform.localPosition = p;
+            }
+        }
+    }
+}

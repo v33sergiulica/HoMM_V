@@ -59,6 +59,7 @@ namespace HommClone.World
         {
             if (Instance == this)
             {
+                WorldPropVisuals.CleanupRuntimeAssets();
                 Instance = null;
             }
         }
@@ -312,6 +313,8 @@ namespace HommClone.World
         {
             if (_gridManager == null) _gridManager = FindFirstObjectByType<WorldGridManager>();
             if (_gridManager != null) _gridManager.ClearWorldGrid();
+            WorldTerrainVisuals.Instance?.CleanupRuntimeVisuals();
+            WorldPropVisuals.CleanupRuntimeAssets();
 
             ClearExistingWorldEntities();
 
@@ -382,17 +385,38 @@ namespace HommClone.World
             tileCatObj.transform.SetParent(_gridManager.transform, false);
             Transform tileCat = tileCatObj.transform;
 
-            // 3. Define Town Coordinates
-            Vector2Int p1TownPos = new Vector2Int(3, 3);
-            Vector2Int p1Entrance = new Vector2Int(3, 2);
+            // 3. Reserve Town Coordinates & Footprints strictly inside opposite quadrants BEFORE obstacles/water
+            int halfSize = mapSize / 2;
+            Vector2Int p1TownPos = ResolveQuadrantTownPosition(
+                preferred: new Vector2Int(3, 3),
+                minX: 2, maxX: Mathf.Max(2, halfSize - 1),
+                minY: 3, maxY: Mathf.Max(3, halfSize - 1),
+                mapSize: mapSize
+            );
+            Vector2Int p1Entrance = new Vector2Int(p1TownPos.x, p1TownPos.y - 1);
 
-            Vector2Int p2TownPos = new Vector2Int(mapSize - 4, mapSize - 4);
-            Vector2Int p2Entrance = new Vector2Int(mapSize - 4, mapSize - 5);
+            Vector2Int p2TownPos = ResolveQuadrantTownPosition(
+                preferred: new Vector2Int(mapSize - 4, mapSize - 4),
+                minX: halfSize, maxX: Mathf.Max(halfSize, mapSize - 3),
+                minY: halfSize + 1, maxY: Mathf.Max(halfSize + 1, mapSize - 3),
+                mapSize: mapSize
+            );
+            Vector2Int p2Entrance = new Vector2Int(p2TownPos.x, p2TownPos.y - 1);
 
-            // 4. Generate Road Network & Terrain Biomes
+            HashSet<Vector2Int> reservedTownTiles = new HashSet<Vector2Int>();
+            ReserveTownFootprint(reservedTownTiles, p1TownPos, p1Entrance, mapSize);
+            ReserveTownFootprint(reservedTownTiles, p2TownPos, p2Entrance, mapSize);
+
+            // 4. Generate Road Network & Terrain Biomes (strictly respecting carved town footprints)
             HashSet<Vector2Int> roadTiles = BuildRoadNetwork(mapSize, p1Entrance, p2Entrance);
-            HashSet<Vector2Int> mountainTiles = BuildMountainBorders(mapSize, roadTiles, p1TownPos, p2TownPos);
-            HashSet<Vector2Int> waterTiles = BuildRiversAndLakes(mapSize, roadTiles, mountainTiles, p1TownPos, p2TownPos);
+            HashSet<Vector2Int> mountainTiles = BuildMountainBorders(mapSize, roadTiles, reservedTownTiles);
+            HashSet<Vector2Int> waterTiles = BuildRiversAndLakes(mapSize, roadTiles, mountainTiles, reservedTownTiles, p1TownPos, p2TownPos);
+
+            var gdmBiome = GameDataManager.Instance;
+            Faction p1BiomeFaction = gdmBiome != null ? gdmBiome.player1Faction : Faction.Haven;
+            Faction p2BiomeFaction = gdmBiome != null ? gdmBiome.player2Faction : Faction.Necropolis;
+            WorldTileType p1BaseTerrain = p1BiomeFaction == Faction.Necropolis ? WorldTileType.Dirt : WorldTileType.Grass;
+            WorldTileType p2BaseTerrain = p2BiomeFaction == Faction.Necropolis ? WorldTileType.Dirt : WorldTileType.Grass;
 
             for (int x = 0; x < mapSize; x++)
             {
@@ -406,10 +430,10 @@ namespace HommClone.World
                     else if (waterTiles.Contains(pos)) terrain = WorldTileType.Water;
                     else
                     {
-                        // Haven side (bottom-left) vs Necropolis side (top-right)
+                        // Match each player's territory biome to their chosen faction (supports mirror & swapped matches)
                         float distToP1 = Vector2Int.Distance(pos, p1TownPos);
                         float distToP2 = Vector2Int.Distance(pos, p2TownPos);
-                        terrain = (distToP1 <= distToP2) ? WorldTileType.Grass : WorldTileType.Dirt;
+                        terrain = (distToP1 <= distToP2) ? p1BaseTerrain : p2BaseTerrain;
                     }
 
                     Vector3 worldPos = _gridManager.GridToWorldPosition(pos);
@@ -430,6 +454,7 @@ namespace HommClone.World
             }
 
             _gridManager.InitializeGrid();
+            WorldTerrainVisuals.GetOrCreate(_gridManager).RebuildVisuals(_gridManager, finalSeed);
 
             HashSet<Vector2Int> occupiedTiles = new HashSet<Vector2Int>(roadTiles);
             foreach (var m in mountainTiles) occupiedTiles.Add(m);
@@ -520,7 +545,62 @@ namespace HommClone.World
             return roads;
         }
 
-        private HashSet<Vector2Int> BuildMountainBorders(int size, HashSet<Vector2Int> roads, Vector2Int p1Town, Vector2Int p2Town)
+        private static Vector2Int ResolveQuadrantTownPosition(Vector2Int preferred, int minX, int maxX, int minY, int maxY, int mapSize)
+        {
+            int clampedMinX = Mathf.Clamp(minX, 1, mapSize - 2);
+            int clampedMaxX = Mathf.Clamp(maxX, clampedMinX, mapSize - 2);
+            int clampedMinY = Mathf.Clamp(minY, 2, mapSize - 2);
+            int clampedMaxY = Mathf.Clamp(maxY, clampedMinY, mapSize - 2);
+
+            if (preferred.x >= clampedMinX && preferred.x <= clampedMaxX &&
+                preferred.y >= clampedMinY && preferred.y <= clampedMaxY)
+            {
+                return preferred;
+            }
+
+            // Fallback search strictly clamped inside the player's assigned quadrant
+            Vector2Int best = new Vector2Int(
+                Mathf.Clamp(preferred.x, clampedMinX, clampedMaxX),
+                Mathf.Clamp(preferred.y, clampedMinY, clampedMaxY)
+            );
+            float bestDist = float.MaxValue;
+            for (int x = clampedMinX; x <= clampedMaxX; x++)
+            {
+                for (int y = clampedMinY; y <= clampedMaxY; y++)
+                {
+                    // Ensure south entrance (x, y - 1) also stays inside valid interior bounds
+                    if (y - 1 < 1) continue;
+                    float dist = Vector2Int.Distance(new Vector2Int(x, y), preferred);
+                    if (dist < bestDist)
+                    {
+                        bestDist = dist;
+                        best = new Vector2Int(x, y);
+                    }
+                }
+            }
+            return best;
+        }
+
+        private static void ReserveTownFootprint(HashSet<Vector2Int> reserved, Vector2Int townPos, Vector2Int entrancePos, int mapSize)
+        {
+            // Reserve citadel center, south entrance (x, y - 1), and immediate courtyard clearance so obstacles/water never overlap
+            reserved.Add(townPos);
+            reserved.Add(entrancePos);
+            for (int dx = -1; dx <= 1; dx++)
+            {
+                for (int dy = -1; dy <= 1; dy++)
+                {
+                    int nx = townPos.x + dx;
+                    int ny = townPos.y + dy;
+                    if (nx > 0 && nx < mapSize - 1 && ny > 0 && ny < mapSize - 1)
+                    {
+                        reserved.Add(new Vector2Int(nx, ny));
+                    }
+                }
+            }
+        }
+
+        private HashSet<Vector2Int> BuildMountainBorders(int size, HashSet<Vector2Int> roads, HashSet<Vector2Int> reservedTownTiles)
         {
             HashSet<Vector2Int> mountains = new HashSet<Vector2Int>();
 
@@ -529,7 +609,7 @@ namespace HommClone.World
                 for (int y = 0; y < size; y++)
                 {
                     Vector2Int pos = new Vector2Int(x, y);
-                    if (roads.Contains(pos) || pos == p1Town || pos == p2Town) continue;
+                    if (roads.Contains(pos) || (reservedTownTiles != null && reservedTownTiles.Contains(pos))) continue;
 
                     // Natural outer boundary walls
                     if (x == 0 || y == 0 || x == size - 1 || y == size - 1)
@@ -542,7 +622,7 @@ namespace HommClone.World
             return mountains;
         }
 
-        private HashSet<Vector2Int> BuildRiversAndLakes(int size, HashSet<Vector2Int> roads, HashSet<Vector2Int> mountains, Vector2Int p1Town, Vector2Int p2Town)
+        private HashSet<Vector2Int> BuildRiversAndLakes(int size, HashSet<Vector2Int> roads, HashSet<Vector2Int> mountains, HashSet<Vector2Int> reservedTownTiles, Vector2Int p1Town, Vector2Int p2Town)
         {
             HashSet<Vector2Int> waters = new HashSet<Vector2Int>();
 
@@ -551,7 +631,7 @@ namespace HommClone.World
                 for (int y = 0; y < size; y++)
                 {
                     Vector2Int pos = new Vector2Int(x, y);
-                    if (roads.Contains(pos) || mountains.Contains(pos) || pos == p1Town || pos == p2Town) continue;
+                    if (roads.Contains(pos) || mountains.Contains(pos) || (reservedTownTiles != null && reservedTownTiles.Contains(pos))) continue;
 
                     float n = Mathf.PerlinNoise(x * 0.18f + 12.4f, y * 0.18f + 16.7f);
                     if (n < 0.22f && Vector2Int.Distance(pos, p1Town) > 4 && Vector2Int.Distance(pos, p2Town) > 4)
@@ -604,12 +684,15 @@ namespace HommClone.World
         private void SpawnTowns(Vector2Int p1Pos, Vector2Int p2Pos, bool preserveExistingTownData = false)
         {
             var gdm = GameDataManager.GetOrCreateInstance();
-            Faction p1Faction = (gdm != null && gdm.player1Hero != null) ? gdm.player1Hero.faction : Faction.Haven;
-            Faction p2Faction = (gdm != null && gdm.player2Hero != null) ? gdm.player2Hero.faction : Faction.Necropolis;
+            Faction p1Faction = gdm != null ? gdm.player1Faction : Faction.Haven;
+            Faction p2Faction = gdm != null ? gdm.player2Faction : Faction.Necropolis;
+            if (gdm != null && gdm.player1Hero != null) p1Faction = gdm.player1Hero.faction;
+            if (gdm != null && gdm.player2Hero != null) p2Faction = gdm.player2Hero.faction;
+
             int p1Owner = 1;
             int p2Owner = 2;
-            string p1Name = $"{p1Faction} Citadel";
-            string p2Name = $"{p2Faction} Stronghold";
+            string p1Name = GameDataManager.GetDefaultTownName(p1Faction, 1);
+            string p2Name = GameDataManager.GetDefaultTownName(p2Faction, 2);
 
             if (gdm != null)
             {
@@ -676,12 +759,19 @@ namespace HommClone.World
                 if (gdm.player2Hero != null) gdm.player2Hero.worldPosition = finalP2Pos;
             }
 
-            GameObject h1Obj = new GameObject($"Hero_P1_LordChristian [X:{finalP1Pos.x}, Y:{finalP1Pos.y}]");
+            string p1HeroLabel = (gdm != null && gdm.player1Hero != null && !string.IsNullOrEmpty(gdm.player1Hero.heroName))
+                ? gdm.player1Hero.heroName.Replace(" ", "")
+                : "LordChristian";
+            string p2HeroLabel = (gdm != null && gdm.player2Hero != null && !string.IsNullOrEmpty(gdm.player2Hero.heroName))
+                ? gdm.player2Hero.heroName.Replace(" ", "")
+                : "Sandro";
+
+            GameObject h1Obj = new GameObject($"Hero_P1_{p1HeroLabel} [X:{finalP1Pos.x}, Y:{finalP1Pos.y}]");
             h1Obj.transform.SetParent(heroCat, false);
             WorldHero p1Hero = h1Obj.AddComponent<WorldHero>();
             p1Hero.SetPlayerIndexAndPosition(1, finalP1Pos);
 
-            GameObject h2Obj = new GameObject($"Hero_P2_Sandro [X:{finalP2Pos.x}, Y:{finalP2Pos.y}]");
+            GameObject h2Obj = new GameObject($"Hero_P2_{p2HeroLabel} [X:{finalP2Pos.x}, Y:{finalP2Pos.y}]");
             h2Obj.transform.SetParent(heroCat, false);
             WorldHero p2Hero = h2Obj.AddComponent<WorldHero>();
             p2Hero.SetPlayerIndexAndPosition(2, finalP2Pos);
@@ -730,30 +820,43 @@ namespace HommClone.World
         {
             Transform dwCat = GetOrCreateCategory("[DWELLINGS & SHRINES]");
 
-            var creatures = new List<CreatureData>(Resources.FindObjectsOfTypeAll<CreatureData>());
-            var havenT1 = creatures.Find(c => c != null && c.FactionType == Faction.Haven && c.Tier == 1);
-            var necroT1 = creatures.Find(c => c != null && c.FactionType == Faction.Necropolis && c.Tier == 1);
+            var creatures = SaveSystem.GetAllCreatures();
+            if (creatures == null || creatures.Count == 0)
+            {
+                creatures = new List<CreatureData>(Resources.FindObjectsOfTypeAll<CreatureData>());
+            }
 
-            // Haven Outpost near P1
-            if (havenT1 != null)
+            var gdm = GameDataManager.Instance;
+            Faction p1Faction = (gdm != null && gdm.player1Hero != null) ? gdm.player1Hero.faction : Faction.Haven;
+            Faction p2Faction = (gdm != null && gdm.player2Hero != null) ? gdm.player2Hero.faction : Faction.Necropolis;
+
+            CreatureData p1T1 = creatures.Find(c => c != null && c.FactionType == p1Faction && c.Tier == 1)
+                             ?? creatures.Find(c => c != null && c.FactionType == p1Faction);
+            CreatureData p2T1 = creatures.Find(c => c != null && c.FactionType == p2Faction && c.Tier == 1)
+                             ?? creatures.Find(c => c != null && c.FactionType == p2Faction);
+
+            // Player 1 Side Outpost (matches P1 chosen faction)
+            if (p1T1 != null)
             {
                 Vector2Int dPos = new Vector2Int(p1Town.x + 3, p1Town.y + 1);
                 occupied.Add(dPos);
-                GameObject dwObj = new GameObject($"Dwelling_PeasantHut [X:{dPos.x}, Y:{dPos.y}]");
+                string dName = p1Faction == Faction.Necropolis ? "Ancient Crypt" : "Peasant Hut";
+                GameObject dwObj = new GameObject($"Dwelling_P1_{p1Faction} [X:{dPos.x}, Y:{dPos.y}]");
                 dwObj.transform.SetParent(dwCat, false);
                 var dw = dwObj.AddComponent<WorldAdventureDwelling>();
-                dw.Initialize(havenT1, 20, 15, 22, dPos, "Peasant Hut");
+                dw.Initialize(p1T1, 20, 15, 22, dPos, dName);
             }
 
-            // Necropolis Crypt near P2
-            if (necroT1 != null)
+            // Player 2 Side Outpost (matches P2 chosen faction)
+            if (p2T1 != null)
             {
                 Vector2Int dPos = new Vector2Int(p2Town.x - 3, p2Town.y - 1);
                 occupied.Add(dPos);
-                GameObject dwObj = new GameObject($"Dwelling_AncientCrypt [X:{dPos.x}, Y:{dPos.y}]");
+                string dName = p2Faction == Faction.Necropolis ? "Ancient Crypt" : "Peasant Hut";
+                GameObject dwObj = new GameObject($"Dwelling_P2_{p2Faction} [X:{dPos.x}, Y:{dPos.y}]");
                 dwObj.transform.SetParent(dwCat, false);
                 var dw = dwObj.AddComponent<WorldAdventureDwelling>();
-                dw.Initialize(necroT1, 25, 20, 22, dPos, "Ancient Crypt");
+                dw.Initialize(p2T1, 25, 20, 22, dPos, dName);
             }
         }
 

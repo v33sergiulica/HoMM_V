@@ -438,6 +438,20 @@ namespace HommClone.World
             return playerIndex == 2 ? player2Resources : player1Resources;
         }
 
+        public static string GetDefaultHeroName(Faction faction, int playerIndex)
+        {
+            if (faction == Faction.Haven) return playerIndex == 2 ? "Lady Isabel" : "Lord Christian";
+            if (faction == Faction.Necropolis) return playerIndex == 2 ? "Lord Haart" : "Arch-Lich Sandro";
+            return playerIndex == 2 ? $"{faction} Warlord" : $"{faction} Champion";
+        }
+
+        public static string GetDefaultTownName(Faction faction, int playerIndex)
+        {
+            if (faction == Faction.Haven) return playerIndex == 2 ? "Haven Bastion" : "Haven Citadel";
+            if (faction == Faction.Necropolis) return playerIndex == 2 ? "Necropolis Stronghold" : "Necropolis Citadel";
+            return playerIndex == 2 ? $"{faction} Stronghold" : $"{faction} Citadel";
+        }
+
         public void ResetToNewGame(WorldMapPreset preset, int seed, Faction p1Faction, Faction p2Faction, GameMode mode = GameMode.Hotseat, bool isHard = false)
         {
             gameMode = mode;
@@ -466,6 +480,10 @@ namespace HommClone.World
 
             player1Resources = new PlayerResources { gold = startingGold, wood = startingRes, ore = startingRes, gems = isHard ? 2 : 5 };
             player2Resources = new PlayerResources { gold = startingGold, wood = startingRes, ore = startingRes, gems = isHard ? 2 : 5 };
+
+            // Rebuild heroes, starter armies, and clear stale towns/mines/fog for the newly chosen P1 & P2 factions
+            ResetSavedState();
+            _hasInitializedArmiesOnce = true;
         }
 
         public int GetPlayerGold(int playerIndex)
@@ -491,10 +509,10 @@ namespace HommClone.World
             Faction p1Faction = player1Faction;
             Faction p2Faction = player2Faction;
 
-            // Setup Default Heroes
+            // Setup faction-accurate, uniquely named Heroes (supports mirror matches like Necro vs Necro / Haven vs Haven)
             player1Hero = new HeroData
             {
-                heroName = p1Faction == Faction.Haven ? "Lord Christian" : $"{p1Faction} Hero",
+                heroName = GetDefaultHeroName(p1Faction, 1),
                 faction = p1Faction,
                 nativeTownId = "town_p1",
                 level = 1,
@@ -510,7 +528,7 @@ namespace HommClone.World
 
             player2Hero = new HeroData
             {
-                heroName = p2Faction == Faction.Necropolis ? "Sandro" : $"{p2Faction} Hero",
+                heroName = GetDefaultHeroName(p2Faction, 2),
                 faction = p2Faction,
                 nativeTownId = "town_p2",
                 level = 1,
@@ -524,19 +542,68 @@ namespace HommClone.World
                 worldPosition = new Vector2Int(-1, -1)
             };
 
+            EquipDefaultStarterArtifacts();
             PopulateStarterArmy(player1Hero, p1Faction);
             PopulateStarterArmy(player2Hero, p2Faction);
         }
 
+        private void EquipDefaultStarterArtifacts()
+        {
+            if (player1Hero != null && player1Hero.backpack.Count == 0 && player1Hero.equippedArtifacts.Count == 0)
+            {
+                player1Hero.EquipArtifact(HommClone.Artifacts.ArtifactCatalog.GetArtifactById("sword_might"));
+                player1Hero.EquipArtifact(HommClone.Artifacts.ArtifactCatalog.GetArtifactById("shield_dead"));
+                player1Hero.EquipArtifact(HommClone.Artifacts.ArtifactCatalog.GetArtifactById("lion_helm"));
+                player1Hero.backpack.Add(HommClone.Artifacts.ArtifactCatalog.GetArtifactById("boots_speed"));
+                player1Hero.backpack.Add(HommClone.Artifacts.ArtifactCatalog.GetArtifactById("lion_blade"));
+                player1Hero.backpack.Add(HommClone.Artifacts.ArtifactCatalog.GetArtifactById("lion_armor"));
+            }
+
+            if (player2Hero != null && player2Hero.backpack.Count == 0 && player2Hero.equippedArtifacts.Count == 0)
+            {
+                player2Hero.EquipArtifact(HommClone.Artifacts.ArtifactCatalog.GetArtifactById("staff_magius"));
+                player2Hero.EquipArtifact(HommClone.Artifacts.ArtifactCatalog.GetArtifactById("crown_knowledge"));
+                player2Hero.EquipArtifact(HommClone.Artifacts.ArtifactCatalog.GetArtifactById("amulet_life"));
+            }
+        }
+
         public void PopulateStarterArmy(HeroData hero, Faction faction)
         {
-            var creatures = new List<CreatureData>(Resources.FindObjectsOfTypeAll<CreatureData>());
+            if (hero == null) return;
+            if (hero.army == null) hero.army = new List<ArmySlot>();
+
+            var creatures = SaveSystem.GetAllCreatures();
+            if (creatures == null || creatures.Count == 0)
+            {
+                creatures = new List<CreatureData>(Resources.LoadAll<CreatureData>(""));
+                if (creatures.Count == 0)
+                {
+                    creatures.AddRange(Resources.FindObjectsOfTypeAll<CreatureData>());
+                }
+            }
+
+            // Prefer base (non-upgraded) faction creatures sorted by tier
             var factionCreatures = creatures.FindAll(c => c != null && c.FactionType == faction);
-            factionCreatures.Sort((a, b) => a.Tier.CompareTo(b.Tier));
+            factionCreatures.Sort((a, b) =>
+            {
+                int tierCmp = a.Tier.CompareTo(b.Tier);
+                if (tierCmp != 0) return tierCmp;
+                return UI.MedievalUITheme.GetUpgradeRank(a).CompareTo(UI.MedievalUITheme.GetUpgradeRank(b));
+            });
 
             hero.army.Clear();
-            if (factionCreatures.Count > 0) hero.army.Add(new ArmySlot(factionCreatures[0], 20));
-            if (factionCreatures.Count > 1) hero.army.Add(new ArmySlot(factionCreatures[1], 10));
+
+            CreatureData t1 = factionCreatures.FirstOrDefault(c => c.Tier == 1) ?? (factionCreatures.Count > 0 ? factionCreatures[0] : null);
+            CreatureData t2 = factionCreatures.FirstOrDefault(c => c.Tier == 2 && c != t1) ?? factionCreatures.FirstOrDefault(c => c != t1);
+
+            if (t1 == null && creatures.Count > 0)
+            {
+                string keyword = faction == Faction.Necropolis ? "skeleton" : "peasant";
+                t1 = creatures.FirstOrDefault(c => c != null && c.CreatureName.ToLowerInvariant().Contains(keyword)) ?? creatures[0];
+            }
+
+            if (t1 != null) hero.army.Add(new ArmySlot(t1, 20));
+            if (t2 != null) hero.army.Add(new ArmySlot(t2, 10));
         }
 
         [System.Serializable]
@@ -612,11 +679,11 @@ namespace HommClone.World
             if (worldTowns == null) worldTowns = new List<HommClone.Towns.TownData>();
             if (worldTowns.Count == 0)
             {
-                var town1 = new HommClone.Towns.TownData("town_p1", "Haven Citadel", Creatures.Faction.Haven, 1, new Vector2Int(5, 5));
-                var town2 = new HommClone.Towns.TownData("town_p2", "Necropolis Necro-Hold", Creatures.Faction.Necropolis, 2, new Vector2Int(15, 15));
+                var town1 = new HommClone.Towns.TownData("town_p1", GetDefaultTownName(player1Faction, 1), player1Faction, 1, new Vector2Int(5, 5));
+                var town2 = new HommClone.Towns.TownData("town_p2", GetDefaultTownName(player2Faction, 2), player2Faction, 2, new Vector2Int(15, 15));
                 worldTowns.Add(town1);
                 worldTowns.Add(town2);
-                Debug.Log("[GameDataManager] Initialized default towns: Haven Citadel (P1) & Necropolis Necro-Hold (P2)");
+                Debug.Log($"[GameDataManager] Initialized default towns: {town1.townName} (P1) & {town2.townName} (P2)");
             }
         }
 
@@ -773,12 +840,12 @@ namespace HommClone.World
             if (_hasInitializedArmiesOnce) return;
             _hasInitializedArmiesOnce = true;
 
-            player1Hero.heroName = "Lord Christian";
-            player1Hero.faction = HommClone.Creatures.Faction.Haven;
+            player1Hero.heroName = GetDefaultHeroName(player1Faction, 1);
+            player1Hero.faction = player1Faction;
             player1Hero.nativeTownId = "town_p1";
 
-            player2Hero.heroName = "Sandro the Necromancer";
-            player2Hero.faction = HommClone.Creatures.Faction.Necropolis;
+            player2Hero.heroName = GetDefaultHeroName(player2Faction, 2);
+            player2Hero.faction = player2Faction;
             player2Hero.nativeTownId = "town_p2";
 
             if (player1Hero.unlockedAdventureSkills == null) player1Hero.unlockedAdventureSkills = new List<string>();
@@ -790,58 +857,16 @@ namespace HommClone.World
             if (player2Hero.backpack == null) player2Hero.backpack = new List<HommClone.Artifacts.ArtifactData>();
 
             // Give starter artifacts for testing equipment and set bonuses
-            if (player1Hero.backpack.Count == 0 && player1Hero.equippedArtifacts.Count == 0)
+            EquipDefaultStarterArtifacts();
+
+            if (player1Hero.army.Count == 0)
             {
-                player1Hero.EquipArtifact(HommClone.Artifacts.ArtifactCatalog.GetArtifactById("sword_might"));
-                player1Hero.EquipArtifact(HommClone.Artifacts.ArtifactCatalog.GetArtifactById("shield_dead"));
-                player1Hero.EquipArtifact(HommClone.Artifacts.ArtifactCatalog.GetArtifactById("lion_helm")); // Equip Helm (+2 Morale) directly to test artifact morale!
-                player1Hero.backpack.Add(HommClone.Artifacts.ArtifactCatalog.GetArtifactById("boots_speed"));
-                player1Hero.backpack.Add(HommClone.Artifacts.ArtifactCatalog.GetArtifactById("lion_blade"));
-                player1Hero.backpack.Add(HommClone.Artifacts.ArtifactCatalog.GetArtifactById("lion_armor"));
+                PopulateStarterArmy(player1Hero, player1Faction);
             }
 
-            if (player2Hero.backpack.Count == 0 && player2Hero.equippedArtifacts.Count == 0)
+            if (player2Hero.army.Count == 0)
             {
-                player2Hero.EquipArtifact(HommClone.Artifacts.ArtifactCatalog.GetArtifactById("staff_magius"));
-                player2Hero.EquipArtifact(HommClone.Artifacts.ArtifactCatalog.GetArtifactById("crown_knowledge"));
-                player2Hero.EquipArtifact(HommClone.Artifacts.ArtifactCatalog.GetArtifactById("amulet_life")); // Equip Amulet (+1 Morale) directly
-            }
-
-            if (availableCreatures == null || availableCreatures.Count == 0)
-            {
-                availableCreatures = SaveSystem.GetAllCreatures();
-                if (availableCreatures == null || availableCreatures.Count == 0)
-                {
-                    availableCreatures = new List<CreatureData>(Resources.LoadAll<CreatureData>(""));
-                    if (availableCreatures.Count == 0)
-                    {
-                        availableCreatures.AddRange(Resources.FindObjectsOfTypeAll<CreatureData>());
-                    }
-                }
-            }
-
-            // Haven Starter Army (Player 1)
-            if (player1Hero.army.Count == 0 && availableCreatures != null && availableCreatures.Count > 0)
-            {
-                CreatureData tier1Data = availableCreatures.FirstOrDefault(c => c != null && (
-                    c.FactionType == HommClone.Creatures.Faction.Haven && (c.Tier == 1 || c.CreatureName.ToLower().Contains("peasant"))
-                ));
-                if (tier1Data == null) tier1Data = availableCreatures.FirstOrDefault(c => c != null && c.CreatureName.ToLower().Contains("peasant"));
-                if (tier1Data == null) tier1Data = availableCreatures[0];
-
-                player1Hero.army.Add(new ArmySlot(tier1Data, 20));
-            }
-
-            // Necropolis Starter Army (Player 2)
-            if (player2Hero.army.Count == 0 && availableCreatures != null && availableCreatures.Count > 0)
-            {
-                CreatureData necroT1 = availableCreatures.FirstOrDefault(c => c != null && (
-                    c.FactionType == HommClone.Creatures.Faction.Necropolis || c.CreatureName.ToLower().Contains("skeleton")
-                ));
-                if (necroT1 == null) necroT1 = availableCreatures.FirstOrDefault(c => c != null && c.name.ToLower().Contains("skeleton"));
-                if (necroT1 == null) necroT1 = availableCreatures[0];
-
-                player2Hero.army.Add(new ArmySlot(necroT1, 20));
+                PopulateStarterArmy(player2Hero, player2Faction);
             }
 
             if (player1Hero.knownSpells == null) player1Hero.knownSpells = new List<HommClone.Spells.Spell>();

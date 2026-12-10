@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.Rendering;
 using HommClone.Towns;
 
 namespace HommClone.World
@@ -23,6 +24,41 @@ namespace HommClone.World
         private bool[,] _p2Explored;
         private int _gridWidth = 25;
         private int _gridHeight = 25;
+        private readonly HashSet<Vector2Int> _lastVisibleTiles = new HashSet<Vector2Int>();
+
+        public event System.Action OnFogOfWarRefreshed;
+
+        public TileFogState GetTileFogState(Vector2Int pos)
+        {
+            if (!enableFogOfWar) return TileFogState.Visible;
+            if (pos.x < 0 || pos.x >= _gridWidth || pos.y < 0 || pos.y >= _gridHeight) return TileFogState.Unexplored;
+            if (_lastVisibleTiles.Contains(pos)) return TileFogState.Visible;
+
+            bool[,] explored = GetExploredGrid(GetLocalPlayerIndex());
+            if (explored != null && explored.GetLength(0) == _gridWidth && explored.GetLength(1) == _gridHeight && explored[pos.x, pos.y])
+            {
+                return TileFogState.Explored;
+            }
+            return TileFogState.Unexplored;
+        }
+
+        // Feathered bilinear Fog of War overlay plane (worldY = +0.13f, zero parallax, no collider, no shadows)
+        private const float FogPlaneWorldY = 0.13f;
+        private const int FogBorderPaddingTiles = 4;
+        private const int FogTexelsPerTile = 2;
+        private const float ExploredShroudAlpha = 0.0f; // Classic HoMM V: revealed terrain stays crystal clear; enemy heroes remain hidden unless Visible
+
+        private GameObject _fogPlaneObj;
+        private Mesh _fogMesh;
+        private MeshRenderer _fogPlaneRenderer;
+        private Texture2D _fogTexture;
+        private Material _fogMaterial;
+        private int _fogTexGridWidth = -1;
+        private int _fogTexGridHeight = -1;
+        private float _fogPlaneTileSize = -1f;
+        private float[] _fogAlphaRaw;
+        private float[] _fogAlphaTemp;
+        private Color32[] _fogPixels;
 
         public bool EnableFogOfWar
         {
@@ -51,6 +87,7 @@ namespace HommClone.World
                 GameDataManager.Instance.p1ExploredFog = GetExploredString(1);
                 GameDataManager.Instance.p2ExploredFog = GetExploredString(2);
             }
+            CleanupFogOverlay();
             if (Instance == this)
             {
                 Instance = null;
@@ -311,6 +348,8 @@ namespace HommClone.World
 
             // 1 & 2. Gather vision sources, mark directly visible tiles, and update explored status
             HashSet<Vector2Int> visibleTiles = RevealVisionIntoExplored(localPlayer, explored);
+            _lastVisibleTiles.Clear();
+            foreach (var vt in visibleTiles) _lastVisibleTiles.Add(vt);
 
             // 3. Apply Fog state to all grid tiles
             for (int x = 0; x < _gridWidth; x++)
@@ -337,11 +376,16 @@ namespace HommClone.World
                 }
             }
 
-            // 4. Update visibility of Dynamic Map Objects
+            // 4. Update feathered bilinear Fog of War overlay plane
+            UpdateFogOverlayTexture(grid, visibleTiles, explored);
+
+            // 5. Update visibility of Dynamic Map Objects & Obstacle Props
             UpdateEntitiesVisibility(visibleTiles, explored, localPlayer);
 
-            // 5. Persist explored fog to GameDataManager across scene transitions
+            // 6. Persist explored fog to GameDataManager across scene transitions
             SyncExploredToGameData();
+
+            OnFogOfWarRefreshed?.Invoke();
         }
 
         /// <summary>
@@ -526,6 +570,9 @@ namespace HommClone.World
                     SetObjectRenderersEnabled(t.gameObject, isDiscovered);
                 }
             }
+
+            // Stylized Terrain Obstacles (Trees & Boulders): Hidden when unexplored
+            WorldTerrainVisuals.Instance?.UpdateObstacleFogVisibility(explored, _gridWidth, _gridHeight);
         }
 
         private bool IsPosExplored(Vector2Int pos, bool[,] explored)
@@ -568,13 +615,261 @@ namespace HommClone.World
                 }
             }
 
-            // Show all entities
-            var allRenderers = FindObjectsByType<Renderer>(FindObjectsSortMode.None);
-            foreach (var r in allRenderers)
+            if (_fogPlaneRenderer != null)
             {
-                if (r != null) r.enabled = true;
+                _fogPlaneRenderer.enabled = false;
             }
+
+            // Show all gameplay entities & terrain props without touching hidden base tile cube renderers
+            foreach (var h in FindObjectsByType<WorldHero>(FindObjectsSortMode.None))
+                if (h != null) SetObjectRenderersEnabled(h.gameObject, true);
+            foreach (var m in FindObjectsByType<WorldMonsterStack>(FindObjectsSortMode.None))
+                if (m != null) SetObjectRenderersEnabled(m.gameObject, true);
+            foreach (var p in FindObjectsByType<WorldResourcePickable>(FindObjectsSortMode.None))
+                if (p != null) SetObjectRenderersEnabled(p.gameObject, true);
+            foreach (var c in FindObjectsByType<WorldTreasureChest>(FindObjectsSortMode.None))
+                if (c != null) SetObjectRenderersEnabled(c.gameObject, true);
+            foreach (var d in FindObjectsByType<WorldAdventureDwelling>(FindObjectsSortMode.None))
+                if (d != null) SetObjectRenderersEnabled(d.gameObject, true);
+            foreach (var s in FindObjectsByType<WorldSpellShrine>(FindObjectsSortMode.None))
+                if (s != null) SetObjectRenderersEnabled(s.gameObject, true);
+            foreach (var mine in FindObjectsByType<WorldMine>(FindObjectsSortMode.None))
+                if (mine != null) SetObjectRenderersEnabled(mine.gameObject, true);
+            foreach (var t in FindObjectsByType<WorldTown>(FindObjectsSortMode.None))
+                if (t != null) SetObjectRenderersEnabled(t.gameObject, true);
+
+            WorldTerrainVisuals.Instance?.RevealAllObstacles();
+            OnFogOfWarRefreshed?.Invoke();
         }
+
+        #region Feathered Bilinear Fog Overlay
+        private void EnsureFogOverlay(WorldGridManager grid)
+        {
+            if (grid == null) return;
+            int w = grid.Width;
+            int h = grid.Height;
+            float tileSize = grid.TileSize;
+            if (w <= 0 || h <= 0 || tileSize <= 0f) return;
+
+            if (_fogPlaneObj != null
+                && _fogTexture != null
+                && _fogMaterial != null
+                && _fogTexGridWidth == w
+                && _fogTexGridHeight == h
+                && Mathf.Approximately(_fogPlaneTileSize, tileSize))
+            {
+                return;
+            }
+
+            CleanupFogOverlay();
+
+            _fogTexGridWidth = w;
+            _fogTexGridHeight = h;
+            _fogPlaneTileSize = tileSize;
+
+            int paddedW = (w + FogBorderPaddingTiles * 2) * FogTexelsPerTile;
+            int paddedH = (h + FogBorderPaddingTiles * 2) * FogTexelsPerTile;
+
+            _fogTexture = new Texture2D(paddedW, paddedH, TextureFormat.RGBA32, mipChain: false)
+            {
+                name = "Tex_WorldFogOfWar_Bilinear",
+                filterMode = FilterMode.Bilinear,
+                wrapMode = TextureWrapMode.Clamp
+            };
+
+            _fogAlphaRaw = new float[paddedW * paddedH];
+            _fogAlphaTemp = new float[paddedW * paddedH];
+            _fogPixels = new Color32[paddedW * paddedH];
+
+            _fogMaterial = MaterialUtils.CreateURPTransparentUnlitMaterial(
+                "Mat_WorldFogOfWar_Overlay",
+                Color.white,
+                _fogTexture,
+                renderQueue: 3100
+            );
+
+            float minX = (-0.5f - FogBorderPaddingTiles) * tileSize;
+            float maxX = (w - 0.5f + FogBorderPaddingTiles) * tileSize;
+            float minZ = (-0.5f - FogBorderPaddingTiles) * tileSize;
+            float maxZ = (h - 0.5f + FogBorderPaddingTiles) * tileSize;
+
+            _fogMesh = new Mesh
+            {
+                name = "Mesh_WorldFogOfWar_Overlay"
+            };
+            _fogMesh.vertices = new Vector3[]
+            {
+                new Vector3(minX, FogPlaneWorldY, minZ),
+                new Vector3(minX, FogPlaneWorldY, maxZ),
+                new Vector3(maxX, FogPlaneWorldY, maxZ),
+                new Vector3(maxX, FogPlaneWorldY, minZ)
+            };
+            _fogMesh.normals = new Vector3[]
+            {
+                Vector3.up, Vector3.up, Vector3.up, Vector3.up
+            };
+            _fogMesh.uv = new Vector2[]
+            {
+                new Vector2(0f, 0f),
+                new Vector2(0f, 1f),
+                new Vector2(1f, 1f),
+                new Vector2(1f, 0f)
+            };
+            _fogMesh.triangles = new int[] { 0, 1, 2, 0, 2, 3 };
+            _fogMesh.RecalculateBounds();
+
+            _fogPlaneObj = new GameObject("[WORLD_FOG_OF_WAR_PLANE]");
+            _fogPlaneObj.transform.SetParent(transform, false);
+
+            MeshFilter mf = _fogPlaneObj.AddComponent<MeshFilter>();
+            mf.sharedMesh = _fogMesh;
+
+            _fogPlaneRenderer = _fogPlaneObj.AddComponent<MeshRenderer>();
+            _fogPlaneRenderer.sharedMaterial = _fogMaterial;
+            _fogPlaneRenderer.shadowCastingMode = ShadowCastingMode.Off;
+            _fogPlaneRenderer.receiveShadows = false;
+        }
+
+        private void UpdateFogOverlayTexture(WorldGridManager grid, HashSet<Vector2Int> visibleTiles, bool[,] explored)
+        {
+            EnsureFogOverlay(grid);
+            if (_fogTexture == null || _fogPixels == null || _fogPlaneRenderer == null) return;
+
+            _fogPlaneRenderer.enabled = true;
+
+            int texW = _fogTexture.width;
+            int texH = _fogTexture.height;
+            int padTexels = FogBorderPaddingTiles * FogTexelsPerTile;
+
+            // Fill entire padded canvas with solid black fog (alpha = 1.0)
+            for (int i = 0; i < _fogAlphaRaw.Length; i++)
+            {
+                _fogAlphaRaw[i] = 1.0f;
+            }
+
+            // Stamp interior tile visibility into the 2x2 sub-texels per tile
+            for (int x = 0; x < _gridWidth; x++)
+            {
+                int baseTx = padTexels + x * FogTexelsPerTile;
+                for (int y = 0; y < _gridHeight; y++)
+                {
+                    Vector2Int pos = new Vector2Int(x, y);
+                    float alpha;
+                    if (visibleTiles != null && visibleTiles.Contains(pos))
+                    {
+                        alpha = 0.0f;
+                    }
+                    else if (explored != null && explored[x, y])
+                    {
+                        alpha = ExploredShroudAlpha;
+                    }
+                    else
+                    {
+                        alpha = 1.0f;
+                    }
+
+                    int baseTy = padTexels + y * FogTexelsPerTile;
+                    for (int oy = 0; oy < FogTexelsPerTile; oy++)
+                    {
+                        int rowOffset = (baseTy + oy) * texW;
+                        for (int ox = 0; ox < FogTexelsPerTile; ox++)
+                        {
+                            _fogAlphaRaw[rowOffset + baseTx + ox] = alpha;
+                        }
+                    }
+                }
+            }
+
+            // Separable 1-pass feather blur [0.25, 0.50, 0.25] for soft organic HoMM V fog edges
+            // Horizontal pass -> _fogAlphaTemp
+            for (int ty = 0; ty < texH; ty++)
+            {
+                int row = ty * texW;
+                _fogAlphaTemp[row] = 1.0f;
+                _fogAlphaTemp[row + texW - 1] = 1.0f;
+                for (int tx = 1; tx < texW - 1; tx++)
+                {
+                    _fogAlphaTemp[row + tx] =
+                        _fogAlphaRaw[row + tx - 1] * 0.25f +
+                        _fogAlphaRaw[row + tx] * 0.50f +
+                        _fogAlphaRaw[row + tx + 1] * 0.25f;
+                }
+            }
+
+            // Vertical pass + pack RGBA32 (#060608 obsidian RGB + feathered alpha)
+            const byte fogR = 6;
+            const byte fogG = 6;
+            const byte fogB = 8;
+
+            for (int ty = 0; ty < texH; ty++)
+            {
+                int row = ty * texW;
+                bool isOuterY = ty == 0 || ty == texH - 1;
+                for (int tx = 0; tx < texW; tx++)
+                {
+                    float smoothedAlpha;
+                    if (isOuterY || tx == 0 || tx == texW - 1)
+                    {
+                        smoothedAlpha = 1.0f;
+                    }
+                    else
+                    {
+                        smoothedAlpha =
+                            _fogAlphaTemp[(ty - 1) * texW + tx] * 0.25f +
+                            _fogAlphaTemp[row + tx] * 0.50f +
+                            _fogAlphaTemp[(ty + 1) * texW + tx] * 0.25f;
+                    }
+
+                    // Keep outer perimeter margin firmly black so map borders melt smoothly into #060608 void
+                    if (tx < padTexels - 1 || tx >= texW - padTexels + 1 || ty < padTexels - 1 || ty >= texH - padTexels + 1)
+                    {
+                        smoothedAlpha = 1.0f;
+                    }
+
+                    byte a = (byte)Mathf.Clamp(Mathf.RoundToInt(smoothedAlpha * 255f), 0, 255);
+                    _fogPixels[row + tx] = new Color32(fogR, fogG, fogB, a);
+                }
+            }
+
+            _fogTexture.SetPixels32(_fogPixels);
+            _fogTexture.Apply(updateMipmaps: false, makeNoLongerReadable: false);
+        }
+
+        private void CleanupFogOverlay()
+        {
+            if (_fogPlaneObj != null)
+            {
+                if (Application.isPlaying) Destroy(_fogPlaneObj);
+                else DestroyImmediate(_fogPlaneObj);
+                _fogPlaneObj = null;
+                _fogPlaneRenderer = null;
+            }
+            if (_fogMesh != null)
+            {
+                if (Application.isPlaying) Destroy(_fogMesh);
+                else DestroyImmediate(_fogMesh);
+                _fogMesh = null;
+            }
+            if (_fogMaterial != null)
+            {
+                if (Application.isPlaying) Destroy(_fogMaterial);
+                else DestroyImmediate(_fogMaterial);
+                _fogMaterial = null;
+            }
+            if (_fogTexture != null)
+            {
+                if (Application.isPlaying) Destroy(_fogTexture);
+                else DestroyImmediate(_fogTexture);
+                _fogTexture = null;
+            }
+            _fogTexGridWidth = -1;
+            _fogTexGridHeight = -1;
+            _fogPlaneTileSize = -1f;
+            _fogAlphaRaw = null;
+            _fogAlphaTemp = null;
+            _fogPixels = null;
+        }
+        #endregion
 
         public string GetExploredString(int playerIndex)
         {
