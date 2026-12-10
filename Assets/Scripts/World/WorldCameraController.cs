@@ -27,6 +27,18 @@ namespace HommClone.World
         private void Awake()
         {
             _currentZoomHeight = Mathf.Clamp(defaultOffset.y, minZoom, maxZoom);
+            ApplyObsidianCameraBackdrop();
+        }
+
+        private void ApplyObsidianCameraBackdrop()
+        {
+            if (_cam == null) _cam = GetComponent<Camera>();
+            if (_cam == null) _cam = Camera.main;
+            if (_cam != null)
+            {
+                _cam.clearFlags = CameraClearFlags.SolidColor;
+                _cam.backgroundColor = new Color(0.0235f, 0.0235f, 0.0314f, 1f); // #060608 obsidian black
+            }
         }
 
         private Vector3 GetCurrentOffset()
@@ -37,8 +49,7 @@ namespace HommClone.World
 
         private void Start()
         {
-            _cam = GetComponent<Camera>();
-            if (_cam == null) _cam = Camera.main;
+            ApplyObsidianCameraBackdrop();
             _currentZoomHeight = Mathf.Clamp(defaultOffset.y, minZoom, maxZoom);
 
             if (targetHero == null)

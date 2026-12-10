@@ -1,4 +1,5 @@
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace HommClone.World
 {
@@ -49,11 +50,14 @@ namespace HommClone.World
         private Renderer _tileRenderer;
         private Color _baseColor;
         private TileFogState _fogState = TileFogState.Visible;
+        private bool _useContinuousGround = false;
+        private Renderer _highlightRenderer;
 
         public Vector2Int GridPosition => gridPosition;
         public WorldTileType TileType => tileType;
         public WorldObjectType ObjectType { get => objectType; set => objectType = value; }
         public TileFogState FogState => _fogState;
+        public bool UseContinuousGround => _useContinuousGround;
 
         public bool IsPassable => tileType != WorldTileType.Water && tileType != WorldTileType.Mountain;
 
@@ -114,14 +118,81 @@ namespace HommClone.World
             }
         }
 
+        public void SetUseContinuousGround(bool useContinuousGround)
+        {
+            _useContinuousGround = useContinuousGround;
+            EnsureComponents();
+            if (_tileRenderer != null)
+            {
+                _tileRenderer.enabled = !_useContinuousGround;
+            }
+            if (!_useContinuousGround && _highlightRenderer != null)
+            {
+                _highlightRenderer.enabled = false;
+            }
+        }
+
         public void ApplyTerrainStyling()
         {
             EnsureComponents();
             if (_tileRenderer != null)
             {
+                if (_useContinuousGround)
+                {
+                    _tileRenderer.enabled = false;
+                    return;
+                }
                 Material terrainMat = MaterialUtils.GetTerrainMaterial(tileType);
                 _tileRenderer.sharedMaterial = terrainMat;
             }
+        }
+
+        private Renderer EnsureHighlightOverlay()
+        {
+            if (_highlightRenderer != null) return _highlightRenderer;
+
+            GameObject quad = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            quad.name = "PathHighlightQuad";
+
+            Collider col = quad.GetComponent<Collider>();
+            if (col != null)
+            {
+                col.enabled = false;
+                if (Application.isPlaying) Destroy(col);
+                else DestroyImmediate(col);
+            }
+
+            quad.transform.SetParent(transform, false);
+            float sy = Mathf.Abs(transform.lossyScale.y) > 0.001f ? transform.lossyScale.y : 1f;
+            float localY = (0.108f - transform.position.y) / sy;
+            quad.transform.localPosition = new Vector3(0f, localY, 0f);
+            quad.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+            quad.transform.localScale = new Vector3(0.76f, 0.76f, 1f);
+
+            MeshRenderer mr = quad.GetComponent<MeshRenderer>();
+            if (mr != null)
+            {
+                mr.sharedMaterial = MaterialUtils.GetPathHighlightMaterial();
+                mr.shadowCastingMode = ShadowCastingMode.Off;
+                mr.receiveShadows = false;
+                mr.enabled = false;
+            }
+
+            _highlightRenderer = mr;
+            return _highlightRenderer;
+        }
+
+        private void ShowContinuousHighlight(Color color)
+        {
+            Renderer overlay = EnsureHighlightOverlay();
+            if (overlay == null) return;
+
+            overlay.enabled = true;
+            MaterialPropertyBlock block = new MaterialPropertyBlock();
+            overlay.GetPropertyBlock(block);
+            block.SetColor("_BaseColor", color);
+            block.SetColor("_Color", color);
+            overlay.SetPropertyBlock(block);
         }
 
         public void HighlightAsPath(PathTileState state)
@@ -139,6 +210,13 @@ namespace HommClone.World
                 case PathTileState.OutOfRange:
                     pathColor = new Color(0.45f, 0.48f, 0.55f, 1f); // Neutral Dim Slate
                     break;
+            }
+
+            if (_useContinuousGround)
+            {
+                Color overlayColor = new Color(pathColor.r, pathColor.g, pathColor.b, 0.56f);
+                ShowContinuousHighlight(overlayColor);
+                return;
             }
 
             EnsureComponents();
@@ -161,7 +239,14 @@ namespace HommClone.World
         {
             if (!IsPassable) return;
             Color hoverColor = isValid ? new Color(0.2f, 0.85f, 1f, 1f) : new Color(1f, 0.25f, 0.25f, 1f);
-            
+
+            if (_useContinuousGround)
+            {
+                Color overlayColor = new Color(hoverColor.r, hoverColor.g, hoverColor.b, 0.50f);
+                ShowContinuousHighlight(overlayColor);
+                return;
+            }
+
             EnsureComponents();
             if (_tileRenderer != null)
             {
@@ -179,6 +264,12 @@ namespace HommClone.World
             EnsureComponents();
             if (_tileRenderer == null) return;
 
+            if (_useContinuousGround)
+            {
+                _tileRenderer.enabled = false;
+                return;
+            }
+
             if (state == TileFogState.Unexplored)
             {
                 _tileRenderer.sharedMaterial = MaterialUtils.GetUnexploredFogMaterial();
@@ -193,6 +284,10 @@ namespace HommClone.World
 
         public void ResetHighlight()
         {
+            if (_highlightRenderer != null)
+            {
+                _highlightRenderer.enabled = false;
+            }
             ApplyTerrainStyling();
             SetFogState(_fogState);
         }

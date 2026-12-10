@@ -9,6 +9,96 @@ namespace HommClone.World
         private static readonly Dictionary<WorldTileType, Material> _terrainMaterials = new Dictionary<WorldTileType, Material>();
         private static Material _templateMaterial;
         private static Material _unexploredFogMaterial;
+        private static Material _pathHighlightMaterial;
+
+        /// <summary>
+        /// Creates a Unity 6 URP alpha-blended Unlit material (with Sprites/Default fallback).
+        /// Caller owns the returned Material instance and is responsible for destroying it.
+        /// </summary>
+        public static Material CreateURPTransparentUnlitMaterial(string matName, Color tint, Texture mainTex = null, int renderQueue = 3050)
+        {
+            Shader shader = Shader.Find("Universal Render Pipeline/Unlit")
+                         ?? Shader.Find("Sprites/Default")
+                         ?? Shader.Find("Unlit/Transparent");
+
+            Material mat = shader != null ? new Material(shader) : new Material(GetTemplateMaterial());
+            mat.name = string.IsNullOrEmpty(matName) ? "Mat_URP_TransparentUnlit" : matName;
+
+            if (mat.HasProperty("_Surface")) mat.SetFloat("_Surface", 1f); // Transparent
+            if (mat.HasProperty("_Blend")) mat.SetFloat("_Blend", 0f);     // Alpha
+            if (mat.HasProperty("_SrcBlend")) mat.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
+            if (mat.HasProperty("_DstBlend")) mat.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+            if (mat.HasProperty("_SrcBlendAlpha")) mat.SetFloat("_SrcBlendAlpha", (float)UnityEngine.Rendering.BlendMode.One);
+            if (mat.HasProperty("_DstBlendAlpha")) mat.SetFloat("_DstBlendAlpha", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+            if (mat.HasProperty("_ZWrite")) mat.SetFloat("_ZWrite", 0f);
+            if (mat.HasProperty("_AlphaClip")) mat.SetFloat("_AlphaClip", 0f);
+            if (mat.HasProperty("_Cull")) mat.SetFloat("_Cull", (float)UnityEngine.Rendering.CullMode.Back);
+
+            mat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+            mat.DisableKeyword("_ALPHATEST_ON");
+            mat.DisableKeyword("_ALPHAPREMULTIPLY_ON");
+            mat.DisableKeyword("_ALPHAMODULATE_ON");
+
+            mat.SetOverrideTag("RenderType", "Transparent");
+            mat.renderQueue = renderQueue;
+
+            if (mat.HasProperty("_BaseMap")) mat.SetTexture("_BaseMap", mainTex);
+            if (mat.HasProperty("_MainTex")) mat.SetTexture("_MainTex", mainTex);
+            if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", tint);
+            if (mat.HasProperty("_Color")) mat.SetColor("_Color", tint);
+
+            return mat;
+        }
+
+        /// <summary>
+        /// Creates a Unity 6 URP opaque Lit material (with Simple Lit / Unlit fallbacks so it never renders magenta).
+        /// Caller owns the returned Material instance and is responsible for destroying it.
+        /// </summary>
+        public static Material CreateURPLitMaterial(string matName, Color baseColor, Texture mainTex = null, float smoothness = 0.14f, float metallic = 0f)
+        {
+            Shader shader = Shader.Find("Universal Render Pipeline/Lit")
+                         ?? Shader.Find("Universal Render Pipeline/Simple Lit")
+                         ?? Shader.Find("Universal Render Pipeline/Unlit");
+
+            Material mat;
+            if (shader != null)
+            {
+                mat = new Material(shader);
+            }
+            else
+            {
+                Material template = GetTemplateMaterial();
+                mat = template != null ? new Material(template) : new Material(Shader.Find("Sprites/Default"));
+            }
+
+            mat.name = string.IsNullOrEmpty(matName) ? "Mat_URP_Lit" : matName;
+
+            if (mat.HasProperty("_Surface")) mat.SetFloat("_Surface", 0f); // Opaque
+            if (mat.HasProperty("_ZWrite")) mat.SetFloat("_ZWrite", 1f);
+            if (mat.HasProperty("_BaseMap")) mat.SetTexture("_BaseMap", mainTex);
+            if (mat.HasProperty("_MainTex")) mat.SetTexture("_MainTex", mainTex);
+            if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", baseColor);
+            if (mat.HasProperty("_Color")) mat.SetColor("_Color", baseColor);
+            if (mat.HasProperty("_Smoothness")) mat.SetFloat("_Smoothness", smoothness);
+            if (mat.HasProperty("_Glossiness")) mat.SetFloat("_Glossiness", smoothness);
+            if (mat.HasProperty("_Metallic")) mat.SetFloat("_Metallic", metallic);
+            if (mat.HasProperty("_SpecularHighlights")) mat.SetFloat("_SpecularHighlights", 1f);
+
+            return mat;
+        }
+
+        public static Material GetPathHighlightMaterial()
+        {
+            if (_pathHighlightMaterial != null) return _pathHighlightMaterial;
+
+            _pathHighlightMaterial = CreateURPTransparentUnlitMaterial(
+                "Mat_WorldTile_PathHighlight",
+                new Color(0.15f, 0.78f, 1f, 0.55f),
+                mainTex: null,
+                renderQueue: 3050
+            );
+            return _pathHighlightMaterial;
+        }
 
         public static Material GetUnexploredFogMaterial()
         {

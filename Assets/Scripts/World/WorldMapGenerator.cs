@@ -312,6 +312,7 @@ namespace HommClone.World
         {
             if (_gridManager == null) _gridManager = FindFirstObjectByType<WorldGridManager>();
             if (_gridManager != null) _gridManager.ClearWorldGrid();
+            WorldTerrainVisuals.Instance?.CleanupRuntimeVisuals();
 
             ClearExistingWorldEntities();
 
@@ -430,6 +431,7 @@ namespace HommClone.World
             }
 
             _gridManager.InitializeGrid();
+            WorldTerrainVisuals.GetOrCreate(_gridManager).RebuildVisuals(_gridManager, finalSeed);
 
             HashSet<Vector2Int> occupiedTiles = new HashSet<Vector2Int>(roadTiles);
             foreach (var m in mountainTiles) occupiedTiles.Add(m);
