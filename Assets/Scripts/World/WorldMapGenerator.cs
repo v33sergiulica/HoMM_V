@@ -59,6 +59,7 @@ namespace HommClone.World
         {
             if (Instance == this)
             {
+                WorldPropVisuals.CleanupRuntimeAssets();
                 Instance = null;
             }
         }
@@ -313,6 +314,7 @@ namespace HommClone.World
             if (_gridManager == null) _gridManager = FindFirstObjectByType<WorldGridManager>();
             if (_gridManager != null) _gridManager.ClearWorldGrid();
             WorldTerrainVisuals.Instance?.CleanupRuntimeVisuals();
+            WorldPropVisuals.CleanupRuntimeAssets();
 
             ClearExistingWorldEntities();
 
@@ -395,6 +397,12 @@ namespace HommClone.World
             HashSet<Vector2Int> mountainTiles = BuildMountainBorders(mapSize, roadTiles, p1TownPos, p2TownPos);
             HashSet<Vector2Int> waterTiles = BuildRiversAndLakes(mapSize, roadTiles, mountainTiles, p1TownPos, p2TownPos);
 
+            var gdmBiome = GameDataManager.Instance;
+            Faction p1BiomeFaction = gdmBiome != null ? gdmBiome.player1Faction : Faction.Haven;
+            Faction p2BiomeFaction = gdmBiome != null ? gdmBiome.player2Faction : Faction.Necropolis;
+            WorldTileType p1BaseTerrain = p1BiomeFaction == Faction.Necropolis ? WorldTileType.Dirt : WorldTileType.Grass;
+            WorldTileType p2BaseTerrain = p2BiomeFaction == Faction.Necropolis ? WorldTileType.Dirt : WorldTileType.Grass;
+
             for (int x = 0; x < mapSize; x++)
             {
                 for (int y = 0; y < mapSize; y++)
@@ -407,10 +415,10 @@ namespace HommClone.World
                     else if (waterTiles.Contains(pos)) terrain = WorldTileType.Water;
                     else
                     {
-                        // Haven side (bottom-left) vs Necropolis side (top-right)
+                        // Match each player's territory biome to their chosen faction (supports mirror & swapped matches)
                         float distToP1 = Vector2Int.Distance(pos, p1TownPos);
                         float distToP2 = Vector2Int.Distance(pos, p2TownPos);
-                        terrain = (distToP1 <= distToP2) ? WorldTileType.Grass : WorldTileType.Dirt;
+                        terrain = (distToP1 <= distToP2) ? p1BaseTerrain : p2BaseTerrain;
                     }
 
                     Vector3 worldPos = _gridManager.GridToWorldPosition(pos);
@@ -606,12 +614,15 @@ namespace HommClone.World
         private void SpawnTowns(Vector2Int p1Pos, Vector2Int p2Pos, bool preserveExistingTownData = false)
         {
             var gdm = GameDataManager.GetOrCreateInstance();
-            Faction p1Faction = (gdm != null && gdm.player1Hero != null) ? gdm.player1Hero.faction : Faction.Haven;
-            Faction p2Faction = (gdm != null && gdm.player2Hero != null) ? gdm.player2Hero.faction : Faction.Necropolis;
+            Faction p1Faction = gdm != null ? gdm.player1Faction : Faction.Haven;
+            Faction p2Faction = gdm != null ? gdm.player2Faction : Faction.Necropolis;
+            if (gdm != null && gdm.player1Hero != null) p1Faction = gdm.player1Hero.faction;
+            if (gdm != null && gdm.player2Hero != null) p2Faction = gdm.player2Hero.faction;
+
             int p1Owner = 1;
             int p2Owner = 2;
-            string p1Name = $"{p1Faction} Citadel";
-            string p2Name = $"{p2Faction} Stronghold";
+            string p1Name = GameDataManager.GetDefaultTownName(p1Faction, 1);
+            string p2Name = GameDataManager.GetDefaultTownName(p2Faction, 2);
 
             if (gdm != null)
             {
@@ -678,12 +689,19 @@ namespace HommClone.World
                 if (gdm.player2Hero != null) gdm.player2Hero.worldPosition = finalP2Pos;
             }
 
-            GameObject h1Obj = new GameObject($"Hero_P1_LordChristian [X:{finalP1Pos.x}, Y:{finalP1Pos.y}]");
+            string p1HeroLabel = (gdm != null && gdm.player1Hero != null && !string.IsNullOrEmpty(gdm.player1Hero.heroName))
+                ? gdm.player1Hero.heroName.Replace(" ", "")
+                : "LordChristian";
+            string p2HeroLabel = (gdm != null && gdm.player2Hero != null && !string.IsNullOrEmpty(gdm.player2Hero.heroName))
+                ? gdm.player2Hero.heroName.Replace(" ", "")
+                : "Sandro";
+
+            GameObject h1Obj = new GameObject($"Hero_P1_{p1HeroLabel} [X:{finalP1Pos.x}, Y:{finalP1Pos.y}]");
             h1Obj.transform.SetParent(heroCat, false);
             WorldHero p1Hero = h1Obj.AddComponent<WorldHero>();
             p1Hero.SetPlayerIndexAndPosition(1, finalP1Pos);
 
-            GameObject h2Obj = new GameObject($"Hero_P2_Sandro [X:{finalP2Pos.x}, Y:{finalP2Pos.y}]");
+            GameObject h2Obj = new GameObject($"Hero_P2_{p2HeroLabel} [X:{finalP2Pos.x}, Y:{finalP2Pos.y}]");
             h2Obj.transform.SetParent(heroCat, false);
             WorldHero p2Hero = h2Obj.AddComponent<WorldHero>();
             p2Hero.SetPlayerIndexAndPosition(2, finalP2Pos);
@@ -732,30 +750,43 @@ namespace HommClone.World
         {
             Transform dwCat = GetOrCreateCategory("[DWELLINGS & SHRINES]");
 
-            var creatures = new List<CreatureData>(Resources.FindObjectsOfTypeAll<CreatureData>());
-            var havenT1 = creatures.Find(c => c != null && c.FactionType == Faction.Haven && c.Tier == 1);
-            var necroT1 = creatures.Find(c => c != null && c.FactionType == Faction.Necropolis && c.Tier == 1);
+            var creatures = SaveSystem.GetAllCreatures();
+            if (creatures == null || creatures.Count == 0)
+            {
+                creatures = new List<CreatureData>(Resources.FindObjectsOfTypeAll<CreatureData>());
+            }
 
-            // Haven Outpost near P1
-            if (havenT1 != null)
+            var gdm = GameDataManager.Instance;
+            Faction p1Faction = (gdm != null && gdm.player1Hero != null) ? gdm.player1Hero.faction : Faction.Haven;
+            Faction p2Faction = (gdm != null && gdm.player2Hero != null) ? gdm.player2Hero.faction : Faction.Necropolis;
+
+            CreatureData p1T1 = creatures.Find(c => c != null && c.FactionType == p1Faction && c.Tier == 1)
+                             ?? creatures.Find(c => c != null && c.FactionType == p1Faction);
+            CreatureData p2T1 = creatures.Find(c => c != null && c.FactionType == p2Faction && c.Tier == 1)
+                             ?? creatures.Find(c => c != null && c.FactionType == p2Faction);
+
+            // Player 1 Side Outpost (matches P1 chosen faction)
+            if (p1T1 != null)
             {
                 Vector2Int dPos = new Vector2Int(p1Town.x + 3, p1Town.y + 1);
                 occupied.Add(dPos);
-                GameObject dwObj = new GameObject($"Dwelling_PeasantHut [X:{dPos.x}, Y:{dPos.y}]");
+                string dName = p1Faction == Faction.Necropolis ? "Ancient Crypt" : "Peasant Hut";
+                GameObject dwObj = new GameObject($"Dwelling_P1_{p1Faction} [X:{dPos.x}, Y:{dPos.y}]");
                 dwObj.transform.SetParent(dwCat, false);
                 var dw = dwObj.AddComponent<WorldAdventureDwelling>();
-                dw.Initialize(havenT1, 20, 15, 22, dPos, "Peasant Hut");
+                dw.Initialize(p1T1, 20, 15, 22, dPos, dName);
             }
 
-            // Necropolis Crypt near P2
-            if (necroT1 != null)
+            // Player 2 Side Outpost (matches P2 chosen faction)
+            if (p2T1 != null)
             {
                 Vector2Int dPos = new Vector2Int(p2Town.x - 3, p2Town.y - 1);
                 occupied.Add(dPos);
-                GameObject dwObj = new GameObject($"Dwelling_AncientCrypt [X:{dPos.x}, Y:{dPos.y}]");
+                string dName = p2Faction == Faction.Necropolis ? "Ancient Crypt" : "Peasant Hut";
+                GameObject dwObj = new GameObject($"Dwelling_P2_{p2Faction} [X:{dPos.x}, Y:{dPos.y}]");
                 dwObj.transform.SetParent(dwCat, false);
                 var dw = dwObj.AddComponent<WorldAdventureDwelling>();
-                dw.Initialize(necroT1, 25, 20, 22, dPos, "Ancient Crypt");
+                dw.Initialize(p2T1, 25, 20, 22, dPos, dName);
             }
         }
 

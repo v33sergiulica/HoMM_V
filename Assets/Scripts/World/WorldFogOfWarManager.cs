@@ -46,7 +46,7 @@ namespace HommClone.World
         private const float FogPlaneWorldY = 0.13f;
         private const int FogBorderPaddingTiles = 4;
         private const int FogTexelsPerTile = 2;
-        private const float ExploredShroudAlpha = 0.50f;
+        private const float ExploredShroudAlpha = 0.0f; // Classic HoMM V: revealed terrain stays crystal clear; enemy heroes remain hidden unless Visible
 
         private GameObject _fogPlaneObj;
         private Mesh _fogMesh;

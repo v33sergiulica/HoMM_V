@@ -16,6 +16,8 @@ namespace HommClone.Towns
         private TownData _townData;
         private GameObject _flagBannerObj;
         private bool _isInitialized;
+        private Faction _builtVisualFaction;
+        private bool _hasBuiltVisual;
 
         public string TownId => townId;
         public string TownName => _townData != null ? _townData.townName : townName;
@@ -100,113 +102,39 @@ namespace HommClone.Towns
 
         private void CreateVisuals()
         {
-            Color baseColor = faction switch
+            Faction resolvedFaction = Faction;
+
+            if (_hasBuiltVisual && _builtVisualFaction == resolvedFaction && transform.Find("TownVisualRoot") != null)
             {
-                Faction.Necropolis => new Color(0.18f, 0.16f, 0.20f), // Dark Obsidian
-                Faction.Academy => new Color(0.85f, 0.85f, 0.80f),    // Marble
-                _ => new Color(0.75f, 0.70f, 0.65f)                  // Haven Stone
-            };
-
-            Color towerColor = faction switch
-            {
-                Faction.Necropolis => new Color(0.25f, 0.22f, 0.26f),
-                Faction.Academy => new Color(0.75f, 0.75f, 0.70f),
-                _ => new Color(0.60f, 0.55f, 0.50f)
-            };
-
-            Color domeColor = faction switch
-            {
-                Faction.Necropolis => new Color(0.20f, 0.85f, 0.45f), // Toxic Necro Green
-                Faction.Academy => new Color(0.20f, 0.60f, 0.90f),    // Azure Sapphire
-                _ => new Color(0.90f, 0.80f, 0.30f)                  // Radiant Gold
-            };
-
-            // If visual children already exist, refresh their materials/colors
-            Transform baseTransform = transform.Find("CastleBase");
-            if (baseTransform != null)
-            {
-                var r = baseTransform.GetComponent<Renderer>();
-                if (r != null) MaterialUtils.SetRendererColor(r, baseColor);
-
-                foreach (Transform child in transform)
-                {
-                    if (child.name.StartsWith("Tower"))
-                    {
-                        var tr = child.GetComponent<Renderer>();
-                        if (tr != null) MaterialUtils.SetRendererColor(tr, towerColor);
-                    }
-                    else if (child.name == "CentralKeep")
-                    {
-                        var kr = child.GetComponent<Renderer>();
-                        if (kr != null) MaterialUtils.SetRendererColor(kr, domeColor);
-                    }
-                }
-
                 UpdateBannerColor();
                 return;
             }
 
-            // Create 3D Castle Visual Model placeholder
-            GameObject castleModel = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            castleModel.name = "CastleBase";
-            castleModel.transform.SetParent(transform, false);
-            castleModel.transform.localPosition = new Vector3(0f, 0.6f, 0f);
-            castleModel.transform.localScale = new Vector3(1.6f, 1.2f, 1.6f);
-
-            var cRenderer = castleModel.GetComponent<MeshRenderer>();
-            if (cRenderer != null)
+            // Clear any previous placeholder or stale faction visual children (preserving floating banner)
+            List<GameObject> oldVisuals = new List<GameObject>();
+            foreach (Transform child in transform)
             {
-                MaterialUtils.SetRendererColor(cRenderer, baseColor);
-            }
-
-            // 4 Corner Towers
-            Vector3[] towerOffsets = new Vector3[]
-            {
-                new Vector3(-0.7f, 1.1f, -0.7f),
-                new Vector3(0.7f, 1.1f, -0.7f),
-                new Vector3(-0.7f, 1.1f, 0.7f),
-                new Vector3(0.7f, 1.1f, 0.7f)
-            };
-
-            foreach (var offset in towerOffsets)
-            {
-                GameObject tower = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-                tower.name = "Tower";
-                tower.transform.SetParent(transform, false);
-                tower.transform.localPosition = offset;
-                tower.transform.localScale = new Vector3(0.45f, 1.1f, 0.45f);
-
-                var tRenderer = tower.GetComponent<MeshRenderer>();
-                if (tRenderer != null)
+                if (child != null && child.name != "TownFloatingBanner")
                 {
-                    MaterialUtils.SetRendererColor(tRenderer, towerColor);
+                    oldVisuals.Add(child.gameObject);
                 }
             }
-
-            // Central Keep / Dome
-            GameObject dome = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-            dome.name = "CentralKeep";
-            dome.transform.SetParent(transform, false);
-            dome.transform.localPosition = new Vector3(0f, 1.4f, 0f);
-            dome.transform.localScale = new Vector3(0.9f, 0.9f, 0.9f);
-            var dRenderer = dome.GetComponent<MeshRenderer>();
-            if (dRenderer != null)
+            for (int i = 0; i < oldVisuals.Count; i++)
             {
-                MaterialUtils.SetRendererColor(dRenderer, domeColor);
+                oldVisuals[i].SetActive(false);
+                if (Application.isPlaying) Destroy(oldVisuals[i]);
+                else DestroyImmediate(oldVisuals[i]);
             }
 
-            // Player Flag Banner on Central Tower
-            _flagBannerObj = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            _flagBannerObj.name = "OwnerFlag";
-            _flagBannerObj.transform.SetParent(transform, false);
-            _flagBannerObj.transform.localPosition = new Vector3(0f, 2.2f, 0f);
-            _flagBannerObj.transform.localScale = new Vector3(0.1f, 0.5f, 0.7f);
+            WorldPropVisuals.BuildTownVisual(transform, resolvedFaction, out _flagBannerObj, groundLocalY: WorldPropVisuals.WalkableGroundY);
+            _builtVisualFaction = resolvedFaction;
+            _hasBuiltVisual = true;
 
-            // Setup Collider for World Raycast interaction
+            // Setup compact root Collider for World Raycast interaction (clear of EntrancePosition hero at z = -1.20)
             var boxCol = GetComponent<BoxCollider>();
             if (boxCol == null) boxCol = gameObject.AddComponent<BoxCollider>();
-            boxCol.center = new Vector3(0f, 1f, 0f);
-            boxCol.size = new Vector3(2.2f, 2.5f, 2.2f);
+            boxCol.center = new Vector3(0f, 1.0f, 0f);
+            boxCol.size = new Vector3(1.85f, 2.5f, 1.85f);
 
             UpdateBannerColor();
         }
@@ -215,13 +143,10 @@ namespace HommClone.Towns
         {
             if (_flagBannerObj != null)
             {
-                var fRenderer = _flagBannerObj.GetComponent<MeshRenderer>();
+                var fRenderer = _flagBannerObj.GetComponent<Renderer>();
                 if (fRenderer != null)
                 {
-                    Color flagCol = (ownerPlayerIndex == 1) ? new Color(0.15f, 0.45f, 0.95f) :
-                                    (ownerPlayerIndex == 2) ? new Color(0.95f, 0.2f, 0.2f) :
-                                                              new Color(0.5f, 0.5f, 0.5f);
-                    MaterialUtils.SetRendererColor(fRenderer, flagCol);
+                    WorldPropVisuals.ApplyOwnerFlagColor(fRenderer, OwnerPlayerIndex);
                 }
             }
             SetupFloatingBanner();

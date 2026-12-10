@@ -97,69 +97,28 @@ namespace HommClone.World
 
         private void CreateFallbackShrineModel()
         {
-            Transform altarTrans = transform.Find("AltarBase");
-            if (altarTrans != null)
-            {
-                var aRen = altarTrans.GetComponent<Renderer>();
-                if (aRen != null) MaterialUtils.SetRendererColor(aRen, new Color(0.25f, 0.28f, 0.35f));
+            Color schoolGlow = (spellToTeach != null) ?
+                (spellToTeach.School == MagicSchool.Light ? new Color(1f, 0.88f, 0.30f) :
+                 spellToTeach.School == MagicSchool.Dark ? new Color(0.72f, 0.32f, 1f) : new Color(0.28f, 0.85f, 1f))
+                : particleGlowColor;
 
-                Transform orbTrans = transform.Find("MagicOrb");
-                if (orbTrans != null)
+            // Remove old placeholder visual children (preserving floating banner) so spell school tint updates cleanly
+            var toDestroy = new System.Collections.Generic.List<GameObject>();
+            foreach (Transform child in transform)
+            {
+                if (child != null && child.name != "ShrineFloatingBanner")
                 {
-                    var existingOrbRen = orbTrans.GetComponent<Renderer>();
-                    if (existingOrbRen != null)
-                    {
-                        Color schoolGlow = (spellToTeach != null) ?
-                            (spellToTeach.School == MagicSchool.Light ? new Color(1f, 0.9f, 0.3f) :
-                             spellToTeach.School == MagicSchool.Dark ? new Color(0.7f, 0.3f, 1f) : new Color(1f, 0.3f, 0.3f))
-                            : particleGlowColor;
-                        MaterialUtils.SetRendererColor(existingOrbRen, schoolGlow);
-                    }
-                }
-                return;
-            }
-
-            // Base Altar Structure
-            GameObject altar = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-            altar.name = "AltarBase";
-            altar.transform.SetParent(transform, false);
-            altar.transform.localPosition = new Vector3(0f, 0.25f, 0f);
-            altar.transform.localScale = new Vector3(1.2f, 0.25f, 1.2f);
-            
-            Renderer altarRen = altar.GetComponent<Renderer>();
-            if (altarRen != null)
-            {
-                MaterialUtils.SetRendererColor(altarRen, new Color(0.25f, 0.28f, 0.35f)); // Dark slate stone
-            }
-
-            // Floating Glowing Magic Crystal / Orb
-            GameObject orb = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-            orb.name = "MagicOrb";
-            orb.transform.SetParent(transform, false);
-            orb.transform.localPosition = new Vector3(0f, 1.1f, 0f);
-            orb.transform.localScale = new Vector3(0.55f, 0.55f, 0.55f);
-
-            Renderer orbRen = orb.GetComponent<Renderer>();
-            if (orbRen != null)
-            {
-                Color schoolGlow = (spellToTeach != null) ?
-                    (spellToTeach.School == MagicSchool.Light ? new Color(1f, 0.9f, 0.3f) :
-                     spellToTeach.School == MagicSchool.Dark ? new Color(0.7f, 0.3f, 1f) : new Color(1f, 0.3f, 0.3f))
-                    : particleGlowColor;
-
-                MaterialUtils.SetRendererColor(orbRen, schoolGlow);
-            }
-
-            // Remove primitive colliders from internal visual children
-            var childCols = GetComponentsInChildren<Collider>();
-            foreach (var c in childCols)
-            {
-                if (c.gameObject != gameObject)
-                {
-                    if (Application.isPlaying) Destroy(c);
-                    else DestroyImmediate(c);
+                    toDestroy.Add(child.gameObject);
                 }
             }
+            for (int i = 0; i < toDestroy.Count; i++)
+            {
+                toDestroy[i].SetActive(false);
+                if (Application.isPlaying) Destroy(toDestroy[i]);
+                else DestroyImmediate(toDestroy[i]);
+            }
+
+            WorldPropVisuals.BuildSpellShrineVisual(transform, schoolGlow, groundLocalY: WorldPropVisuals.WalkableGroundY);
 
             // Add main collider on root object if missing
             if (GetComponent<Collider>() == null)

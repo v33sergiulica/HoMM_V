@@ -156,36 +156,35 @@ namespace HommClone.World
 
         private void CreateDwellingVisuals()
         {
-            // Remove old visual children
-            foreach (Transform child in transform)
+            // Ensure clean root BoxCollider for direct clicking/raycasting
+            if (GetComponent<Collider>() == null)
             {
-                if (Application.isPlaying) Destroy(child.gameObject);
-                else DestroyImmediate(child.gameObject);
+                var boxCol = gameObject.AddComponent<BoxCollider>();
+                boxCol.center = new Vector3(0f, 0.55f - heightOffset, 0f);
+                boxCol.size = new Vector3(1.1f, 1.1f, 1.1f);
             }
 
-            // Base Stone Platform
-            GameObject baseObj = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-            baseObj.transform.SetParent(transform, false);
-            baseObj.transform.localPosition = new Vector3(0f, 0.05f, 0f);
-            baseObj.transform.localScale = new Vector3(0.9f, 0.1f, 0.9f);
-            MaterialUtils.SetRendererColor(baseObj.GetComponent<Renderer>(), new Color(0.4f, 0.38f, 0.35f));
+            // Remove old visual children
+            var oldChildren = new List<GameObject>();
+            foreach (Transform child in transform)
+            {
+                if (child != null) oldChildren.Add(child.gameObject);
+            }
+            for (int i = 0; i < oldChildren.Count; i++)
+            {
+                oldChildren[i].SetActive(false);
+                if (Application.isPlaying) Destroy(oldChildren[i]);
+                else DestroyImmediate(oldChildren[i]);
+            }
 
-            // Dwelling Watchtower / Tent Roof
-            GameObject roofObj = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-            roofObj.transform.SetParent(transform, false);
-            roofObj.transform.localPosition = new Vector3(0f, 0.45f, 0f);
-            roofObj.transform.localScale = new Vector3(0.65f, 0.4f, 0.65f);
-
-            Color factionColor = creatureData != null && creatureData.FactionType == Faction.Necropolis
-                ? new Color(0.18f, 0.22f, 0.18f) // Necro dark green
-                : new Color(0.7f, 0.25f, 0.15f); // Haven terracotta roof
-
-            MaterialUtils.SetRendererColor(roofObj.GetComponent<Renderer>(), factionColor);
+            Faction faction = creatureData != null ? creatureData.FactionType : Faction.Haven;
+            float groundLocalY = WorldPropVisuals.WalkableGroundY - heightOffset;
+            WorldPropVisuals.BuildDwellingVisual(transform, faction, groundLocalY);
 
             // Floating 3D Text Banner
             GameObject bannerObj = new GameObject("DwellingBanner");
             bannerObj.transform.SetParent(transform, false);
-            bannerObj.transform.localPosition = new Vector3(0f, 1.1f, 0f);
+            bannerObj.transform.localPosition = new Vector3(0f, 1.45f - heightOffset, 0f);
 
             var text = bannerObj.AddComponent<TextMeshPro>();
             _bannerText = text;

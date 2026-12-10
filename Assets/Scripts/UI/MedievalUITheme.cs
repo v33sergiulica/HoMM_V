@@ -204,6 +204,7 @@ namespace HommClone.UI
         public static Sprite IconClose             => GetOrCreateSprite("Icon_Close", BuildIconClose);
         public static Sprite IconChevronLeft       => GetOrCreateSprite("Icon_ChevronLeft", () => BuildIconChevron(true));
         public static Sprite IconChevronRight      => GetOrCreateSprite("Icon_ChevronRight", () => BuildIconChevron(false));
+        public static Sprite IconDropdownChevron   => GetOrCreateSprite("Icon_DropdownChevron", BuildIconDropdownChevron);
         public static Sprite IconLock              => GetOrCreateSprite("Icon_Lock", BuildIconLock);
         public static Sprite IconCheck             => GetOrCreateSprite("Icon_Check", BuildIconCheck);
         public static Sprite IconBuild             => GetOrCreateSprite("Icon_Build", BuildIconBuild);
@@ -814,6 +815,9 @@ namespace HommClone.UI
                 dd.itemText.color = IvoryLight;
                 dd.itemText.fontSize = 17f;
             }
+
+            ApplyDropdownArrowAndCheckmark(dd, BronzeBright, GoldHighlight);
+
             if (dd.template != null)
             {
                 Image tplImg = dd.template.GetComponent<Image>();
@@ -821,11 +825,311 @@ namespace HommClone.UI
                 var itemImgs = dd.template.GetComponentsInChildren<Image>(true);
                 for (int i = 0; i < itemImgs.Length; i++)
                 {
-                    if (itemImgs[i].gameObject != dd.template.gameObject)
+                    Image im = itemImgs[i];
+                    if (im.gameObject == dd.template.gameObject) continue;
+                    if (im.gameObject.name.IndexOf("Checkmark", StringComparison.OrdinalIgnoreCase) >= 0) continue;
+                    im.color = new Color(0.14f, 0.12f, 0.10f, 0.96f);
+                }
+            }
+        }
+
+        public static void ApplyParchmentModalBackdrop(GameObject panel)
+        {
+            if (panel == null) return;
+
+            Image outerImg = panel.GetComponent<Image>() ?? panel.AddComponent<Image>();
+            ApplyIronPanel(outerImg);
+
+            Outline outerOutline = panel.GetComponent<Outline>() ?? panel.AddComponent<Outline>();
+            outerOutline.effectColor = BronzeMid;
+            outerOutline.effectDistance = new Vector2(2f, -2f);
+
+            Shadow panelShadow = panel.GetComponent<Shadow>() ?? panel.AddComponent<Shadow>();
+            panelShadow.effectColor = new Color(0f, 0f, 0f, 0.82f);
+            panelShadow.effectDistance = new Vector2(8f, -10f);
+
+            Transform existingSheet = panel.transform.Find("ParchmentInnerSheet");
+            GameObject sheetObj = existingSheet != null
+                ? existingSheet.gameObject
+                : new GameObject("ParchmentInnerSheet", typeof(RectTransform), typeof(Image));
+            sheetObj.transform.SetParent(panel.transform, false);
+            sheetObj.transform.SetSiblingIndex(0);
+
+            RectTransform sheetRect = sheetObj.GetComponent<RectTransform>();
+            sheetRect.anchorMin = Vector2.zero;
+            sheetRect.anchorMax = Vector2.one;
+            sheetRect.offsetMin = new Vector2(12f, 12f);
+            sheetRect.offsetMax = new Vector2(-12f, -12f);
+
+            Image sheetImg = sheetObj.GetComponent<Image>();
+            ApplyParchmentPanel(sheetImg, rolledScroll: false);
+            sheetImg.color = new Color(1.04f, 1.00f, 0.94f, 1f); // Warm aged parchment #E8D9B5
+            sheetImg.raycastTarget = false;
+
+            Outline innerBorder = sheetObj.GetComponent<Outline>() ?? sheetObj.AddComponent<Outline>();
+            innerBorder.effectColor = BronzeDark;
+            innerBorder.effectDistance = new Vector2(1.5f, -1.5f);
+        }
+
+        public static void StyleParchmentInsetBox(Image img)
+        {
+            if (img == null) return;
+            img.sprite = ParchmentCardSprite;
+            img.type = Image.Type.Sliced;
+            img.color = new Color(0.89f, 0.82f, 0.68f, 0.98f); // Inset darker parchment
+
+            Outline outline = img.GetComponent<Outline>() ?? img.gameObject.AddComponent<Outline>();
+            outline.effectColor = BronzeDark;
+            outline.effectDistance = new Vector2(1.4f, -1.4f);
+        }
+
+        public static void StyleParchmentDropdown(TMP_Dropdown dd)
+        {
+            if (dd == null) return;
+
+            Color inkSepia = new Color(0.137f, 0.102f, 0.071f, 1f);     // #231A12
+            Color creamBg  = new Color(0.953f, 0.906f, 0.792f, 1f);     // #F3E7CA
+            Color arrowInk = new Color(0.290f, 0.200f, 0.098f, 1f);     // #4A3319
+            Color listBg   = new Color(0.918f, 0.859f, 0.722f, 1f);     // #EADBB8
+            Color hoverGold = new Color(0.957f, 0.843f, 0.518f, 1f);    // #F4D784
+
+            Image bg = dd.GetComponent<Image>();
+            if (bg != null)
+            {
+                bg.sprite = null;
+                bg.type = Image.Type.Simple;
+                bg.color = creamBg;
+            }
+
+            Outline ddOutline = dd.GetComponent<Outline>() ?? dd.gameObject.AddComponent<Outline>();
+            ddOutline.effectColor = BronzeDark;
+            ddOutline.effectDistance = new Vector2(1.6f, -1.6f);
+
+            var cb = dd.colors;
+            cb.normalColor = Color.white;
+            cb.highlightedColor = new Color(1.03f, 1.01f, 0.96f, 1f);
+            cb.pressedColor = new Color(0.90f, 0.84f, 0.70f, 1f);
+            cb.selectedColor = Color.white;
+            dd.colors = cb;
+
+            if (dd.captionText != null)
+            {
+                dd.captionText.color = inkSepia;
+                dd.captionText.fontSize = 18.5f;
+                dd.captionText.fontStyle = FontStyles.Bold;
+                dd.captionText.alignment = TextAlignmentOptions.MidlineLeft;
+                RectTransform capRect = dd.captionText.rectTransform;
+                capRect.anchorMin = Vector2.zero;
+                capRect.anchorMax = Vector2.one;
+                capRect.offsetMin = new Vector2(14f, 2f);
+                capRect.offsetMax = new Vector2(-38f, -2f);
+            }
+
+            ApplyDropdownArrowAndCheckmark(dd, arrowInk, WaxCrimsonDark);
+
+            if (dd.itemText != null)
+            {
+                dd.itemText.color = inkSepia;
+                dd.itemText.fontSize = 17.5f;
+                dd.itemText.fontStyle = FontStyles.Normal;
+                dd.itemText.alignment = TextAlignmentOptions.MidlineLeft;
+            }
+
+            bool hasOptionIcons = false;
+            if (dd.options != null)
+            {
+                for (int i = 0; i < dd.options.Count; i++)
+                {
+                    if (dd.options[i] != null && dd.options[i].image != null)
                     {
-                        itemImgs[i].color = new Color(0.14f, 0.12f, 0.10f, 0.96f);
+                        hasOptionIcons = true;
+                        break;
                     }
                 }
+            }
+
+            if (dd.template != null)
+            {
+                Image tplImg = dd.template.GetComponent<Image>();
+                if (tplImg != null)
+                {
+                    tplImg.sprite = null;
+                    tplImg.type = Image.Type.Simple;
+                    tplImg.color = listBg;
+                }
+
+                Outline tplOut = dd.template.GetComponent<Outline>() ?? dd.template.gameObject.AddComponent<Outline>();
+                tplOut.effectColor = BronzeDark;
+                tplOut.effectDistance = new Vector2(2f, -2f);
+
+                Shadow tplShad = dd.template.GetComponent<Shadow>() ?? dd.template.gameObject.AddComponent<Shadow>();
+                tplShad.effectColor = new Color(0f, 0f, 0f, 0.55f);
+                tplShad.effectDistance = new Vector2(3f, -5f);
+
+                Toggle itemToggle = dd.template.GetComponentInChildren<Toggle>(true);
+                if (itemToggle != null)
+                {
+                    var tcb = itemToggle.colors;
+                    tcb.normalColor = new Color(0.945f, 0.894f, 0.776f, 1f);
+                    tcb.highlightedColor = hoverGold;
+                    tcb.pressedColor = new Color(0.88f, 0.75f, 0.42f, 1f);
+                    tcb.selectedColor = new Color(0.95f, 0.87f, 0.62f, 1f);
+                    itemToggle.colors = tcb;
+
+                    if (itemToggle.targetGraphic is Image itemBg)
+                    {
+                        itemBg.sprite = null;
+                        itemBg.color = Color.white;
+                    }
+
+                    RectTransform itemRt = itemToggle.GetComponent<RectTransform>();
+                    if (itemRt != null && itemRt.sizeDelta.y < 38f)
+                    {
+                        itemRt.sizeDelta = new Vector2(itemRt.sizeDelta.x, 40f);
+                    }
+
+                    // Guard 3: Clean icon sizing & padding inside dropdown item template so lock/faction icons never overlap text
+                    if (hasOptionIcons)
+                    {
+                        Image itemIconImg = dd.itemImage;
+                        if (itemIconImg == null)
+                        {
+                            Transform existingIcon = itemToggle.transform.Find("ItemIcon");
+                            GameObject iconObj = existingIcon != null
+                                ? existingIcon.gameObject
+                                : new GameObject("ItemIcon", typeof(RectTransform), typeof(Image));
+                            iconObj.transform.SetParent(itemToggle.transform, false);
+                            itemIconImg = iconObj.GetComponent<Image>();
+                            dd.itemImage = itemIconImg;
+                        }
+
+                        if (itemIconImg != null)
+                        {
+                            RectTransform icRect = itemIconImg.rectTransform;
+                            icRect.anchorMin = new Vector2(0f, 0.5f);
+                            icRect.anchorMax = new Vector2(0f, 0.5f);
+                            icRect.pivot = new Vector2(0f, 0.5f);
+                            icRect.anchoredPosition = new Vector2(28f, 0f);
+                            icRect.sizeDelta = new Vector2(20f, 20f);
+                            itemIconImg.preserveAspect = true;
+                            itemIconImg.color = Color.white;
+                            itemIconImg.raycastTarget = false;
+                        }
+
+                        if (dd.itemText != null)
+                        {
+                            RectTransform lblRect = dd.itemText.rectTransform;
+                            lblRect.anchorMin = Vector2.zero;
+                            lblRect.anchorMax = Vector2.one;
+                            lblRect.offsetMin = new Vector2(56f, 2f);
+                            lblRect.offsetMax = new Vector2(-12f, -2f);
+                        }
+                    }
+                    else if (dd.itemText != null)
+                    {
+                        RectTransform lblRect = dd.itemText.rectTransform;
+                        lblRect.anchorMin = Vector2.zero;
+                        lblRect.anchorMax = Vector2.one;
+                        lblRect.offsetMin = new Vector2(30f, 2f);
+                        lblRect.offsetMax = new Vector2(-12f, -2f);
+                    }
+                }
+
+                // Style scrollbar cleanly if present inside dropdown template
+                Scrollbar sb = dd.template.GetComponentInChildren<Scrollbar>(true);
+                if (sb != null)
+                {
+                    Image sbBg = sb.GetComponent<Image>();
+                    if (sbBg != null) sbBg.color = new Color(0.80f, 0.72f, 0.56f, 1f);
+                    if (sb.handleRect != null)
+                    {
+                        Image hImg = sb.handleRect.GetComponent<Image>();
+                        if (hImg != null) hImg.color = BronzeDark;
+                    }
+                }
+            }
+        }
+
+        private static void ApplyDropdownArrowAndCheckmark(TMP_Dropdown dd, Color arrowColor, Color checkColor)
+        {
+            if (dd == null) return;
+
+            Transform arrowTrans = dd.transform.Find("Arrow");
+            if (arrowTrans != null)
+            {
+                Image arrowImg = arrowTrans.GetComponent<Image>();
+                if (arrowImg != null)
+                {
+                    arrowImg.sprite = IconDropdownChevron;
+                    arrowImg.type = Image.Type.Simple;
+                    arrowImg.preserveAspect = true;
+                    arrowImg.color = arrowColor;
+                    arrowImg.raycastTarget = false;
+
+                    RectTransform aRect = arrowImg.rectTransform;
+                    aRect.anchorMin = new Vector2(1f, 0.5f);
+                    aRect.anchorMax = new Vector2(1f, 0.5f);
+                    aRect.pivot = new Vector2(0.5f, 0.5f);
+                    aRect.anchoredPosition = new Vector2(-20f, 0f);
+                    aRect.sizeDelta = new Vector2(18f, 18f);
+                }
+            }
+
+            if (dd.template != null)
+            {
+                var imgs = dd.template.GetComponentsInChildren<Image>(true);
+                for (int i = 0; i < imgs.Length; i++)
+                {
+                    if (imgs[i] != null && imgs[i].gameObject.name.IndexOf("Checkmark", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        imgs[i].sprite = IconCheck;
+                        imgs[i].type = Image.Type.Simple;
+                        imgs[i].preserveAspect = true;
+                        imgs[i].color = checkColor;
+                    }
+                }
+            }
+        }
+
+        public static void StyleParchmentInputField(TMP_InputField input)
+        {
+            if (input == null) return;
+
+            Color inkSepia        = new Color(0.137f, 0.102f, 0.071f, 1f);    // #231A12
+            Color creamBg         = new Color(0.953f, 0.906f, 0.792f, 1f);    // #F3E7CA
+            Color placeholderInk  = new Color(0.431f, 0.357f, 0.271f, 0.85f); // #6E5B45
+            Color selectionGold   = new Color(0.86f, 0.70f, 0.28f, 0.42f);
+
+            Image bg = input.GetComponent<Image>();
+            if (bg != null)
+            {
+                bg.sprite = null;
+                bg.type = Image.Type.Simple;
+                bg.color = creamBg;
+            }
+
+            Outline inOutline = input.GetComponent<Outline>() ?? input.gameObject.AddComponent<Outline>();
+            inOutline.effectColor = BronzeDark;
+            inOutline.effectDistance = new Vector2(1.6f, -1.6f);
+
+            // Guard 1: High-contrast sepia caret, translucent gold selection, and muted sepia placeholder
+            input.customCaretColor = true;
+            input.caretColor = inkSepia;
+            input.caretWidth = 2;
+            input.selectionColor = selectionGold;
+
+            if (input.textComponent != null)
+            {
+                input.textComponent.color = inkSepia;
+                input.textComponent.fontSize = 19f;
+                input.textComponent.fontStyle = FontStyles.Bold;
+                input.textComponent.alignment = TextAlignmentOptions.MidlineLeft;
+            }
+            if (input.placeholder is TextMeshProUGUI ph)
+            {
+                ph.color = placeholderInk;
+                ph.fontSize = 18f;
+                ph.alignment = TextAlignmentOptions.MidlineLeft;
             }
         }
 
@@ -854,6 +1158,148 @@ namespace HommClone.UI
             colors.highlightedColor = GoldHighlight;
             colors.pressedColor = BronzeDark;
             slider.colors = colors;
+        }
+
+        public static void StyleParchmentSlider(Slider slider)
+        {
+            if (slider == null) return;
+
+            // Clean recessed parchment track
+            Image bg = slider.GetComponent<Image>();
+            if (bg != null)
+            {
+                bg.sprite = null;
+                bg.type = Image.Type.Simple;
+                bg.color = new Color(0.80f, 0.71f, 0.54f, 1f);
+            }
+
+            Outline trackOutline = slider.GetComponent<Outline>() ?? slider.gameObject.AddComponent<Outline>();
+            trackOutline.effectColor = BronzeDark;
+            trackOutline.effectDistance = new Vector2(1.4f, -1.4f);
+
+            // Ensure visible Fill Area if scene-built slider only had a bare Image
+            if (slider.fillRect == null)
+            {
+                GameObject fillArea = new GameObject("FillArea", typeof(RectTransform));
+                fillArea.transform.SetParent(slider.transform, false);
+                RectTransform faRt = fillArea.GetComponent<RectTransform>();
+                faRt.anchorMin = Vector2.zero;
+                faRt.anchorMax = Vector2.one;
+                faRt.offsetMin = new Vector2(4f, 4f);
+                faRt.offsetMax = new Vector2(-4f, -4f);
+
+                GameObject fillObj = new GameObject("Fill", typeof(RectTransform), typeof(Image));
+                fillObj.transform.SetParent(fillArea.transform, false);
+                RectTransform fRt = fillObj.GetComponent<RectTransform>();
+                fRt.anchorMin = Vector2.zero;
+                fRt.anchorMax = Vector2.one;
+                fRt.offsetMin = Vector2.zero;
+                fRt.offsetMax = Vector2.zero;
+                Image fImg = fillObj.GetComponent<Image>();
+                fImg.color = BronzeMid;
+                fImg.raycastTarget = false;
+                slider.fillRect = fRt;
+            }
+            else
+            {
+                Image fImg = slider.fillRect.GetComponent<Image>();
+                if (fImg != null) fImg.color = BronzeMid;
+            }
+
+            // Ensure visible bronze/gold sliding handle knob
+            if (slider.handleRect == null)
+            {
+                GameObject handleArea = new GameObject("HandleSlideArea", typeof(RectTransform));
+                handleArea.transform.SetParent(slider.transform, false);
+                RectTransform haRt = handleArea.GetComponent<RectTransform>();
+                haRt.anchorMin = Vector2.zero;
+                haRt.anchorMax = Vector2.one;
+                haRt.offsetMin = new Vector2(10f, 0f);
+                haRt.offsetMax = new Vector2(-10f, 0f);
+
+                GameObject handleObj = new GameObject("Handle", typeof(RectTransform), typeof(Image));
+                handleObj.transform.SetParent(handleArea.transform, false);
+                RectTransform hRt = handleObj.GetComponent<RectTransform>();
+                hRt.sizeDelta = new Vector2(20f, 32f);
+                Image hImg = handleObj.GetComponent<Image>();
+                hImg.color = GoldHighlight;
+                Outline hOut = handleObj.AddComponent<Outline>();
+                hOut.effectColor = new Color(0.24f, 0.16f, 0.08f, 1f);
+                hOut.effectDistance = new Vector2(1.5f, -1.5f);
+                slider.handleRect = hRt;
+                slider.targetGraphic = hImg;
+            }
+            else
+            {
+                Image hImg = slider.handleRect.GetComponent<Image>();
+                if (hImg != null) hImg.color = GoldHighlight;
+            }
+
+            var colors = slider.colors;
+            colors.normalColor = Color.white;
+            colors.highlightedColor = new Color(1.06f, 1.02f, 0.92f, 1f);
+            colors.pressedColor = BronzeBright;
+            slider.colors = colors;
+        }
+
+        public static void StyleParchmentToggle(Toggle toggle)
+        {
+            if (toggle == null) return;
+
+            Color inkSepia = new Color(0.137f, 0.102f, 0.071f, 1f); // #231A12
+            Color creamBg  = new Color(0.953f, 0.906f, 0.792f, 1f); // #F3E7CA
+
+            Transform existingBox = toggle.transform.Find("CheckBox");
+            GameObject boxObj = existingBox != null
+                ? existingBox.gameObject
+                : new GameObject("CheckBox", typeof(RectTransform), typeof(Image));
+            boxObj.transform.SetParent(toggle.transform, false);
+            RectTransform brt = boxObj.GetComponent<RectTransform>();
+            brt.anchorMin = new Vector2(0f, 0.5f);
+            brt.anchorMax = new Vector2(0f, 0.5f);
+            brt.pivot = new Vector2(0f, 0.5f);
+            brt.anchoredPosition = new Vector2(6f, 0f);
+            brt.sizeDelta = new Vector2(28f, 28f);
+
+            Image boxImg = boxObj.GetComponent<Image>() ?? boxObj.AddComponent<Image>();
+            boxImg.sprite = null;
+            boxImg.color = creamBg;
+            Outline boxOut = boxObj.GetComponent<Outline>() ?? boxObj.AddComponent<Outline>();
+            boxOut.effectColor = BronzeDark;
+            boxOut.effectDistance = new Vector2(1.6f, -1.6f);
+            toggle.targetGraphic = boxImg;
+
+            Transform existingMark = boxObj.transform.Find("Checkmark");
+            GameObject markObj = existingMark != null
+                ? existingMark.gameObject
+                : new GameObject("Checkmark", typeof(RectTransform), typeof(Image));
+            markObj.transform.SetParent(boxObj.transform, false);
+            RectTransform mrt = markObj.GetComponent<RectTransform>();
+            mrt.anchorMin = new Vector2(0.12f, 0.12f);
+            mrt.anchorMax = new Vector2(0.88f, 0.88f);
+            mrt.offsetMin = Vector2.zero;
+            mrt.offsetMax = Vector2.zero;
+
+            Image markImg = markObj.GetComponent<Image>() ?? markObj.AddComponent<Image>();
+            markImg.sprite = IconCheck;
+            markImg.preserveAspect = true;
+            markImg.color = WaxCrimsonDark;
+            markImg.raycastTarget = false;
+            toggle.graphic = markImg;
+
+            var txt = toggle.GetComponentInChildren<TextMeshProUGUI>(true);
+            if (txt != null)
+            {
+                txt.color = inkSepia;
+                txt.fontSize = 20f;
+                txt.fontStyle = FontStyles.Bold;
+                txt.alignment = TextAlignmentOptions.MidlineLeft;
+                RectTransform tRt = txt.rectTransform;
+                tRt.anchorMin = Vector2.zero;
+                tRt.anchorMax = Vector2.one;
+                tRt.offsetMin = new Vector2(46f, 0f);
+                tRt.offsetMax = Vector2.zero;
+            }
         }
 
         // =====================================================================
@@ -2852,6 +3298,19 @@ namespace HommClone.UI
             DrawBox(tex, new Rect(60, 56, 8, 12), glowCol);
             DrawBox(tex, new Rect(28, 50, 6, 9), glowCol);
             DrawBox(tex, new Rect(94, 50, 6, 9), glowCol);
+
+            return CreateClampedSprite(tex, Vector4.zero);
+        }
+
+        private static Sprite BuildIconDropdownChevron()
+        {
+            const int s = 64;
+            var tex = new Texture2D(s, s, TextureFormat.RGBA32, false);
+            ClearTex(tex);
+
+            // Crisp downward chevron V-arrow (white for flexible Image.color tinting)
+            DrawCapsule(tex, new Vector2(14f, 42f), new Vector2(32f, 20f), 4.6f, Color.white);
+            DrawCapsule(tex, new Vector2(50f, 42f), new Vector2(32f, 20f), 4.6f, Color.white);
 
             return CreateClampedSprite(tex, Vector4.zero);
         }

@@ -315,21 +315,8 @@ namespace HommClone.UI
                     {
                         WorldTile tile = _gridManager.GetTileAt(pos);
                         WorldTileType tType = tile != null ? tile.TileType : WorldTileType.Grass;
-                        Color32 baseCol = GetTerrainMinimapColor(tType);
-                        if (fogState == TileFogState.Explored)
-                        {
-                            // ~45% brightness for explored shroud
-                            col = new Color32(
-                                (byte)(baseCol.r * 0.45f),
-                                (byte)(baseCol.g * 0.45f),
-                                (byte)(baseCol.b * 0.45f),
-                                255
-                            );
-                        }
-                        else
-                        {
-                            col = baseCol;
-                        }
+                        // Classic HoMM V: revealed (Explored & Visible) terrain stays at full 100% brightness
+                        col = GetTerrainMinimapColor(tType);
                     }
 
                     FillTileBlock(x, y, texW, col);
@@ -350,10 +337,6 @@ namespace HommClone.UI
                 Color32 mineCol = mine.OwnerPlayerIndex == localPlayer
                     ? new Color32(110, 195, 245, 255)
                     : (mine.OwnerPlayerIndex > 0 ? new Color32(205, 85, 85, 255) : new Color32(198, 166, 98, 255));
-                if (fs == TileFogState.Explored)
-                {
-                    mineCol = new Color32((byte)(mineCol.r * 0.72f), (byte)(mineCol.g * 0.72f), (byte)(mineCol.b * 0.72f), 255);
-                }
                 DrawPipCentered(mine.GridPosition, texW, texH, radius: 1, mineCol);
             }
 

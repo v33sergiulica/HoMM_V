@@ -237,7 +237,7 @@ namespace HommClone.World
 
         public void HighlightHover(bool isValid)
         {
-            if (!IsPassable) return;
+            if (!IsPassable || _fogState == TileFogState.Unexplored) return;
             Color hoverColor = isValid ? new Color(0.2f, 0.85f, 1f, 1f) : new Color(1f, 0.25f, 0.25f, 1f);
 
             if (_useContinuousGround)

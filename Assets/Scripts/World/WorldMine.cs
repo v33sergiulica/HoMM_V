@@ -26,6 +26,9 @@ namespace HommClone.World
         [Header("Visuals")]
         [SerializeField] private Renderer flagRenderer;
 
+        private ResourceType _builtVisualMineType;
+        private bool _hasBuiltVisual;
+
         public ResourceType MineType => mineType;
         public ResourceType Type => mineType;
         public int DailyIncome => dailyIncome;
@@ -108,19 +111,9 @@ namespace HommClone.World
 
         public void UpdateFlagColor()
         {
-            if (flagRenderer == null)
-            {
-                var ren = GetComponentInChildren<Renderer>();
-                if (ren != null) flagRenderer = ren;
-            }
-
             if (flagRenderer != null)
             {
-                Color c = Color.gray; // Unclaimed neutral
-                if (ownerPlayerIndex == 1) c = new Color(0.1f, 0.5f, 0.95f); // Player 1 Blue
-                else if (ownerPlayerIndex == 2) c = new Color(0.95f, 0.2f, 0.2f); // Player 2 Red
-
-                MaterialUtils.SetRendererColor(flagRenderer, c);
+                WorldPropVisuals.ApplyOwnerFlagColor(flagRenderer, ownerPlayerIndex);
             }
 
             SetupFloatingBanner();
@@ -155,31 +148,16 @@ namespace HommClone.World
 
         private void SetupMineVisuals()
         {
-            Color bColor = mineType switch
+            // Ensure clean root BoxCollider for direct raycast picking on the 3D mine
+            if (GetComponent<Collider>() == null)
             {
-                ResourceType.Gold => new Color(0.9f, 0.75f, 0.2f),   // Gold Yellow
-                ResourceType.Wood => new Color(0.55f, 0.35f, 0.15f), // Brown Wood
-                ResourceType.Ore => new Color(0.45f, 0.45f, 0.5f),   // Steel Grey
-                ResourceType.Gems => new Color(0.2f, 0.8f, 0.75f),   // Cyan Crystal
-                _ => Color.gray
-            };
+                var boxCol = gameObject.AddComponent<BoxCollider>();
+                boxCol.center = new Vector3(0f, 0.55f, 0f);
+                boxCol.size = new Vector3(1.05f, 1.1f, 1.05f);
+            }
 
-            Transform bTrans = transform.Find("MineBuilding");
-            if (bTrans != null)
+            if (_hasBuiltVisual && _builtVisualMineType == mineType && transform.Find("MineVisualRoot") != null)
             {
-                var bRen = bTrans.GetComponent<Renderer>();
-                if (bRen != null) MaterialUtils.SetRendererColor(bRen, bColor);
-
-                Transform pole = transform.Find("FlagPole");
-                if (pole != null)
-                {
-                    var pRen = pole.GetComponent<Renderer>();
-                    if (pRen != null) MaterialUtils.SetRendererColor(pRen, new Color(0.4f, 0.4f, 0.4f));
-
-                    Transform flag = pole.Find("FlagTop");
-                    if (flag != null) flagRenderer = flag.GetComponent<Renderer>();
-                }
-
                 UpdateFlagColor();
                 return;
             }
@@ -189,42 +167,26 @@ namespace HommClone.World
 
         private void CreateFallbackMineModel()
         {
-            // Base Building Box
-            GameObject building = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            building.name = "MineBuilding";
-            building.transform.SetParent(transform, false);
-            building.transform.localPosition = new Vector3(0f, 0.4f, 0f);
-            building.transform.localScale = new Vector3(0.8f, 0.8f, 0.8f);
-
-            Color bColor = Color.gray;
-            switch (mineType)
+            // Remove old placeholder visual children while preserving floating banner
+            var oldVisuals = new System.Collections.Generic.List<GameObject>();
+            foreach (Transform child in transform)
             {
-                case ResourceType.Gold: bColor = new Color(0.9f, 0.75f, 0.2f); break; // Gold Yellow
-                case ResourceType.Wood: bColor = new Color(0.55f, 0.35f, 0.15f); break; // Brown Wood
-                case ResourceType.Ore: bColor = new Color(0.45f, 0.45f, 0.5f); break; // Steel Grey
-                case ResourceType.Gems: bColor = new Color(0.2f, 0.8f, 0.75f); break; // Cyan Crystal
+                if (child != null && child.name != "MineFloatingBanner")
+                {
+                    oldVisuals.Add(child.gameObject);
+                }
+            }
+            for (int i = 0; i < oldVisuals.Count; i++)
+            {
+                oldVisuals[i].SetActive(false);
+                if (Application.isPlaying) Destroy(oldVisuals[i]);
+                else DestroyImmediate(oldVisuals[i]);
             }
 
-            var bRen = building.GetComponent<Renderer>();
-            if (bRen != null) MaterialUtils.SetRendererColor(bRen, bColor);
+            WorldPropVisuals.BuildMineVisual(transform, mineType, out flagRenderer, groundLocalY: WorldPropVisuals.WalkableGroundY);
+            _builtVisualMineType = mineType;
+            _hasBuiltVisual = true;
 
-            // Flag Pole
-            GameObject pole = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-            pole.name = "FlagPole";
-            pole.transform.SetParent(transform, false);
-            pole.transform.localPosition = new Vector3(0.3f, 0.5f, 0.3f);
-            pole.transform.localScale = new Vector3(0.04f, 0.2f, 0.04f);
-            var pRen = pole.GetComponent<Renderer>();
-            if (pRen != null) MaterialUtils.SetRendererColor(pRen, new Color(0.4f, 0.4f, 0.4f));
-
-            // Flag Top
-            GameObject flag = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            flag.name = "FlagTop";
-            flag.transform.SetParent(pole.transform, false);
-            flag.transform.localPosition = new Vector3(0f, 0.7f, 0.2f);
-            flag.transform.localScale = new Vector3(0.1f, 0.25f, 0.4f);
-
-            flagRenderer = flag.GetComponent<Renderer>();
             UpdateFlagColor();
         }
     }

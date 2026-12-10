@@ -115,11 +115,6 @@ namespace HommClone.World
                 endTurnButton.onClick.AddListener(OnEndTurnClicked);
             }
 
-            if (heroHUDButton != null)
-            {
-                heroHUDButton.onClick.RemoveAllListeners();
-                heroHUDButton.onClick.AddListener(OnHeroHUDClicked);
-            }
             EnsureHeroHUDPortraitFrame();
 
             if (autoCreateFallbackUI)
@@ -597,14 +592,15 @@ namespace HommClone.World
                     WorldSpellShrine targetShrine = hit.collider.GetComponentInParent<WorldSpellShrine>() ?? hit.collider.GetComponent<WorldSpellShrine>();
 
                     Vector2Int targetPos = new Vector2Int(-1, -1);
-                    if (targetMonster != null) targetPos = targetMonster.GridPosition;
-                    else if (targetHero != null && targetHero != _activeHero) targetPos = targetHero.GridPosition;
-                    else if (targetChest != null) targetPos = targetChest.GridPosition;
-                    else if (targetPickable != null) targetPos = targetPickable.GridPosition;
-                    else if (targetMine != null) targetPos = targetMine.GridPosition;
-                    else if (targetTown != null) targetPos = targetTown.EntrancePosition;
-                    else if (targetDwelling != null) targetPos = targetDwelling.GridPosition;
-                    else if (targetShrine != null) targetPos = targetShrine.GridPosition;
+                    Vector2Int clickedEntityPos = new Vector2Int(-1, -1);
+                    if (targetMonster != null) { targetPos = targetMonster.GridPosition; clickedEntityPos = targetMonster.GridPosition; }
+                    else if (targetHero != null && targetHero != _activeHero) { targetPos = targetHero.GridPosition; clickedEntityPos = targetHero.GridPosition; }
+                    else if (targetChest != null) { targetPos = targetChest.GridPosition; clickedEntityPos = targetChest.GridPosition; }
+                    else if (targetPickable != null) { targetPos = targetPickable.GridPosition; clickedEntityPos = targetPickable.GridPosition; }
+                    else if (targetMine != null) { targetPos = targetMine.GridPosition; clickedEntityPos = targetMine.GridPosition; }
+                    else if (targetTown != null) { targetPos = targetTown.EntrancePosition; clickedEntityPos = targetTown.GridPosition; }
+                    else if (targetDwelling != null) { targetPos = targetDwelling.GridPosition; clickedEntityPos = targetDwelling.GridPosition; }
+                    else if (targetShrine != null) { targetPos = targetShrine.GridPosition; clickedEntityPos = targetShrine.GridPosition; }
                     else if (tile != null) targetPos = tile.GridPosition;
                     else if (_gridManager != null)
                     {
@@ -613,6 +609,13 @@ namespace HommClone.World
                         {
                             targetPos = hitGrid;
                         }
+                    }
+
+                    // Guard 2: Strictly block clicking/pathing into Unexplored Fog of War (both tiles and any entity colliders)
+                    if (IsTileBlockedByUnexploredFog(targetPos) ||
+                        (clickedEntityPos != new Vector2Int(-1, -1) && IsTileBlockedByUnexploredFog(clickedEntityPos)))
+                    {
+                        return;
                     }
 
                     if (targetPos != new Vector2Int(-1, -1) && targetPos != _activeHero.GridPosition)
@@ -667,6 +670,13 @@ namespace HommClone.World
             }
         }
 
+        private static bool IsTileBlockedByUnexploredFog(Vector2Int pos)
+        {
+            if (pos.x < 0 || pos.y < 0) return false;
+            var fog = WorldFogOfWarManager.Instance;
+            return fog != null && fog.EnableFogOfWar && fog.GetTileFogState(pos) == TileFogState.Unexplored;
+        }
+
         private void HandleWorldRightClick(Ray ray)
         {
             if (Physics.Raycast(ray, out RaycastHit rHit))
@@ -675,6 +685,21 @@ namespace HommClone.World
                 WorldHero hero = rHit.collider.GetComponentInParent<WorldHero>() ?? rHit.collider.GetComponent<WorldHero>();
                 WorldMonsterStack monster = rHit.collider.GetComponentInParent<WorldMonsterStack>() ?? rHit.collider.GetComponent<WorldMonsterStack>();
                 WorldTile tile = rHit.collider.GetComponentInParent<WorldTile>() ?? rHit.collider.GetComponent<WorldTile>();
+
+                // Never reveal/inspect hidden entities or tiles inside Unexplored Fog of War
+                Vector2Int rGridPos = hitTown != null ? hitTown.GridPosition
+                    : (hero != null ? hero.GridPosition
+                    : (monster != null ? monster.GridPosition
+                    : (tile != null ? tile.GridPosition
+                    : (_gridManager != null ? _gridManager.WorldToGridPosition(rHit.point) : new Vector2Int(-1, -1)))));
+                if (IsTileBlockedByUnexploredFog(rGridPos))
+                {
+                    if (_activeHero != null && _activeHero.IsMoving) _activeHero.StopMovement();
+                    ClearPathHighlight();
+                    _selectedTargetPos = new Vector2Int(-1, -1);
+                    _selectedPath = null;
+                    return;
+                }
 
                 int localPlayer = GetLocalOrActivePlayerIndex();
 
@@ -1547,13 +1572,7 @@ namespace HommClone.World
 
             if (heroHUDPortraitImage != null)
             {
-                // Disable any separate legacy outer button visual that would linger behind the Minimap
-                if (heroHUDButton != null && heroHUDButton.gameObject != heroHUDPortraitImage.gameObject)
-                {
-                    Image oldBtnImg = heroHUDButton.GetComponent<Image>();
-                    if (oldBtnImg != null) oldBtnImg.enabled = false;
-                }
-
+                // Move portrait into the new dock well first (in case it was a child of heroHUDButton in the scene)
                 heroHUDPortraitImage.transform.SetParent(heroWellObj.transform, false);
                 RectTransform pRect = heroHUDPortraitImage.rectTransform;
                 pRect.anchorMin = Vector2.zero;
@@ -1563,18 +1582,25 @@ namespace HommClone.World
                 pRect.localScale = Vector3.one;
                 pRect.localRotation = Quaternion.identity;
                 heroHUDPortraitImage.preserveAspect = true;
-                heroHUDPortraitImage.raycastTarget = false;
 
-                // Remove duplicate Button click on portrait itself so DockSlotPointerHandler handles left/double/right cleanly
-                Button oldSelfBtn = heroHUDPortraitImage.GetComponent<Button>();
-                if (oldSelfBtn != null)
+                // Neutralize every legacy Button (runtime + persistent Inspector calls), EventTrigger, and Graphic raycast
+                NeutralizeLegacyHeroClickables(heroHUDPortraitImage.gameObject);
+
+                // Deactivate separate scene heroHUDButton so no legacy single-click listener can ever intercept clicks
+                if (heroHUDButton != null && heroHUDButton.gameObject != heroHUDPortraitImage.gameObject)
                 {
-                    oldSelfBtn.onClick.RemoveAllListeners();
-                    oldSelfBtn.interactable = false;
+                    NeutralizeLegacyHeroClickables(heroHUDButton.gameObject);
+                    heroHUDButton.gameObject.SetActive(false);
                 }
             }
             else
             {
+                if (heroHUDButton != null)
+                {
+                    NeutralizeLegacyHeroClickables(heroHUDButton.gameObject);
+                    heroHUDButton.gameObject.SetActive(false);
+                }
+
                 GameObject portObj = new GameObject("HeroPortraitImage", typeof(RectTransform), typeof(Image));
                 portObj.transform.SetParent(heroWellObj.transform, false);
                 RectTransform pRect = portObj.GetComponent<RectTransform>();
@@ -1766,16 +1792,65 @@ namespace HommClone.World
             }
         }
 
+        private static void NeutralizeLegacyHeroClickables(GameObject root)
+        {
+            if (root == null) return;
+
+            Button[] buttons = root.GetComponentsInChildren<Button>(true);
+            for (int i = 0; i < buttons.Length; i++)
+            {
+                Button b = buttons[i];
+                if (b == null) continue;
+                b.onClick.RemoveAllListeners();
+                int persistentCount = b.onClick.GetPersistentEventCount();
+                for (int p = 0; p < persistentCount; p++)
+                {
+                    b.onClick.SetPersistentListenerState(p, UnityEngine.Events.UnityEventCallState.Off);
+                }
+                b.interactable = false;
+                b.enabled = false;
+            }
+
+            EventTrigger[] triggers = root.GetComponentsInChildren<EventTrigger>(true);
+            for (int i = 0; i < triggers.Length; i++)
+            {
+                EventTrigger et = triggers[i];
+                if (et == null) continue;
+                if (et.triggers != null) et.triggers.Clear();
+                et.enabled = false;
+            }
+
+            Graphic[] graphics = root.GetComponentsInChildren<Graphic>(true);
+            for (int i = 0; i < graphics.Length; i++)
+            {
+                if (graphics[i] != null) graphics[i].raycastTarget = false;
+            }
+        }
+
         private void OnHeroDockLeftClick()
         {
             float now = Time.unscaledTime;
             bool isDoubleClick = (now - _lastHeroSlotClickTime) < 0.35f;
             _lastHeroSlotClickTime = now;
 
-            FocusCameraOnActiveHero();
             if (isDoubleClick)
             {
                 OnHeroHUDClicked();
+                return;
+            }
+
+            WorldHero activeHero = GetActiveWorldHero();
+            if (activeHero != null)
+            {
+                WorldCameraController camController = FindFirstObjectByType<WorldCameraController>();
+                if (camController != null)
+                {
+                    camController.FocusOnWorldPoint(activeHero.transform.position, snap: false);
+                }
+                else
+                {
+                    FocusCameraOnActiveHero();
+                }
             }
         }
 
