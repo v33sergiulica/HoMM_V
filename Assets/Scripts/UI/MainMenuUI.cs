@@ -109,6 +109,12 @@ namespace HommClone.UI
             ApplyMedievalVisualOverhaul();
             SetupVideoBackdrop();
             ShowMainPanel();
+
+            // Phase 3: code-driven 3D hero diorama; added after SetupVideoBackdrop so it can override the backdrop
+            if (GetComponent<MainMenuDiorama>() == null)
+            {
+                gameObject.AddComponent<MainMenuDiorama>();
+            }
         }
 
         private void Update()
