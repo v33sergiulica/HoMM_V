@@ -1,0 +1,44 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 1292f3855a0446546b65d38a75b46b5c, type: 3}
+  m_Name: Colossus
+  m_EditorClassIdentifier: 
+  creatureName: Colossus
+  prefab: {fileID: 0}
+  icon: {fileID: 0}
+  faction: 3
+  tier: 7
+  weeklyGrowth: 1
+  upgradeRank: 0
+  baseCreature: {fileID: 0}
+  upgradeVariantA: {fileID: 11400000, guid: b4b7330c79ebeaa47ab380bb667b7492, type: 2}
+  upgradeVariantB: {fileID: 11400000, guid: a11f1502bafd362439ceb918c4480526, type: 2}
+  goldCost: 2700
+  secondaryResourceType: Gems
+  secondaryResourceCost: 1
+  manualPower: 4822
+  expValue: 242
+  maxHealth: 175
+  attack: 27
+  defense: 27
+  initiative: 10
+  speed: 6
+  minDamage: 40
+  maxDamage: 70
+  maxAmmo: 0
+  maxMana: 0
+  isRanged: 0
+  abilities:
+  - {fileID: 11400000, guid: 2f4a66d73ac22154da23a7dcef5f3659, type: 2}
+  - {fileID: 11400000, guid: 0fde5579e3b1a3b4786dae0eb63efe72, type: 2}
+  customPowerMultiplier: 1
+  customPowerOffset: 0

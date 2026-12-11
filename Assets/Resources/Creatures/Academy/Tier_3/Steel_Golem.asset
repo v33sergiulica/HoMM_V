@@ -1,0 +1,46 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 1292f3855a0446546b65d38a75b46b5c, type: 3}
+  m_Name: Steel_Golem
+  m_EditorClassIdentifier: 
+  creatureName: Steel Golem
+  prefab: {fileID: 0}
+  icon: {fileID: 0}
+  faction: 3
+  tier: 3
+  weeklyGrowth: 9
+  upgradeRank: 1
+  baseCreature: {fileID: 11400000, guid: 208d0cee91f3b6743a7d71f35658fecf, type: 2}
+  upgradeVariantA: {fileID: 0}
+  upgradeVariantB: {fileID: 0}
+  goldCost: 150
+  secondaryResourceType: 
+  secondaryResourceCost: 0
+  manualPower: 357
+  expValue: 34
+  maxHealth: 24
+  attack: 6
+  defense: 6
+  initiative: 7
+  speed: 4
+  minDamage: 5
+  maxDamage: 7
+  maxAmmo: 0
+  maxMana: 0
+  isRanged: 0
+  abilities:
+  - {fileID: 11400000, guid: a025ea87d5cba6e4e8453a10cb672103, type: 2}
+  - {fileID: 11400000, guid: 4f6faff3e6670da49a53c157530bd352, type: 2}
+  - {fileID: 11400000, guid: 1e618f8165d041948986c31cd1b28877, type: 2}
+  - {fileID: 11400000, guid: 48292762474dde74d9b3006d28600fa8, type: 2}
+  customPowerMultiplier: 1
+  customPowerOffset: 0

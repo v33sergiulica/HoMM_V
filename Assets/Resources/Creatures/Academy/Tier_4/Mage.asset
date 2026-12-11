@@ -1,0 +1,46 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 1292f3855a0446546b65d38a75b46b5c, type: 3}
+  m_Name: Mage
+  m_EditorClassIdentifier: 
+  creatureName: Mage
+  prefab: {fileID: 0}
+  icon: {fileID: 0}
+  faction: 3
+  tier: 4
+  weeklyGrowth: 5
+  upgradeRank: 0
+  baseCreature: {fileID: 0}
+  upgradeVariantA: {fileID: 11400000, guid: 51f7671ca70f6344e8ee3322305e1a69, type: 2}
+  upgradeVariantB: {fileID: 11400000, guid: b44a89daaa9dd7d4ba9217f1e425af20, type: 2}
+  goldCost: 250
+  secondaryResourceType: 
+  secondaryResourceCost: 0
+  manualPower: 498
+  expValue: 36
+  maxHealth: 18
+  attack: 10
+  defense: 10
+  initiative: 10
+  speed: 4
+  minDamage: 7
+  maxDamage: 7
+  maxAmmo: 3
+  maxMana: 10
+  isRanged: 1
+  abilities:
+  - {fileID: 11400000, guid: f3fadb4e8c9069949b46c2bfd7fe7106, type: 2}
+  - {fileID: 11400000, guid: c5c02f18e38760d4a88a1c58480f3f62, type: 2}
+  - {fileID: 11400000, guid: 9eb4f928790d1a94b9954f5c668e6367, type: 2}
+  - {fileID: 11400000, guid: 557ca86b18294e0428b4c5a273953084, type: 2}
+  customPowerMultiplier: 1
+  customPowerOffset: 0

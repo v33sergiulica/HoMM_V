@@ -1,0 +1,47 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 1292f3855a0446546b65d38a75b46b5c, type: 3}
+  m_Name: Titan
+  m_EditorClassIdentifier: 
+  creatureName: Titan
+  prefab: {fileID: 0}
+  icon: {fileID: 0}
+  faction: 3
+  tier: 7
+  weeklyGrowth: 1
+  upgradeRank: 1
+  baseCreature: {fileID: 11400000, guid: c8216cef21c58e744a70fe1bd5d10a5f, type: 2}
+  upgradeVariantA: {fileID: 0}
+  upgradeVariantB: {fileID: 0}
+  goldCost: 3300
+  secondaryResourceType: Gems
+  secondaryResourceCost: 2
+  manualPower: 6095
+  expValue: 290
+  maxHealth: 190
+  attack: 30
+  defense: 30
+  initiative: 10
+  speed: 6
+  minDamage: 40
+  maxDamage: 70
+  maxAmmo: 5
+  maxMana: 0
+  isRanged: 1
+  abilities:
+  - {fileID: 11400000, guid: 2f4a66d73ac22154da23a7dcef5f3659, type: 2}
+  - {fileID: 11400000, guid: f3fadb4e8c9069949b46c2bfd7fe7106, type: 2}
+  - {fileID: 11400000, guid: 77b8b74740ec428458ab573a953431a9, type: 2}
+  - {fileID: 11400000, guid: 0fde5579e3b1a3b4786dae0eb63efe72, type: 2}
+  - {fileID: 11400000, guid: 4b9ac138160f1644eb55285a87077a94, type: 2}
+  customPowerMultiplier: 1
+  customPowerOffset: 0

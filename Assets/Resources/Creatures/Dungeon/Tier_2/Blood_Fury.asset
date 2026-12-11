@@ -1,0 +1,44 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 1292f3855a0446546b65d38a75b46b5c, type: 3}
+  m_Name: Blood_Fury
+  m_EditorClassIdentifier: 
+  creatureName: Blood Fury
+  prefab: {fileID: 0}
+  icon: {fileID: 0}
+  faction: 5
+  tier: 2
+  weeklyGrowth: 5
+  upgradeRank: 1
+  baseCreature: {fileID: 11400000, guid: 52cc494767960cc468df6809a109df7d, type: 2}
+  upgradeVariantA: {fileID: 0}
+  upgradeVariantB: {fileID: 0}
+  goldCost: 175
+  secondaryResourceType: 
+  secondaryResourceCost: 0
+  manualPower: 484
+  expValue: 35
+  maxHealth: 16
+  attack: 5
+  defense: 3
+  initiative: 16
+  speed: 8
+  minDamage: 5
+  maxDamage: 7
+  maxAmmo: 0
+  maxMana: 0
+  isRanged: 0
+  abilities:
+  - {fileID: 11400000, guid: 69d34700a40aa7b40a8fda5586eea168, type: 2}
+  - {fileID: 11400000, guid: 13631d976d31b57429e9f8bdf9c7421c, type: 2}
+  customPowerMultiplier: 1
+  customPowerOffset: 0

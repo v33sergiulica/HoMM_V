@@ -1,0 +1,44 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 1292f3855a0446546b65d38a75b46b5c, type: 3}
+  m_Name: Shadow_Witch
+  m_EditorClassIdentifier: 
+  creatureName: Shadow Witch
+  prefab: {fileID: 0}
+  icon: {fileID: 0}
+  faction: 5
+  tier: 6
+  weeklyGrowth: 2
+  upgradeRank: 0
+  baseCreature: {fileID: 0}
+  upgradeVariantA: {fileID: 11400000, guid: c6053012453369a4d8eb0492e4b2dbb0, type: 2}
+  upgradeVariantB: {fileID: 11400000, guid: 08630ee68c4196448900985122428b6a, type: 2}
+  goldCost: 1400
+  secondaryResourceType: 
+  secondaryResourceCost: 0
+  manualPower: 2193
+  expValue: 136
+  maxHealth: 80
+  attack: 18
+  defense: 18
+  initiative: 10
+  speed: 4
+  minDamage: 17
+  maxDamage: 24
+  maxAmmo: 4
+  maxMana: 11
+  isRanged: 1
+  abilities:
+  - {fileID: 11400000, guid: f3fadb4e8c9069949b46c2bfd7fe7106, type: 2}
+  - {fileID: 11400000, guid: c5c02f18e38760d4a88a1c58480f3f62, type: 2}
+  customPowerMultiplier: 1
+  customPowerOffset: 0

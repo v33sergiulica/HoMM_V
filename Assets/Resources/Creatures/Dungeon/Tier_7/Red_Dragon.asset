@@ -1,0 +1,46 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 1292f3855a0446546b65d38a75b46b5c, type: 3}
+  m_Name: Red_Dragon
+  m_EditorClassIdentifier: 
+  creatureName: Red Dragon
+  prefab: {fileID: 0}
+  icon: {fileID: 0}
+  faction: 5
+  tier: 7
+  weeklyGrowth: 1
+  upgradeRank: 2
+  baseCreature: {fileID: 11400000, guid: 62e592b59c09f4547a19f93f32b9629e, type: 2}
+  upgradeVariantA: {fileID: 0}
+  upgradeVariantB: {fileID: 0}
+  goldCost: 3700
+  secondaryResourceType: Sulfur
+  secondaryResourceCost: 2
+  manualPower: 6389
+  expValue: 349
+  maxHealth: 235
+  attack: 30
+  defense: 30
+  initiative: 11
+  speed: 9
+  minDamage: 45
+  maxDamage: 60
+  maxAmmo: 0
+  maxMana: 0
+  isRanged: 0
+  abilities:
+  - {fileID: 11400000, guid: 2f4a66d73ac22154da23a7dcef5f3659, type: 2}
+  - {fileID: 11400000, guid: 9adc47428f5c4c84db5b2251d0d704ca, type: 2}
+  - {fileID: 11400000, guid: 8a303a3ad82b5ee46b0d75b49ce2327e, type: 2}
+  - {fileID: 11400000, guid: db2e0cfb40effaa47b8b7b08cc8b203b, type: 2}
+  customPowerMultiplier: 1
+  customPowerOffset: 0

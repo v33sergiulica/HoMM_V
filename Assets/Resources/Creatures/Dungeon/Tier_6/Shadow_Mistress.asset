@@ -1,0 +1,45 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 1292f3855a0446546b65d38a75b46b5c, type: 3}
+  m_Name: Shadow_Mistress
+  m_EditorClassIdentifier: 
+  creatureName: Shadow Mistress
+  prefab: {fileID: 0}
+  icon: {fileID: 0}
+  faction: 5
+  tier: 6
+  weeklyGrowth: 2
+  upgradeRank: 2
+  baseCreature: {fileID: 11400000, guid: be3a48ba79e3a594d8636ce114b8a643, type: 2}
+  upgradeVariantA: {fileID: 0}
+  upgradeVariantB: {fileID: 0}
+  goldCost: 1700
+  secondaryResourceType: 
+  secondaryResourceCost: 0
+  manualPower: 2622
+  expValue: 156
+  maxHealth: 100
+  attack: 20
+  defense: 20
+  initiative: 11
+  speed: 5
+  minDamage: 20
+  maxDamage: 30
+  maxAmmo: 0
+  maxMana: 14
+  isRanged: 0
+  abilities:
+  - {fileID: 11400000, guid: c5c02f18e38760d4a88a1c58480f3f62, type: 2}
+  - {fileID: 11400000, guid: ceac3541985e8e346a5e29ccd285b442, type: 2}
+  - {fileID: 11400000, guid: efe47bf93a51cd2459f973d4d693655b, type: 2}
+  customPowerMultiplier: 1
+  customPowerOffset: 0

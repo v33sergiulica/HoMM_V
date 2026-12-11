@@ -1,0 +1,46 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 1292f3855a0446546b65d38a75b46b5c, type: 3}
+  m_Name: Stone_Gargoyle
+  m_EditorClassIdentifier: 
+  creatureName: Stone Gargoyle
+  prefab: {fileID: 0}
+  icon: {fileID: 0}
+  faction: 3
+  tier: 2
+  weeklyGrowth: 14
+  upgradeRank: 0
+  baseCreature: {fileID: 0}
+  upgradeVariantA: {fileID: 11400000, guid: c070271156b310d4eb03703f63cc0135, type: 2}
+  upgradeVariantB: {fileID: 11400000, guid: 954d631f198ace348bfd531f89495ca8, type: 2}
+  goldCost: 45
+  secondaryResourceType: 
+  secondaryResourceCost: 0
+  manualPower: 113
+  expValue: 10
+  maxHealth: 15
+  attack: 3
+  defense: 4
+  initiative: 9
+  speed: 6
+  minDamage: 1
+  maxDamage: 1
+  maxAmmo: 0
+  maxMana: 0
+  isRanged: 0
+  abilities:
+  - {fileID: 11400000, guid: 9adc47428f5c4c84db5b2251d0d704ca, type: 2}
+  - {fileID: 11400000, guid: 29d4d329209289d46ba769b80d0df89a, type: 2}
+  - {fileID: 11400000, guid: 6cca78dd8c176b4499ab3166d36768a4, type: 2}
+  - {fileID: 11400000, guid: 0e97cb0bc2aa1e34eb138487328cb0ec, type: 2}
+  customPowerMultiplier: 1
+  customPowerOffset: 0

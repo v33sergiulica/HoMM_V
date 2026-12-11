@@ -1,0 +1,43 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 1292f3855a0446546b65d38a75b46b5c, type: 3}
+  m_Name: Gremlin
+  m_EditorClassIdentifier: 
+  creatureName: Gremlin
+  prefab: {fileID: 0}
+  icon: {fileID: 0}
+  faction: 3
+  tier: 1
+  weeklyGrowth: 20
+  upgradeRank: 0
+  baseCreature: {fileID: 0}
+  upgradeVariantA: {fileID: 11400000, guid: 22561dc6647976a429ff8f69ae2e0a9d, type: 2}
+  upgradeVariantB: {fileID: 11400000, guid: 5a5e1b17616484443aee642f91e29ba9, type: 2}
+  goldCost: 22
+  secondaryResourceType: 
+  secondaryResourceCost: 0
+  manualPower: 63
+  expValue: 6
+  maxHealth: 5
+  attack: 2
+  defense: 2
+  initiative: 7
+  speed: 3
+  minDamage: 1
+  maxDamage: 2
+  maxAmmo: 5
+  maxMana: 0
+  isRanged: 1
+  abilities:
+  - {fileID: 11400000, guid: f3fadb4e8c9069949b46c2bfd7fe7106, type: 2}
+  customPowerMultiplier: 1
+  customPowerOffset: 0
