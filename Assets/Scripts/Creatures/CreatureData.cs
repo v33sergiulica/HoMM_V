@@ -34,6 +34,19 @@ namespace HommClone.Creatures
         [SerializeField] [Range(1, 7)] private int tier = 1;
         [SerializeField] private int weeklyGrowth = 1;
 
+        [Header("Upgrade Hierarchy")]
+        [SerializeField] [Range(0, 2)] private int upgradeRank = 0;
+        [SerializeField] private CreatureData baseCreature;
+        [SerializeField] private CreatureData upgradeVariantA;
+        [SerializeField] private CreatureData upgradeVariantB;
+
+        [Header("Economy & Progression")]
+        [SerializeField] private int goldCost = 0;
+        [SerializeField] private string secondaryResourceType = "";
+        [SerializeField] private int secondaryResourceCost = 0;
+        [SerializeField] private int manualPower = 0;
+        [SerializeField] private int expValue = 0;
+
         [Header("Combat Attributes")]
         [SerializeField] private int maxHealth = 10;
         [SerializeField] private int attack = 5;
@@ -64,6 +77,15 @@ namespace HommClone.Creatures
         public Faction FactionType => faction;
         public int Tier => tier;
         public int WeeklyGrowth => weeklyGrowth;
+        public int UpgradeRank => upgradeRank;
+        public CreatureData BaseCreature => baseCreature;
+        public CreatureData UpgradeVariantA => upgradeVariantA;
+        public CreatureData UpgradeVariantB => upgradeVariantB;
+        public int GoldCost => goldCost;
+        public string SecondaryResourceType => secondaryResourceType;
+        public int SecondaryResourceCost => secondaryResourceCost;
+        public int ManualPower => manualPower;
+        public int ExpValue => expValue;
         public int MaxHealth => maxHealth;
         public int Attack => attack;
         public int Defense => defense;
@@ -116,6 +138,11 @@ namespace HommClone.Creatures
         {
             get
             {
+                if (manualPower > 0)
+                {
+                    return manualPower;
+                }
+
                 float avgDmg = (minDamage + maxDamage) / 2f;
                 float A = avgDmg * (1f + 0.05f * attack);
                 float rawA = A;
