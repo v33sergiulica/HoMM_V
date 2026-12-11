@@ -910,11 +910,11 @@ namespace HommClone.UI
             rt.anchorMax = new Vector2(0f, 1f);
             rt.pivot = new Vector2(0f, 1f);
             rt.anchoredPosition = new Vector2(56f, -36f);
-            rt.sizeDelta = new Vector2(680f, 138f);
+            rt.sizeDelta = new Vector2(820f, 130f);
 
             TextMeshProUGUI txt = headerObj.GetComponent<TextMeshProUGUI>() ?? headerObj.AddComponent<TextMeshProUGUI>();
             txt.alignment = TextAlignmentOptions.TopLeft;
-            txt.fontSize = 62f;
+            txt.fontSize = 44f;
             txt.fontStyle = FontStyles.Bold;
             txt.enableVertexGradient = true;
             txt.colorGradient = new VertexGradient(
@@ -924,7 +924,7 @@ namespace HommClone.UI
                 new Color(0.68f, 0.46f, 0.16f, 1f)
             );
             txt.color = Color.white;
-            txt.text = "HEROES V\n<size=34%><color=#EAD7A8>O F   M I G H T   &   M A G I C</color></size>";
+            txt.text = "HEROES OF MIGHT & MAGIC V\n<size=38%><color=#EAD7A8>T R I B E S   O F   T H E   E A S T   E X T E N S I O N</color></size>";
             txt.raycastTarget = false;
 
             Outline outline = headerObj.GetComponent<Outline>() ?? headerObj.AddComponent<Outline>();
