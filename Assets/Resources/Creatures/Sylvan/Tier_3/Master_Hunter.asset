@@ -1,0 +1,45 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 1292f3855a0446546b65d38a75b46b5c, type: 3}
+  m_Name: Master_Hunter
+  m_EditorClassIdentifier: 
+  creatureName: Master Hunter
+  prefab: {fileID: 0}
+  icon: {fileID: 0}
+  faction: 4
+  tier: 3
+  weeklyGrowth: 7
+  upgradeRank: 1
+  baseCreature: {fileID: 11400000, guid: ec301df619ca4f348bd669cfac1b7e36, type: 2}
+  upgradeVariantA: {fileID: 0}
+  upgradeVariantB: {fileID: 0}
+  goldCost: 190
+  secondaryResourceType: 
+  secondaryResourceCost: 0
+  manualPower: 433
+  expValue: 37
+  maxHealth: 14
+  attack: 5
+  defense: 4
+  initiative: 10
+  speed: 5
+  minDamage: 5
+  maxDamage: 8
+  maxAmmo: 16
+  maxMana: 0
+  isRanged: 1
+  abilities:
+  - {fileID: 11400000, guid: f3fadb4e8c9069949b46c2bfd7fe7106, type: 2}
+  - {fileID: 11400000, guid: 3fec47bad99d8084b9040edcddd1a415, type: 2}
+  - {fileID: 11400000, guid: 1022c9295c0c1304c855b29c6d370957, type: 2}
+  customPowerMultiplier: 1
+  customPowerOffset: 0

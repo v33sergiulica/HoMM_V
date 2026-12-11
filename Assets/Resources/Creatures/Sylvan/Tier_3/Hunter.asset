@@ -1,0 +1,44 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 1292f3855a0446546b65d38a75b46b5c, type: 3}
+  m_Name: Hunter
+  m_EditorClassIdentifier: 
+  creatureName: Hunter
+  prefab: {fileID: 0}
+  icon: {fileID: 0}
+  faction: 4
+  tier: 3
+  weeklyGrowth: 7
+  upgradeRank: 0
+  baseCreature: {fileID: 0}
+  upgradeVariantA: {fileID: 11400000, guid: 2d1c3aeba0ae20045bb793b8fef7c7bb, type: 2}
+  upgradeVariantB: {fileID: 11400000, guid: c4db14659cffede4cb0dbace4067db16, type: 2}
+  goldCost: 120
+  secondaryResourceType: 
+  secondaryResourceCost: 0
+  manualPower: 309
+  expValue: 24
+  maxHealth: 10
+  attack: 4
+  defense: 1
+  initiative: 10
+  speed: 5
+  minDamage: 4
+  maxDamage: 7
+  maxAmmo: 12
+  maxMana: 0
+  isRanged: 1
+  abilities:
+  - {fileID: 11400000, guid: f3fadb4e8c9069949b46c2bfd7fe7106, type: 2}
+  - {fileID: 11400000, guid: 3fec47bad99d8084b9040edcddd1a415, type: 2}
+  customPowerMultiplier: 1
+  customPowerOffset: 0

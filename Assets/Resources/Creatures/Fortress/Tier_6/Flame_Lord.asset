@@ -1,0 +1,47 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 1292f3855a0446546b65d38a75b46b5c, type: 3}
+  m_Name: Flame_Lord
+  m_EditorClassIdentifier: 
+  creatureName: Flame Lord
+  prefab: {fileID: 0}
+  icon: {fileID: 0}
+  faction: 6
+  tier: 6
+  weeklyGrowth: 2
+  upgradeRank: 1
+  baseCreature: {fileID: 11400000, guid: ee0c15d24acd05540ba0abcdd684fd57, type: 2}
+  upgradeVariantA: {fileID: 0}
+  upgradeVariantB: {fileID: 0}
+  goldCost: 1700
+  secondaryResourceType: 
+  secondaryResourceCost: 0
+  manualPower: 2477
+  expValue: 160
+  maxHealth: 120
+  attack: 15
+  defense: 24
+  initiative: 11
+  speed: 8
+  minDamage: 21
+  maxDamage: 26
+  maxAmmo: 0
+  maxMana: 0
+  isRanged: 0
+  abilities:
+  - {fileID: 11400000, guid: 2f4a66d73ac22154da23a7dcef5f3659, type: 2}
+  - {fileID: 11400000, guid: 9adc47428f5c4c84db5b2251d0d704ca, type: 2}
+  - {fileID: 11400000, guid: 74d89249a2ec50e4f93f656352361e51, type: 2}
+  - {fileID: 11400000, guid: 8b33666f939ab0c42b57a2f71906699d, type: 2}
+  - {fileID: 11400000, guid: 72577d2210dabc54286984d6e5de074d, type: 2}
+  customPowerMultiplier: 1
+  customPowerOffset: 0

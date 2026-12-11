@@ -1,0 +1,45 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 1292f3855a0446546b65d38a75b46b5c, type: 3}
+  m_Name: Druid_Elder
+  m_EditorClassIdentifier: 
+  creatureName: Druid Elder
+  prefab: {fileID: 0}
+  icon: {fileID: 0}
+  faction: 4
+  tier: 4
+  weeklyGrowth: 4
+  upgradeRank: 1
+  baseCreature: {fileID: 11400000, guid: 8c0535126c7f89a49a95cdeeaa40d65e, type: 2}
+  upgradeVariantA: {fileID: 0}
+  upgradeVariantB: {fileID: 0}
+  goldCost: 440
+  secondaryResourceType: 
+  secondaryResourceCost: 0
+  manualPower: 846
+  expValue: 62
+  maxHealth: 33
+  attack: 12
+  defense: 9
+  initiative: 10
+  speed: 4
+  minDamage: 9
+  maxDamage: 14
+  maxAmmo: 7
+  maxMana: 15
+  isRanged: 1
+  abilities:
+  - {fileID: 11400000, guid: f3fadb4e8c9069949b46c2bfd7fe7106, type: 2}
+  - {fileID: 11400000, guid: c5c02f18e38760d4a88a1c58480f3f62, type: 2}
+  - {fileID: 11400000, guid: 7af8fe15d49856f43a56b037396c016d, type: 2}
+  customPowerMultiplier: 1
+  customPowerOffset: 0

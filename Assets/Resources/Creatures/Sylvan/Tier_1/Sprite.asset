@@ -1,0 +1,46 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 1292f3855a0446546b65d38a75b46b5c, type: 3}
+  m_Name: Sprite
+  m_EditorClassIdentifier: 
+  creatureName: Sprite
+  prefab: {fileID: 0}
+  icon: {fileID: 0}
+  faction: 4
+  tier: 1
+  weeklyGrowth: 10
+  upgradeRank: 1
+  baseCreature: {fileID: 11400000, guid: 14e0582b316e34f4da096c33a24b29ea, type: 2}
+  upgradeVariantA: {fileID: 0}
+  upgradeVariantB: {fileID: 0}
+  goldCost: 55
+  secondaryResourceType: 
+  secondaryResourceCost: 0
+  manualPower: 169
+  expValue: 16
+  maxHealth: 6
+  attack: 2
+  defense: 1
+  initiative: 15
+  speed: 7
+  minDamage: 2
+  maxDamage: 2
+  maxAmmo: 0
+  maxMana: 10
+  isRanged: 0
+  abilities:
+  - {fileID: 11400000, guid: 9adc47428f5c4c84db5b2251d0d704ca, type: 2}
+  - {fileID: 11400000, guid: c5c02f18e38760d4a88a1c58480f3f62, type: 2}
+  - {fileID: 11400000, guid: 69d34700a40aa7b40a8fda5586eea168, type: 2}
+  - {fileID: 11400000, guid: 368141f4328e06941ab61dfce5233d03, type: 2}
+  customPowerMultiplier: 1
+  customPowerOffset: 0

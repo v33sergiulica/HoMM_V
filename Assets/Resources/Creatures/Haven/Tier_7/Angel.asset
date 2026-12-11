@@ -18,6 +18,15 @@ MonoBehaviour:
   faction: 0
   tier: 7
   weeklyGrowth: 1
+  upgradeRank: 0
+  baseCreature: {fileID: 0}
+  upgradeVariantA: {fileID: 11400000, guid: 6a9641ed9fea30f408a58e650891589e, type: 2}
+  upgradeVariantB: {fileID: 11400000, guid: 7fb9e33aa0c1a6048975b5f0f9e359be, type: 2}
+  goldCost: 2800
+  secondaryResourceType: Crystal
+  secondaryResourceCost: 1
+  manualPower: 4866
+  expValue: 212
   maxHealth: 180
   attack: 27
   defense: 27
@@ -29,7 +38,7 @@ MonoBehaviour:
   maxMana: 0
   isRanged: 0
   abilities:
-  - {fileID: 11400000, guid: 5882e9ef545f6544aaf70af9dc40ed78, type: 2}
-  - {fileID: 11400000, guid: 0f563f9641d52ab46a48552964e61016, type: 2}
+  - {fileID: 11400000, guid: 2f4a66d73ac22154da23a7dcef5f3659, type: 2}
+  - {fileID: 11400000, guid: 9adc47428f5c4c84db5b2251d0d704ca, type: 2}
   customPowerMultiplier: 1
   customPowerOffset: 0

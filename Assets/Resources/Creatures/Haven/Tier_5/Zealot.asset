@@ -1,0 +1,46 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 1292f3855a0446546b65d38a75b46b5c, type: 3}
+  m_Name: Zealot
+  m_EditorClassIdentifier: 
+  creatureName: Zealot
+  prefab: {fileID: 0}
+  icon: {fileID: 0}
+  faction: 0
+  tier: 5
+  weeklyGrowth: 3
+  upgradeRank: 2
+  baseCreature: {fileID: 11400000, guid: 13c8d3ed2d22fe74f9d6caa2170ccc3d, type: 2}
+  upgradeVariantA: {fileID: 0}
+  upgradeVariantB: {fileID: 0}
+  goldCost: 850
+  secondaryResourceType: 
+  secondaryResourceCost: 0
+  manualPower: 1523
+  expValue: 100
+  maxHealth: 80
+  attack: 20
+  defense: 14
+  initiative: 10
+  speed: 5
+  minDamage: 9
+  maxDamage: 12
+  maxAmmo: 7
+  maxMana: 15
+  isRanged: 1
+  abilities:
+  - {fileID: 11400000, guid: f3fadb4e8c9069949b46c2bfd7fe7106, type: 2}
+  - {fileID: 11400000, guid: c5c02f18e38760d4a88a1c58480f3f62, type: 2}
+  - {fileID: 11400000, guid: 77b8b74740ec428458ab573a953431a9, type: 2}
+  - {fileID: 11400000, guid: 5a62a6a5422aa994aa12ffcb08263194, type: 2}
+  customPowerMultiplier: 1
+  customPowerOffset: 0

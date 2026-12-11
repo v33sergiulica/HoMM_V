@@ -1,0 +1,46 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 1292f3855a0446546b65d38a75b46b5c, type: 3}
+  m_Name: Paladin
+  m_EditorClassIdentifier: 
+  creatureName: Paladin
+  prefab: {fileID: 0}
+  icon: {fileID: 0}
+  faction: 0
+  tier: 6
+  weeklyGrowth: 2
+  upgradeRank: 1
+  baseCreature: {fileID: 11400000, guid: ee2c7a0adf444fe4ead5781488f98615, type: 2}
+  upgradeVariantA: {fileID: 0}
+  upgradeVariantB: {fileID: 0}
+  goldCost: 1700
+  secondaryResourceType: 
+  secondaryResourceCost: 0
+  manualPower: 2520
+  expValue: 160
+  maxHealth: 100
+  attack: 24
+  defense: 24
+  initiative: 12
+  speed: 8
+  minDamage: 20
+  maxDamage: 30
+  maxAmmo: 0
+  maxMana: 0
+  isRanged: 0
+  abilities:
+  - {fileID: 11400000, guid: 2f4a66d73ac22154da23a7dcef5f3659, type: 2}
+  - {fileID: 11400000, guid: 81b250e19a2d45545b0aa9377c0ca23c, type: 2}
+  - {fileID: 11400000, guid: 02b58ee5fb44dd74187c3e96d9e548f8, type: 2}
+  - {fileID: 11400000, guid: c5ddfed2c616a3448a5fb8b7606da8a7, type: 2}
+  customPowerMultiplier: 1
+  customPowerOffset: 0

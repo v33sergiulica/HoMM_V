@@ -1,0 +1,46 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 1292f3855a0446546b65d38a75b46b5c, type: 3}
+  m_Name: Lich
+  m_EditorClassIdentifier: 
+  creatureName: Lich
+  prefab: {fileID: 0}
+  icon: {fileID: 0}
+  faction: 2
+  tier: 5
+  weeklyGrowth: 3
+  upgradeRank: 0
+  baseCreature: {fileID: 0}
+  upgradeVariantA: {fileID: 11400000, guid: 890f6035678ce4a44b0d58a34ffb8d36, type: 2}
+  upgradeVariantB: {fileID: 11400000, guid: 02236d0b661ce99408b09e1c0d068f41, type: 2}
+  goldCost: 620
+  secondaryResourceType: 
+  secondaryResourceCost: 0
+  manualPower: 1166
+  expValue: 70
+  maxHealth: 50
+  attack: 15
+  defense: 15
+  initiative: 10
+  speed: 3
+  minDamage: 12
+  maxDamage: 17
+  maxAmmo: 5
+  maxMana: 0
+  isRanged: 1
+  abilities:
+  - {fileID: 11400000, guid: 2f4a66d73ac22154da23a7dcef5f3659, type: 2}
+  - {fileID: 11400000, guid: f3fadb4e8c9069949b46c2bfd7fe7106, type: 2}
+  - {fileID: 11400000, guid: d4aaf71e14fe4504c84848cbdbce07c6, type: 2}
+  - {fileID: 11400000, guid: 4749500f8613fc444a2946a1369b7f12, type: 2}
+  customPowerMultiplier: 1
+  customPowerOffset: 0

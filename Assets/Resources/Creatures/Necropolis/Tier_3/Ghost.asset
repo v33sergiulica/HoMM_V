@@ -1,0 +1,45 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 1292f3855a0446546b65d38a75b46b5c, type: 3}
+  m_Name: Ghost
+  m_EditorClassIdentifier: 
+  creatureName: Ghost
+  prefab: {fileID: 0}
+  icon: {fileID: 0}
+  faction: 2
+  tier: 3
+  weeklyGrowth: 9
+  upgradeRank: 0
+  baseCreature: {fileID: 0}
+  upgradeVariantA: {fileID: 11400000, guid: 50ba1cc733fcd3b4e9b0056170771ccf, type: 2}
+  upgradeVariantB: {fileID: 11400000, guid: 2befbab759a416446a30d9ca1e320df4, type: 2}
+  goldCost: 100
+  secondaryResourceType: 
+  secondaryResourceCost: 0
+  manualPower: 232
+  expValue: 20
+  maxHealth: 16
+  attack: 5
+  defense: 4
+  initiative: 10
+  speed: 5
+  minDamage: 2
+  maxDamage: 4
+  maxAmmo: 0
+  maxMana: 0
+  isRanged: 0
+  abilities:
+  - {fileID: 11400000, guid: 9adc47428f5c4c84db5b2251d0d704ca, type: 2}
+  - {fileID: 11400000, guid: d4aaf71e14fe4504c84848cbdbce07c6, type: 2}
+  - {fileID: 11400000, guid: ce0fa41e70bd6e04a8be0bb3215e9cb9, type: 2}
+  customPowerMultiplier: 1
+  customPowerOffset: 0

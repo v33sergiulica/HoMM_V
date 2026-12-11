@@ -1,0 +1,46 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 1292f3855a0446546b65d38a75b46b5c, type: 3}
+  m_Name: Succubus_Mistress
+  m_EditorClassIdentifier: 
+  creatureName: Succubus Mistress
+  prefab: {fileID: 0}
+  icon: {fileID: 0}
+  faction: 1
+  tier: 4
+  weeklyGrowth: 5
+  upgradeRank: 1
+  baseCreature: {fileID: 11400000, guid: bf1494290f4fd224fb8cb5ed38fe09c8, type: 2}
+  upgradeVariantA: {fileID: 0}
+  upgradeVariantB: {fileID: 0}
+  goldCost: 350
+  secondaryResourceType: 
+  secondaryResourceCost: 0
+  manualPower: 694
+  expValue: 55
+  maxHealth: 30
+  attack: 6
+  defense: 6
+  initiative: 10
+  speed: 4
+  minDamage: 6
+  maxDamage: 13
+  maxAmmo: 6
+  maxMana: 0
+  isRanged: 1
+  abilities:
+  - {fileID: 11400000, guid: f3fadb4e8c9069949b46c2bfd7fe7106, type: 2}
+  - {fileID: 11400000, guid: 79afa5a02eb1e0f4a84ac446d1909114, type: 2}
+  - {fileID: 11400000, guid: 77539c552d659b64f8b95cad64e6d235, type: 2}
+  - {fileID: 11400000, guid: 8ee0ef64cb14d224b917b8019f1f2b73, type: 2}
+  customPowerMultiplier: 1
+  customPowerOffset: 0

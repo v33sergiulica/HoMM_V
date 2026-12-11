@@ -1,0 +1,46 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 1292f3855a0446546b65d38a75b46b5c, type: 3}
+  m_Name: Rune_Priest
+  m_EditorClassIdentifier: 
+  creatureName: Rune Priest
+  prefab: {fileID: 0}
+  icon: {fileID: 0}
+  faction: 6
+  tier: 5
+  weeklyGrowth: 3
+  upgradeRank: 0
+  baseCreature: {fileID: 0}
+  upgradeVariantA: {fileID: 11400000, guid: 29b04795b9412794da0302ea7cdaf78b, type: 2}
+  upgradeVariantB: {fileID: 11400000, guid: 6372ac2af0a7b084784847edf82160e8, type: 2}
+  goldCost: 470
+  secondaryResourceType: 
+  secondaryResourceCost: 0
+  manualPower: 932
+  expValue: 70
+  maxHealth: 60
+  attack: 10
+  defense: 6
+  initiative: 8
+  speed: 3
+  minDamage: 12
+  maxDamage: 15
+  maxAmmo: 5
+  maxMana: 15
+  isRanged: 1
+  abilities:
+  - {fileID: 11400000, guid: f3fadb4e8c9069949b46c2bfd7fe7106, type: 2}
+  - {fileID: 11400000, guid: c5c02f18e38760d4a88a1c58480f3f62, type: 2}
+  - {fileID: 11400000, guid: 5d20963780b983f4db3fd59d3e75a7eb, type: 2}
+  - {fileID: 11400000, guid: 0575ec8fd2e2f5d4d88230cd4ec1f8dc, type: 2}
+  customPowerMultiplier: 1
+  customPowerOffset: 0

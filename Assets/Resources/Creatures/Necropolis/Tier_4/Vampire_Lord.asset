@@ -1,0 +1,46 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 1292f3855a0446546b65d38a75b46b5c, type: 3}
+  m_Name: Vampire_Lord
+  m_EditorClassIdentifier: 
+  creatureName: Vampire Lord
+  prefab: {fileID: 0}
+  icon: {fileID: 0}
+  faction: 2
+  tier: 4
+  weeklyGrowth: 5
+  upgradeRank: 1
+  baseCreature: {fileID: 11400000, guid: 0b55220b741b35b43a1c33fc9433dec7, type: 2}
+  upgradeVariantA: {fileID: 0}
+  upgradeVariantB: {fileID: 0}
+  goldCost: 380
+  secondaryResourceType: 
+  secondaryResourceCost: 0
+  manualPower: 739
+  expValue: 60
+  maxHealth: 35
+  attack: 9
+  defense: 9
+  initiative: 11
+  speed: 7
+  minDamage: 7
+  maxDamage: 11
+  maxAmmo: 0
+  maxMana: 0
+  isRanged: 0
+  abilities:
+  - {fileID: 11400000, guid: 9adc47428f5c4c84db5b2251d0d704ca, type: 2}
+  - {fileID: 11400000, guid: 69d34700a40aa7b40a8fda5586eea168, type: 2}
+  - {fileID: 11400000, guid: d4aaf71e14fe4504c84848cbdbce07c6, type: 2}
+  - {fileID: 11400000, guid: 96330e13a3fbb384fbce15536cd54dab, type: 2}
+  customPowerMultiplier: 1
+  customPowerOffset: 0

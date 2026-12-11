@@ -1,0 +1,42 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 1292f3855a0446546b65d38a75b46b5c, type: 3}
+  m_Name: Blade_Dancer
+  m_EditorClassIdentifier: 
+  creatureName: Blade Dancer
+  prefab: {fileID: 0}
+  icon: {fileID: 0}
+  faction: 4
+  tier: 2
+  weeklyGrowth: 9
+  upgradeRank: 0
+  baseCreature: {fileID: 0}
+  upgradeVariantA: {fileID: 11400000, guid: ef470384ae0a7374892cb90dac4c72fe, type: 2}
+  upgradeVariantB: {fileID: 11400000, guid: b4a6f6f71b365e54c92aefb47a6f4abf, type: 2}
+  goldCost: 70
+  secondaryResourceType: 
+  secondaryResourceCost: 0
+  manualPower: 191
+  expValue: 15
+  maxHealth: 12
+  attack: 3
+  defense: 2
+  initiative: 11
+  speed: 6
+  minDamage: 2
+  maxDamage: 5
+  maxAmmo: 0
+  maxMana: 0
+  isRanged: 0
+  abilities: []
+  customPowerMultiplier: 1
+  customPowerOffset: 0

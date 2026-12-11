@@ -1,0 +1,45 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 1292f3855a0446546b65d38a75b46b5c, type: 3}
+  m_Name: Succubus
+  m_EditorClassIdentifier: 
+  creatureName: Succubus
+  prefab: {fileID: 0}
+  icon: {fileID: 0}
+  faction: 1
+  tier: 4
+  weeklyGrowth: 5
+  upgradeRank: 0
+  baseCreature: {fileID: 0}
+  upgradeVariantA: {fileID: 11400000, guid: 1dc26ee82a7e35b47b56112682eef978, type: 2}
+  upgradeVariantB: {fileID: 11400000, guid: 004ccdcfc2ff9b341a17fe8ac19c415f, type: 2}
+  goldCost: 240
+  secondaryResourceType: 
+  secondaryResourceCost: 0
+  manualPower: 511
+  expValue: 37
+  maxHealth: 20
+  attack: 6
+  defense: 6
+  initiative: 10
+  speed: 4
+  minDamage: 6
+  maxDamage: 13
+  maxAmmo: 6
+  maxMana: 0
+  isRanged: 1
+  abilities:
+  - {fileID: 11400000, guid: f3fadb4e8c9069949b46c2bfd7fe7106, type: 2}
+  - {fileID: 11400000, guid: 79afa5a02eb1e0f4a84ac446d1909114, type: 2}
+  - {fileID: 11400000, guid: 77539c552d659b64f8b95cad64e6d235, type: 2}
+  customPowerMultiplier: 1
+  customPowerOffset: 0

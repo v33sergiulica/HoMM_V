@@ -1,0 +1,44 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 1292f3855a0446546b65d38a75b46b5c, type: 3}
+  m_Name: Druid
+  m_EditorClassIdentifier: 
+  creatureName: Druid
+  prefab: {fileID: 0}
+  icon: {fileID: 0}
+  faction: 4
+  tier: 4
+  weeklyGrowth: 4
+  upgradeRank: 0
+  baseCreature: {fileID: 0}
+  upgradeVariantA: {fileID: 11400000, guid: 4026a039eb4633a44971630036ec1e2e, type: 2}
+  upgradeVariantB: {fileID: 11400000, guid: c32fef23fa93fd94e90d1135198255ea, type: 2}
+  goldCost: 320
+  secondaryResourceType: 
+  secondaryResourceCost: 0
+  manualPower: 635
+  expValue: 43
+  maxHealth: 34
+  attack: 7
+  defense: 7
+  initiative: 10
+  speed: 5
+  minDamage: 7
+  maxDamage: 9
+  maxAmmo: 5
+  maxMana: 12
+  isRanged: 1
+  abilities:
+  - {fileID: 11400000, guid: f3fadb4e8c9069949b46c2bfd7fe7106, type: 2}
+  - {fileID: 11400000, guid: c5c02f18e38760d4a88a1c58480f3f62, type: 2}
+  customPowerMultiplier: 1
+  customPowerOffset: 0

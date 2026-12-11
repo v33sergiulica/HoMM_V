@@ -17,7 +17,16 @@ MonoBehaviour:
   icon: {fileID: 21300000, guid: 0d0d1e26fc9e5f641bdf2a64dc75960b, type: 3}
   faction: 0
   tier: 2
-  weeklyGrowth: 1
+  weeklyGrowth: 12
+  upgradeRank: 0
+  baseCreature: {fileID: 0}
+  upgradeVariantA: {fileID: 11400000, guid: 0b0de4e675b256e4990dccb4f5700819, type: 2}
+  upgradeVariantB: {fileID: 11400000, guid: 904c279cf9eb18b40a9fb4f85c8f841b, type: 2}
+  goldCost: 50
+  secondaryResourceType: 
+  secondaryResourceCost: 0
+  manualPower: 140
+  expValue: 12
   maxHealth: 7
   attack: 4
   defense: 3
@@ -28,6 +37,8 @@ MonoBehaviour:
   maxAmmo: 10
   maxMana: 0
   isRanged: 1
-  abilities: []
+  abilities:
+  - {fileID: 11400000, guid: f3fadb4e8c9069949b46c2bfd7fe7106, type: 2}
+  - {fileID: 11400000, guid: 57936a021f7311247a1302296dd28d2e, type: 2}
   customPowerMultiplier: 1
   customPowerOffset: 0

@@ -1,0 +1,45 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 1292f3855a0446546b65d38a75b46b5c, type: 3}
+  m_Name: Devil
+  m_EditorClassIdentifier: 
+  creatureName: Devil
+  prefab: {fileID: 0}
+  icon: {fileID: 0}
+  faction: 1
+  tier: 7
+  weeklyGrowth: 1
+  upgradeRank: 0
+  baseCreature: {fileID: 0}
+  upgradeVariantA: {fileID: 11400000, guid: 3e8d322a14f029b49b1fd345c520a951, type: 2}
+  upgradeVariantB: {fileID: 11400000, guid: 10a29acb438f7d14391905a906cdd75c, type: 2}
+  goldCost: 2666
+  secondaryResourceType: Mercury
+  secondaryResourceCost: 1
+  manualPower: 4868
+  expValue: 245
+  maxHealth: 166
+  attack: 27
+  defense: 25
+  initiative: 11
+  speed: 7
+  minDamage: 36
+  maxDamage: 66
+  maxAmmo: 0
+  maxMana: 0
+  isRanged: 0
+  abilities:
+  - {fileID: 11400000, guid: 2f4a66d73ac22154da23a7dcef5f3659, type: 2}
+  - {fileID: 11400000, guid: 9adc47428f5c4c84db5b2251d0d704ca, type: 2}
+  - {fileID: 11400000, guid: 79afa5a02eb1e0f4a84ac446d1909114, type: 2}
+  customPowerMultiplier: 1
+  customPowerOffset: 0

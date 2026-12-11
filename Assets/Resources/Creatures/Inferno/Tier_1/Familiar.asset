@@ -1,0 +1,44 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 1292f3855a0446546b65d38a75b46b5c, type: 3}
+  m_Name: Familiar
+  m_EditorClassIdentifier: 
+  creatureName: Familiar
+  prefab: {fileID: 0}
+  icon: {fileID: 0}
+  faction: 1
+  tier: 1
+  weeklyGrowth: 16
+  upgradeRank: 1
+  baseCreature: {fileID: 11400000, guid: ce1c48ad945560546945849b696f483a, type: 2}
+  upgradeVariantA: {fileID: 0}
+  upgradeVariantB: {fileID: 0}
+  goldCost: 45
+  secondaryResourceType: 
+  secondaryResourceCost: 0
+  manualPower: 124
+  expValue: 13
+  maxHealth: 6
+  attack: 3
+  defense: 2
+  initiative: 13
+  speed: 5
+  minDamage: 2
+  maxDamage: 3
+  maxAmmo: 0
+  maxMana: 0
+  isRanged: 0
+  abilities:
+  - {fileID: 11400000, guid: 79afa5a02eb1e0f4a84ac446d1909114, type: 2}
+  - {fileID: 11400000, guid: 642566ee08b6b8548b806ee30dd24cce, type: 2}
+  customPowerMultiplier: 1
+  customPowerOffset: 0

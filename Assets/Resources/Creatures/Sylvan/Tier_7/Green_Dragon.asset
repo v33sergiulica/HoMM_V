@@ -1,0 +1,45 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 1292f3855a0446546b65d38a75b46b5c, type: 3}
+  m_Name: Green_Dragon
+  m_EditorClassIdentifier: 
+  creatureName: Green Dragon
+  prefab: {fileID: 0}
+  icon: {fileID: 0}
+  faction: 4
+  tier: 7
+  weeklyGrowth: 1
+  upgradeRank: 0
+  baseCreature: {fileID: 0}
+  upgradeVariantA: {fileID: 11400000, guid: 404fde1fa38312f4aaa66808a58e2920, type: 2}
+  upgradeVariantB: {fileID: 11400000, guid: 40ce80630e26e824e8fbaf8a40533c64, type: 2}
+  goldCost: 2500
+  secondaryResourceType: Crystal
+  secondaryResourceCost: 1
+  manualPower: 4942
+  expValue: 212
+  maxHealth: 200
+  attack: 27
+  defense: 25
+  initiative: 12
+  speed: 8
+  minDamage: 30
+  maxDamage: 50
+  maxAmmo: 0
+  maxMana: 0
+  isRanged: 0
+  abilities:
+  - {fileID: 11400000, guid: 2f4a66d73ac22154da23a7dcef5f3659, type: 2}
+  - {fileID: 11400000, guid: 9adc47428f5c4c84db5b2251d0d704ca, type: 2}
+  - {fileID: 11400000, guid: 25f5d0b613bc3e24fbfdc74c6a4e122d, type: 2}
+  customPowerMultiplier: 1
+  customPowerOffset: 0

@@ -1,0 +1,44 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 1292f3855a0446546b65d38a75b46b5c, type: 3}
+  m_Name: Imp
+  m_EditorClassIdentifier: 
+  creatureName: Imp
+  prefab: {fileID: 0}
+  icon: {fileID: 0}
+  faction: 1
+  tier: 1
+  weeklyGrowth: 16
+  upgradeRank: 0
+  baseCreature: {fileID: 0}
+  upgradeVariantA: {fileID: 11400000, guid: bc8bfc21abf5b5144b7e3c16604c3926, type: 2}
+  upgradeVariantB: {fileID: 11400000, guid: 3ecfa2d71e4ae78419cb18fd8da400e2, type: 2}
+  goldCost: 25
+  secondaryResourceType: 
+  secondaryResourceCost: 0
+  manualPower: 75
+  expValue: 7
+  maxHealth: 4
+  attack: 2
+  defense: 1
+  initiative: 13
+  speed: 5
+  minDamage: 1
+  maxDamage: 2
+  maxAmmo: 0
+  maxMana: 0
+  isRanged: 0
+  abilities:
+  - {fileID: 11400000, guid: 79afa5a02eb1e0f4a84ac446d1909114, type: 2}
+  - {fileID: 11400000, guid: 901d1e74cc0109a4187c10701b7f696f, type: 2}
+  customPowerMultiplier: 1
+  customPowerOffset: 0
