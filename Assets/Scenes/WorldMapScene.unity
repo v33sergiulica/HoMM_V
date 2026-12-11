@@ -19447,7 +19447,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: d60316ae22b0e144bbc00572d3e96ae4, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  creatureData: {fileID: 11400000, guid: c85bfade15032b346a938802f1cb9bef, type: 2}
+  creatureData: {fileID: 11400000, guid: 4d1c8fab788d52c4aa36bb7d93c50e6e, type: 2}
   count: 25
   gridPosition: {x: 16, y: 19}
   heightOffset: 0.4
@@ -22481,7 +22481,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: d60316ae22b0e144bbc00572d3e96ae4, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  creatureData: {fileID: 11400000, guid: c85bfade15032b346a938802f1cb9bef, type: 2}
+  creatureData: {fileID: 11400000, guid: 4d1c8fab788d52c4aa36bb7d93c50e6e, type: 2}
   count: 15
   gridPosition: {x: 3, y: 4}
   heightOffset: 0.4
@@ -24429,7 +24429,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   dwellingName: Peasant Hut
-  creatureData: {fileID: 11400000, guid: c85bfade15032b346a938802f1cb9bef, type: 2}
+  creatureData: {fileID: 11400000, guid: 4d1c8fab788d52c4aa36bb7d93c50e6e, type: 2}
   availableCount: 20
   weeklyGrowth: 15
   goldCostPerUnit: 22
@@ -40352,7 +40352,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: d60316ae22b0e144bbc00572d3e96ae4, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  creatureData: {fileID: 11400000, guid: c85bfade15032b346a938802f1cb9bef, type: 2}
+  creatureData: {fileID: 11400000, guid: 4d1c8fab788d52c4aa36bb7d93c50e6e, type: 2}
   count: 18
   gridPosition: {x: 30, y: 31}
   heightOffset: 0.4
@@ -42651,7 +42651,7 @@ MonoBehaviour:
     knowledge: 1
     worldPosition: {x: 3, y: 2}
     army:
-    - creatureData: {fileID: 11400000, guid: 01672a620ddaf0946b6a035c0b13bfac, type: 2}
+    - creatureData: {fileID: 11400000, guid: 2ac6492559515bf4dae4d2e068b10f92, type: 2}
       count: 10
     secondarySkills:
     - type: 1
@@ -42700,7 +42700,7 @@ MonoBehaviour:
     knowledge: 0
     worldPosition: {x: 32, y: 31}
     army:
-    - creatureData: {fileID: 11400000, guid: 1da06ca3c5e12e4448b5d0f5bded244e, type: 2}
+    - creatureData: {fileID: 11400000, guid: 9a5b9f0423d74374ea8dad6e5b6b036b, type: 2}
       count: 1000
     secondarySkills: []
     adventureSkillTokens: 1
@@ -54864,7 +54864,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   dwellingName: Ancient Crypt
-  creatureData: {fileID: 11400000, guid: 1da06ca3c5e12e4448b5d0f5bded244e, type: 2}
+  creatureData: {fileID: 11400000, guid: 9a5b9f0423d74374ea8dad6e5b6b036b, type: 2}
   availableCount: 25
   weeklyGrowth: 20
   goldCostPerUnit: 22
@@ -60557,7 +60557,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: d60316ae22b0e144bbc00572d3e96ae4, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  creatureData: {fileID: 11400000, guid: c85bfade15032b346a938802f1cb9bef, type: 2}
+  creatureData: {fileID: 11400000, guid: 4d1c8fab788d52c4aa36bb7d93c50e6e, type: 2}
   count: 15
   gridPosition: {x: 5, y: 2}
   heightOffset: 0.4
@@ -120638,7 +120638,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: d60316ae22b0e144bbc00572d3e96ae4, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  creatureData: {fileID: 11400000, guid: c85bfade15032b346a938802f1cb9bef, type: 2}
+  creatureData: {fileID: 11400000, guid: 4d1c8fab788d52c4aa36bb7d93c50e6e, type: 2}
   count: 25
   gridPosition: {x: 19, y: 18}
   heightOffset: 0.4
@@ -129690,7 +129690,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: d60316ae22b0e144bbc00572d3e96ae4, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  creatureData: {fileID: 11400000, guid: c85bfade15032b346a938802f1cb9bef, type: 2}
+  creatureData: {fileID: 11400000, guid: 4d1c8fab788d52c4aa36bb7d93c50e6e, type: 2}
   count: 18
   gridPosition: {x: 32, y: 29}
   heightOffset: 0.4
@@ -137545,7 +137545,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: d60316ae22b0e144bbc00572d3e96ae4, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  creatureData: {fileID: 11400000, guid: c85bfade15032b346a938802f1cb9bef, type: 2}
+  creatureData: {fileID: 11400000, guid: 4d1c8fab788d52c4aa36bb7d93c50e6e, type: 2}
   count: 10
   gridPosition: {x: 20, y: 15}
   heightOffset: 0.4

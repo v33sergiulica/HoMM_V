@@ -122,7 +122,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 39f4a31bb8471fe4bb9e4c17d6873df0, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  creatureData: {fileID: 11400000, guid: c85bfade15032b346a938802f1cb9bef, type: 2}
+  creatureData: {fileID: 11400000, guid: 4d1c8fab788d52c4aa36bb7d93c50e6e, type: 2}
   count: 1
   currentHealth: 0
   currentAmmo: 0

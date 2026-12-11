@@ -793,14 +793,14 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   troopPrefab: {fileID: 213951888987699265, guid: c7fcce66aa16f1f4482589f06b17868f, type: 3}
   availableCreatures:
-  - {fileID: 11400000, guid: a9487ae34c4358d4d8fb286dcacb0eba, type: 2}
-  - {fileID: 11400000, guid: 84b4da820e46b614a85d470836753a10, type: 2}
-  - {fileID: 11400000, guid: c85bfade15032b346a938802f1cb9bef, type: 2}
-  - {fileID: 11400000, guid: 1da06ca3c5e12e4448b5d0f5bded244e, type: 2}
+  - {fileID: 11400000, guid: 3b0f9ec1284019e45ade73bbc55145e5, type: 2}
+  - {fileID: 11400000, guid: ed5d347bcd3bcaa4895f4e9a48973ef0, type: 2}
+  - {fileID: 11400000, guid: 4d1c8fab788d52c4aa36bb7d93c50e6e, type: 2}
+  - {fileID: 11400000, guid: 9a5b9f0423d74374ea8dad6e5b6b036b, type: 2}
   - {fileID: 11400000, guid: 291e25f90fb14c04091440392f5a2d68, type: 2}
-  - {fileID: 11400000, guid: 227667face2dc48479ea7d01efb4bb7c, type: 2}
+  - {fileID: 11400000, guid: 13c8d3ed2d22fe74f9d6caa2170ccc3d, type: 2}
   - {fileID: 11400000, guid: 336c11383f218bb4cb9503660edab4cd, type: 2}
-  - {fileID: 11400000, guid: 01672a620ddaf0946b6a035c0b13bfac, type: 2}
+  - {fileID: 11400000, guid: 2ac6492559515bf4dae4d2e068b10f92, type: 2}
   defaultBudget: 5000
 --- !u!1001 &131748144
 PrefabInstance:
