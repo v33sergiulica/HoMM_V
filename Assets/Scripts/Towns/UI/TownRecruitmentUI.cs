@@ -1304,8 +1304,9 @@ namespace HommClone.Towns.UI
                 CreatureData upgCreatureA = ResolveUpgradedCreature(_currentTown, tier, 1, baseCreature, null, allCreatures);
                 CreatureData upgCreatureB = ResolveUpgradedCreature(_currentTown, tier, 2, baseCreature, upgCreatureA, allCreatures);
 
-                int baseCost = GetCreatureGoldCost(tier, false);
-                int upgCost  = GetCreatureGoldCost(tier, true);
+                int baseCost = GetCreatureGoldCost(baseCreature, tier, false);
+                int upgCostA = GetCreatureGoldCost(upgCreatureA, tier, true);
+                int upgCostB = GetCreatureGoldCost(upgCreatureB, tier, true);
                 int weeklyGrowth = (upgDw != null && hasUpg) ? upgDw.baseWeeklyGrowth : (baseDw != null ? baseDw.baseWeeklyGrowth : 0);
 
                 if (hasBase && firstSelectableTier == -1)
@@ -1314,7 +1315,7 @@ namespace HommClone.Towns.UI
                     firstSelectableVariant = hasUpg ? 1 : 0;
                     firstSelectableDwelling = hasUpg ? upgDw : baseDw;
                     firstSelectableCreature = hasUpg ? upgCreatureA : baseCreature;
-                    firstSelectableCost = hasUpg ? upgCost : baseCost;
+                    firstSelectableCost = hasUpg ? upgCostA : baseCost;
                     firstSelectablePool = sharedPool;
                 }
 
@@ -1333,7 +1334,7 @@ namespace HommClone.Towns.UI
                         selectionStillValid = true;
                         _selectedDwelling = upgDw;
                         _selectedCreature = upgCreatureA;
-                        _selectedCostPerUnit = upgCost;
+                        _selectedCostPerUnit = upgCostA;
                         _selectedAvailablePool = sharedPool;
                     }
                     else if (_selectedVariantIndex == 2 && hasUpg)
@@ -1341,7 +1342,7 @@ namespace HommClone.Towns.UI
                         selectionStillValid = true;
                         _selectedDwelling = upgDw;
                         _selectedCreature = upgCreatureB;
-                        _selectedCostPerUnit = upgCost;
+                        _selectedCostPerUnit = upgCostB;
                         _selectedAvailablePool = sharedPool;
                     }
                 }
@@ -1358,7 +1359,8 @@ namespace HommClone.Towns.UI
                     upgCreatureA,
                     upgCreatureB,
                     baseCost,
-                    upgCost,
+                    upgCostA,
+                    upgCostB,
                     sharedPool,
                     weeklyGrowth
                 );
@@ -1411,7 +1413,8 @@ namespace HommClone.Towns.UI
             CreatureData upgCreatureA,
             CreatureData upgCreatureB,
             int baseCost,
-            int upgCost,
+            int upgCostA,
+            int upgCostB,
             int sharedPool,
             int weeklyGrowth)
         {
@@ -1505,7 +1508,7 @@ namespace HommClone.Towns.UI
                 lockHint: hasBase ? "Upgrade Dwelling Required" : "Build Dwelling Required",
                 dwelling: upgDw,
                 creature: upgCreatureA,
-                costPerUnit: upgCost,
+                costPerUnit: upgCostA,
                 availablePool: sharedPool,
                 weeklyGrowth: weeklyGrowth
             );
@@ -1522,7 +1525,7 @@ namespace HommClone.Towns.UI
                 lockHint: hasBase ? "Upgrade Dwelling Required" : "Build Dwelling Required",
                 dwelling: upgDw,
                 creature: upgCreatureB,
-                costPerUnit: upgCost,
+                costPerUnit: upgCostB,
                 availablePool: sharedPool,
                 weeklyGrowth: weeklyGrowth
             );
@@ -1558,15 +1561,15 @@ namespace HommClone.Towns.UI
         private static Sprite ResolveSquarePortraitSprite(CreatureData creature)
         {
             if (creature == null) return null;
-            // DefaultTroop is the universal placeholder for missing troop assets — keep its square portrait clean & blank
+            // DefaultTroop is the universal placeholder for missing troop assets - keep its square portrait clean and blank
             if (IsDefaultPlaceholderTroop(creature)) return null;
+            if (creature.Icon != null) return creature.Icon;
             return MedievalUITheme.LoadRealCreaturePortrait(creature);
         }
 
         private static bool IsDefaultPlaceholderTroop(CreatureData creature)
         {
             if (creature == null) return true;
-            if (creature == _cachedSingleDefaultTroop) return true;
             string n = (creature.name ?? "").Trim();
             return string.Equals(n, "DefaultTroop", StringComparison.OrdinalIgnoreCase);
         }
@@ -1910,12 +1913,6 @@ namespace HommClone.Towns.UI
             if (playerRes == null) return;
 
             int count = _selectedQuantity;
-            int totalCost = count * _selectedCostPerUnit;
-            if (playerRes.gold < totalCost)
-            {
-                Debug.LogWarning("[TownRecruitmentUI] Not enough gold to recruit units!");
-                return;
-            }
 
             // Guarantee non-null CreatureData using the single consistent DefaultTroop fallback
             CreatureData creatureToRecruit = _selectedCreature;
@@ -1949,7 +1946,15 @@ namespace HommClone.Towns.UI
                 return;
             }
 
-            if (_selectedVariantIndex > 0)
+            int unitCost = GetCreatureGoldCost(creatureToRecruit, _selectedTier, _selectedVariantIndex > 0);
+            int totalCost = count * unitCost;
+            if (playerRes.gold < totalCost)
+            {
+                Debug.LogWarning("[TownRecruitmentUI] Not enough gold to recruit units!");
+                return;
+            }
+
+            if (_selectedVariantIndex > 0 && creatureToRecruit.UpgradeRank == 0)
             {
                 MedievalUITheme.RegisterFallbackUpgradeRank(creatureToRecruit, _selectedVariantIndex);
             }
@@ -2134,6 +2139,14 @@ namespace HommClone.Towns.UI
 
                 if (matches.Count > 0)
                 {
+                    // Prefer explicit UpgradeRank == 0 base creature before alphabetical fallback
+                    var rankZero = matches.FindAll(c => c.UpgradeRank == 0);
+                    if (rankZero.Count > 0)
+                    {
+                        rankZero.Sort((a, b) => string.CompareOrdinal(a.name, b.name));
+                        return rankZero[0];
+                    }
+
                     matches.Sort((a, b) => string.CompareOrdinal(a.name, b.name));
                     return matches[0];
                 }
@@ -2165,6 +2178,20 @@ namespace HommClone.Towns.UI
             CreatureData excludeCreature = null,
             List<CreatureData> allCreatures = null)
         {
+            if (baseCreature != null)
+            {
+                CreatureData directVariant = variantIndex == 1
+                    ? baseCreature.UpgradeVariantA
+                    : (variantIndex == 2 ? baseCreature.UpgradeVariantB : null);
+
+                if (directVariant != null &&
+                    !IsExcludedTestOrPlaceholderAsset(directVariant) &&
+                    directVariant != excludeCreature)
+                {
+                    return directVariant;
+                }
+            }
+
             var pool = allCreatures ?? GetSafeAllCreatures();
             Faction faction = town != null ? town.faction : Faction.Haven;
 
@@ -2180,8 +2207,16 @@ namespace HommClone.Towns.UI
 
                 if (exactSiblings.Count > 0)
                 {
+                    // Prefer explicit UpgradeRank match for this variant slot before alphabetical fallback
+                    var rankMatches = exactSiblings.FindAll(c => c.UpgradeRank == variantIndex);
+                    if (rankMatches.Count > 0)
+                    {
+                        rankMatches.Sort((a, b) => string.CompareOrdinal(a.name, b.name));
+                        return rankMatches[0];
+                    }
+
                     exactSiblings.Sort((a, b) => string.CompareOrdinal(a.name, b.name));
-                    // Only return a real sibling if this variant index actually exists (e.g., don't duplicate Upg A into Upg B when only 1 upgrade asset exists)
+                    // Fallback only when explicit links and UpgradeRank are absent
                     CreatureData pickedExact = exactSiblings[0];
                     MedievalUITheme.RegisterFallbackUpgradeRank(pickedExact, variantIndex);
                     return pickedExact;
@@ -2190,6 +2225,15 @@ namespace HommClone.Towns.UI
 
             CreatureData singleDefault = LoadSingleDefaultTroop();
             return singleDefault != null ? singleDefault : baseCreature;
+        }
+
+        private int GetCreatureGoldCost(CreatureData creature, int tier, bool isUpgraded)
+        {
+            if (creature != null && creature.GoldCost > 0)
+            {
+                return creature.GoldCost;
+            }
+            return GetCreatureGoldCost(tier, isUpgraded);
         }
 
         private int GetCreatureGoldCost(int tier, bool isUpgraded)
