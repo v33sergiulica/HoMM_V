@@ -19,6 +19,35 @@ namespace HommClone.World
 
         private Dictionary<Vector2Int, WorldTile> _grid = new Dictionary<Vector2Int, WorldTile>();
 
+        // Flat 1D tile cache and reusable generation-stamped A* buffers (sized to width * height)
+        private WorldTile[] _flatTiles;
+        private float[] _gCost;
+        private float[] _fCost;
+        private float[] _hCost;
+        private int[] _parent;
+        private int[] _openStamp;
+        private int[] _closedStamp;
+        private int[] _heapPos;
+        private int[] _heap;
+        private int _heapCount;
+        private int _currentStamp;
+        private int _cachedGridWidth = -1;
+        private int _cachedGridHeight = -1;
+
+        private static readonly int[] NeighborDx = { 0, 1, 0, -1 };
+        private static readonly int[] NeighborDy = { 1, 0, -1, 0 };
+
+#if UNITY_EDITOR
+        private bool _logPathfindingTiming = false;
+
+        [ContextMenu("Toggle A* Timing Log")]
+        private void TogglePathfindingTimingLog()
+        {
+            _logPathfindingTiming = !_logPathfindingTiming;
+            Debug.Log($"[WorldGridManager] A* Timing Log: {(_logPathfindingTiming ? "ENABLED" : "DISABLED")}");
+        }
+#endif
+
         public int Width => width;
         public int Height => height;
         public float TileSize => tileSize;
@@ -31,6 +60,7 @@ namespace HommClone.World
         public void InitializeGrid()
         {
             _grid.Clear();
+            EnsurePathfindingBuffers(clearFlatTiles: true);
             WorldTile[] childTiles = GetComponentsInChildren<WorldTile>();
 
             if (childTiles.Length > 0)
@@ -39,6 +69,7 @@ namespace HommClone.World
                 {
                     Vector2Int pos = tile.GridPosition;
                     _grid[pos] = tile;
+                    SetFlatTile(pos, tile);
                     tile.Initialize(pos, tile.TileType);
                 }
                 Debug.Log($"[WorldGridManager] Cached {childTiles.Length} existing World Tiles from scene.");
@@ -53,6 +84,7 @@ namespace HommClone.World
         public void GenerateWorldGrid()
         {
             ClearWorldGrid();
+            EnsurePathfindingBuffers(clearFlatTiles: true);
 
             for (int x = 0; x < width; x++)
             {
@@ -89,6 +121,7 @@ namespace HommClone.World
                     wTile.Initialize(pos, terrainType);
 
                     _grid[pos] = wTile;
+                    SetFlatTile(pos, wTile);
                 }
             }
 
@@ -100,6 +133,10 @@ namespace HommClone.World
         {
             WorldTerrainVisuals.Instance?.CleanupRuntimeVisuals();
             _grid.Clear();
+            if (_flatTiles != null)
+            {
+                System.Array.Clear(_flatTiles, 0, _flatTiles.Length);
+            }
             List<GameObject> children = new List<GameObject>();
             foreach (Transform child in transform)
             {
@@ -153,11 +190,194 @@ namespace HommClone.World
 
         public WorldTile GetTileAt(Vector2Int gridPos)
         {
+            if (_flatTiles != null && _cachedGridWidth == width && _cachedGridHeight == height &&
+                gridPos.x >= 0 && gridPos.x < width && gridPos.y >= 0 && gridPos.y < height)
+            {
+                return _flatTiles[gridPos.y * width + gridPos.x];
+            }
             if (_grid.TryGetValue(gridPos, out WorldTile tile))
             {
                 return tile;
             }
             return null;
+        }
+
+        private void SetFlatTile(Vector2Int pos, WorldTile tile)
+        {
+            if (_flatTiles != null && _cachedGridWidth == width && _cachedGridHeight == height &&
+                pos.x >= 0 && pos.x < width && pos.y >= 0 && pos.y < height)
+            {
+                _flatTiles[pos.y * width + pos.x] = tile;
+            }
+        }
+
+        private void EnsurePathfindingBuffers(bool clearFlatTiles = false)
+        {
+            int totalTiles = width * height;
+            if (totalTiles <= 0) return;
+
+            bool resized = _flatTiles == null || _flatTiles.Length != totalTiles ||
+                           _cachedGridWidth != width || _cachedGridHeight != height;
+
+            if (resized)
+            {
+                _flatTiles = new WorldTile[totalTiles];
+                _gCost = new float[totalTiles];
+                _fCost = new float[totalTiles];
+                _hCost = new float[totalTiles];
+                _parent = new int[totalTiles];
+                _openStamp = new int[totalTiles];
+                _closedStamp = new int[totalTiles];
+                _heapPos = new int[totalTiles];
+                _heap = new int[totalTiles];
+                _currentStamp = 0;
+                _heapCount = 0;
+                _cachedGridWidth = width;
+                _cachedGridHeight = height;
+
+                if (!clearFlatTiles && _grid.Count > 0)
+                {
+                    foreach (var kvp in _grid)
+                    {
+                        Vector2Int pos = kvp.Key;
+                        if (pos.x >= 0 && pos.x < width && pos.y >= 0 && pos.y < height)
+                        {
+                            _flatTiles[pos.y * width + pos.x] = kvp.Value;
+                        }
+                    }
+                }
+            }
+            else if (clearFlatTiles)
+            {
+                System.Array.Clear(_flatTiles, 0, totalTiles);
+            }
+        }
+
+        private int NextPathStamp()
+        {
+            if (_currentStamp == int.MaxValue)
+            {
+                System.Array.Clear(_openStamp, 0, _openStamp.Length);
+                System.Array.Clear(_closedStamp, 0, _closedStamp.Length);
+                _currentStamp = 1;
+            }
+            else
+            {
+                _currentStamp++;
+            }
+            return _currentStamp;
+        }
+
+        private static float ComputeHeuristic(int ax, int ay, int bx, int by)
+        {
+            float dx = ax - bx;
+            float dy = ay - by;
+            return (float)System.Math.Sqrt(dx * dx + dy * dy);
+        }
+
+        private void HeapPush(int tileIndex)
+        {
+            int pos = _heapCount++;
+            _heap[pos] = tileIndex;
+            _heapPos[tileIndex] = pos;
+            SiftUp(pos);
+        }
+
+        private int HeapPop()
+        {
+            int root = _heap[0];
+            _heapPos[root] = -1;
+            _heapCount--;
+            if (_heapCount > 0)
+            {
+                int last = _heap[_heapCount];
+                _heap[0] = last;
+                _heapPos[last] = 0;
+                SiftDown(0);
+            }
+            return root;
+        }
+
+        private void HeapDecreaseKey(int tileIndex)
+        {
+            int pos = _heapPos[tileIndex];
+            if (pos > 0)
+            {
+                SiftUp(pos);
+            }
+        }
+
+        private void SiftUp(int pos)
+        {
+            int tileIndex = _heap[pos];
+            float f = _fCost[tileIndex];
+            float h = _hCost[tileIndex];
+
+            while (pos > 0)
+            {
+                int parentPos = (pos - 1) >> 1;
+                int parentTile = _heap[parentPos];
+                float pf = _fCost[parentTile];
+                if (f < pf || (f == pf && h < _hCost[parentTile]))
+                {
+                    _heap[pos] = parentTile;
+                    _heapPos[parentTile] = pos;
+                    pos = parentPos;
+                }
+                else
+                {
+                    break;
+                }
+            }
+
+            _heap[pos] = tileIndex;
+            _heapPos[tileIndex] = pos;
+        }
+
+        private void SiftDown(int pos)
+        {
+            int tileIndex = _heap[pos];
+            float f = _fCost[tileIndex];
+            float h = _hCost[tileIndex];
+            int half = _heapCount >> 1;
+
+            while (pos < half)
+            {
+                int left = (pos << 1) + 1;
+                int bestChild = left;
+                int bestTile = _heap[left];
+                float bestF = _fCost[bestTile];
+                float bestH = _hCost[bestTile];
+
+                int right = left + 1;
+                if (right < _heapCount)
+                {
+                    int rightTile = _heap[right];
+                    float rightF = _fCost[rightTile];
+                    float rightH = _hCost[rightTile];
+                    if (rightF < bestF || (rightF == bestF && rightH < bestH))
+                    {
+                        bestChild = right;
+                        bestTile = rightTile;
+                        bestF = rightF;
+                        bestH = rightH;
+                    }
+                }
+
+                if (bestF < f || (bestF == f && bestH < h))
+                {
+                    _heap[pos] = bestTile;
+                    _heapPos[bestTile] = pos;
+                    pos = bestChild;
+                }
+                else
+                {
+                    break;
+                }
+            }
+
+            _heap[pos] = tileIndex;
+            _heapPos[tileIndex] = pos;
         }
 
         #region A* Pathfinding for Movement Points
@@ -178,106 +398,176 @@ namespace HommClone.World
             }
         }
 
-        public List<Vector2Int> FindPath(Vector2Int start, Vector2Int target)
+        public List<Vector2Int> FindPath(Vector2Int start, Vector2Int target, bool blockUnexploredFog = false)
         {
             List<Vector2Int> path = new List<Vector2Int>();
-            WorldTile targetTile = GetTileAt(target);
+            if (width <= 0 || height <= 0) return path;
+
+            EnsurePathfindingBuffers();
+
+            if (!IsValidGridPosition(start) || !IsValidGridPosition(target)) return path;
+
+            int gridWidth = width;
+            int gridHeight = height;
+            int targetX = target.x;
+            int targetY = target.y;
+            int targetIndex = targetY * gridWidth + targetX;
+
+            WorldTile targetTile = _flatTiles[targetIndex];
             if (targetTile == null || !targetTile.IsPassable) return path;
 
-            Dictionary<Vector2Int, PathNode> openSet = new Dictionary<Vector2Int, PathNode>();
-            Dictionary<Vector2Int, PathNode> closedSet = new Dictionary<Vector2Int, PathNode>();
+            // Resolve flat O(1) fog lookup once before the A* hot loop (fails open cleanly if fog is disabled or uninitialized)
+            WorldFogOfWarManager fogManager = blockUnexploredFog ? WorldFogOfWarManager.Instance : null;
+            bool[] exploredFogFlat = (fogManager != null && fogManager.EnableFogOfWar)
+                ? fogManager.GetActiveExploredFlatGrid(gridWidth, gridHeight)
+                : null;
+            bool enforceFog = blockUnexploredFog && fogManager != null && fogManager.EnableFogOfWar && exploredFogFlat != null;
 
-            PathNode startNode = new PathNode(start, 0f, Vector2Int.Distance(start, target), null);
-            openSet[start] = startNode;
+            if (enforceFog && !exploredFogFlat[targetIndex]) return path;
 
-            while (openSet.Count > 0)
+            int startIndex = start.y * gridWidth + start.x;
+            if (startIndex == targetIndex)
             {
-                PathNode current = null;
-                foreach (var node in openSet.Values)
-                {
-                    if (current == null || node.FCost < current.FCost || (node.FCost == current.FCost && node.hCost < current.hCost))
-                    {
-                        current = node;
-                    }
-                }
+                path.Add(start);
+                return path;
+            }
 
-                if (current.pos == target)
+#if UNITY_EDITOR
+            long startTicks = _logPathfindingTiming ? System.Diagnostics.Stopwatch.GetTimestamp() : 0L;
+            int expandedNodes = 0;
+#endif
+
+            int stamp = NextPathStamp();
+            _heapCount = 0;
+
+            // Cache hero pathfinding discount once before the A* loop
+            var gdm = GameDataManager.Instance ?? GameDataManager.GetOrCreateInstance();
+            var activeHeroData = gdm != null ? gdm.GetActiveHero() : null;
+            bool hasHeroDiscount = activeHeroData != null;
+            float discountMultiplier = hasHeroDiscount ? (1.0f - activeHeroData.GetPathfindingDiscount()) : 1.0f;
+
+            // Prepare frame-scoped O(1) encounter lookup once before the A* loop
+            WorldMapManager mapManager = WorldMapManager.Instance ?? FindFirstObjectByType<WorldMapManager>();
+            bool hasEncounterLookup = mapManager != null && mapManager.PrepareEncounterLookup(gridWidth, gridHeight);
+
+            float startH = ComputeHeuristic(start.x, start.y, targetX, targetY);
+            _gCost[startIndex] = 0f;
+            _hCost[startIndex] = startH;
+            _fCost[startIndex] = startH;
+            _parent[startIndex] = -1;
+            _openStamp[startIndex] = stamp;
+            HeapPush(startIndex);
+
+            while (_heapCount > 0)
+            {
+                int currentIndex = HeapPop();
+#if UNITY_EDITOR
+                expandedNodes++;
+#endif
+
+                if (currentIndex == targetIndex)
                 {
-                    // Reconstruct path
-                    PathNode curr = current;
-                    while (curr != null)
+                    int pathLength = 0;
+                    int trace = currentIndex;
+                    while (trace != -1)
                     {
-                        path.Add(curr.pos);
-                        curr = curr.parent;
+                        pathLength++;
+                        trace = _parent[trace];
+                    }
+
+                    path = new List<Vector2Int>(pathLength);
+                    trace = currentIndex;
+                    while (trace != -1)
+                    {
+                        int ty = trace / gridWidth;
+                        int tx = trace - ty * gridWidth;
+                        path.Add(new Vector2Int(tx, ty));
+                        trace = _parent[trace];
                     }
                     path.Reverse();
+
+#if UNITY_EDITOR
+                    if (_logPathfindingTiming)
+                    {
+                        double elapsedMs = (System.Diagnostics.Stopwatch.GetTimestamp() - startTicks) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+                        Debug.Log($"[WorldGridManager] A* {start}->{target}: {elapsedMs:F4} ms | expanded={expandedNodes} | steps={path.Count}");
+                    }
+#endif
                     return path;
                 }
 
-                openSet.Remove(current.pos);
-                closedSet[current.pos] = current;
+                _closedStamp[currentIndex] = stamp;
 
-                foreach (var neighborPos in GetNeighbors(current.pos))
+                int cy = currentIndex / gridWidth;
+                int cx = currentIndex - cy * gridWidth;
+                float currentG = _gCost[currentIndex];
+
+                for (int d = 0; d < 4; d++)
                 {
-                    WorldTile nTile = GetTileAt(neighborPos);
-                    if (nTile == null || !nTile.IsPassable || closedSet.ContainsKey(neighborPos)) continue;
+                    int nx = cx + NeighborDx[d];
+                    int ny = cy + NeighborDy[d];
+                    if (nx < 0 || nx >= gridWidth || ny < 0 || ny >= gridHeight) continue;
+
+                    int neighborIndex = ny * gridWidth + nx;
+                    if (_closedStamp[neighborIndex] == stamp) continue;
+                    if (enforceFog && !exploredFogFlat[neighborIndex]) continue;
+
+                    WorldTile nTile = _flatTiles[neighborIndex];
+                    if (nTile == null || !nTile.IsPassable) continue;
 
                     float baseCost = nTile.MovementCost;
-                    float stepCost = baseCost;
-
-                    var activeHeroData = GameDataManager.GetOrCreateInstance().GetActiveHero();
-                    if (activeHeroData != null && baseCost > 1.0f)
-                    {
-                        float discount = activeHeroData.GetPathfindingDiscount();
-                        stepCost = 1.0f + (baseCost - 1.0f) * (1.0f - discount);
-                    }
+                    float stepCost = (hasHeroDiscount && baseCost > 1.0f)
+                        ? 1.0f + (baseCost - 1.0f) * discountMultiplier
+                        : baseCost;
 
                     // Add high movement penalty for battle encounter tiles unless it is the final target destination
-                    if (neighborPos != target)
+                    if (neighborIndex != targetIndex && hasEncounterLookup && mapManager.IsEncounterTileFast(neighborIndex))
                     {
-                        var mapManager = FindFirstObjectByType<WorldMapManager>();
-                        if (mapManager != null && mapManager.IsEncounterTile(neighborPos))
-                        {
-                            stepCost += 50f; // High penalty to force A* to find safe detours around monsters/battles!
-                        }
+                        stepCost += 50f; // High penalty to force A* to find safe detours around monsters/battles!
                     }
 
-                    float newGCost = current.gCost + stepCost;
+                    float newGCost = currentG + stepCost;
 
-                    if (!openSet.TryGetValue(neighborPos, out PathNode neighborNode) || newGCost < neighborNode.gCost)
+                    if (_openStamp[neighborIndex] != stamp)
                     {
-                        if (neighborNode == null)
-                        {
-                            neighborNode = new PathNode(neighborPos, newGCost, Vector2Int.Distance(neighborPos, target), current);
-                            openSet[neighborPos] = neighborNode;
-                        }
-                        else
-                        {
-                            neighborNode.gCost = newGCost;
-                            neighborNode.parent = current;
-                        }
+                        float h = ComputeHeuristic(nx, ny, targetX, targetY);
+                        _gCost[neighborIndex] = newGCost;
+                        _hCost[neighborIndex] = h;
+                        _fCost[neighborIndex] = newGCost + h;
+                        _parent[neighborIndex] = currentIndex;
+                        _openStamp[neighborIndex] = stamp;
+                        HeapPush(neighborIndex);
+                    }
+                    else if (newGCost < _gCost[neighborIndex])
+                    {
+                        _gCost[neighborIndex] = newGCost;
+                        _fCost[neighborIndex] = newGCost + _hCost[neighborIndex];
+                        _parent[neighborIndex] = currentIndex;
+                        HeapDecreaseKey(neighborIndex);
                     }
                 }
             }
 
+#if UNITY_EDITOR
+            if (_logPathfindingTiming)
+            {
+                double elapsedMs = (System.Diagnostics.Stopwatch.GetTimestamp() - startTicks) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+                Debug.Log($"[WorldGridManager] A* {start}->{target} (unreachable): {elapsedMs:F4} ms | expanded={expandedNodes}");
+            }
+#endif
             return path;
         }
 
         public List<Vector2Int> GetNeighbors(Vector2Int pos)
         {
-            List<Vector2Int> neighbors = new List<Vector2Int>();
-            Vector2Int[] dirs = new Vector2Int[]
+            List<Vector2Int> neighbors = new List<Vector2Int>(4);
+            for (int d = 0; d < 4; d++)
             {
-                new Vector2Int(0, 1), new Vector2Int(1, 0),
-                new Vector2Int(0, -1), new Vector2Int(-1, 0)
-            };
-
-            foreach (var d in dirs)
-            {
-                Vector2Int nPos = pos + d;
-                if (nPos.x >= 0 && nPos.x < width && nPos.y >= 0 && nPos.y < height)
+                int nx = pos.x + NeighborDx[d];
+                int ny = pos.y + NeighborDy[d];
+                if (nx >= 0 && nx < width && ny >= 0 && ny < height)
                 {
-                    neighbors.Add(nPos);
+                    neighbors.Add(new Vector2Int(nx, ny));
                 }
             }
             return neighbors;

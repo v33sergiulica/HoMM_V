@@ -22,6 +22,8 @@ namespace HommClone.World
 
         private bool[,] _p1Explored;
         private bool[,] _p2Explored;
+        private bool[] _p1ExploredFlat;
+        private bool[] _p2ExploredFlat;
         private int _gridWidth = 25;
         private int _gridHeight = 25;
         private readonly HashSet<Vector2Int> _lastVisibleTiles = new HashSet<Vector2Int>();
@@ -157,16 +159,21 @@ namespace HommClone.World
             }
 
             bool allocated = false;
+            int totalTiles = _gridWidth * _gridHeight;
 
-            if (_p1Explored == null || _p1Explored.GetLength(0) != _gridWidth || _p1Explored.GetLength(1) != _gridHeight)
+            if (_p1Explored == null || _p1Explored.GetLength(0) != _gridWidth || _p1Explored.GetLength(1) != _gridHeight ||
+                _p1ExploredFlat == null || _p1ExploredFlat.Length != totalTiles)
             {
                 _p1Explored = new bool[_gridWidth, _gridHeight];
+                _p1ExploredFlat = new bool[totalTiles];
                 allocated = true;
             }
 
-            if (_p2Explored == null || _p2Explored.GetLength(0) != _gridWidth || _p2Explored.GetLength(1) != _gridHeight)
+            if (_p2Explored == null || _p2Explored.GetLength(0) != _gridWidth || _p2Explored.GetLength(1) != _gridHeight ||
+                _p2ExploredFlat == null || _p2ExploredFlat.Length != totalTiles)
             {
                 _p2Explored = new bool[_gridWidth, _gridHeight];
+                _p2ExploredFlat = new bool[totalTiles];
                 allocated = true;
             }
 
@@ -185,8 +192,11 @@ namespace HommClone.World
                 _gridHeight = grid.Height;
             }
 
+            int totalTiles = _gridWidth * _gridHeight;
             _p1Explored = new bool[_gridWidth, _gridHeight];
             _p2Explored = new bool[_gridWidth, _gridHeight];
+            _p1ExploredFlat = new bool[totalTiles];
+            _p2ExploredFlat = new bool[totalTiles];
         }
 
         public void SyncExploredToGameData()
@@ -204,15 +214,15 @@ namespace HommClone.World
             int expectedLength = _gridWidth * _gridHeight;
             if (!string.IsNullOrEmpty(gdm.p1ExploredFog) && gdm.p1ExploredFog.Length == expectedLength)
             {
-                ApplyExploredString(_p1Explored, gdm.p1ExploredFog);
+                ApplyExploredString(_p1Explored, _p1ExploredFlat, gdm.p1ExploredFog);
             }
             if (!string.IsNullOrEmpty(gdm.p2ExploredFog) && gdm.p2ExploredFog.Length == expectedLength)
             {
-                ApplyExploredString(_p2Explored, gdm.p2ExploredFog);
+                ApplyExploredString(_p2Explored, _p2ExploredFlat, gdm.p2ExploredFog);
             }
         }
 
-        private void ApplyExploredString(bool[,] grid, string data)
+        private void ApplyExploredString(bool[,] grid, bool[] flatGrid, string data)
         {
             if (grid == null || string.IsNullOrEmpty(data)) return;
             int idx = 0;
@@ -222,7 +232,12 @@ namespace HommClone.World
                 {
                     if (idx < data.Length)
                     {
-                        grid[x, y] = (data[idx] == '1');
+                        bool isExplored = (data[idx] == '1');
+                        grid[x, y] = isExplored;
+                        if (flatGrid != null)
+                        {
+                            flatGrid[y * _gridWidth + x] = isExplored;
+                        }
                         idx++;
                     }
                 }
@@ -246,6 +261,36 @@ namespace HommClone.World
             if (playerIndex == 1) return _p1Explored;
             if (playerIndex == 2) return _p2Explored;
             return null;
+        }
+
+        private bool[] GetExploredFlatGrid(int playerIndex)
+        {
+            if (playerIndex == 1) return _p1ExploredFlat;
+            if (playerIndex == 2) return _p2ExploredFlat;
+            return null;
+        }
+
+        /// <summary>
+        /// Returns the active/local player's flat 1D explored grid (indexed by y * width + x)
+        /// for zero-allocation O(1) fog checks inside WorldGridManager.FindPath.
+        /// Returns null if Fog of War is disabled or not yet sized to match expectedWidth x expectedHeight.
+        /// </summary>
+        public bool[] GetActiveExploredFlatGrid(int expectedWidth, int expectedHeight)
+        {
+            if (!enableFogOfWar || expectedWidth <= 0 || expectedHeight <= 0) return null;
+
+            int expectedLen = expectedWidth * expectedHeight;
+            if (_gridWidth != expectedWidth || _gridHeight != expectedHeight ||
+                _p1ExploredFlat == null || _p1ExploredFlat.Length != expectedLen ||
+                _p2ExploredFlat == null || _p2ExploredFlat.Length != expectedLen)
+            {
+                InitializeFogData();
+            }
+
+            if (_gridWidth != expectedWidth || _gridHeight != expectedHeight) return null;
+
+            bool[] flat = GetExploredFlatGrid(GetLocalPlayerIndex());
+            return (flat != null && flat.Length == expectedLen) ? flat : null;
         }
 
         private List<(Vector2Int pos, int radius)> GatherVisionSources(int playerIndex)
@@ -298,6 +343,7 @@ namespace HommClone.World
             HashSet<Vector2Int> visibleTiles = new HashSet<Vector2Int>();
             if (explored == null) return visibleTiles;
 
+            bool[] exploredFlat = GetExploredFlatGrid(playerIndex);
             var visionSources = GatherVisionSources(playerIndex);
             foreach (var src in visionSources)
             {
@@ -313,6 +359,10 @@ namespace HommClone.World
                             {
                                 visibleTiles.Add(checkPos);
                                 explored[checkPos.x, checkPos.y] = true;
+                                if (exploredFlat != null)
+                                {
+                                    exploredFlat[checkPos.y * _gridWidth + checkPos.x] = true;
+                                }
                             }
                         }
                     }
@@ -892,7 +942,7 @@ namespace HommClone.World
             InitializeFogData();
             bool[,] grid = GetExploredGrid(playerIndex);
             if (grid == null) return;
-            ApplyExploredString(grid, data);
+            ApplyExploredString(grid, GetExploredFlatGrid(playerIndex), data);
             SyncExploredToGameData();
             RefreshFogOfWar();
         }
