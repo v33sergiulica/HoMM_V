@@ -7,17 +7,26 @@ namespace HommClone.Grid
 {
     /// <summary>
     /// Represents an individual square tile on the battlefield.
-    /// Manages grid coordinates and visual styling (coloring, debug labels).
+    /// Manages grid coordinates and 4-layer tactical visual overlays (Base Grid, Primary Range,
+    /// Concentric Secondary Inspected Range, and Hover/Path/Attack Focus) via MaterialPropertyBlock.
     /// </summary>
     public class Tile : MonoBehaviour
     {
         public const float ArenaGroundSurfaceY = 0.50f;
-        private const float BorderOverlayWorldY = 0.503f;
-        private const float HighlightOverlayWorldY = 0.506f;
+        private const float BaseBorderWorldY = 0.502f;
+        private const float PrimaryRangeWorldY = 0.505f;
+        private const float SecondaryRangeWorldY = 0.508f;
+        private const float FocusOverlayWorldY = 0.511f;
+
+        private const float BaseBorderScale = 0.995f;
+        private const float PrimaryRangeScale = 0.965f;
+        private const float SecondaryRangeScale = 0.845f;
+        private const float FocusCellScale = 0.93f;
+        private const float FocusPathStepScale = 0.68f;
 
         [Header("Grid Settings")]
         [SerializeField] private Vector2Int gridPosition;
-        
+
         /// <summary>
         /// The 2D grid coordinate where X maps to world X and Y maps to world Z.
         /// </summary>
@@ -34,13 +43,25 @@ namespace HommClone.Grid
 
         private Color _baseColor = Color.white;
         private bool _useContinuousGround = false;
+
         private Renderer _borderRenderer;
         private Renderer _highlightRenderer;
+        private Renderer _secondaryRangeRenderer;
+        private Renderer _focusRenderer;
+
         private MaterialPropertyBlock _highlightPropBlock;
+        private MaterialPropertyBlock _secondaryPropBlock;
+        private MaterialPropertyBlock _focusPropBlock;
 
         private static Texture2D _sharedGridBorderTexture;
+        private static Texture2D _sharedPrimaryFrameTexture;
+        private static Texture2D _sharedSecondaryFrameTexture;
+        private static Texture2D _sharedFocusFrameTexture;
+
         private static Material _sharedGridBorderMaterial;
         private static Material _sharedHighlightMaterial;
+        private static Material _sharedSecondaryRangeMaterial;
+        private static Material _sharedFocusMaterial;
 
         private void OnValidate()
         {
@@ -54,7 +75,7 @@ namespace HommClone.Grid
         {
             gridPosition = position;
             UpdateCoordinateText();
-            
+
             // Cache base color from the renderer if available (using sharedMaterial to avoid memory leaks in Edit Mode)
             if (tileRenderer != null)
             {
@@ -123,11 +144,21 @@ namespace HommClone.Grid
                 {
                     _highlightRenderer.enabled = false;
                 }
+                if (_secondaryRangeRenderer != null)
+                {
+                    _secondaryRangeRenderer.enabled = false;
+                }
+                if (_focusRenderer != null)
+                {
+                    _focusRenderer.enabled = false;
+                }
             }
             else
             {
                 if (_borderRenderer != null) _borderRenderer.enabled = false;
                 if (_highlightRenderer != null) _highlightRenderer.enabled = false;
+                if (_secondaryRangeRenderer != null) _secondaryRangeRenderer.enabled = false;
+                if (_focusRenderer != null) _focusRenderer.enabled = false;
             }
         }
 
@@ -144,23 +175,16 @@ namespace HommClone.Grid
         }
 
         /// <summary>
-        /// Sets the color of the tile's renderer or continuous-ground highlight overlay.
+        /// Sets the color of the tile's renderer or Layer 1 continuous-ground bordered overlay
+        /// (used by Deployment zones, Spell targeting, and legacy callers).
         /// </summary>
         public void SetColor(Color color)
         {
             if (_useContinuousGround)
             {
-                Renderer overlay = EnsureHighlightOverlay();
-                if (overlay != null)
-                {
-                    if (_highlightPropBlock == null) _highlightPropBlock = new MaterialPropertyBlock();
-                    Color overlayColor = new Color(color.r, color.g, color.b, Mathf.Clamp(color.a, 0.28f, 0.62f));
-                    overlay.GetPropertyBlock(_highlightPropBlock);
-                    _highlightPropBlock.SetColor("_BaseColor", overlayColor);
-                    _highlightPropBlock.SetColor("_Color", overlayColor);
-                    overlay.SetPropertyBlock(_highlightPropBlock);
-                    overlay.enabled = true;
-                }
+                // Preserve crisp HoMM V bordered readability since border/fill alpha ratio is baked in the texture
+                Color frameTint = new Color(color.r, color.g, color.b, Mathf.Clamp(color.a * 1.85f, 0.78f, 1.0f));
+                SetPrimaryRangeHighlight(frameTint);
                 return;
             }
 
@@ -171,16 +195,101 @@ namespace HommClone.Grid
         }
 
         /// <summary>
-        /// Resets the tile's color back to its original base color.
+        /// Layer 1: Highlights this cell with the crisp outer bordered frame + soft translucent fill.
+        /// </summary>
+        public void SetPrimaryRangeHighlight(Color color)
+        {
+            if (!_useContinuousGround)
+            {
+                if (tileRenderer != null) tileRenderer.material.color = color;
+                return;
+            }
+
+            Renderer overlay = EnsureHighlightOverlay();
+            ApplyLayerTint(overlay, ref _highlightPropBlock, color);
+        }
+
+        /// <summary>
+        /// Clears Layer 1 primary range highlight without affecting Layer 2 or Layer 3.
+        /// </summary>
+        public void ClearPrimaryRangeHighlight()
+        {
+            if (_highlightRenderer != null)
+            {
+                _highlightRenderer.enabled = false;
+            }
+        }
+
+        /// <summary>
+        /// Layer 2: Highlights this cell with a concentric inset bordered frame + subtle tint
+        /// (designed for secondary inspected/hovered troop range without erasing Layer 1).
+        /// </summary>
+        public void SetSecondaryRangeHighlight(Color color)
+        {
+            if (!_useContinuousGround)
+            {
+                if (tileRenderer != null) tileRenderer.material.color = color;
+                return;
+            }
+
+            Renderer overlay = EnsureSecondaryRangeOverlay();
+            ApplyLayerTint(overlay, ref _secondaryPropBlock, color);
+        }
+
+        /// <summary>
+        /// Clears Layer 2 secondary inspected range highlight without affecting Layer 1 or Layer 3.
+        /// </summary>
+        public void ClearSecondaryRangeHighlight()
+        {
+            if (_secondaryRangeRenderer != null)
+            {
+                _secondaryRangeRenderer.enabled = false;
+            }
+        }
+
+        /// <summary>
+        /// Layer 3: Highlights this cell with a bold tactical frame for hover destination,
+        /// path steps (compact 0.68 scale when isPathStep is true), or attack targets.
+        /// </summary>
+        public void SetFocusHighlight(Color color, bool isPathStep = false)
+        {
+            if (!_useContinuousGround)
+            {
+                if (tileRenderer != null) tileRenderer.material.color = color;
+                return;
+            }
+
+            Renderer overlay = EnsureFocusOverlay();
+            if (overlay != null)
+            {
+                float targetScale = isPathStep ? FocusPathStepScale : FocusCellScale;
+                overlay.transform.localScale = new Vector3(targetScale, targetScale, 1f);
+            }
+            ApplyLayerTint(overlay, ref _focusPropBlock, color);
+        }
+
+        /// <summary>
+        /// Clears Layer 3 hover/path/attack focus highlight without affecting Layer 1 or Layer 2.
+        /// </summary>
+        public void ClearFocusHighlight()
+        {
+            if (_focusRenderer != null)
+            {
+                _focusRenderer.enabled = false;
+            }
+        }
+
+        /// <summary>
+        /// Resets all active tactical highlight layers (Layers 1, 2, and 3) in O(1) while keeping
+        /// the subtle base grid border intact on non-obstacle tiles.
         /// </summary>
         public void ResetColor()
         {
             if (_useContinuousGround)
             {
-                if (_highlightRenderer != null)
-                {
-                    _highlightRenderer.enabled = false;
-                }
+                if (_highlightRenderer != null) _highlightRenderer.enabled = false;
+                if (_secondaryRangeRenderer != null) _secondaryRangeRenderer.enabled = false;
+                if (_focusRenderer != null) _focusRenderer.enabled = false;
                 return;
             }
 
@@ -190,11 +299,23 @@ namespace HommClone.Grid
             }
         }
 
+        private static void ApplyLayerTint(Renderer overlay, ref MaterialPropertyBlock propBlock, Color color)
+        {
+            if (overlay == null) return;
+
+            if (propBlock == null) propBlock = new MaterialPropertyBlock();
+            overlay.GetPropertyBlock(propBlock);
+            propBlock.SetColor("_BaseColor", color);
+            propBlock.SetColor("_Color", color);
+            overlay.SetPropertyBlock(propBlock);
+            overlay.enabled = true;
+        }
+
         private Renderer EnsureGridBorderOverlay()
         {
             if (_borderRenderer != null) return _borderRenderer;
 
-            GameObject quad = CreateOverlayQuad("GridCellBorderQuad", BorderOverlayWorldY, 0.99f, GetSharedGridBorderMaterial());
+            GameObject quad = CreateOverlayQuad("GridCellBorderQuad", BaseBorderWorldY, BaseBorderScale, GetSharedGridBorderMaterial());
             _borderRenderer = quad.GetComponent<MeshRenderer>();
             return _borderRenderer;
         }
@@ -203,13 +324,39 @@ namespace HommClone.Grid
         {
             if (_highlightRenderer != null) return _highlightRenderer;
 
-            GameObject quad = CreateOverlayQuad("TileHighlightQuad", HighlightOverlayWorldY, 0.90f, GetSharedHighlightMaterial());
+            GameObject quad = CreateOverlayQuad("TilePrimaryRangeQuad", PrimaryRangeWorldY, PrimaryRangeScale, GetSharedHighlightMaterial());
             _highlightRenderer = quad.GetComponent<MeshRenderer>();
             if (_highlightRenderer != null)
             {
                 _highlightRenderer.enabled = false;
             }
             return _highlightRenderer;
+        }
+
+        private Renderer EnsureSecondaryRangeOverlay()
+        {
+            if (_secondaryRangeRenderer != null) return _secondaryRangeRenderer;
+
+            GameObject quad = CreateOverlayQuad("TileSecondaryRangeQuad", SecondaryRangeWorldY, SecondaryRangeScale, GetSharedSecondaryRangeMaterial());
+            _secondaryRangeRenderer = quad.GetComponent<MeshRenderer>();
+            if (_secondaryRangeRenderer != null)
+            {
+                _secondaryRangeRenderer.enabled = false;
+            }
+            return _secondaryRangeRenderer;
+        }
+
+        private Renderer EnsureFocusOverlay()
+        {
+            if (_focusRenderer != null) return _focusRenderer;
+
+            GameObject quad = CreateOverlayQuad("TileFocusQuad", FocusOverlayWorldY, FocusCellScale, GetSharedFocusMaterial());
+            _focusRenderer = quad.GetComponent<MeshRenderer>();
+            if (_focusRenderer != null)
+            {
+                _focusRenderer.enabled = false;
+            }
+            return _focusRenderer;
         }
 
         private GameObject CreateOverlayQuad(string quadName, float worldY, float scaleXY, Material sharedMat)
@@ -244,45 +391,63 @@ namespace HommClone.Grid
             return quad;
         }
 
+        private static Texture2D BuildCellFrameTexture(
+            string texName,
+            int size,
+            int borderPx,
+            Color32 borderColor,
+            Color32 fillColor,
+            int cornerAccentPx = 0)
+        {
+            Texture2D tex = new Texture2D(size, size, TextureFormat.RGBA32, mipChain: false)
+            {
+                name = texName,
+                filterMode = FilterMode.Bilinear,
+                wrapMode = TextureWrapMode.Clamp
+            };
+
+            Color32[] pixels = new Color32[size * size];
+
+            for (int y = 0; y < size; y++)
+            {
+                int dy = Mathf.Min(y, size - 1 - y);
+                for (int x = 0; x < size; x++)
+                {
+                    int dx = Mathf.Min(x, size - 1 - x);
+                    bool isBorder = (dx < borderPx || dy < borderPx);
+                    bool isCornerAccent = cornerAccentPx > 0 &&
+                                          ((dx < cornerAccentPx && dy < borderPx + 2) ||
+                                           (dy < cornerAccentPx && dx < borderPx + 2));
+
+                    pixels[y * size + x] = (isBorder || isCornerAccent) ? borderColor : fillColor;
+                }
+            }
+
+            tex.SetPixels32(pixels);
+            tex.Apply(updateMipmaps: false, makeNoLongerReadable: true);
+            return tex;
+        }
+
         private static Material GetSharedGridBorderMaterial()
         {
             if (_sharedGridBorderMaterial != null) return _sharedGridBorderMaterial;
 
             if (_sharedGridBorderTexture == null)
             {
-                const int size = 32;
-                const int borderPx = 1;
-                Texture2D tex = new Texture2D(size, size, TextureFormat.RGBA32, mipChain: false)
-                {
-                    name = "Tex_BattleGridBorder",
-                    filterMode = FilterMode.Bilinear,
-                    wrapMode = TextureWrapMode.Clamp
-                };
-
-                Color32 clear = new Color32(255, 255, 255, 0);
-                Color32 edge = new Color32(238, 228, 198, 64);
-                Color32[] pixels = new Color32[size * size];
-
-                for (int y = 0; y < size; y++)
-                {
-                    bool isYEdge = (y < borderPx || y >= size - borderPx);
-                    for (int x = 0; x < size; x++)
-                    {
-                        bool isXEdge = (x < borderPx || x >= size - borderPx);
-                        pixels[y * size + x] = (isXEdge || isYEdge) ? edge : clear;
-                    }
-                }
-
-                tex.SetPixels32(pixels);
-                tex.Apply(updateMipmaps: false, makeNoLongerReadable: true);
-                _sharedGridBorderTexture = tex;
+                _sharedGridBorderTexture = BuildCellFrameTexture(
+                    "Tex_BattleGridBorder_Base",
+                    size: 64,
+                    borderPx: 1,
+                    borderColor: new Color32(235, 228, 205, 30),
+                    fillColor: new Color32(255, 255, 255, 0)
+                );
             }
 
             _sharedGridBorderMaterial = MaterialUtils.CreateURPTransparentUnlitMaterial(
                 "Mat_BattleGrid_CellBorder",
                 Color.white,
                 _sharedGridBorderTexture,
-                renderQueue: 3040
+                renderQueue: 3035
             );
             return _sharedGridBorderMaterial;
         }
@@ -291,13 +456,73 @@ namespace HommClone.Grid
         {
             if (_sharedHighlightMaterial != null) return _sharedHighlightMaterial;
 
+            if (_sharedPrimaryFrameTexture == null)
+            {
+                _sharedPrimaryFrameTexture = BuildCellFrameTexture(
+                    "Tex_BattleGrid_PrimaryFrame",
+                    size: 64,
+                    borderPx: 3,
+                    borderColor: new Color32(255, 255, 255, 240),
+                    fillColor: new Color32(255, 255, 255, 41)
+                );
+            }
+
             _sharedHighlightMaterial = MaterialUtils.CreateURPTransparentUnlitMaterial(
-                "Mat_BattleGrid_TileHighlight",
-                new Color(0.2f, 0.6f, 1f, 0.45f),
-                mainTex: null,
-                renderQueue: 3050
+                "Mat_BattleGrid_PrimaryRange",
+                Color.white,
+                _sharedPrimaryFrameTexture,
+                renderQueue: 3045
             );
             return _sharedHighlightMaterial;
+        }
+
+        private static Material GetSharedSecondaryRangeMaterial()
+        {
+            if (_sharedSecondaryRangeMaterial != null) return _sharedSecondaryRangeMaterial;
+
+            if (_sharedSecondaryFrameTexture == null)
+            {
+                _sharedSecondaryFrameTexture = BuildCellFrameTexture(
+                    "Tex_BattleGrid_SecondaryFrame",
+                    size: 64,
+                    borderPx: 3,
+                    borderColor: new Color32(255, 255, 255, 242),
+                    fillColor: new Color32(255, 255, 255, 28)
+                );
+            }
+
+            _sharedSecondaryRangeMaterial = MaterialUtils.CreateURPTransparentUnlitMaterial(
+                "Mat_BattleGrid_SecondaryRange",
+                Color.white,
+                _sharedSecondaryFrameTexture,
+                renderQueue: 3052
+            );
+            return _sharedSecondaryRangeMaterial;
+        }
+
+        private static Material GetSharedFocusMaterial()
+        {
+            if (_sharedFocusMaterial != null) return _sharedFocusMaterial;
+
+            if (_sharedFocusFrameTexture == null)
+            {
+                _sharedFocusFrameTexture = BuildCellFrameTexture(
+                    "Tex_BattleGrid_FocusFrame",
+                    size: 64,
+                    borderPx: 4,
+                    borderColor: new Color32(255, 255, 255, 250),
+                    fillColor: new Color32(255, 255, 255, 71),
+                    cornerAccentPx: 10
+                );
+            }
+
+            _sharedFocusMaterial = MaterialUtils.CreateURPTransparentUnlitMaterial(
+                "Mat_BattleGrid_FocusOverlay",
+                Color.white,
+                _sharedFocusFrameTexture,
+                renderQueue: 3060
+            );
+            return _sharedFocusMaterial;
         }
     }
 }

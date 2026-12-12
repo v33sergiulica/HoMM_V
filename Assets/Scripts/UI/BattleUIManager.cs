@@ -1,4 +1,5 @@
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.UI;
 using TMPro;
 using System.Collections;
@@ -35,6 +36,35 @@ namespace HommClone.UI
         
         private RectTransform _tooltipPanel;
         private TextMeshProUGUI _tooltipText;
+
+        private CreatureStack _inspectedStack;
+        private CreatureStack _hoveredTimelineStack;
+
+        public CreatureStack InspectedStack
+        {
+            get
+            {
+                if (_inspectedStack == null || _inspectedStack.IsDead || (_unitInfoPanel != null && !_unitInfoPanel.activeSelf))
+                {
+                    _inspectedStack = null;
+                }
+                return _inspectedStack;
+            }
+            private set => _inspectedStack = value;
+        }
+
+        public CreatureStack HoveredTimelineStack
+        {
+            get
+            {
+                if (_hoveredTimelineStack == null || _hoveredTimelineStack.IsDead)
+                {
+                    _hoveredTimelineStack = null;
+                }
+                return _hoveredTimelineStack;
+            }
+            private set => _hoveredTimelineStack = value;
+        }
 
         private void Start()
         {
@@ -156,7 +186,12 @@ namespace HommClone.UI
                 }
             }
 
-            // 2. Rebuild Timeline Cards Panel
+            // 2. Rebuild Timeline Cards Panel (clear hovered reference before destroying cards)
+            HoveredTimelineStack = null;
+            if (_inspectedStack == null || _inspectedStack.IsDead)
+            {
+                InspectedStack = null;
+            }
             foreach (GameObject card in _timelineCards)
             {
                 if (card != null) Destroy(card);
@@ -278,8 +313,52 @@ namespace HommClone.UI
                     textRect.sizeDelta = Vector2.zero;
                 }
 
+                if (participant is CreatureStack timelineStack)
+                {
+                    AttachTimelineCardInteraction(cardObj, timelineStack);
+                }
+
                 _timelineCards.Add(cardObj);
             }
+        }
+
+        private void AttachTimelineCardInteraction(GameObject cardObj, CreatureStack timelineStack)
+        {
+            if (cardObj == null || timelineStack == null) return;
+
+            EventTrigger trigger = cardObj.AddComponent<EventTrigger>();
+
+            EventTrigger.Entry enterEntry = new EventTrigger.Entry { eventID = EventTriggerType.PointerEnter };
+            enterEntry.callback.AddListener(_ =>
+            {
+                if (timelineStack != null && !timelineStack.IsDead)
+                {
+                    HoveredTimelineStack = timelineStack;
+                }
+            });
+            trigger.triggers.Add(enterEntry);
+
+            EventTrigger.Entry exitEntry = new EventTrigger.Entry { eventID = EventTriggerType.PointerExit };
+            exitEntry.callback.AddListener(_ =>
+            {
+                if (_hoveredTimelineStack == timelineStack)
+                {
+                    HoveredTimelineStack = null;
+                }
+            });
+            trigger.triggers.Add(exitEntry);
+
+            EventTrigger.Entry clickEntry = new EventTrigger.Entry { eventID = EventTriggerType.PointerClick };
+            clickEntry.callback.AddListener(baseData =>
+            {
+                if (baseData is PointerEventData ped &&
+                    ped.button == PointerEventData.InputButton.Right &&
+                    timelineStack != null && !timelineStack.IsDead)
+                {
+                    ShowUnitInfoPanel(timelineStack);
+                }
+            });
+            trigger.triggers.Add(clickEntry);
         }
 
         /// <summary>
@@ -1057,6 +1136,7 @@ namespace HommClone.UI
 
         public void HideUnitInfoPanel()
         {
+            InspectedStack = null;
             if (_unitInfoPanel != null)
             {
                 _unitInfoPanel.SetActive(false);
@@ -1066,6 +1146,8 @@ namespace HommClone.UI
         public void ShowUnitInfoPanel(CreatureStack stack)
         {
             if (stack == null || stack.Data == null) return;
+
+            InspectedStack = stack;
 
             // Close spellbook first
             HideSpellBook();
@@ -1331,6 +1413,7 @@ namespace HommClone.UI
         public void ShowHeroInfoPanel(Heroes.Hero hero)
         {
             if (hero == null) return;
+            InspectedStack = null;
             HideSpellBook();
 
             if (_unitInfoPanel != null && _unitInfoPanel.transform.Find("InnerPanel") == null)

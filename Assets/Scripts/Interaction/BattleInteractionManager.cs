@@ -46,6 +46,26 @@ namespace HommClone.Interaction
         private Vector2Int _lastActiveStackPos;
         private Dictionary<Vector2Int, List<Vector2Int>> _reachableTiles = new Dictionary<Vector2Int, List<Vector2Int>>();
 
+        // Cached board tile array (avoids per-frame FindObjectsByType<Tile> scans)
+        private Tile[] _cachedTiles = null;
+
+        // Cached Layer 2 (secondary inspected/hovered unit) BFS reachability
+        private CreatureStack _cachedSecondaryUnit = null;
+        private Vector2Int _cachedSecondaryPos;
+        private int _cachedSecondarySpeed = -1;
+        private readonly HashSet<Vector2Int> _cachedSecondaryTiles = new HashSet<Vector2Int>();
+
+        // HoMM V tactical highlight palette
+        private static readonly Color ActiveReachableColor = new Color(0.20f, 0.95f, 0.32f, 0.92f);
+        private static readonly Color ActiveStandingColor = new Color(0.30f, 1.0f, 0.48f, 1.0f);
+        private static readonly Color HeroTurnEnemyColor = new Color(0.95f, 0.24f, 0.20f, 0.65f);
+        private static readonly Color SecondaryRangeColor = new Color(1.0f, 0.76f, 0.14f, 0.95f);
+        private static readonly Color MoveDestinationColor = new Color(1.0f, 0.80f, 0.12f, 0.98f);
+        private static readonly Color MovePathStepColor = new Color(1.0f, 0.86f, 0.28f, 0.82f);
+        private static readonly Color AttackTargetColor = new Color(1.0f, 0.20f, 0.18f, 0.98f);
+        private static readonly Color MeleeAttackFromColor = new Color(1.0f, 0.45f, 0.12f, 0.94f);
+        private static readonly Color MeleeApproachStepColor = new Color(1.0f, 0.34f, 0.14f, 0.80f);
+
         private Spells.Spell _selectedSpell = null;
         private bool _isSpellTargetingMode = false;
 
@@ -107,6 +127,8 @@ namespace HommClone.Interaction
             {
                 _isBusy = false;
                 _remoteActionQueue.Reset();
+                _lastActiveStack = null;
+                InvalidateSecondaryRangeCache();
             }
             finally
             {
@@ -116,10 +138,20 @@ namespace HommClone.Interaction
 
         private void HandleTurnChanged()
         {
+            _lastActiveStack = null;
+            InvalidateSecondaryRangeCache();
+
             if (!_isBusy && !_suppressAutoDrainOnBusyClear)
             {
                 DrainPendingRemoteActions();
             }
+        }
+
+        private void InvalidateSecondaryRangeCache()
+        {
+            _cachedSecondaryUnit = null;
+            _cachedSecondarySpeed = -1;
+            _cachedSecondaryTiles.Clear();
         }
 
         private void HandlePeerDisconnected(string reason)
@@ -195,10 +227,36 @@ namespace HommClone.Interaction
                 }
             }
 
-            // Block grid raycasts if mouse is over any UI element
+            // Keep active unit reachability fresh even if pointer is currently over UI
+            if (activeUnit is CreatureStack currentActiveStack)
+            {
+                if (_lastActiveStack != currentActiveStack || _lastActiveStackPos != currentActiveStack.GridPosition)
+                {
+                    _reachableTiles = _gridManager.GetReachableTiles(currentActiveStack.GridPosition, currentActiveStack.Speed, currentActiveStack.Data.IsFlying, currentActiveStack.IsLarge);
+                    _lastActiveStack = currentActiveStack;
+                    _lastActiveStackPos = currentActiveStack.GridPosition;
+                }
+            }
+            else if (_lastActiveStack != null)
+            {
+                _reachableTiles.Clear();
+                _lastActiveStack = null;
+            }
+
+            // When pointer is over UI, preserve Layer 1 (active green range) and Layer 2 (timeline/inspected gold range)
+            // while clearing Layer 3 (hover destination/path/attack focus) and blocking world clicks
             if (UnityEngine.EventSystems.EventSystem.current != null && UnityEngine.EventSystems.EventSystem.current.IsPointerOverGameObject())
             {
-                ClearHighlights();
+                if (!_isSpellTargetingMode)
+                {
+                    DrawReachableRange(false);
+                    CreatureStack uiSecondary = GetActiveUISecondaryStack(activeUnit);
+                    if (uiSecondary != null)
+                    {
+                        HighlightUnitReachableRange(uiSecondary);
+                    }
+                    ClearFocusHighlights();
+                }
                 if (_uiManager != null) _uiManager.HideHoverTooltip();
                 return;
             }
@@ -210,30 +268,33 @@ namespace HommClone.Interaction
                 return;
             }
 
-            // Recalculate reachable tiles if the active stack changes or moves
             if (activeUnit is CreatureStack activeStack)
             {
-                if (_lastActiveStack != activeStack || _lastActiveStackPos != activeStack.GridPosition)
-                {
-                    _reachableTiles = _gridManager.GetReachableTiles(activeStack.GridPosition, activeStack.Speed, activeStack.Data.IsFlying, activeStack.IsLarge);
-                    _lastActiveStack = activeStack;
-                    _lastActiveStackPos = activeStack.GridPosition;
-                    DrawReachableRange();
-                }
-
                 HandleCreatureTurn(activeStack);
             }
             else if (activeUnit is Heroes.Hero hero)
             {
-                if (_lastActiveStack != null)
-                {
-                    _reachableTiles.Clear();
-                    _lastActiveStack = null;
-                    DrawReachableRange();
-                }
-                
                 HandleHeroTurn(hero);
             }
+        }
+
+        private CreatureStack GetActiveUISecondaryStack(ITimelineParticipant activeUnit)
+        {
+            if (_uiManager == null) return null;
+
+            CreatureStack hovered = _uiManager.HoveredTimelineStack;
+            if (hovered != null && !hovered.IsDead && !ReferenceEquals(hovered, activeUnit))
+            {
+                return hovered;
+            }
+
+            CreatureStack inspected = _uiManager.InspectedStack;
+            if (inspected != null && !inspected.IsDead && !ReferenceEquals(inspected, activeUnit))
+            {
+                return inspected;
+            }
+
+            return null;
         }
 
         private void HandleHeroTurn(Heroes.Hero hero)
@@ -242,37 +303,36 @@ namespace HommClone.Interaction
             Ray ray = Camera.main.ScreenPointToRay(Mouse.current.position.ReadValue());
             bool hitSomething = Physics.Raycast(ray, out RaycastHit hit, 100f);
 
-            bool hoveringUnit = false;
-            if (hitSomething)
-            {
-                CreatureStack hStack = hit.collider.GetComponentInParent<CreatureStack>();
-                if (hStack != null && !hStack.IsHero && !hStack.IsDead) hoveringUnit = true;
-            }
-
-            // Draw targets (highlights all active enemy creature stacks)
-            DrawReachableRange(hoveringUnit);
+            // Always draw Layer 1 baseline highlights (enemy target cells on Hero's turn)
+            DrawReachableRange(false);
 
             if (_uiManager != null)
             {
                 _uiManager.HideHoverTooltip();
             }
 
+            CreatureStack secondaryTarget = GetActiveUISecondaryStack(hero);
+
             if (hitSomething)
             {
                 CreatureStack hitStack = hit.collider.GetComponentInParent<CreatureStack>();
-                
-                // Show hovered unit's movement range for tactical planning
+
+                // Layer 2: Show hovered unit's movement range in warm gold/amber
                 if (hitStack != null && !hitStack.IsDead && !hitStack.IsHero)
                 {
-                    HighlightUnitReachableRange(hitStack);
+                    secondaryTarget = hitStack;
                 }
 
                 if (hitStack != null && hitStack.PlayerIndex != hero.PlayerIndex && !hitStack.IsDead && !hitStack.IsHero)
                 {
-                    Tile enemyTile = _gridManager.GetTileAt(hitStack.GridPosition);
-                    if (enemyTile != null)
+                    // Layer 3: Crisp crimson target highlight across full 1x1 or 2x2 footprint
+                    foreach (Vector2Int pos in hitStack.GetOccupiedTiles())
                     {
-                        enemyTile.SetColor(new Color(0.9f, 0.2f, 0.2f, 0.9f)); // Bright red target highlight
+                        Tile enemyTile = _gridManager.GetTileAt(pos);
+                        if (enemyTile != null)
+                        {
+                            enemyTile.SetFocusHighlight(AttackTargetColor, isPathStep: false);
+                        }
                     }
 
                     // Estimate damage using Hero values
@@ -289,6 +349,7 @@ namespace HommClone.Interaction
                     if (Mouse.current.leftButton.wasPressedThisFrame)
                     {
                         IsBusy = true;
+                        InvalidateSecondaryRangeCache();
                         ClearHighlights();
                         if (_uiManager != null) _uiManager.HideHoverTooltip();
 
@@ -309,6 +370,11 @@ namespace HommClone.Interaction
                         }));
                     }
                 }
+            }
+
+            if (secondaryTarget != null)
+            {
+                HighlightUnitReachableRange(secondaryTarget);
             }
         }
 
@@ -471,6 +537,7 @@ namespace HommClone.Interaction
                         if (Mouse.current.leftButton.wasPressedThisFrame)
                         {
                             IsBusy = true;
+                            InvalidateSecondaryRangeCache();
                             ClearHighlights();
                             if (_uiManager != null) _uiManager.HideHoverTooltip();
 
@@ -515,15 +582,8 @@ namespace HommClone.Interaction
             Ray ray = Camera.main.ScreenPointToRay(Mouse.current.position.ReadValue());
             bool hitSomething = Physics.Raycast(ray, out RaycastHit hit, 100f);
 
-            bool hoveringOtherUnit = false;
-            if (hitSomething)
-            {
-                CreatureStack hStack = hit.collider.GetComponentInParent<CreatureStack>();
-                if (hStack != null && hStack != activeStack && !hStack.IsHero && !hStack.IsDead) hoveringOtherUnit = true;
-            }
-
-            // Reset current visual frames to baseline reachable range
-            DrawReachableRange(hoveringOtherUnit);
+            // Always draw Layer 1 active unit green movement range (never erased on hover/inspect)
+            DrawReachableRange(false);
 
             // Clear any active hover tooltips by default
             if (_uiManager != null)
@@ -531,16 +591,17 @@ namespace HommClone.Interaction
                 _uiManager.HideHoverTooltip();
             }
 
+            CreatureStack secondaryTarget = GetActiveUISecondaryStack(activeStack);
+
             if (hitSomething)
             {
                 CreatureStack hitStack = hit.collider.GetComponentInParent<CreatureStack>();
                 Tile hitTile = hit.collider.GetComponentInParent<Tile>();
 
-                // 1. Hovering an ENEMY Stack -> Ranged Shot or Melee Attack Proximity Math
+                // 1. Hovering an ENEMY Stack -> Overlay enemy range on Layer 2 + Ranged/Melee preview on Layer 3
                 if (hitStack != null && hitStack.PlayerIndex != activeStack.PlayerIndex && !hitStack.IsDead && !hitStack.IsHero)
                 {
-                    // Draw enemy's movement range in soft faded slate grey for tactical calculation!
-                    HighlightUnitReachableRange(hitStack);
+                    secondaryTarget = hitStack;
 
                     bool forceMelee = Keyboard.current != null && Keyboard.current.shiftKey.isPressed;
 
@@ -552,7 +613,7 @@ namespace HommClone.Interaction
                             Tile enemyTile = _gridManager.GetTileAt(pos);
                             if (enemyTile != null)
                             {
-                                enemyTile.SetColor(new Color(0.9f, 0.2f, 0.2f, 0.9f));
+                                enemyTile.SetFocusHighlight(AttackTargetColor, isPathStep: false);
                             }
                         }
 
@@ -566,6 +627,7 @@ namespace HommClone.Interaction
                         if (Mouse.current.leftButton.wasPressedThisFrame)
                         {
                             IsBusy = true;
+                            InvalidateSecondaryRangeCache();
                             ClearHighlights();
                             if (_uiManager != null) _uiManager.HideHoverTooltip();
 
@@ -630,11 +692,11 @@ namespace HommClone.Interaction
                         }
 
                         Tile bestTile = null;
-                        float maxSimilarity = -2f; 
+                        float maxSimilarity = -2f;
 
                         Vector3 enemyCenter = hitStack.transform.position;
                         Vector2 hitDirection = new Vector2(hit.point.x - enemyCenter.x, hit.point.z - enemyCenter.z);
-                        
+
                         if (hitDirection.sqrMagnitude > 0.001f)
                         {
                             hitDirection.Normalize();
@@ -648,7 +710,7 @@ namespace HommClone.Interaction
                         {
                             Vector3 neighborCenter = neighbor.transform.position;
                             Vector2 neighborDir = new Vector2(neighborCenter.x - enemyCenter.x, neighborCenter.z - enemyCenter.z).normalized;
-                            
+
                             float similarity = Vector2.Dot(hitDirection, neighborDir);
                             if (similarity > maxSimilarity)
                             {
@@ -659,24 +721,15 @@ namespace HommClone.Interaction
 
                         if (bestTile != null)
                         {
-                            // Highlight chosen attack-from tiles in soft red (full footprint if large)
-                            if (activeStack.IsLarge)
+                            // Build attack-from footprint (1x1 or 2x2) so intermediate path steps skip it
+                            HashSet<Vector2Int> attackFromFootprint = new HashSet<Vector2Int>();
+                            int footprintSpan = activeStack.IsLarge ? 1 : 0;
+                            for (int dx = 0; dx <= footprintSpan; dx++)
                             {
-                                for (int dx = 0; dx <= 1; dx++)
+                                for (int dy = 0; dy <= footprintSpan; dy++)
                                 {
-                                    for (int dy = 0; dy <= 1; dy++)
-                                    {
-                                        Tile atkTile = _gridManager.GetTileAt(new Vector2Int(bestTile.GridPosition.x + dx, bestTile.GridPosition.y + dy));
-                                        if (atkTile != null)
-                                        {
-                                            atkTile.SetColor(new Color(0.9f, 0.2f, 0.2f, 0.8f));
-                                        }
-                                    }
+                                    attackFromFootprint.Add(new Vector2Int(bestTile.GridPosition.x + dx, bestTile.GridPosition.y + dy));
                                 }
-                            }
-                            else
-                            {
-                                bestTile.SetColor(new Color(0.9f, 0.2f, 0.2f, 0.8f));
                             }
 
                             // Calculate and display Melee Attack Hover Tooltip
@@ -694,29 +747,49 @@ namespace HommClone.Interaction
                                 path = _reachableTiles[bestTile.GridPosition];
                             }
 
-                            // Highlight intermediate path coordinates in red
-                            foreach (Vector2Int pos in path)
+                            // Layer 3: Compact melee approach path markers (skipping final attack-from cells & start cell)
+                            for (int pIdx = 1; pIdx < path.Count; pIdx++)
                             {
-                                Tile pTile = _gridManager.GetTileAt(pos);
-                                if (pTile != null)
+                                Vector2Int pos = path[pIdx];
+                                for (int dx = 0; dx <= footprintSpan; dx++)
                                 {
-                                    pTile.SetColor(new Color(0.9f, 0.1f, 0.1f, 0.6f));
+                                    for (int dy = 0; dy <= footprintSpan; dy++)
+                                    {
+                                        Vector2Int stepPos = new Vector2Int(pos.x + dx, pos.y + dy);
+                                        if (attackFromFootprint.Contains(stepPos)) continue;
+                                        Tile pTile = _gridManager.GetTileAt(stepPos);
+                                        if (pTile != null)
+                                        {
+                                            pTile.SetFocusHighlight(MeleeApproachStepColor, isPathStep: true);
+                                        }
+                                    }
                                 }
                             }
 
-                            // Highlight target enemy tiles in dark red
-                            foreach (Vector2Int pos in hitStack.GetOccupiedTiles())
+                            // Layer 3: Crisp attack-from stance footprint (1x1 or 2x2)
+                            foreach (Vector2Int atkPos in attackFromFootprint)
+                            {
+                                Tile atkTile = _gridManager.GetTileAt(atkPos);
+                                if (atkTile != null)
+                                {
+                                    atkTile.SetFocusHighlight(MeleeAttackFromColor, isPathStep: false);
+                                }
+                            }
+
+                            // Layer 3: Crisp crimson target enemy footprint
+                            foreach (Vector2Int pos in targetTiles)
                             {
                                 Tile enemyTile = _gridManager.GetTileAt(pos);
                                 if (enemyTile != null)
                                 {
-                                    enemyTile.SetColor(new Color(0.5f, 0f, 0f, 0.9f));
+                                    enemyTile.SetFocusHighlight(AttackTargetColor, isPathStep: false);
                                 }
                             }
 
                             if (Mouse.current.leftButton.wasPressedThisFrame)
                             {
                                 IsBusy = true;
+                                InvalidateSecondaryRangeCache();
                                 ClearHighlights();
                                 if (_uiManager != null) _uiManager.HideHoverTooltip();
 
@@ -764,7 +837,7 @@ namespace HommClone.Interaction
                         }
                     }
                 }
-                // 2. Hovering an EMPTY Reachable Tile -> Movement Pathway
+                // 2. Hovering an EMPTY Reachable Tile -> Movement Destination & Path Preview on Layer 3
                 else if (hitTile != null && _reachableTiles.ContainsKey(hitTile.GridPosition))
                 {
                     // Ensure destination is vacant or occupied only by self (for 2x2 shifting)
@@ -773,56 +846,49 @@ namespace HommClone.Interaction
                     {
                         List<Vector2Int> path = _reachableTiles[hitTile.GridPosition];
 
-                        // Highlight movement path in translucent yellow
-                        foreach (Vector2Int pos in path)
+                        HashSet<Vector2Int> destFootprint = new HashSet<Vector2Int>();
+                        int footprintSpan = activeStack.IsLarge ? 1 : 0;
+                        for (int dx = 0; dx <= footprintSpan; dx++)
                         {
-                            if (activeStack.IsLarge)
+                            for (int dy = 0; dy <= footprintSpan; dy++)
                             {
-                                for (int dx = 0; dx <= 1; dx++)
-                                {
-                                    for (int dy = 0; dy <= 1; dy++)
-                                    {
-                                        Tile pTile = _gridManager.GetTileAt(new Vector2Int(pos.x + dx, pos.y + dy));
-                                        if (pTile != null)
-                                        {
-                                            pTile.SetColor(new Color(1f, 0.9f, 0.1f, 0.5f));
-                                        }
-                                    }
-                                }
+                                destFootprint.Add(new Vector2Int(hitTile.GridPosition.x + dx, hitTile.GridPosition.y + dy));
                             }
-                            else
+                        }
+
+                        // Layer 3: Compact gold movement path step markers (skipping final destination tiles & start cell)
+                        for (int pIdx = 1; pIdx < path.Count - 1; pIdx++)
+                        {
+                            Vector2Int pos = path[pIdx];
+                            for (int dx = 0; dx <= footprintSpan; dx++)
                             {
-                                Tile pTile = _gridManager.GetTileAt(pos);
-                                if (pTile != null)
+                                for (int dy = 0; dy <= footprintSpan; dy++)
                                 {
-                                    pTile.SetColor(new Color(1f, 0.9f, 0.1f, 0.7f));
+                                    Vector2Int stepPos = new Vector2Int(pos.x + dx, pos.y + dy);
+                                    if (destFootprint.Contains(stepPos)) continue;
+                                    Tile pTile = _gridManager.GetTileAt(stepPos);
+                                    if (pTile != null)
+                                    {
+                                        pTile.SetFocusHighlight(MovePathStepColor, isPathStep: true);
+                                    }
                                 }
                             }
                         }
 
-                        // Highlight destination in solid orange/yellow
-                        if (activeStack.IsLarge)
+                        // Layer 3: Crisp gold/amber destination highlight (1x1 or full 2x2 Large footprint)
+                        foreach (Vector2Int destPos in destFootprint)
                         {
-                            for (int dx = 0; dx <= 1; dx++)
+                            Tile destTile = _gridManager.GetTileAt(destPos);
+                            if (destTile != null)
                             {
-                                for (int dy = 0; dy <= 1; dy++)
-                                {
-                                    Tile destTile = _gridManager.GetTileAt(new Vector2Int(hitTile.GridPosition.x + dx, hitTile.GridPosition.y + dy));
-                                    if (destTile != null)
-                                    {
-                                        destTile.SetColor(new Color(0.9f, 0.5f, 0f, 0.9f)); // Orange highlight for large body destination
-                                    }
-                                }
+                                destTile.SetFocusHighlight(MoveDestinationColor, isPathStep: false);
                             }
-                        }
-                        else
-                        {
-                            hitTile.SetColor(new Color(1f, 0.8f, 0f, 0.9f));
                         }
 
                         if (Mouse.current.leftButton.wasPressedThisFrame)
                         {
                             IsBusy = true;
+                            InvalidateSecondaryRangeCache();
                             ClearHighlights();
 
                             var net = Network.GameNetManager.Instance;
@@ -845,11 +911,17 @@ namespace HommClone.Interaction
                         }
                     }
                 }
-                // 3. Hovering an ALLIED Stack -> Just show their movement range
+                // 3. Hovering an ALLIED non-active Stack -> Overlay its movement range on Layer 2
                 else if (hitStack != null && hitStack.PlayerIndex == activeStack.PlayerIndex && hitStack != activeStack && !hitStack.IsDead && !hitStack.IsHero)
                 {
-                    HighlightUnitReachableRange(hitStack);
+                    secondaryTarget = hitStack;
                 }
+            }
+
+            // Apply Layer 2 gold/amber range overlay (hovered board troop, hovered timeline card, or inspected modal troop)
+            if (secondaryTarget != null)
+            {
+                HighlightUnitReachableRange(secondaryTarget);
             }
         }
 
@@ -858,21 +930,23 @@ namespace HommClone.Interaction
             ClearHighlights();
 
             if (_turnManager == null || _turnManager.ActiveUnit == null || _gridManager == null) return;
-            if (hideForHover) return; // Hide standard green tiles when tactically checking another unit
 
             ITimelineParticipant active = _turnManager.ActiveUnit;
 
             if (active is Heroes.Hero hero)
             {
-                // Highlight all active enemy creature stacks in a soft red/pink tone to show they can be targeted
+                // Layer 1: Highlight all occupied tiles of active enemy stacks in soft crimson
                 foreach (var stack in _turnManager.ActiveStacks)
                 {
                     if (stack != null && !stack.IsDead && stack.PlayerIndex != hero.PlayerIndex)
                     {
-                        Tile tile = _gridManager.GetTileAt(stack.GridPosition);
-                        if (tile != null)
+                        foreach (Vector2Int pos in stack.GetOccupiedTiles())
                         {
-                            tile.SetColor(new Color(0.9f, 0.2f, 0.2f, 0.4f)); // Translucent red
+                            Tile tile = _gridManager.GetTileAt(pos);
+                            if (tile != null)
+                            {
+                                tile.SetPrimaryRangeHighlight(HeroTurnEnemyColor);
+                            }
                         }
                     }
                 }
@@ -881,7 +955,7 @@ namespace HommClone.Interaction
 
             if (active is CreatureStack activeStack)
             {
-                // Paint all valid move positions in translucent blue
+                // Layer 1: Crisp HoMM V bright green movement range
                 if (activeStack.IsLarge)
                 {
                     HashSet<Vector2Int> reachableBodyTiles = new HashSet<Vector2Int>();
@@ -897,7 +971,7 @@ namespace HommClone.Interaction
                         Tile tile = _gridManager.GetTileAt(pos);
                         if (tile != null)
                         {
-                            tile.SetColor(new Color(0.2f, 0.5f, 0.9f, 0.4f));
+                            tile.SetPrimaryRangeHighlight(ActiveReachableColor);
                         }
                     }
                 }
@@ -908,29 +982,18 @@ namespace HommClone.Interaction
                         Tile tile = _gridManager.GetTileAt(pos);
                         if (tile != null)
                         {
-                            tile.SetColor(new Color(0.2f, 0.5f, 0.9f, 0.4f));
+                            tile.SetPrimaryRangeHighlight(ActiveReachableColor);
                         }
                     }
                 }
 
-                // Paint current active stack tiles in green
-                if (activeStack.IsLarge)
+                // Layer 1: Brighter green on active stack's standing footprint
+                foreach (var pos in activeStack.GetOccupiedTiles())
                 {
-                    foreach (var pos in activeStack.GetOccupiedTiles())
-                    {
-                        Tile activeTile = _gridManager.GetTileAt(pos);
-                        if (activeTile != null)
-                        {
-                            activeTile.SetColor(Color.green);
-                        }
-                    }
-                }
-                else
-                {
-                    Tile activeTile = _gridManager.GetTileAt(activeStack.GridPosition);
+                    Tile activeTile = _gridManager.GetTileAt(pos);
                     if (activeTile != null)
                     {
-                        activeTile.SetColor(Color.green);
+                        activeTile.SetPrimaryRangeHighlight(ActiveStandingColor);
                     }
                 }
             }
@@ -938,53 +1001,84 @@ namespace HommClone.Interaction
 
         private void HighlightUnitReachableRange(CreatureStack unit)
         {
-            if (unit == null || unit.IsDead || _gridManager == null) return;
-            var reachable = _gridManager.GetReachableTiles(unit.GridPosition, unit.Speed, unit.Data.IsFlying, unit.IsLarge);
-            Color fadedGrey = new Color(0.45f, 0.45f, 0.52f, 0.6f); // Soft slate grey
+            if (unit == null || unit.IsDead || unit.Data == null || _gridManager == null) return;
 
-            if (unit.IsLarge)
+            // Recompute secondary BFS only when the inspected/hovered troop or its state changes
+            if (_cachedSecondaryUnit != unit || _cachedSecondaryPos != unit.GridPosition || _cachedSecondarySpeed != unit.Speed)
             {
-                HashSet<Vector2Int> reachableBodyTiles = new HashSet<Vector2Int>();
-                foreach (var pos in reachable.Keys)
+                _cachedSecondaryTiles.Clear();
+                var reachable = _gridManager.GetReachableTiles(unit.GridPosition, unit.Speed, unit.Data.IsFlying, unit.IsLarge);
+
+                if (unit.IsLarge)
                 {
-                    reachableBodyTiles.Add(pos);
-                    reachableBodyTiles.Add(new Vector2Int(pos.x + 1, pos.y));
-                    reachableBodyTiles.Add(new Vector2Int(pos.x, pos.y + 1));
-                    reachableBodyTiles.Add(new Vector2Int(pos.x + 1, pos.y + 1));
-                }
-                foreach (var pos in reachableBodyTiles)
-                {
-                    Tile tile = _gridManager.GetTileAt(pos);
-                    if (tile != null)
+                    foreach (var pos in reachable.Keys)
                     {
-                        tile.SetColor(fadedGrey);
+                        _cachedSecondaryTiles.Add(pos);
+                        _cachedSecondaryTiles.Add(new Vector2Int(pos.x + 1, pos.y));
+                        _cachedSecondaryTiles.Add(new Vector2Int(pos.x, pos.y + 1));
+                        _cachedSecondaryTiles.Add(new Vector2Int(pos.x + 1, pos.y + 1));
                     }
+                }
+                else
+                {
+                    foreach (var pos in reachable.Keys)
+                    {
+                        _cachedSecondaryTiles.Add(pos);
+                    }
+                }
+
+                _cachedSecondaryUnit = unit;
+                _cachedSecondaryPos = unit.GridPosition;
+                _cachedSecondarySpeed = unit.Speed;
+            }
+
+            // Layer 2: Concentric warm gold/amber overlay (preserves Layer 1 green underneath)
+            foreach (var pos in _cachedSecondaryTiles)
+            {
+                Tile tile = _gridManager.GetTileAt(pos);
+                if (tile != null)
+                {
+                    tile.SetSecondaryRangeHighlight(SecondaryRangeColor);
                 }
             }
-            else
+        }
+
+        private void EnsureCachedTiles()
+        {
+            if (_cachedTiles == null || _cachedTiles.Length == 0 || _cachedTiles[0] == null)
             {
-                foreach (var pos in reachable.Keys)
-                {
-                    Tile tile = _gridManager.GetTileAt(pos);
-                    if (tile != null)
-                    {
-                        tile.SetColor(fadedGrey);
-                    }
-                }
+                _cachedTiles = FindObjectsByType<Tile>(FindObjectsSortMode.None);
             }
         }
 
         private void ClearHighlights()
         {
-            Tile[] allTiles = FindObjectsByType<Tile>(FindObjectsSortMode.None);
-            foreach (var tile in allTiles)
+            EnsureCachedTiles();
+            for (int i = 0; i < _cachedTiles.Length; i++)
             {
-                tile.ResetColor();
+                if (_cachedTiles[i] != null)
+                {
+                    _cachedTiles[i].ResetColor();
+                }
+            }
+        }
+
+        private void ClearFocusHighlights()
+        {
+            EnsureCachedTiles();
+            for (int i = 0; i < _cachedTiles.Length; i++)
+            {
+                if (_cachedTiles[i] != null)
+                {
+                    _cachedTiles[i].ClearFocusHighlight();
+                }
             }
         }
 
         private void EndTurn()
         {
+            InvalidateSecondaryRangeCache();
+            _lastActiveStack = null;
             _suppressAutoDrainOnBusyClear = true;
             try
             {
@@ -1278,6 +1372,8 @@ namespace HommClone.Interaction
         private void ExecuteValidatedRemoteAction(Network.NetBattleActionData action)
         {
             Debug.Log($"[BattleInteractionManager] Executing remote BattleAction: {action.actionType} (seq {action.sequenceId})");
+            InvalidateSecondaryRangeCache();
+            ClearHighlights();
 
             switch (action.actionType)
             {
