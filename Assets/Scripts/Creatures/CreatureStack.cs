@@ -1021,11 +1021,22 @@ namespace HommClone.Creatures
         }
 
         /// <summary>
-        /// Instantly rotates the stack to face its default direction (Player 1 faces Right, Player 2 faces Left).
+        /// Instantly rotates the stack to face its default opposing direction
+        /// (+Z/-Z on 10x12 vertical grids, +X/-X on horizontal grids).
         /// </summary>
         public void FaceDefaultDirection()
         {
-            Vector3 facing = (playerIndex == 1) ? Vector3.right : Vector3.left;
+            var gridManager = FindFirstObjectByType<Grid.GridManager>();
+            bool isVerticalLayout = gridManager != null && gridManager.Width < gridManager.Height;
+            Vector3 facing;
+            if (isVerticalLayout)
+            {
+                facing = (playerIndex == 1) ? Vector3.forward : Vector3.back;
+            }
+            else
+            {
+                facing = (playerIndex == 1) ? Vector3.right : Vector3.left;
+            }
             transform.rotation = Quaternion.LookRotation(facing);
         }
 

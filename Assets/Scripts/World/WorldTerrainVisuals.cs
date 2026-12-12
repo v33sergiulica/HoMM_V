@@ -795,7 +795,7 @@ namespace HommClone.World
             return mat;
         }
 
-        private static Mesh BuildTaperedCylinderMesh(string meshName, float bottomRadius, float topRadius, float height, int sides)
+        internal static Mesh BuildTaperedCylinderMesh(string meshName, float bottomRadius, float topRadius, float height, int sides)
         {
             List<Vector3> verts = new List<Vector3>();
             List<int> tris = new List<int>();
@@ -818,7 +818,7 @@ namespace HommClone.World
             return FinalizeFlatMesh(meshName, verts, tris);
         }
 
-        private static Mesh BuildLayeredPineCanopyMesh(string meshName)
+        internal static Mesh BuildLayeredPineCanopyMesh(string meshName)
         {
             List<Vector3> verts = new List<Vector3>();
             List<int> tris = new List<int>();
@@ -852,7 +852,7 @@ namespace HommClone.World
             }
         }
 
-        private static Mesh BuildBroadleafCanopyMesh(string meshName)
+        internal static Mesh BuildBroadleafCanopyMesh(string meshName)
         {
             List<Vector3> verts = new List<Vector3>();
             List<int> tris = new List<int>();
@@ -865,7 +865,7 @@ namespace HommClone.World
             return FinalizeFlatMesh(meshName, verts, tris);
         }
 
-        private static Mesh BuildFacetedBoulderMesh(string meshName, int seed)
+        internal static Mesh BuildFacetedBoulderMesh(string meshName, int seed)
         {
             List<Vector3> verts = new List<Vector3>();
             List<int> tris = new List<int>();
@@ -877,7 +877,7 @@ namespace HommClone.World
             return FinalizeFlatMesh(meshName, verts, tris);
         }
 
-        private static void AppendFacetedBlob(List<Vector3> verts, List<int> tris, Vector3 center, Vector3 scale, int seed, float? flattenBottomY = null)
+        internal static void AppendFacetedBlob(List<Vector3> verts, List<int> tris, Vector3 center, Vector3 scale, int seed, float? flattenBottomY = null)
         {
             // Base icosahedron (12 vertices, 20 crisp low-poly faces)
             float t = (1f + Mathf.Sqrt(5f)) * 0.5f;
@@ -929,7 +929,7 @@ namespace HommClone.World
             }
         }
 
-        private static void AddFlatTri(List<Vector3> verts, List<int> tris, Vector3 a, Vector3 b, Vector3 c)
+        internal static void AddFlatTri(List<Vector3> verts, List<int> tris, Vector3 a, Vector3 b, Vector3 c)
         {
             int idx = verts.Count;
             verts.Add(a);
@@ -940,7 +940,7 @@ namespace HommClone.World
             tris.Add(idx + 2);
         }
 
-        private static Mesh FinalizeFlatMesh(string meshName, List<Vector3> verts, List<int> tris)
+        internal static Mesh FinalizeFlatMesh(string meshName, List<Vector3> verts, List<int> tris)
         {
             Mesh mesh = new Mesh
             {

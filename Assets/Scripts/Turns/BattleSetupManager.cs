@@ -94,33 +94,20 @@ namespace HommClone.Turns
                 }
             }
             HideWorldMapVisuals();
-            SpawnSidelineHeroes();
             _gridManager = FindFirstObjectByType<Grid.GridManager>();
             _uiManager = FindFirstObjectByType<UI.BattleUIManager>();
 
+            // Use shorter 10-tile edge deployment on 10x12 grids (P1 low-Z [0..allowedRows-1], P2 high-Z [height-allowedRows..height-1])
+            _isVerticalLayout = _gridManager != null && _gridManager.Width < _gridManager.Height;
+            _p1IsAtLowIndex = true;
+
             if (_gridManager != null)
             {
-                _isVerticalLayout = _gridManager.Width < _gridManager.Height;
-
-                // Auto-detect if Player 1 is on the low index or high index side based on scene stacks before destroying them
-                var sceneStacksAtStart = FindObjectsByType<CreatureStack>(FindObjectsSortMode.None);
-                float p1Sum = 0f;
-                int p1Count = 0;
-                foreach (var stack in sceneStacksAtStart)
-                {
-                    if (stack.PlayerIndex == 1)
-                    {
-                        p1Sum += _isVerticalLayout ? stack.GridPosition.y : stack.GridPosition.x;
-                        p1Count++;
-                    }
-                }
-                if (p1Count > 0)
-                {
-                    float midPoint = _isVerticalLayout ? (_gridManager.Height / 2f) : (_gridManager.Width / 2f);
-                    _p1IsAtLowIndex = (p1Sum / p1Count) < midPoint;
-                    Debug.Log($"[Setup] Auto-detected Layout: {(_isVerticalLayout ? "VERTICAL" : "HORIZONTAL")}, Player 1 Position: {(_p1IsAtLowIndex ? "LOW INDEX" : "HIGH INDEX")}");
-                }
+                Grid.BattleArenaEnvironment.GetOrCreate(_gridManager).BuildArena(_gridManager);
+                Debug.Log($"[Setup] Layout: {(_isVerticalLayout ? "VERTICAL (10-tile Z edges)" : "HORIZONTAL (X edges)")}, Player 1 LOW INDEX, Player 2 HIGH INDEX.");
             }
+
+            SpawnSidelineHeroes();
 
             // Auto-gather available creatures from existing stacks in the scene if list is empty
             if (availableCreatures.Count == 0)
@@ -792,6 +779,7 @@ namespace HommClone.Turns
             // Create deployment HUD overlays
             CreateDeploymentHUD();
 
+            var camController = FindFirstObjectByType<CameraControl.BattleCameraController>();
             var net = Network.GameNetManager.Instance;
             if (net != null && net.IsConnected)
             {
@@ -805,10 +793,11 @@ namespace HommClone.Turns
                     _deploymentTitleText.text = "<b><color=#00D2FF>PLAYER 1 DEPLOYMENT PHASE (Your Turn)</color></b>";
                     RefreshDeploymentTray();
                     SetReadyButtonInteractable(true);
+                    if (camController != null) camController.SetDeploymentCameraView(isPlayer2: false, instant: true);
                 }
                 else
                 {
-                    // Player 2 (Client) waits for Player 1 to deploy
+                    // Player 2 (Client) waits for Player 1 to deploy, viewing from Player 2's side
                     _currentState = SetupState.Player1Deployment;
                     _selectedReserveIndex = -1;
                     SetFactionVisibility(1, false);
@@ -816,6 +805,7 @@ namespace HommClone.Turns
                     _deploymentTitleText.text = "<b><color=#FFB703>WAITING FOR PLAYER 1 TO DEPLOY...</color></b>";
                     ClearDeploymentTrayUI();
                     SetReadyButtonInteractable(false);
+                    if (camController != null) camController.SetDeploymentCameraView(isPlayer2: true, instant: true);
                 }
             }
             else
@@ -826,6 +816,7 @@ namespace HommClone.Turns
                 SetFactionVisibility(1, true);
                 SetFactionVisibility(2, false);
                 RefreshDeploymentTray();
+                if (camController != null) camController.SetDeploymentCameraView(isPlayer2: false, instant: true);
             }
         }
 
@@ -1055,8 +1046,11 @@ namespace HommClone.Turns
                 }
                 else
                 {
+                    SelectFirstAvailableReserveIndex();
                     _deploymentTitleText.text = "<b>PLAYER 2 DEPLOYMENT PHASE</b>";
                     RefreshDeploymentTray();
+                    var camController = FindFirstObjectByType<CameraControl.BattleCameraController>();
+                    if (camController != null) camController.SetDeploymentCameraView(isPlayer2: true);
                 }
             }
             else if (_currentState == SetupState.Player2Deployment)
@@ -1138,6 +1132,8 @@ namespace HommClone.Turns
                 }
                 RefreshDeploymentTray();
                 SetReadyButtonInteractable(true);
+                var camController = FindFirstObjectByType<CameraControl.BattleCameraController>();
+                if (camController != null) camController.SetDeploymentCameraView(isPlayer2: true);
             }
             else if (sync.deployingPlayerIndex == 2)
             {
@@ -1175,6 +1171,10 @@ namespace HommClone.Turns
             // Make all armies visible again
             SetFactionVisibility(1, true);
             SetFactionVisibility(2, true);
+
+            // Flip camera smoothly from Deployment forward view to Left-vs-Right Combat view
+            var camController = FindFirstObjectByType<CameraControl.BattleCameraController>();
+            if (camController != null) camController.SetCombatDefaultCameraView();
 
             // Disable/Enable BattleAIManager based on PVP settings
             var aiManager = FindFirstObjectByType<AI.BattleAIManager>();
@@ -1253,32 +1253,43 @@ namespace HommClone.Turns
 
             int gridWidth = _gridManager.Width;
             int gridHeight = _gridManager.Height;
+            int allowedRows = GetAllowedDeploymentRows(2);
 
-            // Gather all available valid coordinates for Player 2 start
+            // Gather all available valid non-obstacle coordinates for Player 2 start
             List<Vector2Int> validTiles = new List<Vector2Int>();
             bool botLow = !_p1IsAtLowIndex;
 
             if (_isVerticalLayout)
             {
-                int minY = botLow ? 0 : (gridHeight - 2);
-                int maxY = botLow ? 2 : gridHeight;
+                int minY = botLow ? 0 : (gridHeight - allowedRows);
+                int maxY = botLow ? allowedRows : gridHeight;
                 for (int y = minY; y < maxY; y++)
                 {
                     for (int x = 0; x < gridWidth; x++)
                     {
-                        validTiles.Add(new Vector2Int(x, y));
+                        Vector2Int pos = new Vector2Int(x, y);
+                        Grid.Tile tile = _gridManager.GetTileAt(pos);
+                        if (tile != null && !tile.IsObstacle)
+                        {
+                            validTiles.Add(pos);
+                        }
                     }
                 }
             }
             else
             {
-                int minX = botLow ? 0 : (gridWidth - 2);
-                int maxX = botLow ? 2 : gridWidth;
+                int minX = botLow ? 0 : (gridWidth - allowedRows);
+                int maxX = botLow ? allowedRows : gridWidth;
                 for (int x = minX; x < maxX; x++)
                 {
                     for (int y = 0; y < gridHeight; y++)
                     {
-                        validTiles.Add(new Vector2Int(x, y));
+                        Vector2Int pos = new Vector2Int(x, y);
+                        Grid.Tile tile = _gridManager.GetTileAt(pos);
+                        if (tile != null && !tile.IsObstacle)
+                        {
+                            validTiles.Add(pos);
+                        }
                     }
                 }
             }
@@ -1292,24 +1303,49 @@ namespace HommClone.Turns
                 validTiles[randomIndex] = temp;
             }
 
-            int tileIndex = 0;
             for (int i = 0; i < _p2DraftedTypes.Count; i++)
             {
                 int stackCount = _p2DraftedCounts[i];
                 if (stackCount <= 0) continue;
 
-                if (tileIndex >= validTiles.Count)
+                CreatureData data = _p2DraftedTypes[i];
+                bool placed = false;
+
+                for (int tIdx = 0; tIdx < validTiles.Count; tIdx++)
                 {
-                    Debug.LogWarning("[Bot Setup] Out of valid deployment tiles for bot stacks!");
-                    break;
+                    Vector2Int candidate = validTiles[tIdx];
+                    if (CanPlaceDuringSetup(candidate, 2, data != null && data.IsLarge))
+                    {
+                        SpawnStackAt(data, stackCount, 2, candidate);
+                        _p2DraftedCounts[i] = 0; // completely placed
+                        placed = true;
+                        break;
+                    }
                 }
 
-                Vector2Int spawnPos = validTiles[tileIndex++];
-                CreatureData data = _p2DraftedTypes[i];
-
-                SpawnStackAt(data, stackCount, 2, spawnPos);
-                _p2DraftedCounts[i] = 0; // completely placed
+                if (!placed)
+                {
+                    Debug.LogWarning("[Bot Setup] Out of valid deployment tiles for bot stacks!");
+                }
             }
+        }
+
+        private bool CanPlaceDuringSetup(Vector2Int anchor, int playerIndex, bool isLarge)
+        {
+            if (_gridManager == null) return false;
+            int maxOffset = isLarge ? 1 : 0;
+            for (int dx = 0; dx <= maxOffset; dx++)
+            {
+                for (int dy = 0; dy <= maxOffset; dy++)
+                {
+                    Vector2Int pos = new Vector2Int(anchor.x + dx, anchor.y + dy);
+                    if (_gridManager.GetTileAt(pos) == null || !IsValidStartingTile(pos, playerIndex) || IsTileOccupiedDuringSetup(pos))
+                    {
+                        return false;
+                    }
+                }
+            }
+            return true;
         }
 
         private void HandleDeploymentInput()
@@ -1420,8 +1456,12 @@ namespace HommClone.Turns
             if (_gridManager == null) return false;
             int width = _gridManager.Width;
             int height = _gridManager.Height;
-            int allowedRows = GetAllowedDeploymentRows(playerIndex);
+            if (pos.x < 0 || pos.x >= width || pos.y < 0 || pos.y >= height) return false;
 
+            int maxSideDepth = Mathf.Max(1, (_isVerticalLayout ? height : width) / 2);
+            int allowedRows = Mathf.Clamp(GetAllowedDeploymentRows(playerIndex), 1, maxSideDepth);
+
+            // Strictly enforce opposite sides: Player 1 = low index, Player 2 = high index
             bool checkLow = (playerIndex == 1) ? _p1IsAtLowIndex : !_p1IsAtLowIndex;
 
             if (_isVerticalLayout)
@@ -1473,7 +1513,7 @@ namespace HommClone.Turns
                     if (IsValidStartingTile(pos, activePlayer))
                     {
                         var t = _gridManager.GetTileAt(pos);
-                        if (t != null) t.SetColor(deploymentHighlightColor);
+                        if (t != null && !t.IsObstacle) t.SetColor(deploymentHighlightColor);
                     }
                 }
             }
@@ -1481,6 +1521,11 @@ namespace HommClone.Turns
 
         private bool IsTileOccupiedDuringSetup(Vector2Int pos)
         {
+            if (_gridManager != null)
+            {
+                Grid.Tile tile = _gridManager.GetTileAt(pos);
+                if (tile == null || tile.IsObstacle) return true;
+            }
             foreach (var stack in _p1Placed)
             {
                 if (stack != null && stack.OccupiesTile(pos)) return true;
@@ -1649,21 +1694,38 @@ namespace HommClone.Turns
             var gameData = World.GameDataManager.GetOrCreateInstance();
             HeroData leftHeroData = (_isPVP || gameData == null) ? (gameData != null ? gameData.player1Hero : null) : gameData.GetActiveHero();
 
-            // Spawn Left Side Hero 3D Object (Active Player in PvE, Player 1 in PvP)
+            float heroGroundY = Grid.Tile.ArenaGroundSurfaceY;
+            float sidelineCenterX = (_gridManager != null) ? ((_gridManager.Width - 1) * 0.5f) : 4.5f;
+            float sidelineCenterZ = (_gridManager != null) ? ((_gridManager.Height - 1) * 0.5f) : 5.5f;
+            float rightSidelineX = (_gridManager != null) ? ((_gridManager.Width - 1) + 1.6f) : 10.6f;
+            float backSidelineZ = (_gridManager != null) ? ((_gridManager.Height - 1) + 1.6f) : 12.6f;
+
+            Vector3 p1HeroPos = _isVerticalLayout
+                ? new Vector3(sidelineCenterX, heroGroundY, -1.6f)
+                : new Vector3(-1.6f, heroGroundY, sidelineCenterZ);
+            Vector3 p2HeroPos = _isVerticalLayout
+                ? new Vector3(sidelineCenterX, heroGroundY, backSidelineZ)
+                : new Vector3(rightSidelineX, heroGroundY, sidelineCenterZ);
+
+            // Spawn Player 1 Hero 3D Object behind P1's deployment edge (Active Player in PvE, Player 1 in PvP)
             if (p1Hero == null)
             {
                 GameObject p1Obj = new GameObject("Player1_Hero3D");
-                p1Obj.transform.position = new Vector3(-1.8f, 0f, 5.5f);
+                p1Obj.transform.position = p1HeroPos;
                 p1Hero = p1Obj.AddComponent<Heroes.Hero>();
                 var view = p1Obj.AddComponent<Heroes.Hero3DView>();
 
                 GameObject customPrefab = (leftHeroData != null) ? leftHeroData.heroPrefab : null;
                 view.SetupHeroVisual(customPrefab, lookRight: true);
             }
+            else
+            {
+                p1Hero.transform.position = p1HeroPos;
+            }
 
             HeroData rightHeroData = (gameData != null) ? gameData.player2Hero : null;
 
-            // Set Left Hero stats from leftHeroData (including Artifacts & Set Bonuses)
+            // Set Player 1 Hero stats from leftHeroData (including Artifacts & Set Bonuses)
             if (leftHeroData != null)
             {
                 p1Hero.SetStats(leftHeroData.GetTotalAttack(), leftHeroData.GetTotalDefense(), leftHeroData.GetTotalSpellPower(), leftHeroData.GetTotalKnowledge(), leftHeroData.GetTotalMorale(), leftHeroData.GetTotalLuck(), leftHeroData.heroName, leftHeroData.heroPortrait, 1);
@@ -1671,11 +1733,11 @@ namespace HommClone.Turns
                 Debug.Log($"[Hero Stats Applied] Left Sideline Hero '{p1Hero.Name}' stats set from '{leftHeroData.heroName}' (with Artifacts) -> Attack: {p1Hero.Attack}, Defense: {p1Hero.Defense}, Morale: {p1Hero.Morale}, Luck: {p1Hero.Luck}, Known Spells: {p1Hero.Spells.Count}");
             }
 
-            // Spawn Player 2 Hero 3D Object at Sideline Right ONLY in PVP mode
+            // Spawn Player 2 Hero 3D Object behind P2's deployment edge ONLY in PVP mode
             if (p2Hero == null && _isPVP)
             {
                 GameObject p2Obj = new GameObject("Player2_Hero3D");
-                p2Obj.transform.position = new Vector3(11.8f, 0f, 5.5f);
+                p2Obj.transform.position = p2HeroPos;
                 p2Hero = p2Obj.AddComponent<Heroes.Hero>();
 
                 int att = rightHeroData != null ? rightHeroData.GetTotalAttack() : 5;
@@ -1697,10 +1759,13 @@ namespace HommClone.Turns
             }
             else
             {
+                if (p2Hero != null) p2Hero.transform.position = p2HeroPos;
                 _sidelineHeroP2 = p2Hero;
             }
 
             _sidelineHeroP1 = p1Hero;
+            ApplySidelineHeroFacing();
+            StartCoroutine(ApplySidelineHeroFacingNextFrame());
 
             // Assign HeroOwner to all placed & scene creature stacks
             var allSceneStacks = FindObjectsByType<CreatureStack>(FindObjectsSortMode.None);
@@ -1718,6 +1783,27 @@ namespace HommClone.Turns
                     stack.ApplyHeroModifiers(rightHeroData);
                 }
             }
+        }
+
+        private void ApplySidelineHeroFacing()
+        {
+            Vector3 p1Facing = _isVerticalLayout ? Vector3.forward : Vector3.right;
+            Vector3 p2Facing = _isVerticalLayout ? Vector3.back : Vector3.left;
+
+            if (_sidelineHeroP1 != null)
+            {
+                _sidelineHeroP1.transform.rotation = Quaternion.LookRotation(p1Facing);
+            }
+            if (_sidelineHeroP2 != null)
+            {
+                _sidelineHeroP2.transform.rotation = Quaternion.LookRotation(p2Facing);
+            }
+        }
+
+        private System.Collections.IEnumerator ApplySidelineHeroFacingNextFrame()
+        {
+            yield return null;
+            ApplySidelineHeroFacing();
         }
         #endregion
     }

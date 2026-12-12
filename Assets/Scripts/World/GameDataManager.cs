@@ -394,6 +394,18 @@ namespace HommClone.World
             _hasPendingBattleRngSeed = true;
         }
 
+        public bool TryPeekPendingBattleRngSeed(out int seed)
+        {
+            if (_hasPendingBattleRngSeed)
+            {
+                seed = _pendingBattleRngSeed;
+                return true;
+            }
+
+            seed = 0;
+            return false;
+        }
+
         public bool TryConsumePendingBattleRngSeed(out int seed)
         {
             if (_hasPendingBattleRngSeed)
