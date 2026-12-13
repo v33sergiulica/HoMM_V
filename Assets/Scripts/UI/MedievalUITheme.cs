@@ -340,17 +340,24 @@ namespace HommClone.UI
         public static int GetCreatureUpgradeRank(CreatureData creature) => GetUpgradeRank(creature);
 
         /// <summary>
-        /// Loads a creature's real assigned Sprite or custom Resources override (returning null if none exists,
-        /// so recruitment squares can render a clean blank recessed portrait frame when no real PNG is assigned yet).
+        /// Loads a creature's real assigned Sprite or custom Resources override, falling back to
+        /// RuntimePortraitStudio's cached 256x256 3D headshot of the unit's actual 3D model
+        /// (leaving DefaultTroop blank).
         /// </summary>
         public static Sprite LoadRealCreaturePortrait(CreatureData creature)
         {
             if (creature == null) return null;
             if (creature.Icon != null) return creature.Icon;
 
-            if (!string.IsNullOrEmpty(creature.name))
+            string trimmedAsset = (creature.name ?? "").Trim();
+            if (string.Equals(trimmedAsset, "DefaultTroop", StringComparison.OrdinalIgnoreCase))
             {
-                string cleanAsset = creature.name.Trim().Replace(" ", "_");
+                return null;
+            }
+
+            if (!string.IsNullOrEmpty(trimmedAsset))
+            {
+                string cleanAsset = trimmedAsset.Replace(" ", "_");
                 Sprite byAsset = LoadOverrideSprite("Creature_" + cleanAsset) ?? Resources.Load<Sprite>("Creatures/" + cleanAsset);
                 if (byAsset != null) return byAsset;
             }
@@ -360,6 +367,12 @@ namespace HommClone.UI
                 string cleanName = creature.CreatureName.Trim().Replace(" ", "_");
                 Sprite byName = LoadOverrideSprite("Creature_" + cleanName) ?? Resources.Load<Sprite>("Creatures/" + cleanName);
                 if (byName != null) return byName;
+            }
+
+            if (Application.isPlaying)
+            {
+                Sprite studioPortrait = RuntimePortraitStudio.GetOrRenderCreaturePortrait(creature);
+                if (studioPortrait != null) return studioPortrait;
             }
 
             return null;
@@ -418,6 +431,11 @@ namespace HommClone.UI
                     }
                 }
 #endif
+                if (spr == null && Application.isPlaying)
+                {
+                    spr = RuntimePortraitStudio.GetOrRenderHeroPortrait(null);
+                }
+
                 _cachedDefaultHeroPortrait = spr;
                 return _cachedDefaultHeroPortrait;
             }
@@ -445,7 +463,24 @@ namespace HommClone.UI
             if (customPortrait != null) return customPortrait;
             Sprite defaultPortrait = DefaultHeroPortrait;
             if (defaultPortrait != null) return defaultPortrait;
+            if (Application.isPlaying)
+            {
+                Sprite studioPortrait = RuntimePortraitStudio.GetOrRenderHeroPortrait(null);
+                if (studioPortrait != null) return studioPortrait;
+            }
             return GetFactionIcon(fallbackFaction);
+        }
+
+        public static Sprite GetHeroPortraitOrDefault(HeroData hero)
+        {
+            if (hero == null) return GetHeroPortraitOrDefault((Sprite)null, Faction.Haven);
+            if (hero.heroPortrait != null) return hero.heroPortrait;
+            if (hero.heroPrefab != null && Application.isPlaying)
+            {
+                Sprite customStudioPortrait = RuntimePortraitStudio.GetOrRenderHeroPortrait(hero);
+                if (customStudioPortrait != null) return customStudioPortrait;
+            }
+            return GetHeroPortraitOrDefault((Sprite)null, hero.faction);
         }
 
         // Centralized Modal-Open Gate (blocks World Camera pan/slide/zoom while any modal or hero UI is active)

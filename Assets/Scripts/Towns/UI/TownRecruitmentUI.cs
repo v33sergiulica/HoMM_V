@@ -43,7 +43,8 @@ namespace HommClone.Towns.UI
         private GameObject _previewStageContainerObj;
         private RawImage _previewStageRawImage;
 
-        // Isolated Off-Screen 3D Creature Preview Rig (at Y = -500f, strictly cleaned up in OnDestroy)
+        // Isolated Off-Screen 3D Creature Preview Rig (at Y = -500f on Layer 29, strictly cleaned up in OnDestroy)
+        private const int PreviewRigLayer = 29;
         private static readonly Vector3 OffscreenRigOrigin = new Vector3(0f, -500f, 0f);
         private GameObject _previewRigRoot;
         private Transform _previewTurntablePivot;
@@ -450,22 +451,26 @@ namespace HommClone.Towns.UI
             if (_previewRigRoot == null)
             {
                 _previewRigRoot = new GameObject("TownCreaturePreviewRig_Offscreen");
+                _previewRigRoot.layer = PreviewRigLayer;
                 _previewRigRoot.transform.position = OffscreenRigOrigin;
                 _previewRigRoot.transform.rotation = Quaternion.identity;
 
                 GameObject pivotObj = new GameObject("TurntablePivot");
+                pivotObj.layer = PreviewRigLayer;
                 pivotObj.transform.SetParent(_previewRigRoot.transform, false);
                 pivotObj.transform.localPosition = Vector3.zero;
                 pivotObj.transform.localRotation = Quaternion.Euler(0f, -25f, 0f);
                 _previewTurntablePivot = pivotObj.transform;
 
-                // Dedicated Transparent-Alpha Preview Camera
+                // Dedicated Transparent-Alpha Preview Camera (strictly Layer 29 isolated)
                 GameObject camObj = new GameObject("PreviewCamera", typeof(Camera));
+                camObj.layer = PreviewRigLayer;
                 camObj.transform.SetParent(_previewRigRoot.transform, false);
                 camObj.transform.localPosition = new Vector3(0f, 0.22f, -4.35f);
                 camObj.transform.LookAt(OffscreenRigOrigin + new Vector3(0f, 0.02f, 0f));
 
                 _previewCamera = camObj.GetComponent<Camera>();
+                _previewCamera.cullingMask = 1 << PreviewRigLayer;
                 _previewCamera.clearFlags = CameraClearFlags.SolidColor;
                 _previewCamera.backgroundColor = new Color(0f, 0f, 0f, 0f);
                 _previewCamera.allowHDR = false; // Preserves 0.0 alpha channel in ARGB32 under URP
@@ -492,6 +497,7 @@ namespace HommClone.Towns.UI
         private void CreatePreviewPointLight(string lightName, Vector3 localPos, Color color, float intensity, float range)
         {
             GameObject lightObj = new GameObject(lightName, typeof(Light));
+            lightObj.layer = PreviewRigLayer;
             lightObj.transform.SetParent(_previewRigRoot.transform, false);
             lightObj.transform.localPosition = localPos;
             Light l = lightObj.GetComponent<Light>();
@@ -500,6 +506,7 @@ namespace HommClone.Towns.UI
             l.intensity = intensity;
             l.range = range;
             l.shadows = LightShadows.None;
+            l.cullingMask = 1 << PreviewRigLayer;
         }
 
         private static void ConfigureUrpTransparentPreviewCamera(Camera cam)
@@ -529,8 +536,7 @@ namespace HommClone.Towns.UI
             EnsurePreviewRigCreated();
             ClearActivePreviewClone();
 
-            GameObject sourcePrefab = ResolvePreviewModelPrefab(creature);
-            if (sourcePrefab == null || _previewTurntablePivot == null)
+            if (_previewTurntablePivot == null)
             {
                 DeactivatePreviewRig();
                 return;
@@ -541,20 +547,81 @@ namespace HommClone.Towns.UI
             _isDraggingPreview = false;
             _previewTurntablePivot.localRotation = Quaternion.Euler(0f, -25f, 0f);
 
-            _activePreviewClone = Instantiate(sourcePrefab, _previewTurntablePivot);
-            _activePreviewClone.name = "PreviewCreatureClone";
-            _activePreviewClone.transform.localPosition = Vector3.zero;
-            // Face +Z model forward toward camera at Z = -4.35f
-            _activePreviewClone.transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
-            _activePreviewClone.transform.localScale = Vector3.one;
+            // 1. Custom visual prefab always takes priority (e.g. PeasantMesh.prefab)
+            if (creature.Prefab != null)
+            {
+                _activePreviewClone = Instantiate(creature.Prefab, _previewTurntablePivot);
+                _activePreviewClone.name = "PreviewCreatureClone";
+                _activePreviewClone.transform.localPosition = Vector3.zero;
+                // Face +Z model forward toward camera at Z = -4.35f
+                _activePreviewClone.transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
+                _activePreviewClone.transform.localScale = Vector3.one;
 
-            SanitizePreviewClone(_activePreviewClone);
-            FixPreviewMaterialsForUrp(_activePreviewClone);
+                SanitizePreviewClone(_activePreviewClone);
+                FixPreviewMaterialsForUrp(_activePreviewClone);
+            }
+            else
+            {
+                // 2. Procedural Haven & Necropolis low-poly 3D model fallback when Prefab == null
+                bool builtProcedural = false;
+                if (!IsDefaultPlaceholderTroop(creature))
+                {
+                    GameObject procClone = new GameObject("PreviewProceduralClone");
+                    procClone.transform.SetParent(_previewTurntablePivot, false);
+                    procClone.transform.localPosition = Vector3.zero;
+                    // Face +Z procedural model forward toward camera at Z = -4.35f
+                    procClone.transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
+                    procClone.transform.localScale = Vector3.one;
+
+                    if (ProceduralCreatureVisualBuilder.TryBuildVisual(creature, procClone.transform, out _))
+                    {
+                        _activePreviewClone = procClone;
+                        builtProcedural = true;
+                    }
+                    else
+                    {
+                        procClone.SetActive(false);
+                        Destroy(procClone);
+                    }
+                }
+
+                // 3. Single default fallback only for factions without procedural or custom models
+                if (!builtProcedural)
+                {
+                    GameObject sourcePrefab = ResolvePreviewModelPrefab(creature);
+                    if (sourcePrefab == null)
+                    {
+                        DeactivatePreviewRig();
+                        return;
+                    }
+
+                    _activePreviewClone = Instantiate(sourcePrefab, _previewTurntablePivot);
+                    _activePreviewClone.name = "PreviewCreatureClone";
+                    _activePreviewClone.transform.localPosition = Vector3.zero;
+                    _activePreviewClone.transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
+                    _activePreviewClone.transform.localScale = Vector3.one;
+
+                    SanitizePreviewClone(_activePreviewClone);
+                    FixPreviewMaterialsForUrp(_activePreviewClone);
+                }
+            }
+
+            SetPreviewLayerRecursively(_activePreviewClone, PreviewRigLayer);
             FramePreviewCloneInFrustum(_activePreviewClone);
 
             if (_previewStageContainerObj != null)
             {
                 _previewStageContainerObj.SetActive(true);
+            }
+        }
+
+        private static void SetPreviewLayerRecursively(GameObject root, int layer)
+        {
+            if (root == null) return;
+            Transform[] transforms = root.GetComponentsInChildren<Transform>(true);
+            for (int i = 0; i < transforms.Length; i++)
+            {
+                if (transforms[i] != null) transforms[i].gameObject.layer = layer;
             }
         }
 
@@ -774,6 +841,7 @@ namespace HommClone.Towns.UI
         {
             if (_activePreviewClone != null)
             {
+                _activePreviewClone.SetActive(false);
                 Destroy(_activePreviewClone);
                 _activePreviewClone = null;
             }

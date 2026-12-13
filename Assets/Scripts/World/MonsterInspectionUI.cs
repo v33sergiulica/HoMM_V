@@ -102,10 +102,13 @@ namespace HommClone.World
 
             if (_monsterIconImage != null)
             {
-                if (monster.CreatureData != null && monster.CreatureData.Icon != null)
+                Sprite creatureSprite = monster.CreatureData != null
+                    ? UI.MedievalUITheme.LoadRealCreaturePortrait(monster.CreatureData)
+                    : null;
+                if (creatureSprite != null)
                 {
                     _monsterIconImage.gameObject.SetActive(true);
-                    _monsterIconImage.sprite = monster.CreatureData.Icon;
+                    _monsterIconImage.sprite = creatureSprite;
                     _monsterIconImage.color = Color.white;
                 }
                 else

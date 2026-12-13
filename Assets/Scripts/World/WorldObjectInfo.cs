@@ -104,7 +104,7 @@ namespace HommClone.World
                 string cName = dw.CreatureData != null ? dw.CreatureData.CreatureName : "Troops";
                 outTitle = $"{dw.DwellingName}";
                 outDesc = $"A recruitment dwelling on the adventure map.\n\nAvailable: <b>{dw.AvailableCount} {cName}</b>\nCost: <b>{dw.CostPerUnit} Gold</b> each\nWeekly Growth: <b>+{dw.WeeklyGrowth}</b>";
-                outIcon = dw.CreatureData != null ? dw.CreatureData.Icon : null;
+                outIcon = dw.CreatureData != null ? UI.MedievalUITheme.LoadRealCreaturePortrait(dw.CreatureData) : null;
                 outHeaderColor = new Color(0.3f, 0.9f, 0.5f);
                 return;
             }
@@ -116,7 +116,7 @@ namespace HommClone.World
                 {
                     outTitle = $"{monster.Count}x {monster.CreatureData.CreatureName}";
                     outDesc = $"Tier {monster.CreatureData.Tier} Creature Stack.\n\nAtk: <b>{monster.CreatureData.Attack}</b> | Def: <b>{monster.CreatureData.Defense}</b> | HP: <b>{monster.CreatureData.MaxHealth}</b>\nDmg: <b>{monster.CreatureData.MinDamage}-{monster.CreatureData.MaxDamage}</b> | Init: <b>{monster.CreatureData.Initiative}</b>";
-                    outIcon = monster.CreatureData.Icon;
+                    outIcon = UI.MedievalUITheme.LoadRealCreaturePortrait(monster.CreatureData);
                 }
                 else
                 {
@@ -134,7 +134,7 @@ namespace HommClone.World
                 {
                     outTitle = $"{hero.Data.heroName} (Level {hero.Data.level})";
                     outDesc = $"Player {hero.PlayerIndex} Hero.\n\nAtk: <b>{hero.Data.attack}</b> | Def: <b>{hero.Data.defense}</b>\nSpell Power: <b>{hero.Data.spellPower}</b> | Knowledge: <b>{hero.Data.knowledge}</b>\nArmy Stacks: <b>{hero.Data.army.Count}</b>";
-                    outIcon = hero.Data.heroPortrait;
+                    outIcon = UI.MedievalUITheme.GetHeroPortraitOrDefault(hero.Data);
                 }
                 else
                 {
