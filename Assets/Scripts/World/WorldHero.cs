@@ -118,6 +118,26 @@ namespace HommClone.World
 
         private static Mesh _cachedHollowRingMesh;
 
+        /// <summary>
+        /// Dynamically resolves a hero's 3D model prefab using the World Map resolution order:
+        /// 1) Explicit inspector/caller override, 2) HeroData.heroPrefab override, 3) World Map default hero model.
+        /// </summary>
+        public static GameObject ResolveHeroModelPrefab(HeroData data, GameObject explicitOverride = null)
+        {
+            if (explicitOverride != null) return explicitOverride;
+            if (data != null && data.heroPrefab != null) return data.heroPrefab;
+            return MedievalUITheme.LoadDefaultHeroModelPrefab();
+        }
+
+        /// <summary>
+        /// Exposes the shared 36-segment hollow team ring mesh so World Map and Combat heroes
+        /// share one cached ring geometry without duplicating mesh allocations.
+        /// </summary>
+        public static Mesh GetSharedHollowTeamRingMesh()
+        {
+            return GetOrCreateHollowRingMesh();
+        }
+
         private void CreateHeroVisuals()
         {
             if (transform.Find("HeroDynamicModel") != null ||

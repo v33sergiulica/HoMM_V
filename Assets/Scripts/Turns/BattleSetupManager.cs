@@ -1697,30 +1697,39 @@ namespace HommClone.Turns
             float heroGroundY = Grid.Tile.ArenaGroundSurfaceY;
             float sidelineCenterX = (_gridManager != null) ? ((_gridManager.Width - 1) * 0.5f) : 4.5f;
             float sidelineCenterZ = (_gridManager != null) ? ((_gridManager.Height - 1) * 0.5f) : 5.5f;
-            float rightSidelineX = (_gridManager != null) ? ((_gridManager.Width - 1) + 1.6f) : 10.6f;
-            float backSidelineZ = (_gridManager != null) ? ((_gridManager.Height - 1) + 1.6f) : 12.6f;
+            float rightSidelineX = (_gridManager != null) ? ((_gridManager.Width - 1) + 1.55f) : 10.55f;
+            float backSidelineZ = (_gridManager != null) ? ((_gridManager.Height - 1) + 1.55f) : 12.55f;
+            float upperFlankX = 0.35f; // Low-X is Screen UP at default Combat Yaw = -90 deg
+            float lowerFlankX = (_gridManager != null) ? ((_gridManager.Width - 1) - 0.35f) : 8.65f; // Opposite diagonal flank
+            float upperFlankZ = (_gridManager != null) ? Mathf.Max(0f, (_gridManager.Height - 1) - 0.35f) : 10.65f;
 
+            Vector3 arenaCenter = new Vector3(sidelineCenterX, heroGroundY, sidelineCenterZ);
+
+            // Diagonal opposite sideline corners: Top-Left for Player 1, Bottom-Right (opposite diagonal) for Player 2
             Vector3 p1HeroPos = _isVerticalLayout
-                ? new Vector3(sidelineCenterX, heroGroundY, -1.6f)
-                : new Vector3(-1.6f, heroGroundY, sidelineCenterZ);
+                ? new Vector3(upperFlankX, heroGroundY, -1.55f)
+                : new Vector3(-1.55f, heroGroundY, upperFlankZ);
             Vector3 p2HeroPos = _isVerticalLayout
-                ? new Vector3(sidelineCenterX, heroGroundY, backSidelineZ)
-                : new Vector3(rightSidelineX, heroGroundY, sidelineCenterZ);
+                ? new Vector3(lowerFlankX, heroGroundY, backSidelineZ)
+                : new Vector3(rightSidelineX, heroGroundY, 0.35f);
 
-            // Spawn Player 1 Hero 3D Object behind P1's deployment edge (Active Player in PvE, Player 1 in PvP)
+            Vector3 p1InwardDir = ComputeHorizontalDirection(p1HeroPos, arenaCenter, _isVerticalLayout ? Vector3.forward : Vector3.right);
+            Vector3 p2InwardDir = ComputeHorizontalDirection(p2HeroPos, arenaCenter, _isVerticalLayout ? Vector3.back : Vector3.left);
+
+            // Spawn Player 1 Hero 3D Object on the upper-left flank (Active Player in PvE, Player 1 in PvP)
             if (p1Hero == null)
             {
                 GameObject p1Obj = new GameObject("Player1_Hero3D");
                 p1Obj.transform.position = p1HeroPos;
                 p1Hero = p1Obj.AddComponent<Heroes.Hero>();
                 var view = p1Obj.AddComponent<Heroes.Hero3DView>();
-
-                GameObject customPrefab = (leftHeroData != null) ? leftHeroData.heroPrefab : null;
-                view.SetupHeroVisual(customPrefab, lookRight: true);
+                view.ConfigureCombatHeroVisual(leftHeroData, 1, p1InwardDir);
             }
             else
             {
                 p1Hero.transform.position = p1HeroPos;
+                var view = p1Hero.GetComponent<Heroes.Hero3DView>() ?? p1Hero.gameObject.AddComponent<Heroes.Hero3DView>();
+                view.ConfigureCombatHeroVisual(leftHeroData, 1, p1InwardDir);
             }
 
             HeroData rightHeroData = (gameData != null) ? gameData.player2Hero : null;
@@ -1733,7 +1742,7 @@ namespace HommClone.Turns
                 Debug.Log($"[Hero Stats Applied] Left Sideline Hero '{p1Hero.Name}' stats set from '{leftHeroData.heroName}' (with Artifacts) -> Attack: {p1Hero.Attack}, Defense: {p1Hero.Defense}, Morale: {p1Hero.Morale}, Luck: {p1Hero.Luck}, Known Spells: {p1Hero.Spells.Count}");
             }
 
-            // Spawn Player 2 Hero 3D Object behind P2's deployment edge ONLY in PVP mode
+            // Spawn Player 2 Hero 3D Object on the upper-right flank ONLY in PVP mode
             if (p2Hero == null && _isPVP)
             {
                 GameObject p2Obj = new GameObject("Player2_Hero3D");
@@ -1754,12 +1763,16 @@ namespace HommClone.Turns
 
                 _sidelineHeroP2 = p2Hero;
                 var view = p2Obj.AddComponent<Heroes.Hero3DView>();
-                GameObject customPrefab = rightHeroData != null ? rightHeroData.heroPrefab : null;
-                view.SetupHeroVisual(customPrefab, lookRight: false);
+                view.ConfigureCombatHeroVisual(rightHeroData, 2, p2InwardDir);
             }
             else
             {
-                if (p2Hero != null) p2Hero.transform.position = p2HeroPos;
+                if (p2Hero != null)
+                {
+                    p2Hero.transform.position = p2HeroPos;
+                    var view = p2Hero.GetComponent<Heroes.Hero3DView>() ?? p2Hero.gameObject.AddComponent<Heroes.Hero3DView>();
+                    view.ConfigureCombatHeroVisual(rightHeroData, 2, p2InwardDir);
+                }
                 _sidelineHeroP2 = p2Hero;
             }
 
@@ -1785,18 +1798,40 @@ namespace HommClone.Turns
             }
         }
 
+        private static Vector3 ComputeHorizontalDirection(Vector3 fromPos, Vector3 toPos, Vector3 fallbackDir)
+        {
+            Vector3 dir = toPos - fromPos;
+            dir.y = 0f;
+            if (dir.sqrMagnitude > 0.0001f)
+            {
+                return dir.normalized;
+            }
+            return fallbackDir;
+        }
+
         private void ApplySidelineHeroFacing()
         {
-            Vector3 p1Facing = _isVerticalLayout ? Vector3.forward : Vector3.right;
-            Vector3 p2Facing = _isVerticalLayout ? Vector3.back : Vector3.left;
+            float heroGroundY = Grid.Tile.ArenaGroundSurfaceY;
+            float sidelineCenterX = (_gridManager != null) ? ((_gridManager.Width - 1) * 0.5f) : 4.5f;
+            float sidelineCenterZ = (_gridManager != null) ? ((_gridManager.Height - 1) * 0.5f) : 5.5f;
+            Vector3 arenaCenter = new Vector3(sidelineCenterX, heroGroundY, sidelineCenterZ);
+
+            Vector3 p1Fallback = _isVerticalLayout ? Vector3.forward : Vector3.right;
+            Vector3 p2Fallback = _isVerticalLayout ? Vector3.back : Vector3.left;
 
             if (_sidelineHeroP1 != null)
             {
-                _sidelineHeroP1.transform.rotation = Quaternion.LookRotation(p1Facing);
+                Vector3 p1Facing = ComputeHorizontalDirection(_sidelineHeroP1.transform.position, arenaCenter, p1Fallback);
+                var p1View = _sidelineHeroP1.GetComponent<Heroes.Hero3DView>();
+                if (p1View != null) p1View.SetFacingDirection(p1Facing);
+                else _sidelineHeroP1.transform.rotation = Quaternion.LookRotation(p1Facing);
             }
             if (_sidelineHeroP2 != null)
             {
-                _sidelineHeroP2.transform.rotation = Quaternion.LookRotation(p2Facing);
+                Vector3 p2Facing = ComputeHorizontalDirection(_sidelineHeroP2.transform.position, arenaCenter, p2Fallback);
+                var p2View = _sidelineHeroP2.GetComponent<Heroes.Hero3DView>();
+                if (p2View != null) p2View.SetFacingDirection(p2Facing);
+                else _sidelineHeroP2.transform.rotation = Quaternion.LookRotation(p2Facing);
             }
         }
 

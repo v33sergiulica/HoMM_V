@@ -220,44 +220,51 @@ namespace HommClone.AI
                 }
             }
 
-            // Option B: Melee Attack (from reachable adjacent tiles)
+            if (_gridManager == null)
+            {
+                _gridManager = FindFirstObjectByType<GridManager>();
+            }
+
+            // Option B: Melee Attack (from reachable adjacent tiles, supporting 1x1 and 2x2 footprints)
             var reachable = _gridManager.GetReachableTiles(
-                activeStack.GridPosition, 
-                activeStack.Speed, 
+                activeStack.GridPosition,
+                activeStack.Speed,
                 activeStack.Data.IsFlying,
                 activeStack.IsLarge
             );
-            
+
             // Include current position in reachable tiles
             if (!reachable.ContainsKey(activeStack.GridPosition))
             {
                 reachable[activeStack.GridPosition] = new List<Vector2Int>();
             }
 
+            int minOffset = activeStack.IsLarge ? -2 : -1;
             foreach (var enemy in enemies)
             {
-                List<Tile> neighbours = _gridManager.GetNeighbours(enemy.GridPosition);
-                foreach (var neighbour in neighbours)
+                HashSet<Vector2Int> seenAttackOrigins = new HashSet<Vector2Int>();
+                foreach (var tTile in enemy.GetOccupiedTiles())
                 {
-                    Vector2Int nPos = neighbour.GridPosition;
-                    
-                    if (reachable.ContainsKey(nPos))
+                    for (int dx = minOffset; dx <= 1; dx++)
                     {
-                        // Ensure tile is vacant (or we are already standing on it)
-                        CreatureStack occupancy = _gridManager.GetCreatureAt(nPos);
-                        if (occupancy != null && occupancy != activeStack)
+                        for (int dy = minOffset; dy <= 1; dy++)
                         {
-                            continue; // blocked by another stack
-                        }
+                            if (dx == 0 && dy == 0) continue;
+                            Vector2Int nPos = new Vector2Int(tTile.x + dx, tTile.y + dy);
+                            if (!seenAttackOrigins.Add(nPos)) continue;
+                            if (!reachable.ContainsKey(nPos)) continue;
+                            if (!IsFootprintClearLive(activeStack, nPos)) continue;
+                            if (!IsFootprintAdjacentToStack(nPos, activeStack.IsLarge, enemy)) continue;
 
-                        float score = EvaluateMeleeScore(activeStack, enemy, nPos);
-                        candidates.Add(new AICandidateAction
-                        {
-                            actionType = AIActionType.MeleeAttack,
-                            target = enemy,
-                            moveTile = nPos,
-                            score = score
-                        });
+                            float score = EvaluateMeleeScore(activeStack, enemy, nPos);
+                            candidates.Add(new AICandidateAction
+                            {
+                                actionType = AIActionType.MeleeAttack,
+                                target = enemy,
+                                moveTile = nPos,
+                                score = score
+                            });
+                        }
                     }
                 }
             }
@@ -265,8 +272,7 @@ namespace HommClone.AI
             // Option C: Pure Move (if we need to advance)
             foreach (var rPos in reachable.Keys)
             {
-                CreatureStack occupancy = _gridManager.GetCreatureAt(rPos);
-                if (occupancy != null && occupancy != activeStack)
+                if (!IsFootprintClearLive(activeStack, rPos))
                 {
                     continue;
                 }
@@ -349,23 +355,26 @@ namespace HommClone.AI
                         }
                         else
                         {
+                            activeStack.ApplyDefendBonus(5);
                             if (_interactionManager != null) _interactionManager.IsBusy = false;
-                            _turnManager.ExecuteDefend();
+                            _turnManager.ExecuteAction();
                         }
                         break;
 
                     case AIActionType.Defend:
                     default:
+                        activeStack.ApplyDefendBonus(5);
                         if (_interactionManager != null) _interactionManager.IsBusy = false;
-                        _turnManager.ExecuteDefend();
+                        _turnManager.ExecuteAction();
                         break;
                 }
             }
             else
             {
                 Debug.LogWarning("[AI] Failed to determine best action, defaulting to Defend.");
+                activeStack.ApplyDefendBonus(5);
                 if (_interactionManager != null) _interactionManager.IsBusy = false;
-                _turnManager.ExecuteDefend();
+                _turnManager.ExecuteAction();
             }
         }
 
@@ -468,11 +477,25 @@ namespace HommClone.AI
 
         private VirtualBattleState BuildVirtualBattleState()
         {
+            if (_gridManager == null)
+            {
+                _gridManager = FindFirstObjectByType<GridManager>();
+            }
+
             VirtualBattleState vState = new VirtualBattleState();
             if (_gridManager != null)
             {
                 vState.gridWidth = _gridManager.Width;
                 vState.gridHeight = _gridManager.Height;
+                vState.obstacles = new bool[vState.gridWidth, vState.gridHeight];
+                for (int x = 0; x < vState.gridWidth; x++)
+                {
+                    for (int y = 0; y < vState.gridHeight; y++)
+                    {
+                        Tile tile = _gridManager.GetTileAt(new Vector2Int(x, y));
+                        vState.obstacles[x, y] = (tile != null && tile.IsObstacle);
+                    }
+                }
             }
 
             foreach (var stack in _turnManager.ActiveStacks)
@@ -509,6 +532,11 @@ namespace HommClone.AI
 
         private IEnumerator ExecuteMinimaxActionCoroutine(CreatureStack activeStack, MinimaxAction action)
         {
+            if (_gridManager == null)
+            {
+                _gridManager = FindFirstObjectByType<GridManager>();
+            }
+
             CreatureStack targetStack = null;
             if (action.targetStackId != 0)
             {
@@ -532,14 +560,18 @@ namespace HommClone.AI
             }
             else if (action.actionType == MinimaxActionType.MeleeAttack && targetStack != null && !targetStack.IsDead)
             {
-                List<Vector2Int> path = new List<Vector2Int>();
+                List<Vector2Int> path = null;
                 var reachable = _gridManager.GetReachableTiles(activeStack.GridPosition, activeStack.Speed, activeStack.Data.IsFlying, activeStack.IsLarge);
-                if (reachable.ContainsKey(action.destinationTile))
+                bool hasValidDestination = reachable != null &&
+                    reachable.ContainsKey(action.destinationTile) &&
+                    IsFootprintClearLive(activeStack, action.destinationTile);
+
+                if (hasValidDestination)
                 {
                     path = reachable[action.destinationTile];
                 }
 
-                if (path.Count > 0)
+                if (path != null && path.Count > 0)
                 {
                     yield return StartCoroutine(activeStack.MoveAlongPathCoroutine(path, () =>
                     {
@@ -550,7 +582,7 @@ namespace HommClone.AI
                         }));
                     }, targetStack));
                 }
-                else if (action.destinationTile == activeStack.GridPosition || IsAdjacent(activeStack, targetStack))
+                else if (IsAdjacent(activeStack, targetStack))
                 {
                     yield return StartCoroutine(activeStack.MeleeAttackCoroutine(targetStack, () =>
                     {
@@ -560,22 +592,24 @@ namespace HommClone.AI
                 }
                 else
                 {
-                    Debug.LogWarning($"[AI Safety] Target {targetStack.Name} is not reachable by {activeStack.Name}! Executing Defend fallback.");
-                    activeStack.ApplyDefendBonus(3);
-                    if (_interactionManager != null) _interactionManager.IsBusy = false;
-                    _turnManager.ExecuteAction();
+                    Debug.LogWarning($"[AI Safety] Target {targetStack.Name} destination {action.destinationTile} failed live reachability for {activeStack.Name}; executing live approach/defend fallback.");
+                    yield return StartCoroutine(ExecuteLiveApproachOrDefendFallbackCoroutine(activeStack, reachable, targetStack));
                 }
             }
             else if (action.actionType == MinimaxActionType.MoveOnly)
             {
-                List<Vector2Int> path = new List<Vector2Int>();
+                List<Vector2Int> path = null;
                 var reachable = _gridManager.GetReachableTiles(activeStack.GridPosition, activeStack.Speed, activeStack.Data.IsFlying, activeStack.IsLarge);
-                if (reachable.ContainsKey(action.destinationTile))
+                bool hasValidDestination = reachable != null &&
+                    reachable.ContainsKey(action.destinationTile) &&
+                    IsFootprintClearLive(activeStack, action.destinationTile);
+
+                if (hasValidDestination)
                 {
                     path = reachable[action.destinationTile];
                 }
 
-                if (path.Count > 0)
+                if (path != null && path.Count > 0)
                 {
                     yield return StartCoroutine(activeStack.MoveAlongPathCoroutine(path, () =>
                     {
@@ -585,16 +619,110 @@ namespace HommClone.AI
                 }
                 else
                 {
-                    if (_interactionManager != null) _interactionManager.IsBusy = false;
-                    _turnManager.ExecuteAction();
+                    Debug.LogWarning($"[AI Safety] Move destination {action.destinationTile} failed live reachability for {activeStack.Name}; executing live approach/defend fallback.");
+                    yield return StartCoroutine(ExecuteLiveApproachOrDefendFallbackCoroutine(activeStack, reachable, null));
                 }
             }
             else // Defend
             {
-                activeStack.ApplyDefendBonus(3);
+                activeStack.ApplyDefendBonus(5);
                 if (_interactionManager != null) _interactionManager.IsBusy = false;
                 _turnManager.ExecuteAction();
             }
+        }
+
+        private IEnumerator ExecuteLiveApproachOrDefendFallbackCoroutine(
+            CreatureStack activeStack,
+            Dictionary<Vector2Int, List<Vector2Int>> reachable,
+            CreatureStack preferredTarget)
+        {
+            List<CreatureStack> scoreTargets = new List<CreatureStack>();
+            if (preferredTarget != null && !preferredTarget.IsDead)
+            {
+                scoreTargets.Add(preferredTarget);
+            }
+            else if (_turnManager != null && _turnManager.ActiveStacks != null)
+            {
+                foreach (var s in _turnManager.ActiveStacks)
+                {
+                    if (s != null && !s.IsDead && s.PlayerIndex != activeStack.PlayerIndex)
+                    {
+                        scoreTargets.Add(s);
+                    }
+                }
+            }
+
+            List<Vector2Int> bestPath = null;
+            float bestScore = float.NegativeInfinity;
+
+            if (reachable != null && scoreTargets.Count > 0)
+            {
+                foreach (var kvp in reachable)
+                {
+                    if (kvp.Key == activeStack.GridPosition) continue;
+                    if (kvp.Value == null || kvp.Value.Count == 0) continue;
+                    if (!IsFootprintClearLive(activeStack, kvp.Key)) continue;
+
+                    float score = EvaluateMoveOnlyScore(activeStack, kvp.Key, scoreTargets);
+                    if (score > bestScore)
+                    {
+                        bestScore = score;
+                        bestPath = kvp.Value;
+                    }
+                }
+            }
+
+            if (bestPath != null && bestPath.Count > 0)
+            {
+                yield return StartCoroutine(activeStack.MoveAlongPathCoroutine(bestPath, () =>
+                {
+                    if (_interactionManager != null) _interactionManager.IsBusy = false;
+                    _turnManager.ExecuteAction();
+                }));
+            }
+            else
+            {
+                activeStack.ApplyDefendBonus(5);
+                if (_interactionManager != null) _interactionManager.IsBusy = false;
+                _turnManager.ExecuteAction();
+            }
+        }
+
+        private bool IsFootprintClearLive(CreatureStack stack, Vector2Int origin)
+        {
+            if (_gridManager == null || stack == null) return false;
+            if (stack.IsLarge)
+            {
+                return _gridManager.IsAreaClearForLarge(origin, stack);
+            }
+
+            Tile tile = _gridManager.GetTileAt(origin);
+            if (tile == null || tile.IsObstacle) return false;
+
+            CreatureStack occ = _gridManager.GetCreatureAt(origin);
+            return occ == null || occ == stack;
+        }
+
+        private bool IsFootprintAdjacentToStack(Vector2Int origin, bool isLarge, CreatureStack target)
+        {
+            if (target == null) return false;
+            int span = isLarge ? 1 : 0;
+            List<Vector2Int> targetTiles = target.GetOccupiedTiles();
+            for (int dx = 0; dx <= span; dx++)
+            {
+                for (int dy = 0; dy <= span; dy++)
+                {
+                    Vector2Int posA = new Vector2Int(origin.x + dx, origin.y + dy);
+                    foreach (var posB in targetTiles)
+                    {
+                        if (Mathf.Abs(posA.x - posB.x) <= 1 && Mathf.Abs(posA.y - posB.y) <= 1)
+                        {
+                            return true;
+                        }
+                    }
+                }
+            }
+            return false;
         }
 
         private bool IsAdjacent(CreatureStack a, CreatureStack b)

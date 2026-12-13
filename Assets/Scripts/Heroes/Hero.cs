@@ -162,6 +162,9 @@ namespace HommClone.Heroes
             ConsumeMana(spell.ManaCost);
             Debug.Log($"[Hero Spell] {heroName} casts {spell.SpellName}. Mana remaining: {currentMana}/{MaxMana}");
 
+            var view = GetComponent<Hero3DView>();
+            if (view != null) view.PlayCastAnimation();
+
             // Apply effect using Expert mastery for Heroes
             spell.ApplyEffect(this, target, SpellMastery.Expert);
 

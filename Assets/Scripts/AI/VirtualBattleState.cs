@@ -151,19 +151,51 @@ namespace HommClone.AI
         public List<VirtualStackState> stacks = new List<VirtualStackState>();
         public int gridWidth = 10;
         public int gridHeight = 12;
+        public bool[,] obstacles;
 
         public VirtualBattleState Clone()
         {
             VirtualBattleState clone = new VirtualBattleState
             {
                 gridWidth = this.gridWidth,
-                gridHeight = this.gridHeight
+                gridHeight = this.gridHeight,
+                obstacles = this.obstacles // Shared immutable reference (zero GC allocation per node)
             };
             foreach (var s in this.stacks)
             {
                 clone.stacks.Add(s.Clone());
             }
             return clone;
+        }
+
+        public bool IsObstacle(Vector2Int pos)
+        {
+            return IsObstacle(pos.x, pos.y);
+        }
+
+        public bool IsObstacle(int x, int y)
+        {
+            if (obstacles == null) return false;
+            if (x < 0 || y < 0 || x >= obstacles.GetLength(0) || y >= obstacles.GetLength(1))
+                return true;
+            return obstacles[x, y];
+        }
+
+        public bool IsFootprintClearOfObstacles(int originX, int originY, bool isLarge)
+        {
+            int span = isLarge ? 1 : 0;
+            for (int dx = 0; dx <= span; dx++)
+            {
+                int cx = originX + dx;
+                if (cx < 0 || cx >= gridWidth) return false;
+                for (int dy = 0; dy <= span; dy++)
+                {
+                    int cy = originY + dy;
+                    if (cy < 0 || cy >= gridHeight) return false;
+                    if (IsObstacle(cx, cy)) return false;
+                }
+            }
+            return true;
         }
 
         public VirtualStackState GetStackAt(Vector2Int pos)
@@ -188,29 +220,157 @@ namespace HommClone.AI
         }
 
         /// <summary>
-        /// Validates whether a stack (1x1 or 2x2 footprint) can legally occupy an origin tile on the grid.
+        /// Validates whether a stack (1x1 or 2x2 footprint) can legally occupy an origin tile on the grid
+        /// without going out of bounds, overlapping an obstacle, or colliding with another stack.
         /// </summary>
         public bool CanOccupy(VirtualStackState stack, Vector2Int origin)
         {
             if (stack == null) return false;
-            List<Vector2Int> tiles = new List<Vector2Int> { origin };
-            if (stack.isLarge)
-            {
-                tiles.Add(new Vector2Int(origin.x + 1, origin.y));
-                tiles.Add(new Vector2Int(origin.x, origin.y + 1));
-                tiles.Add(new Vector2Int(origin.x + 1, origin.y + 1));
-            }
 
-            foreach (var t in tiles)
+            int span = stack.isLarge ? 1 : 0;
+            for (int dx = 0; dx <= span; dx++)
             {
-                if (t.x < 0 || t.x >= gridWidth || t.y < 0 || t.y >= gridHeight)
-                    return false;
+                int cx = origin.x + dx;
+                if (cx < 0 || cx >= gridWidth) return false;
 
-                var occupant = GetStackAt(t);
-                if (occupant != null && occupant.id != stack.id)
-                    return false;
+                for (int dy = 0; dy <= span; dy++)
+                {
+                    int cy = origin.y + dy;
+                    if (cy < 0 || cy >= gridHeight) return false;
+                    if (IsObstacle(cx, cy)) return false;
+
+                    var occupant = GetStackAt(new Vector2Int(cx, cy));
+                    if (occupant != null && occupant.id != stack.id)
+                        return false;
+                }
             }
             return true;
+        }
+
+        /// <summary>
+        /// Thread-safe pure-C# reverse 4-way BFS distance map from all obstacle-free adjacent
+        /// attack-from origins around targetEnemy across the static obstacle grid.
+        /// Uses Manhattan distance for flying movers. Returns int.MaxValue for unreachable cells.
+        /// </summary>
+        public int[,] BuildObstacleDistanceMapToEnemy(VirtualStackState mover, VirtualStackState targetEnemy)
+        {
+            int w = gridWidth;
+            int h = gridHeight;
+            int[,] distMap = new int[w, h];
+            for (int x = 0; x < w; x++)
+            {
+                for (int y = 0; y < h; y++)
+                {
+                    distMap[x, y] = int.MaxValue;
+                }
+            }
+
+            if (mover == null || targetEnemy == null || w <= 0 || h <= 0) return distMap;
+
+            // Collect valid adjacent attack-from origins around the enemy footprint
+            int totalCells = w * h;
+            int[] qx = new int[totalCells];
+            int[] qy = new int[totalCells];
+            int head = 0;
+            int tail = 0;
+
+            int enemySpan = targetEnemy.isLarge ? 1 : 0;
+            int moverSpan = mover.isLarge ? 1 : 0;
+            int minOffset = mover.isLarge ? -2 : -1;
+
+            for (int edx = 0; edx <= enemySpan; edx++)
+            {
+                int ex = targetEnemy.gridPosition.x + edx;
+                for (int edy = 0; edy <= enemySpan; edy++)
+                {
+                    int ey = targetEnemy.gridPosition.y + edy;
+                    for (int ox = minOffset; ox <= 1; ox++)
+                    {
+                        int ax = ex + ox;
+                        if (ax < 0 || ax >= w) continue;
+                        for (int oy = minOffset; oy <= 1; oy++)
+                        {
+                            int ay = ey + oy;
+                            if (ay < 0 || ay >= h) continue;
+                            if (distMap[ax, ay] == 0) continue;
+                            if (!IsFootprintClearOfObstacles(ax, ay, mover.isLarge)) continue;
+
+                            // Ensure mover footprint at (ax, ay) does not overlap targetEnemy footprint
+                            bool overlapsEnemy =
+                                ax <= targetEnemy.gridPosition.x + enemySpan &&
+                                ax + moverSpan >= targetEnemy.gridPosition.x &&
+                                ay <= targetEnemy.gridPosition.y + enemySpan &&
+                                ay + moverSpan >= targetEnemy.gridPosition.y;
+                            if (overlapsEnemy) continue;
+
+                            distMap[ax, ay] = 0;
+                            qx[tail] = ax;
+                            qy[tail] = ay;
+                            tail++;
+                        }
+                    }
+                }
+            }
+
+            if (tail == 0) return distMap;
+
+            if (mover.isFlying)
+            {
+                // Flyers pass over obstacles freely; compute minimum Manhattan distance to any valid landing seed
+                for (int x = 0; x < w; x++)
+                {
+                    for (int y = 0; y < h; y++)
+                    {
+                        if (distMap[x, y] == 0) continue;
+                        if (!IsFootprintClearOfObstacles(x, y, mover.isLarge)) continue;
+
+                        int best = int.MaxValue;
+                        for (int s = 0; s < tail; s++)
+                        {
+                            int d = System.Math.Abs(x - qx[s]) + System.Math.Abs(y - qy[s]);
+                            if (d < best) best = d;
+                        }
+                        distMap[x, y] = best;
+                    }
+                }
+                return distMap;
+            }
+
+            // Ground mover: 4-way cardinal reverse BFS around static obstacles respecting 1x1/2x2 clearance
+            int[] dxs = { 1, -1, 0, 0 };
+            int[] dys = { 0, 0, 1, -1 };
+
+            while (head < tail)
+            {
+                int cx = qx[head];
+                int cy = qy[head];
+                head++;
+                int nextDist = distMap[cx, cy] + 1;
+
+                for (int i = 0; i < 4; i++)
+                {
+                    int nx = cx + dxs[i];
+                    int ny = cy + dys[i];
+                    if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+                    if (distMap[nx, ny] <= nextDist) continue;
+                    if (!IsFootprintClearOfObstacles(nx, ny, mover.isLarge)) continue;
+
+                    distMap[nx, ny] = nextDist;
+                    qx[tail] = nx;
+                    qy[tail] = ny;
+                    tail++;
+                }
+            }
+
+            return distMap;
+        }
+
+        public static int QueryDistance(int[,] distMap, Vector2Int pos)
+        {
+            if (distMap == null) return int.MaxValue;
+            if (pos.x < 0 || pos.y < 0 || pos.x >= distMap.GetLength(0) || pos.y >= distMap.GetLength(1))
+                return int.MaxValue;
+            return distMap[pos.x, pos.y];
         }
 
         /// <summary>
@@ -399,7 +559,7 @@ namespace HommClone.AI
                 {
                     for (int y = enemy.gridPosition.y - reach; y <= enemy.gridPosition.y + reach; y++)
                     {
-                        if (x >= 0 && x < gridWidth && y >= 0 && y < gridHeight)
+                        if (x >= 0 && x < gridWidth && y >= 0 && y < gridHeight && !IsObstacle(x, y))
                         {
                             threatMap.Add(new Vector2Int(x, y));
                         }

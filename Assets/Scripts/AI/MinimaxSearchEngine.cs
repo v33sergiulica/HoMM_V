@@ -55,6 +55,14 @@ namespace HommClone.AI
             MinimaxAction bestAction = candidates[0];
             int maxDepthReached = 1;
 
+            int rootEnemyPlayerIndex = (activeStack.playerIndex == 1) ? 2 : 1;
+            VirtualStackState rootMoveTarget = null;
+            int[,] rootMoveDistMap = null;
+            if (candidates.Exists(c => c.actionType == MinimaxActionType.MoveOnly))
+            {
+                FindNearestEnemyWithDistanceMap(initialState, activeStack, rootEnemyPlayerIndex, out rootMoveTarget, out rootMoveDistMap);
+            }
+
             // Iterative Deepening
             for (int depth = 1; depth <= 6; depth++)
             {
@@ -83,7 +91,7 @@ namespace HommClone.AI
                         evalScore = simState.Evaluate(activeStack.playerIndex, settings);
                     }
 
-                    evalScore += CalculateActionBonus(initialState, cand, settings);
+                    evalScore += CalculateActionBonus(initialState, cand, settings, rootMoveDistMap, rootMoveTarget);
                     cand.score = evalScore;
 
                     if (evalScore > maxDepthScore)
@@ -118,7 +126,7 @@ namespace HommClone.AI
                     if (tStack != null) targetName = tStack.name;
                 }
 
-                string isChosen = (cand == bestAction) ? " <color=yellow>★ SELECTED ★</color>" : "";
+                string isChosen = (cand == bestAction) ? " <color=yellow>* SELECTED *</color>" : "";
                 debugMsg += $"- <b>{cand.actionType}</b> | Target: {targetName} | Tile: {cand.destinationTile} | Score: <b>{cand.score:F1}</b>{isChosen}\n";
             }
 
@@ -154,6 +162,14 @@ namespace HommClone.AI
 
             if (isMaximizing)
             {
+                int enemyPlayerIndex = (activeStack.playerIndex == 1) ? 2 : 1;
+                VirtualStackState nodeMoveTarget = null;
+                int[,] nodeMoveDistMap = null;
+                if (candidates.Exists(c => c.actionType == MinimaxActionType.MoveOnly))
+                {
+                    FindNearestEnemyWithDistanceMap(state, activeStack, enemyPlayerIndex, out nodeMoveTarget, out nodeMoveDistMap);
+                }
+
                 float maxEval = float.NegativeInfinity;
                 foreach (var action in candidates)
                 {
@@ -176,7 +192,7 @@ namespace HommClone.AI
                         eval = nextState.Evaluate(aiPlayerIndex, settings);
                     }
 
-                    eval += CalculateActionBonus(state, action, settings);
+                    eval += CalculateActionBonus(state, action, settings, nodeMoveDistMap, nodeMoveTarget);
 
                     action.score = eval;
                     if (eval > maxEval)
@@ -232,7 +248,45 @@ namespace HommClone.AI
             }
         }
 
-        private static float CalculateActionBonus(VirtualBattleState state, MinimaxAction action, MinimaxSettings settings)
+        private static void FindNearestEnemyWithDistanceMap(
+            VirtualBattleState state,
+            VirtualStackState mover,
+            int enemyPlayerIndex,
+            out VirtualStackState nearestEnemy,
+            out int[,] bestDistMap)
+        {
+            nearestEnemy = null;
+            bestDistMap = null;
+            int bestPathDist = int.MaxValue;
+            float bestEuclidDist = float.MaxValue;
+
+            if (state == null || mover == null) return;
+
+            foreach (var enemy in state.stacks)
+            {
+                if (enemy == null || enemy.IsDead || enemy.playerIndex != enemyPlayerIndex) continue;
+
+                int[,] distMap = state.BuildObstacleDistanceMapToEnemy(mover, enemy);
+                int pathDist = VirtualBattleState.QueryDistance(distMap, mover.gridPosition);
+                float euclidDist = Vector2Int.Distance(mover.gridPosition, enemy.gridPosition);
+
+                bool isBetter = (pathDist < bestPathDist) || (pathDist == bestPathDist && euclidDist < bestEuclidDist);
+                if (isBetter)
+                {
+                    bestPathDist = pathDist;
+                    bestEuclidDist = euclidDist;
+                    nearestEnemy = enemy;
+                    bestDistMap = distMap;
+                }
+            }
+        }
+
+        private static float CalculateActionBonus(
+            VirtualBattleState state,
+            MinimaxAction action,
+            MinimaxSettings settings,
+            int[,] precomputedDistMap = null,
+            VirtualStackState precomputedTarget = null)
         {
             if (action == null || settings == null) return 0f;
             float bonus = 0f;
@@ -274,14 +328,33 @@ namespace HommClone.AI
             }
             else if (action.actionType == MinimaxActionType.MoveOnly)
             {
-                VirtualStackState targetEnemy = state.stacks.Find(s => s != null && !s.IsDead && s.playerIndex == enemyPlayerIndex);
+                VirtualStackState targetEnemy = precomputedTarget;
+                int[,] distMap = precomputedDistMap;
+                if (targetEnemy == null)
+                {
+                    FindNearestEnemyWithDistanceMap(state, active, enemyPlayerIndex, out targetEnemy, out distMap);
+                }
+
                 if (targetEnemy != null)
                 {
-                    float distBefore = Vector2Int.Distance(active.gridPosition, targetEnemy.gridPosition);
-                    float distAfter = Vector2Int.Distance(action.destinationTile, targetEnemy.gridPosition);
-                    if (distAfter < distBefore)
+                    int pathDistBefore = VirtualBattleState.QueryDistance(distMap, active.gridPosition);
+                    int pathDistAfter = VirtualBattleState.QueryDistance(distMap, action.destinationTile);
+
+                    if (pathDistBefore < int.MaxValue && pathDistAfter < int.MaxValue)
                     {
-                        bonus += (distBefore - distAfter) * 15f; // Reward advancing towards target enemy
+                        if (pathDistAfter < pathDistBefore)
+                        {
+                            bonus += (pathDistBefore - pathDistAfter) * 15f; // Reward obstacle-aware path progress
+                        }
+                    }
+                    else
+                    {
+                        float distBefore = Vector2Int.Distance(active.gridPosition, targetEnemy.gridPosition);
+                        float distAfter = Vector2Int.Distance(action.destinationTile, targetEnemy.gridPosition);
+                        if (distAfter < distBefore)
+                        {
+                            bonus += (distBefore - distAfter) * 15f; // Fallback Euclidean progress
+                        }
                     }
                 }
 
@@ -488,46 +561,64 @@ namespace HommClone.AI
             bool hasAttackAvailable = candidates.Exists(c => c.actionType == MinimaxActionType.MeleeAttack || c.actionType == MinimaxActionType.RangedAttack);
             if (!hasAttackAvailable || (settings != null && settings.allowKitingWhenAttackAvailable))
             {
-                HashSet<Vector2Int> threatMap = state.CalculateEnemyThreatMap(activeStack.playerIndex);
-
-                VirtualStackState targetEnemy = null;
-                float minDist = float.MaxValue;
-                foreach (var enemy in state.stacks)
-                {
-                    if (enemy != null && !enemy.IsDead && enemy.playerIndex == enemyPlayerIndex)
-                    {
-                        float dist = Vector2Int.Distance(activeStack.gridPosition, enemy.gridPosition);
-                        if (dist < minDist)
-                        {
-                            minDist = dist;
-                            targetEnemy = enemy;
-                        }
-                    }
-                }
+                FindNearestEnemyWithDistanceMap(state, activeStack, enemyPlayerIndex, out VirtualStackState targetEnemy, out int[,] distMap);
 
                 if (targetEnemy != null && reachableTiles != null)
                 {
-                    float currentDist = Vector2Int.Distance(activeStack.gridPosition, targetEnemy.gridPosition);
+                    int currentPathDist = VirtualBattleState.QueryDistance(distMap, activeStack.gridPosition);
+                    float currentEuclidDist = Vector2Int.Distance(activeStack.gridPosition, targetEnemy.gridPosition);
+
+                    int moveCandidatesAdded = 0;
+                    bool hasFallbackTile = false;
+                    Vector2Int bestFallbackTile = activeStack.gridPosition;
+                    int bestFallbackPathDist = int.MaxValue;
+                    float bestFallbackEuclidDist = float.MaxValue;
 
                     foreach (var candidateTile in reachableTiles.Keys)
                     {
                         if (candidateTile == activeStack.gridPosition) continue;
 
-                        bool canOccupy = state.CanOccupy(activeStack, candidateTile);
-                        if (canOccupy)
+                        if (!state.CanOccupy(activeStack, candidateTile)) continue;
+
+                        int candPathDist = VirtualBattleState.QueryDistance(distMap, candidateTile);
+                        float candEuclidDist = Vector2Int.Distance(candidateTile, targetEnemy.gridPosition);
+
+                        bool isBetterFallback = !hasFallbackTile ||
+                            (candPathDist < bestFallbackPathDist) ||
+                            (candPathDist == bestFallbackPathDist && candEuclidDist < bestFallbackEuclidDist);
+                        if (isBetterFallback)
                         {
-                            float dist = Vector2Int.Distance(candidateTile, targetEnemy.gridPosition);
-                            // Add candidate tiles that advance towards target enemy
-                            if (dist < currentDist)
-                            {
-                                candidates.Add(new MinimaxAction
-                                {
-                                    actionType = MinimaxActionType.MoveOnly,
-                                    activeStackId = activeStack.id,
-                                    destinationTile = candidateTile
-                                });
-                            }
+                            hasFallbackTile = true;
+                            bestFallbackTile = candidateTile;
+                            bestFallbackPathDist = candPathDist;
+                            bestFallbackEuclidDist = candEuclidDist;
                         }
+
+                        bool advancesAroundObstacles = (currentPathDist < int.MaxValue)
+                            ? (candPathDist < currentPathDist)
+                            : (candPathDist < int.MaxValue || candEuclidDist < currentEuclidDist);
+
+                        if (advancesAroundObstacles)
+                        {
+                            candidates.Add(new MinimaxAction
+                            {
+                                actionType = MinimaxActionType.MoveOnly,
+                                activeStackId = activeStack.id,
+                                destinationTile = candidateTile
+                            });
+                            moveCandidatesAdded++;
+                        }
+                    }
+
+                    // If temporarily congested by friendly/enemy units, keep the best repositioning tile
+                    if (moveCandidatesAdded == 0 && hasFallbackTile)
+                    {
+                        candidates.Add(new MinimaxAction
+                        {
+                            actionType = MinimaxActionType.MoveOnly,
+                            activeStackId = activeStack.id,
+                            destinationTile = bestFallbackTile
+                        });
                     }
                 }
             }
