@@ -1,4 +1,5 @@
 using UnityEngine;
+using UnityEngine.Rendering;
 using System.Collections.Generic;
 using HommClone.Grid;
 using HommClone.World;
@@ -34,6 +35,19 @@ namespace HommClone.Creatures
         private int _luckModifier = 0;
 
         private float _initiativeModifier = 0f;
+
+        private const int IgnoreRaycastLayer = 2;
+        private static Material _sharedTeamRingMatP1;
+        private static Material _sharedTeamRingMatP2;
+
+        private Transform _visualModelTransform;
+        private Vector3 _visualBaseLocalPos = Vector3.zero;
+        private Renderer[] _cachedVisualRenderers;
+        private MaterialPropertyBlock _hitFlashBlock;
+        private Coroutine _hitFeedbackCoroutine;
+        private int _activeAnimationCount = 0;
+
+        public bool IsAnimating { get; private set; }
 
         [Header("Visual Components")]
         [SerializeField] private TextMeshPro stackSizeText;
@@ -87,6 +101,7 @@ namespace HommClone.Creatures
 
             ApplyHeroModifiers();
 
+            SnapToGridPosition();
             UpdateVisualLabels();
             CreateDynamicModel();
         }
@@ -128,10 +143,22 @@ namespace HommClone.Creatures
         {
             if (creatureData == null) return;
 
+            if (_hitFeedbackCoroutine != null)
+            {
+                StopCoroutine(_hitFeedbackCoroutine);
+                _hitFeedbackCoroutine = null;
+                ClearHitFlashPropertyBlocks();
+            }
+
+            float expectedRootY = GetExpectedStackWorldY();
+            float localGroundY = Tile.ArenaGroundSurfaceY - expectedRootY;
+
             // Remove old player base if it exists
             Transform oldBase = transform.Find("PlayerBase");
             if (oldBase != null)
             {
+                oldBase.name = "PlayerBase_Old";
+                oldBase.gameObject.SetActive(false);
                 if (Application.isPlaying)
                 {
                     Destroy(oldBase.gameObject);
@@ -142,66 +169,31 @@ namespace HommClone.Creatures
                 }
             }
 
-            // Spawn a thin cylinder base under the unit's feet to represent Player index
-            GameObject baseObj = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-            baseObj.name = "PlayerBase";
+            // Spawn a collider-free hollow team identification ring grounded cleanly at Y = +0.516f
+            GameObject baseObj = new GameObject("PlayerBase");
+            baseObj.layer = IgnoreRaycastLayer;
             baseObj.transform.SetParent(transform, false);
-            
-            var baseCollider = baseObj.GetComponent<Collider>();
-            if (baseCollider != null)
-            {
-                if (Application.isPlaying)
-                {
-                    Destroy(baseCollider);
-                }
-                else
-                {
-                    DestroyImmediate(baseCollider);
-                }
-            }
+            baseObj.transform.localPosition = new Vector3(0f, localGroundY + 0.016f, 0f);
+            baseObj.transform.localRotation = Quaternion.identity;
 
-            // Position base disk at the feet of the unit
-            float baseHeight = -0.3f;
-            if (creatureData.Prefab == null)
-            {
-                switch (creatureData.Tier)
-                {
-                    case 1: baseHeight = -0.3f; break;
-                    case 2: baseHeight = -0.4f; break;
-                    case 3: baseHeight = -0.5f; break;
-                    case 4: baseHeight = -0.35f; break;
-                    case 5: baseHeight = -0.4f; break;
-                    case 6: baseHeight = -0.7f; break;
-                    case 7: 
-                    default: baseHeight = -0.8f; break;
-                }
-            }
-            else
-            {
-                baseHeight = -0.4f;
-            }
+            float ringScaleXZ = IsLarge ? 1.36f : 0.66f;
+            baseObj.transform.localScale = new Vector3(ringScaleXZ, 1f, ringScaleXZ);
 
-            baseObj.transform.localPosition = new Vector3(0f, baseHeight, 0f);
-            
-            // Adjust radius of the pedestal disc based on tier so it scales with unit width
-            float baseRadius = 0.7f + (creatureData.Tier - 1) * 0.05f;
-            baseObj.transform.localScale = new Vector3(baseRadius, 0.02f, baseRadius);
+            MeshFilter baseFilter = baseObj.AddComponent<MeshFilter>();
+            baseFilter.sharedMesh = WorldHero.GetSharedHollowTeamRingMesh();
 
-            // Set color based on playerIndex
-            Color teamColor = (playerIndex == 1) 
-                ? new Color(0.1f, 0.45f, 0.9f)   // Soft Royal Blue
-                : new Color(0.9f, 0.15f, 0.15f); // Soft Crimson Red
-
-            var baseRenderer = baseObj.GetComponent<MeshRenderer>();
-            if (baseRenderer != null)
-            {
-                MaterialUtils.SetRendererColor(baseRenderer, teamColor);
-            }
+            MeshRenderer baseRenderer = baseObj.AddComponent<MeshRenderer>();
+            baseRenderer.sharedMaterial = GetSharedTeamRingMaterial(playerIndex);
+            baseRenderer.shadowCastingMode = ShadowCastingMode.Off;
+            baseRenderer.receiveShadows = false;
+            baseObj.SetActive(!IsDead);
 
             // Remove old visual child if it exists
             Transform oldVisual = transform.Find("VisualModel");
             if (oldVisual != null)
             {
+                oldVisual.name = "VisualModel_Old";
+                oldVisual.gameObject.SetActive(false);
                 if (Application.isPlaying)
                 {
                     Destroy(oldVisual.gameObject);
@@ -219,137 +211,408 @@ namespace HommClone.Creatures
                 rootRenderer.enabled = false;
             }
 
-            // If a custom visual prefab is specified, spawn it
+            GameObject visualObj = null;
+            float visualHeight = 1.10f;
+            _visualBaseLocalPos = Vector3.zero;
+
+            // 1. Custom visual prefab always takes priority (e.g. PeasantMesh.prefab)
             if (creatureData.Prefab != null)
             {
-                GameObject visualObj = Instantiate(creatureData.Prefab, transform);
+                visualObj = Instantiate(creatureData.Prefab, transform);
                 visualObj.name = "VisualModel";
                 visualObj.transform.localPosition = Vector3.zero;
                 visualObj.transform.localRotation = Quaternion.identity;
-                
+
                 // Adjust scale if needed, e.g. based on tier
                 float scaleMod = 1f + (creatureData.Tier - 1) * 0.1f;
                 visualObj.transform.localScale = Vector3.one * scaleMod;
+
+                // Strip nested colliders so only root BoxCollider receives hover/click raycasts
+                Collider[] nestedCols = visualObj.GetComponentsInChildren<Collider>(true);
+                for (int i = 0; i < nestedCols.Length; i++)
+                {
+                    if (nestedCols[i] == null) continue;
+                    nestedCols[i].enabled = false;
+                    if (Application.isPlaying) Destroy(nestedCols[i]);
+                    else DestroyImmediate(nestedCols[i]);
+                }
+
+                visualHeight = MeasureVisualHeightAboveGround(visualObj, localGroundY, 1.05f);
             }
             else
             {
-                // Otherwise, generate dynamic primitive shape + color based on Faction & Tier
-                PrimitiveType primitive = PrimitiveType.Cube;
-                Vector3 modelScale = Vector3.one;
+                // 2. Procedural Haven & Necropolis low-poly silhouette builder (fallback when Prefab == null)
+                GameObject visualModelRoot = new GameObject("VisualModel");
+                visualModelRoot.transform.SetParent(transform, false);
+                visualModelRoot.transform.localPosition = new Vector3(0f, localGroundY, 0f);
+                visualModelRoot.transform.localRotation = Quaternion.identity;
+                visualModelRoot.transform.localScale = Vector3.one;
 
-                switch (creatureData.Tier)
+                if (ProceduralCreatureVisualBuilder.TryBuildVisual(creatureData, visualModelRoot.transform, out float proceduralHeight))
                 {
-                    case 1:
-                        primitive = PrimitiveType.Cube;
-                        modelScale = new Vector3(0.6f, 0.6f, 0.6f);
-                        break;
-                    case 2:
-                        primitive = PrimitiveType.Cylinder;
-                        modelScale = new Vector3(0.6f, 0.4f, 0.6f);
-                        break;
-                    case 3:
-                        primitive = PrimitiveType.Capsule;
-                        modelScale = new Vector3(0.6f, 0.5f, 0.6f);
-                        break;
-                    case 4:
-                        primitive = PrimitiveType.Sphere;
-                        modelScale = new Vector3(0.7f, 0.7f, 0.7f);
-                        break;
-                    case 5:
-                        primitive = PrimitiveType.Cube;
-                        modelScale = new Vector3(0.8f, 0.8f, 0.8f);
-                        break;
-                    case 6:
-                        primitive = PrimitiveType.Cylinder;
-                        modelScale = new Vector3(0.8f, 0.7f, 0.8f);
-                        break;
-                    case 7:
-                    default:
-                        primitive = PrimitiveType.Capsule;
-                        modelScale = new Vector3(1.0f, 0.8f, 1.0f);
-                        break;
+                    visualObj = visualModelRoot;
+                    _visualBaseLocalPos = new Vector3(0f, localGroundY, 0f);
+                    visualHeight = proceduralHeight;
                 }
-
-                GameObject visualObj = GameObject.CreatePrimitive(primitive);
-                visualObj.name = "VisualModel";
-                visualObj.transform.SetParent(transform, false);
-
-                // Destroy the collider of the primitive child so it doesn't block raycasting of the main collider
-                var primitiveCollider = visualObj.GetComponent<Collider>();
-                if (primitiveCollider != null)
+                else
                 {
-                    if (Application.isPlaying)
+                    // 3. Generic primitive fallback for non-Haven / non-Necropolis factions without custom prefabs
+                    visualModelRoot.name = "VisualModel_Unused";
+                    visualModelRoot.SetActive(false);
+                    if (Application.isPlaying) Destroy(visualModelRoot);
+                    else DestroyImmediate(visualModelRoot);
+
+                    PrimitiveType primitive = PrimitiveType.Cube;
+                    Vector3 modelScale = Vector3.one;
+
+                    switch (creatureData.Tier)
                     {
-                        Destroy(primitiveCollider);
+                        case 1:
+                            primitive = PrimitiveType.Cube;
+                            modelScale = new Vector3(0.6f, 0.6f, 0.6f);
+                            break;
+                        case 2:
+                            primitive = PrimitiveType.Cylinder;
+                            modelScale = new Vector3(0.6f, 0.4f, 0.6f);
+                            break;
+                        case 3:
+                            primitive = PrimitiveType.Capsule;
+                            modelScale = new Vector3(0.6f, 0.5f, 0.6f);
+                            break;
+                        case 4:
+                            primitive = PrimitiveType.Sphere;
+                            modelScale = new Vector3(0.7f, 0.7f, 0.7f);
+                            break;
+                        case 5:
+                            primitive = PrimitiveType.Cube;
+                            modelScale = new Vector3(0.8f, 0.8f, 0.8f);
+                            break;
+                        case 6:
+                            primitive = PrimitiveType.Cylinder;
+                            modelScale = new Vector3(0.8f, 0.7f, 0.8f);
+                            break;
+                        case 7:
+                        default:
+                            primitive = PrimitiveType.Capsule;
+                            modelScale = new Vector3(1.0f, 0.8f, 1.0f);
+                            break;
                     }
-                    else
+
+                    visualObj = GameObject.CreatePrimitive(primitive);
+                    visualObj.name = "VisualModel";
+                    visualObj.transform.SetParent(transform, false);
+
+                    // Destroy the collider of the primitive child so it doesn't block raycasting of the main collider
+                    var primitiveCollider = visualObj.GetComponent<Collider>();
+                    if (primitiveCollider != null)
                     {
-                        DestroyImmediate(primitiveCollider);
+                        if (Application.isPlaying)
+                        {
+                            Destroy(primitiveCollider);
+                        }
+                        else
+                        {
+                            DestroyImmediate(primitiveCollider);
+                        }
                     }
-                }
 
-                visualObj.transform.localPosition = new Vector3(0f, 0f, 0f);
-                visualObj.transform.localScale = modelScale;
+                    float primHeight = (primitive == PrimitiveType.Cylinder || primitive == PrimitiveType.Capsule)
+                        ? modelScale.y * 2f
+                        : modelScale.y;
+                    _visualBaseLocalPos = new Vector3(0f, localGroundY + primHeight * 0.5f, 0f);
+                    visualObj.transform.localPosition = _visualBaseLocalPos;
+                    visualObj.transform.localScale = modelScale;
+                    visualHeight = primHeight;
 
-                // Set color based on faction
-                Color factionColor = Color.white;
-                switch (creatureData.FactionType)
-                {
-                    case Faction.Haven:
-                        factionColor = new Color(0.95f, 0.9f, 0.7f); // Pale Gold / White
-                        break;
-                    case Faction.Inferno:
-                        factionColor = new Color(0.85f, 0.15f, 0.05f); // Fiery Red
-                        break;
-                    case Faction.Necropolis:
-                        factionColor = new Color(0.35f, 0.35f, 0.35f); // Grave Grey / Greenish
-                        break;
-                    case Faction.Academy:
-                        factionColor = new Color(0.6f, 0.2f, 0.8f); // Violet Purple
-                        break;
-                    case Faction.Sylvan:
-                        factionColor = new Color(0.1f, 0.7f, 0.2f); // Forest Green
-                        break;
-                    case Faction.Dungeon:
-                        factionColor = new Color(0.15f, 0.05f, 0.25f); // Indigo Black
-                        break;
-                    case Faction.Fortress:
-                        factionColor = new Color(0.55f, 0.3f, 0.2f); // Brick Red / Bronze
-                        break;
-                    case Faction.Stronghold:
-                        factionColor = new Color(0.8f, 0.55f, 0.25f); // Desert Sandy Gold
-                        break;
-                    case Faction.Neutrals:
-                        factionColor = new Color(0.5f, 0.55f, 0.6f); // Steel Blue Grey
-                        break;
-                }
+                    // Set color based on faction
+                    Color factionColor = Color.white;
+                    switch (creatureData.FactionType)
+                    {
+                        case Faction.Haven:
+                            factionColor = new Color(0.95f, 0.9f, 0.7f); // Pale Gold / White
+                            break;
+                        case Faction.Inferno:
+                            factionColor = new Color(0.85f, 0.15f, 0.05f); // Fiery Red
+                            break;
+                        case Faction.Necropolis:
+                            factionColor = new Color(0.35f, 0.35f, 0.35f); // Grave Grey / Greenish
+                            break;
+                        case Faction.Academy:
+                            factionColor = new Color(0.6f, 0.2f, 0.8f); // Violet Purple
+                            break;
+                        case Faction.Sylvan:
+                            factionColor = new Color(0.1f, 0.7f, 0.2f); // Forest Green
+                            break;
+                        case Faction.Dungeon:
+                            factionColor = new Color(0.15f, 0.05f, 0.25f); // Indigo Black
+                            break;
+                        case Faction.Fortress:
+                            factionColor = new Color(0.55f, 0.3f, 0.2f); // Brick Red / Bronze
+                            break;
+                        case Faction.Stronghold:
+                            factionColor = new Color(0.8f, 0.55f, 0.25f); // Desert Sandy Gold
+                            break;
+                        case Faction.Neutrals:
+                            factionColor = new Color(0.5f, 0.55f, 0.6f); // Steel Blue Grey
+                            break;
+                    }
 
-                var renderer = visualObj.GetComponent<MeshRenderer>();
-                if (renderer != null)
-                {
-                    MaterialUtils.SetRendererColor(renderer, factionColor);
+                    var renderer = visualObj.GetComponent<MeshRenderer>();
+                    if (renderer != null)
+                    {
+                        MaterialUtils.SetRendererColor(renderer, factionColor);
+                    }
                 }
             }
 
-            // Adjust stackSizeText position to sit closely above the model's head and set text style
+            _visualModelTransform = (visualObj != null) ? visualObj.transform : null;
+            _cachedVisualRenderers = (visualObj != null) ? visualObj.GetComponentsInChildren<Renderer>(true) : null;
+            if (visualObj != null)
+            {
+                visualObj.SetActive(!IsDead);
+            }
+
+            // Fit root BoxCollider cleanly to 1x1 vs 2x2 footprint and visual height
+            BoxCollider boxCol = GetComponent<BoxCollider>();
+            if (boxCol != null)
+            {
+                float footprintXZ = IsLarge ? 1.74f : 0.84f;
+                float colliderH = Mathf.Clamp(visualHeight, 0.75f, 2.25f);
+                boxCol.size = new Vector3(footprintXZ, colliderH, footprintXZ);
+                boxCol.center = new Vector3(0f, localGroundY + colliderH * 0.5f, 0f);
+            }
+
+            // Position stackSizeText cleanly above the unit's visual top so tall units never clip the badge
             if (stackSizeText != null)
             {
                 stackSizeText.color = Color.black;
                 stackSizeText.fontStyle = FontStyles.Bold;
-                
-                float textHeight = 0.5f;
-                switch (creatureData.Tier)
+                stackSizeText.transform.localPosition = new Vector3(0f, localGroundY + visualHeight + 0.18f, 0f);
+            }
+        }
+
+        private float GetExpectedStackWorldY()
+        {
+            var gm = FindFirstObjectByType<Grid.GridManager>();
+            if (gm != null)
+            {
+                var tile = gm.GetTileAt(gridPosition);
+                if (tile != null)
                 {
-                    case 1: textHeight = 0.32f; break;
-                    case 2: textHeight = 0.45f; break;
-                    case 3: textHeight = 0.55f; break;
-                    case 4: textHeight = 0.4f; break;
-                    case 5: textHeight = 0.45f; break;
-                    case 6: textHeight = 0.75f; break;
-                    case 7: 
-                    default: textHeight = 0.85f; break;
+                    return tile.transform.position.y + heightOffset;
                 }
-                stackSizeText.transform.localPosition = new Vector3(0f, textHeight, 0f);
+            }
+            return heightOffset;
+        }
+
+        private static Material GetSharedTeamRingMaterial(int pIndex)
+        {
+            if (pIndex == 2)
+            {
+                if (_sharedTeamRingMatP2 == null)
+                {
+                    _sharedTeamRingMatP2 = MaterialUtils.CreateURPTransparentUnlitMaterial(
+                        "Mat_CreatureTeamRing_P2",
+                        new Color(0.95f, 0.18f, 0.16f, 0.94f),
+                        mainTex: null,
+                        renderQueue: 3065);
+                }
+                return _sharedTeamRingMatP2;
+            }
+
+            if (_sharedTeamRingMatP1 == null)
+            {
+                _sharedTeamRingMatP1 = MaterialUtils.CreateURPTransparentUnlitMaterial(
+                    "Mat_CreatureTeamRing_P1",
+                    new Color(0.14f, 0.50f, 0.98f, 0.94f),
+                    mainTex: null,
+                    renderQueue: 3065);
+            }
+            return _sharedTeamRingMatP1;
+        }
+
+        private float MeasureVisualHeightAboveGround(GameObject visualObj, float localGroundY, float fallbackHeight)
+        {
+            if (visualObj == null) return fallbackHeight;
+            Renderer[] renderers = visualObj.GetComponentsInChildren<Renderer>(true);
+            if (renderers == null || renderers.Length == 0) return fallbackHeight;
+
+            float maxWorldY = float.NegativeInfinity;
+            bool found = false;
+            for (int i = 0; i < renderers.Length; i++)
+            {
+                Renderer r = renderers[i];
+                if (r == null || r is ParticleSystemRenderer) continue;
+                if (r.bounds.max.y > maxWorldY)
+                {
+                    maxWorldY = r.bounds.max.y;
+                    found = true;
+                }
+            }
+
+            if (!found) return fallbackHeight;
+            float groundWorldY = transform.position.y + localGroundY;
+            float measured = maxWorldY - groundWorldY;
+            return (measured > 0.35f) ? Mathf.Clamp(measured, 0.70f, 2.30f) : fallbackHeight;
+        }
+
+        private void BeginAnimation()
+        {
+            _activeAnimationCount++;
+            IsAnimating = true;
+        }
+
+        private void EndAnimation()
+        {
+            _activeAnimationCount = Mathf.Max(0, _activeAnimationCount - 1);
+            IsAnimating = _activeAnimationCount > 0;
+        }
+
+        private void TriggerHitFeedback()
+        {
+            if (!Application.isPlaying || !isActiveAndEnabled || IsDead) return;
+            if (_hitFeedbackCoroutine != null)
+            {
+                StopCoroutine(_hitFeedbackCoroutine);
+                ClearHitFlashPropertyBlocks();
+                if (_visualModelTransform != null)
+                {
+                    _visualModelTransform.localPosition = _visualBaseLocalPos;
+                }
+            }
+            _hitFeedbackCoroutine = StartCoroutine(PlayHitFeedbackCoroutine());
+        }
+
+        private System.Collections.IEnumerator PlayHitFeedbackCoroutine()
+        {
+            if (_hitFlashBlock == null) _hitFlashBlock = new MaterialPropertyBlock();
+
+            Color flashColor = new Color(1.0f, 0.52f, 0.44f, 1.0f);
+            Color flashEmission = new Color(0.75f, 0.22f, 0.16f, 1.0f);
+            _hitFlashBlock.Clear();
+            _hitFlashBlock.SetColor("_BaseColor", flashColor);
+            _hitFlashBlock.SetColor("_Color", flashColor);
+            _hitFlashBlock.SetColor("_EmissionColor", flashEmission);
+
+            try
+            {
+                ApplyHitFlashPropertyBlocks(_hitFlashBlock);
+
+                float flinchDur = 0.07f;
+                float recoverDur = 0.13f;
+                Vector3 recoilOffset = -Vector3.forward * 0.14f;
+
+                float t = 0f;
+                while (t < flinchDur)
+                {
+                    t += Time.deltaTime;
+                    if (_visualModelTransform != null)
+                    {
+                        _visualModelTransform.localPosition = Vector3.Lerp(_visualBaseLocalPos, _visualBaseLocalPos + recoilOffset, t / flinchDur);
+                    }
+                    yield return null;
+                }
+
+                ClearHitFlashPropertyBlocks();
+
+                t = 0f;
+                while (t < recoverDur)
+                {
+                    t += Time.deltaTime;
+                    if (_visualModelTransform != null)
+                    {
+                        _visualModelTransform.localPosition = Vector3.Lerp(_visualBaseLocalPos + recoilOffset, _visualBaseLocalPos, t / recoverDur);
+                    }
+                    yield return null;
+                }
+            }
+            finally
+            {
+                ClearHitFlashPropertyBlocks();
+                if (_visualModelTransform != null)
+                {
+                    _visualModelTransform.localPosition = _visualBaseLocalPos;
+                }
+                _hitFeedbackCoroutine = null;
+            }
+        }
+
+        private void ApplyHitFlashPropertyBlocks(MaterialPropertyBlock block)
+        {
+            if (_cachedVisualRenderers == null) return;
+            for (int i = 0; i < _cachedVisualRenderers.Length; i++)
+            {
+                Renderer r = _cachedVisualRenderers[i];
+                if (r != null)
+                {
+                    r.SetPropertyBlock(block);
+                }
+            }
+        }
+
+        private void ClearHitFlashPropertyBlocks()
+        {
+            if (_cachedVisualRenderers == null) return;
+            for (int i = 0; i < _cachedVisualRenderers.Length; i++)
+            {
+                Renderer r = _cachedVisualRenderers[i];
+                if (r != null)
+                {
+                    r.SetPropertyBlock(null);
+                }
+            }
+        }
+
+        private System.Collections.IEnumerator PlayVisualLungeCoroutine(float forwardDist, float totalDuration)
+        {
+            if (_visualModelTransform == null || !isActiveAndEnabled) yield break;
+            float outDur = totalDuration * 0.42f;
+            float backDur = totalDuration * 0.58f;
+            Vector3 targetLocal = _visualBaseLocalPos + Vector3.forward * forwardDist;
+
+            try
+            {
+                float t = 0f;
+                while (t < outDur)
+                {
+                    t += Time.deltaTime;
+                    if (_visualModelTransform != null)
+                    {
+                        _visualModelTransform.localPosition = Vector3.Lerp(_visualBaseLocalPos, targetLocal, t / outDur);
+                    }
+                    yield return null;
+                }
+
+                t = 0f;
+                while (t < backDur)
+                {
+                    t += Time.deltaTime;
+                    if (_visualModelTransform != null)
+                    {
+                        _visualModelTransform.localPosition = Vector3.Lerp(targetLocal, _visualBaseLocalPos, t / backDur);
+                    }
+                    yield return null;
+                }
+            }
+            finally
+            {
+                if (_visualModelTransform != null)
+                {
+                    _visualModelTransform.localPosition = _visualBaseLocalPos;
+                }
+            }
+        }
+
+        private System.Collections.IEnumerator PlayRetaliateLungeCoroutine()
+        {
+            BeginAnimation();
+            try
+            {
+                yield return PlayVisualLungeCoroutine(0.24f, 0.22f);
+            }
+            finally
+            {
+                EndAnimation();
             }
         }
 
@@ -725,45 +988,56 @@ namespace HommClone.Creatures
                 yield break;
             }
 
-            // 1. Consume mana
-            ConsumeMana(spell.ManaCost);
-            Debug.Log($"[Spell Cast] {gameObject.name} casts {spell.SpellName}. Mana remaining: {currentMana}/{MaxMana}");
-
-            // 2. Face target
-            FaceTarget(target.transform.position);
-
-            // 3. Retrieve caster mastery
-            SpellMastery mastery = SpellMastery.Basic;
-            if (IsHero)
+            BeginAnimation();
+            bool animEnded = false;
+            try
             {
-                mastery = SpellMastery.Expert; // Heroes are expert spellcasters!
-            }
-            else
-            {
-                var casterAbility = GetAbility<CasterAbility>();
-                if (casterAbility != null)
+                // 1. Consume mana
+                ConsumeMana(spell.ManaCost);
+                Debug.Log($"[Spell Cast] {gameObject.name} casts {spell.SpellName}. Mana remaining: {currentMana}/{MaxMana}");
+
+                // 2. Face target
+                FaceTarget(target.transform.position);
+
+                // 3. Retrieve caster mastery
+                SpellMastery mastery = SpellMastery.Basic;
+                if (IsHero)
                 {
-                    mastery = casterAbility.Mastery;
+                    mastery = SpellMastery.Expert; // Heroes are expert spellcasters!
                 }
+                else
+                {
+                    var casterAbility = GetAbility<CasterAbility>();
+                    if (casterAbility != null)
+                    {
+                        mastery = casterAbility.Mastery;
+                    }
+                }
+
+                // 4. Apply the spell effect
+                spell.ApplyEffect(this, target, mastery);
+
+                // 5. Wait briefly for floating numbers to rise
+                yield return new WaitForSeconds(1.5f);
+
+                // 6. Restore default facing directions if they still exist
+                if (this != null)
+                {
+                    FaceDefaultDirection();
+                }
+                if (target != null && !target.IsDead)
+                {
+                    target.FaceDefaultDirection();
+                }
+
+                EndAnimation();
+                animEnded = true;
+                onComplete?.Invoke();
             }
-
-            // 4. Apply the spell effect
-            spell.ApplyEffect(this, target, mastery);
-
-            // 5. Wait briefly for floating numbers to rise
-            yield return new WaitForSeconds(1.5f);
-
-            // 6. Restore default facing directions if they still exist
-            if (this != null)
+            finally
             {
-                FaceDefaultDirection();
+                if (!animEnded) EndAnimation();
             }
-            if (target != null && !target.IsDead)
-            {
-                target.FaceDefaultDirection();
-            }
-
-            onComplete?.Invoke();
         }
 
         /// <summary>
@@ -938,6 +1212,7 @@ namespace HommClone.Creatures
 
                 int casualties = initialCount - count;
                 NotifyUIDamage(damageDealt, casualties);
+                TriggerHitFeedback();
             }
         }
 
@@ -1065,127 +1340,151 @@ namespace HommClone.Creatures
                 yield break;
             }
 
-            // Roll camera chance if we didn't move (already adjacent)
-            if (!_hasRolledCameraThisAction)
+            BeginAnimation();
+            bool animEnded = false;
+            try
             {
-                _useCinematicCameraForCurrentAttack = (UnityEngine.Random.value < 0.5f);
-                _hasRolledCameraThisAction = true;
-            }
-
-            // Trigger cinematic camera strike
-            var camController = FindFirstObjectByType<HommClone.CameraControl.BattleCameraController>();
-            if (camController != null && _useCinematicCameraForCurrentAttack)
-            {
-                camController.StartCinematicStrike(transform.position, target.transform.position);
-            }
-
-            // 1. Face target
-            FaceTarget(target.transform.position);
-
-            // Wait a short moment (0.5s) for the camera to zoom in before applying damage
-            yield return new WaitForSeconds(0.5f);
-
-            // Re-check target and self in case they were destroyed during the camera wait
-            if (target == null || target.IsDead || this == null)
-            {
-                if (camController != null && _useCinematicCameraForCurrentAttack) camController.StopCinematicStrike();
-                _hasRolledCameraThisAction = false;
-                onComplete?.Invoke();
-                yield break;
-            }
-
-            // 2. Apply damage
-            if (HommClone.Audio.AudioManager.Instance != null)
-            {
-                HommClone.Audio.AudioManager.Instance.PlayMeleeSound();
-            }
-
-            int rawDamage = CalculateRawDamage();
-            
-            // Ranged units suffer a 50% melee penalty when attacking in melee
-            if (creatureData != null && creatureData.IsRanged)
-            {
-                rawDamage = Mathf.Max(1, rawDamage / 2);
-                Debug.Log($"[Melee Attack] {gameObject.name} attacks in melee with 50% melee penalty. Reduced Raw Damage: {rawDamage}");
-            }
-
-            int finalDamage = CalculateRealDamage(rawDamage, target.Defense);
-            Debug.Log($"[Melee Attack] {gameObject.name} (Player {playerIndex}) attacks {target.gameObject.name} (Player {target.PlayerIndex}). Raw: {rawDamage}, Final: {finalDamage}");
-            target.TakeDamage(finalDamage);
-
-            // 3. Handle Retaliation if target survives
-            if (target != null && !target.IsDead)
-            {
-                if (!target.HasRetaliatedThisRound)
+                // Roll camera chance if we didn't move (already adjacent)
+                if (!_hasRolledCameraThisAction)
                 {
-                    // Delay between attack and retaliation (e.g. 1.5 seconds)
-                    yield return new WaitForSeconds(1.5f);
+                    _useCinematicCameraForCurrentAttack = (UnityEngine.Random.value < 0.5f);
+                    _hasRolledCameraThisAction = true;
+                }
 
-                    // Re-check target and self in case they were destroyed during the wait delay
-                    if (target == null || target.IsDead || this == null)
+                // Trigger cinematic camera strike
+                var camController = FindFirstObjectByType<HommClone.CameraControl.BattleCameraController>();
+                if (camController != null && _useCinematicCameraForCurrentAttack)
+                {
+                    camController.StartCinematicStrike(transform.position, target.transform.position);
+                }
+
+                // 1. Face target
+                FaceTarget(target.transform.position);
+
+                // Wait a short moment (0.5s) for the camera to zoom in before applying damage
+                yield return new WaitForSeconds(0.5f);
+
+                // Re-check target and self in case they were destroyed during the camera wait
+                if (target == null || target.IsDead || this == null)
+                {
+                    if (camController != null && _useCinematicCameraForCurrentAttack) camController.StopCinematicStrike();
+                    _hasRolledCameraThisAction = false;
+                    EndAnimation();
+                    animEnded = true;
+                    onComplete?.Invoke();
+                    yield break;
+                }
+
+                // 2. Apply damage with subtle forward melee lunge
+                if (isActiveAndEnabled)
+                {
+                    StartCoroutine(PlayVisualLungeCoroutine(0.28f, 0.24f));
+                }
+
+                if (HommClone.Audio.AudioManager.Instance != null)
+                {
+                    HommClone.Audio.AudioManager.Instance.PlayMeleeSound();
+                }
+
+                int rawDamage = CalculateRawDamage();
+                
+                // Ranged units suffer a 50% melee penalty when attacking in melee
+                if (creatureData != null && creatureData.IsRanged)
+                {
+                    rawDamage = Mathf.Max(1, rawDamage / 2);
+                    Debug.Log($"[Melee Attack] {gameObject.name} attacks in melee with 50% melee penalty. Reduced Raw Damage: {rawDamage}");
+                }
+
+                int finalDamage = CalculateRealDamage(rawDamage, target.Defense);
+                Debug.Log($"[Melee Attack] {gameObject.name} (Player {playerIndex}) attacks {target.gameObject.name} (Player {target.PlayerIndex}). Raw: {rawDamage}, Final: {finalDamage}");
+                target.TakeDamage(finalDamage);
+
+                // 3. Handle Retaliation if target survives
+                if (target != null && !target.IsDead)
+                {
+                    if (!target.HasRetaliatedThisRound)
                     {
-                        if (camController != null && _useCinematicCameraForCurrentAttack) camController.StopCinematicStrike();
-                        _hasRolledCameraThisAction = false;
-                        onComplete?.Invoke();
-                        yield break;
+                        // Delay between attack and retaliation (e.g. 1.5 seconds)
+                        yield return new WaitForSeconds(1.5f);
+
+                        // Re-check target and self in case they were destroyed during the wait delay
+                        if (target == null || target.IsDead || this == null)
+                        {
+                            if (camController != null && _useCinematicCameraForCurrentAttack) camController.StopCinematicStrike();
+                            _hasRolledCameraThisAction = false;
+                            EndAnimation();
+                            animEnded = true;
+                            onComplete?.Invoke();
+                            yield break;
+                        }
+
+                        // Target faces attacker
+                        target.FaceTarget(transform.position);
+
+                        // Execute retaliation
+                        target.Retaliate(this);
+
+                        if (this == null)
+                        {
+                            if (camController != null && _useCinematicCameraForCurrentAttack) camController.StopCinematicStrike();
+                            _hasRolledCameraThisAction = false;
+                            EndAnimation();
+                            animEnded = true;
+                            onComplete?.Invoke();
+                            yield break;
+                        }
+
+                        // Wait another short moment to let numbers float up before ending turn
+                        yield return new WaitForSeconds(1.3f);
+
+                        if (this == null)
+                        {
+                            if (camController != null && _useCinematicCameraForCurrentAttack) camController.StopCinematicStrike();
+                            _hasRolledCameraThisAction = false;
+                            EndAnimation();
+                            animEnded = true;
+                            onComplete?.Invoke();
+                            yield break;
+                        }
                     }
-
-                    // Target faces attacker
-                    target.FaceTarget(transform.position);
-
-                    // Execute retaliation
-                    target.Retaliate(this);
-
-                    if (this == null)
+                    else
                     {
-                        if (camController != null && _useCinematicCameraForCurrentAttack) camController.StopCinematicStrike();
-                        _hasRolledCameraThisAction = false;
-                        onComplete?.Invoke();
-                        yield break;
-                    }
-
-                    // Wait another short moment to let numbers float up before ending turn
-                    yield return new WaitForSeconds(1.3f);
-
-                    if (this == null)
-                    {
-                        if (camController != null && _useCinematicCameraForCurrentAttack) camController.StopCinematicStrike();
-                        _hasRolledCameraThisAction = false;
-                        onComplete?.Invoke();
-                        yield break;
+                        Debug.Log($"[Melee Attack] {target.gameObject.name} cannot retaliate (already retaliated this round).");
+                        yield return new WaitForSeconds(1.2f);
                     }
                 }
                 else
                 {
-                    Debug.Log($"[Melee Attack] {target.gameObject.name} cannot retaliate (already retaliated this round).");
+                    // Wait briefly for death visuals to float up
                     yield return new WaitForSeconds(1.2f);
                 }
-            }
-            else
-            {
-                // Wait briefly for death visuals to float up
-                yield return new WaitForSeconds(1.2f);
-            }
 
-            // Restore default facing directions for both if they still exist
-            if (this != null)
-            {
-                FaceDefaultDirection();
-            }
-            if (target != null && !target.IsDead)
-            {
-                target.FaceDefaultDirection();
-            }
+                // Restore default facing directions for both if they still exist
+                if (this != null)
+                {
+                    FaceDefaultDirection();
+                }
+                if (target != null && !target.IsDead)
+                {
+                    target.FaceDefaultDirection();
+                }
 
-            // Exit cinematic camera strike and wait for transition
-            if (camController != null && _useCinematicCameraForCurrentAttack)
-            {
-                camController.StopCinematicStrike();
-                yield return new WaitForSeconds(0.8f);
-            }
+                // Exit cinematic camera strike and wait for transition
+                if (camController != null && _useCinematicCameraForCurrentAttack)
+                {
+                    camController.StopCinematicStrike();
+                    yield return new WaitForSeconds(0.8f);
+                }
 
-            _hasRolledCameraThisAction = false;
-            onComplete?.Invoke();
+                _hasRolledCameraThisAction = false;
+                EndAnimation();
+                animEnded = true;
+                onComplete?.Invoke();
+            }
+            finally
+            {
+                if (!animEnded) EndAnimation();
+            }
         }
 
         /// <summary>
@@ -1200,79 +1499,98 @@ namespace HommClone.Creatures
                 yield break;
             }
 
-            // Roll camera chance (ranged attack starts directly)
-            _useCinematicCameraForCurrentAttack = (UnityEngine.Random.value < 0.5f);
-
-            // Trigger cinematic camera strike
-            var camController = FindFirstObjectByType<HommClone.CameraControl.BattleCameraController>();
-            if (camController != null && _useCinematicCameraForCurrentAttack)
+            BeginAnimation();
+            bool animEnded = false;
+            try
             {
-                camController.StartCinematicStrike(transform.position, target.transform.position);
-            }
+                // Roll camera chance (ranged attack starts directly)
+                _useCinematicCameraForCurrentAttack = (UnityEngine.Random.value < 0.5f);
 
-            // Wait a short moment (0.5s) for the camera to zoom in before starting the shot
-            yield return new WaitForSeconds(0.5f);
+                // Trigger cinematic camera strike
+                var camController = FindFirstObjectByType<HommClone.CameraControl.BattleCameraController>();
+                if (camController != null && _useCinematicCameraForCurrentAttack)
+                {
+                    camController.StartCinematicStrike(transform.position, target.transform.position);
+                }
 
-            if (target == null || target.IsDead || this == null || !CanShoot())
-            {
-                if (camController != null && _useCinematicCameraForCurrentAttack) camController.StopCinematicStrike();
+                // Wait a short moment (0.5s) for the camera to zoom in before starting the shot
+                yield return new WaitForSeconds(0.5f);
+
+                if (target == null || target.IsDead || this == null || !CanShoot())
+                {
+                    if (camController != null && _useCinematicCameraForCurrentAttack) camController.StopCinematicStrike();
+                    EndAnimation();
+                    animEnded = true;
+                    onComplete?.Invoke();
+                    yield break;
+                }
+
+                // 1. Consume ammo
+                currentAmmo--;
+                if (HommClone.Audio.AudioManager.Instance != null)
+                {
+                    HommClone.Audio.AudioManager.Instance.PlayRangedSound();
+                }
+                Debug.Log($"[Ranged Attack] {gameObject.name} fired a shot. Ammo remaining: {currentAmmo}/{creatureData.MaxAmmo}");
+
+                // 2. Face target
+                FaceTarget(target.transform.position);
+
+                // Subtle bow/staff shot recoil
+                if (isActiveAndEnabled)
+                {
+                    StartCoroutine(PlayVisualLungeCoroutine(-0.10f, 0.20f));
+                }
+
+                // 3. Apply damage (checking for range penalty)
+                int distance = Mathf.Max(Mathf.Abs(gridPosition.x - target.GridPosition.x), Mathf.Abs(gridPosition.y - target.GridPosition.y));
+                int rawDamage = CalculateRawDamage();
+                
+                bool hasNoRangePenalty = HasAbility<NoRangePenaltyAbility>();
+                bool appliesRangePenalty = (distance > 6) && !hasNoRangePenalty;
+
+                if (appliesRangePenalty)
+                {
+                    rawDamage = Mathf.Max(1, rawDamage / 2);
+                    Debug.Log($"[Ranged Attack] {gameObject.name} suffers 50% range penalty! Distance: {distance} (> 6). Reduced Raw: {rawDamage}");
+                }
+                else
+                {
+                    Debug.Log($"[Ranged Attack] {gameObject.name} shoots at normal range. Distance: {distance}, NoRangePenalty: {hasNoRangePenalty}");
+                }
+
+                int finalDamage = CalculateRealDamage(rawDamage, target.Defense);
+                Debug.Log($"[Ranged Attack] {gameObject.name} shoots {target.gameObject.name} (No Retaliation). Final Damage: {finalDamage}");
+                target.TakeDamage(finalDamage);
+
+                // 4. Wait briefly for numbers to float up
+                yield return new WaitForSeconds(1.8f);
+
+                // 5. Restore default facing directions if they still exist
+                if (this != null)
+                {
+                    FaceDefaultDirection();
+                }
+                if (target != null && !target.IsDead)
+                {
+                    target.FaceDefaultDirection();
+                }
+
+                // Exit cinematic camera strike and wait for transition
+                if (camController != null && _useCinematicCameraForCurrentAttack)
+                {
+                    camController.StopCinematicStrike();
+                    yield return new WaitForSeconds(0.8f);
+                }
+
+                EndAnimation();
+                animEnded = true;
                 onComplete?.Invoke();
-                yield break;
             }
-
-            // 1. Consume ammo
-            currentAmmo--;
-            if (HommClone.Audio.AudioManager.Instance != null)
+            finally
             {
-                HommClone.Audio.AudioManager.Instance.PlayRangedSound();
+                if (!animEnded) EndAnimation();
             }
-            Debug.Log($"[Ranged Attack] {gameObject.name} fired a shot. Ammo remaining: {currentAmmo}/{creatureData.MaxAmmo}");
-
-            // 2. Face target
-            FaceTarget(target.transform.position);
-
-            // 3. Apply damage (checking for range penalty)
-            int distance = Mathf.Max(Mathf.Abs(gridPosition.x - target.GridPosition.x), Mathf.Abs(gridPosition.y - target.GridPosition.y));
-            int rawDamage = CalculateRawDamage();
-            
-            bool hasNoRangePenalty = HasAbility<NoRangePenaltyAbility>();
-            bool appliesRangePenalty = (distance > 6) && !hasNoRangePenalty;
-
-            if (appliesRangePenalty)
-            {
-                rawDamage = Mathf.Max(1, rawDamage / 2);
-                Debug.Log($"[Ranged Attack] {gameObject.name} suffers 50% range penalty! Distance: {distance} (> 6). Reduced Raw: {rawDamage}");
-            }
-            else
-            {
-                Debug.Log($"[Ranged Attack] {gameObject.name} shoots at normal range. Distance: {distance}, NoRangePenalty: {hasNoRangePenalty}");
-            }
-
-            int finalDamage = CalculateRealDamage(rawDamage, target.Defense);
-            Debug.Log($"[Ranged Attack] {gameObject.name} shoots {target.gameObject.name} (No Retaliation). Final Damage: {finalDamage}");
-            target.TakeDamage(finalDamage);
-
-            // 4. Wait briefly for numbers to float up
-            yield return new WaitForSeconds(1.8f);
-
-            // 5. Restore default facing directions if they still exist
-            if (this != null)
-            {
-                FaceDefaultDirection();
-            }
-            if (target != null && !target.IsDead)
-            {
-                target.FaceDefaultDirection();
-            }
-
-            // Exit cinematic camera strike and wait for transition
-            if (camController != null && _useCinematicCameraForCurrentAttack)
-            {
-                camController.StopCinematicStrike();
-                yield return new WaitForSeconds(0.8f);
-            }
-
-            onComplete?.Invoke();
         }
 
         /// <summary>
@@ -1284,6 +1602,11 @@ namespace HommClone.Creatures
 
             hasRetaliatedThisRound = true;
             _lastAction = StackLastActionType.Retaliate;
+
+            if (isActiveAndEnabled)
+            {
+                StartCoroutine(PlayRetaliateLungeCoroutine());
+            }
 
             if (HommClone.Audio.AudioManager.Instance != null)
             {
@@ -1375,78 +1698,96 @@ namespace HommClone.Creatures
                 yield break;
             }
 
-            // Roll cinematic camera chance for this move-and-attack sequence
-            if (attackTarget != null)
+            BeginAnimation();
+            bool animEnded = false;
+            try
             {
-                _useCinematicCameraForCurrentAttack = (UnityEngine.Random.value < 0.5f);
-                _hasRolledCameraThisAction = true;
-            }
-            else
-            {
-                _useCinematicCameraForCurrentAttack = false;
-                _hasRolledCameraThisAction = false;
-            }
-
-            int startIndex = (path.Count > 0 && path[0] == gridPosition) ? 1 : 0;
-
-            if (startIndex < path.Count && HommClone.Audio.AudioManager.Instance != null)
-            {
-                HommClone.Audio.AudioManager.Instance.PlayMoveSound();
-            }
-
-            for (int i = startIndex; i < path.Count; i++)
-            {
-                Vector2Int node = path[i];
-                Tile tile = gridManager.GetTileAt(node);
-                if (tile != null)
+                // Roll cinematic camera chance for this move-and-attack sequence
+                if (attackTarget != null)
                 {
-                    Vector3 targetPos = GetWorldPositionForGrid(node);
-                    Vector3 startPos = transform.position;
-                    float elapsed = 0f;
-                    float duration = 0.2f; // Time to travel between adjacent tiles
-
-                    // Rotate to face travel direction
-                    Vector3 dir = (targetPos - startPos).normalized;
-                    dir.y = 0;
-                    if (dir != Vector3.zero)
-                    {
-                        transform.rotation = Quaternion.LookRotation(dir);
-                    }
-
-                    // Trigger cinematic camera slightly earlier (just as we start the final step towards attack target)
-                    if (i == path.Count - 1 && attackTarget != null && _useCinematicCameraForCurrentAttack)
-                    {
-                        var camController = FindFirstObjectByType<HommClone.CameraControl.BattleCameraController>();
-                        if (camController != null)
-                        {
-                            camController.StartCinematicStrike(targetPos, attackTarget.transform.position);
-                        }
-                    }
-
-                    while (elapsed < duration)
-                    {
-                        transform.position = Vector3.Lerp(startPos, targetPos, elapsed / duration);
-                        elapsed += Time.deltaTime;
-                        yield return null;
-                    }
-                    transform.position = targetPos;
-                    gridPosition = node;
+                    _useCinematicCameraForCurrentAttack = (UnityEngine.Random.value < 0.5f);
+                    _hasRolledCameraThisAction = true;
                 }
-            }
+                else
+                {
+                    _useCinematicCameraForCurrentAttack = false;
+                    _hasRolledCameraThisAction = false;
+                }
 
-            if (HommClone.Audio.AudioManager.Instance != null)
+                int startIndex = (path.Count > 0 && path[0] == gridPosition) ? 1 : 0;
+
+                if (startIndex < path.Count && HommClone.Audio.AudioManager.Instance != null)
+                {
+                    HommClone.Audio.AudioManager.Instance.PlayMoveSound();
+                }
+
+                for (int i = startIndex; i < path.Count; i++)
+                {
+                    Vector2Int node = path[i];
+                    Tile tile = gridManager.GetTileAt(node);
+                    if (tile != null)
+                    {
+                        Vector3 targetPos = GetWorldPositionForGrid(node);
+                        Vector3 startPos = transform.position;
+                        float elapsed = 0f;
+                        float duration = 0.2f; // Time to travel between adjacent tiles
+
+                        // Rotate to face travel direction
+                        Vector3 dir = (targetPos - startPos).normalized;
+                        dir.y = 0;
+                        if (dir != Vector3.zero)
+                        {
+                            transform.rotation = Quaternion.LookRotation(dir);
+                        }
+
+                        // Trigger cinematic camera slightly earlier (just as we start the final step towards attack target)
+                        if (i == path.Count - 1 && attackTarget != null && _useCinematicCameraForCurrentAttack)
+                        {
+                            var camController = FindFirstObjectByType<HommClone.CameraControl.BattleCameraController>();
+                            if (camController != null)
+                            {
+                                camController.StartCinematicStrike(targetPos, attackTarget.transform.position);
+                            }
+                        }
+
+                        while (elapsed < duration)
+                        {
+                            transform.position = Vector3.Lerp(startPos, targetPos, elapsed / duration);
+                            elapsed += Time.deltaTime;
+                            yield return null;
+                        }
+                        transform.position = targetPos;
+                        gridPosition = node;
+                    }
+                }
+
+                if (HommClone.Audio.AudioManager.Instance != null)
+                {
+                    HommClone.Audio.AudioManager.Instance.StopMoveSound();
+                }
+
+                FaceDefaultDirection();
+                EndAnimation();
+                animEnded = true;
+                onComplete?.Invoke();
+            }
+            finally
             {
-                HommClone.Audio.AudioManager.Instance.StopMoveSound();
+                if (!animEnded) EndAnimation();
             }
-
-            FaceDefaultDirection();
-            onComplete?.Invoke();
         }
 
         private void Die()
         {
             Debug.Log($"[CreatureStack] {gameObject.name} (Player {playerIndex}) has been set to dead state (hidden).");
-            
+
+            if (_hitFeedbackCoroutine != null)
+            {
+                StopCoroutine(_hitFeedbackCoroutine);
+                _hitFeedbackCoroutine = null;
+                ClearHitFlashPropertyBlocks();
+            }
+
             // Disable collider so it can't be hovered or hit
             var col = GetComponent<Collider>();
             if (col != null) col.enabled = false;
@@ -1454,6 +1795,10 @@ namespace HommClone.Creatures
             // Hide the visual model child
             Transform visual = transform.Find("VisualModel");
             if (visual != null) visual.gameObject.SetActive(false);
+
+            // Hide the team identification base ring so dead units leave no orphaned rings
+            Transform playerBase = transform.Find("PlayerBase");
+            if (playerBase != null) playerBase.gameObject.SetActive(false);
 
             // Also hide root renderer just in case
             var rootRenderer = GetComponent<MeshRenderer>();

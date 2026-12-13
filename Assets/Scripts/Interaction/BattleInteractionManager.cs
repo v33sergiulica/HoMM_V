@@ -25,6 +25,8 @@ namespace HommClone.Interaction
             new BattleActionStateMachine<Network.NetBattleActionData>();
         private bool _isBusy = false;
         private bool _suppressAutoDrainOnBusyClear = false;
+        private bool _hasActiveHighlights = false;
+        private bool _clearedDuringCurrentBusy = false;
         private Network.GameNetManager _subscribedNetManager = null;
 
         public bool IsBusy
@@ -35,6 +37,17 @@ namespace HommClone.Interaction
                 bool wasBusy = _isBusy;
                 _isBusy = value;
                 _remoteActionQueue.SetBusy(value);
+                if (value)
+                {
+                    InvalidateSecondaryRangeCache();
+                    ClearHighlights();
+                    _clearedDuringCurrentBusy = true;
+                    if (_uiManager != null) _uiManager.HideHoverTooltip();
+                }
+                else
+                {
+                    _clearedDuringCurrentBusy = false;
+                }
                 if (wasBusy && !value && !_suppressAutoDrainOnBusyClear)
                 {
                     DrainPendingRemoteActions();
@@ -140,11 +153,38 @@ namespace HommClone.Interaction
         {
             _lastActiveStack = null;
             InvalidateSecondaryRangeCache();
+            ClearHighlights();
+            if (_uiManager != null) _uiManager.HideHoverTooltip();
 
             if (!_isBusy && !_suppressAutoDrainOnBusyClear)
             {
                 DrainPendingRemoteActions();
             }
+        }
+
+        private bool IsActiveActorAnimating()
+        {
+            if (_turnManager == null) return false;
+
+            if (_turnManager.ActiveUnit is CreatureStack activeStack && !activeStack.IsDead && activeStack.IsAnimating)
+            {
+                return true;
+            }
+
+            var stacks = _turnManager.ActiveStacks;
+            if (stacks != null)
+            {
+                for (int i = 0; i < stacks.Count; i++)
+                {
+                    CreatureStack stack = stacks[i];
+                    if (stack != null && !stack.IsDead && stack.IsAnimating)
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
         }
 
         private void InvalidateSecondaryRangeCache()
@@ -200,8 +240,17 @@ namespace HommClone.Interaction
                 }
             }
 
-            if (_isBusy)
+            if (_isBusy || IsActiveActorAnimating())
+            {
+                if (!_clearedDuringCurrentBusy || _hasActiveHighlights)
+                {
+                    ClearHighlights();
+                    _clearedDuringCurrentBusy = true;
+                }
+                if (_uiManager != null) _uiManager.HideHoverTooltip();
                 return;
+            }
+            _clearedDuringCurrentBusy = false;
 
             // Block human player input if not local player's turn or AI controlled
             ITimelineParticipant activeUnit = _turnManager.ActiveUnit;
@@ -413,6 +462,7 @@ namespace HommClone.Interaction
                         
                         if (_selectedSpell is Spells.FireballSpell)
                         {
+                            _hasActiveHighlights = true;
                             List<Grid.Tile> neighbors = _gridManager.GetNeighbours(hitStack.GridPosition, allowDiagonals: true);
                             Grid.Tile centerTile = _gridManager.GetTileAt(hitStack.GridPosition);
                             if (centerTile != null) centerTile.SetColor(highlightColor);
@@ -426,6 +476,7 @@ namespace HommClone.Interaction
                             Tile enemyTile = _gridManager.GetTileAt(hitStack.GridPosition);
                             if (enemyTile != null)
                             {
+                                _hasActiveHighlights = true;
                                 enemyTile.SetColor(highlightColor);
                             }
                         }
@@ -931,6 +982,7 @@ namespace HommClone.Interaction
 
             if (_turnManager == null || _turnManager.ActiveUnit == null || _gridManager == null) return;
 
+            _hasActiveHighlights = true;
             ITimelineParticipant active = _turnManager.ActiveUnit;
 
             if (active is Heroes.Hero hero)
@@ -1033,6 +1085,7 @@ namespace HommClone.Interaction
             }
 
             // Layer 2: Concentric warm gold/amber overlay (preserves Layer 1 green underneath)
+            _hasActiveHighlights = true;
             foreach (var pos in _cachedSecondaryTiles)
             {
                 Tile tile = _gridManager.GetTileAt(pos);
@@ -1061,6 +1114,7 @@ namespace HommClone.Interaction
                     _cachedTiles[i].ResetColor();
                 }
             }
+            _hasActiveHighlights = false;
         }
 
         private void ClearFocusHighlights()
