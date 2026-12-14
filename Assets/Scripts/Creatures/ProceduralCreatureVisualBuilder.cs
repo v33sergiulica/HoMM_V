@@ -55,6 +55,15 @@ namespace HommClone.Creatures
         private static Material MatDarkStone => GetLit("Necro_DarkStone", new Color(0.24f, 0.25f, 0.28f), 0.16f, 0.04f);
         private static Material MatWingDark => GetLit("Necro_WingDark", new Color(0.20f, 0.18f, 0.22f), 0.14f, 0.02f);
         private static Material MatNecroGreenGlow => GetEmissive("Necro_GreenGlow", new Color(0.22f, 0.92f, 0.46f), new Color(0.18f, 0.95f, 0.42f) * 1.25f, 0.55f, 0.05f);
+        private static Material MatNecroPaleGreenGlow => GetEmissive("Necro_PaleGreenGlow", new Color(0.46f, 0.98f, 0.56f), new Color(0.32f, 1.00f, 0.48f) * 1.48f, 0.58f, 0.05f);
+        private static Material MatNecroDarkGreenBone => GetLit("Necro_DarkGreenBone", new Color(0.27f, 0.44f, 0.25f), 0.24f, 0.08f);
+        private static Material MatNecroDarkGreenFlesh => GetLit("Necro_DarkGreenFlesh", new Color(0.17f, 0.37f, 0.18f), 0.20f, 0.04f);
+        private static Material MatNecroDarkGreenArmor => GetLit("Necro_DarkGreenArmor", new Color(0.11f, 0.25f, 0.16f), 0.42f, 0.48f);
+        private static Material MatNecroDarkGreenCloth => GetLit("Necro_DarkGreenCloth", new Color(0.09f, 0.23f, 0.13f), 0.14f, 0.04f);
+        private static Material MatSpectreDarkGreen => GetEmissive("Necro_SpectreDarkGreen", new Color(0.10f, 0.36f, 0.17f), new Color(0.08f, 0.44f, 0.16f) * 0.72f, 0.38f, 0.05f);
+        private static Material MatNecroPurpleBone => GetLit("Necro_PurpleBone", new Color(0.56f, 0.48f, 0.68f), 0.26f, 0.06f);
+        private static Material MatNecroPurpleFlesh => GetLit("Necro_PurpleFlesh", new Color(0.34f, 0.22f, 0.44f), 0.20f, 0.04f);
+        private static Material MatNecroPurpleArmor => GetLit("Necro_PurpleArmor", new Color(0.32f, 0.15f, 0.50f), 0.44f, 0.46f);
         private static Material MatGhostCyan => GetEmissive("Necro_GhostCyan", new Color(0.56f, 0.88f, 0.94f), new Color(0.32f, 0.78f, 0.92f) * 0.85f, 0.42f, 0.02f);
         private static Material MatGhostTeal => GetEmissive("Necro_GhostTeal", new Color(0.18f, 0.46f, 0.48f), new Color(0.15f, 0.65f, 0.58f) * 0.75f, 0.38f, 0.05f);
         private static Material MatGhostViolet => GetEmissive("Necro_GhostViolet", new Color(0.58f, 0.44f, 0.92f), new Color(0.52f, 0.30f, 0.95f) * 0.95f, 0.44f, 0.04f);
@@ -139,34 +148,47 @@ namespace HommClone.Creatures
 
         private static float BuildHavenTier1(Transform p, int rank)
         {
-            // R0 Peasant fallback (if Prefab ever unassigned), R1 Conscript (spear+buckler), R2 Brute (2H maul)
-            if (rank == 2) // Brute: broad leather-armored brawler + heavy two-handed maul
+            // R0 Peasant fallback (if Prefab ever unassigned), R1 Conscript (white/gold spear+buckler), R2 Brute (crimson/iron 2H maul)
+            if (rank == 2) // Brute (Upgrade C): crimson war-tunic, dark-iron armor accents, heavy two-handed maul
             {
-                AddHumanoidBase(p, 0.34f, 0.44f, 0.25f, 0.36f, MatHavenDarkLeather, MatHavenLeather, MatSkin, 0.08f);
-                // Iron-studded shoulder straps & pauldrons
-                AddPart(p, "ShoulderL", GetLowSphere(), new Vector3(-0.24f, 0.74f, 0.01f), Vector3.zero, new Vector3(0.18f, 0.16f, 0.18f), MatRustIron);
-                AddPart(p, "ShoulderR", GetLowSphere(), new Vector3(0.24f, 0.74f, 0.01f), Vector3.zero, new Vector3(0.18f, 0.16f, 0.18f), MatRustIron);
-                AddPart(p, "Belt", GetBox(), new Vector3(0f, 0.43f, 0.01f), Vector3.zero, new Vector3(0.38f, 0.09f, 0.25f), MatBronze);
-                AddPart(p, "BrowBand", GetCyl6(), new Vector3(0f, 0.99f, 0f), Vector3.zero, new Vector3(0.23f, 0.05f, 0.23f), MatHavenDarkLeather);
-                // Heavy 2-handed maul angled forward +Z
-                AddPart(p, "MaulShaft", GetCyl6(), new Vector3(0.14f, 0.66f, 0.24f), new Vector3(52f, -18f, 12f), new Vector3(0.055f, 0.76f, 0.055f), MatWood);
+                AddHumanoidBase(p, 0.34f, 0.44f, 0.25f, 0.36f, MatObsidian, MatHavenCrimson, MatSkin, 0.08f);
+                // Dark iron shoulder guards with crimson & gold trim + crimson waist sash
+                AddPart(p, "ShoulderL", GetLowSphere(), new Vector3(-0.24f, 0.74f, 0.01f), Vector3.zero, new Vector3(0.19f, 0.16f, 0.19f), MatObsidian);
+                AddPart(p, "ShoulderR", GetLowSphere(), new Vector3(0.24f, 0.74f, 0.01f), Vector3.zero, new Vector3(0.19f, 0.16f, 0.19f), MatObsidian);
+                AddPart(p, "ShoulderTrimL", GetBox(), new Vector3(-0.24f, 0.78f, 0.03f), new Vector3(0f, 0f, 18f), new Vector3(0.16f, 0.045f, 0.16f), MatHavenCrimson);
+                AddPart(p, "ShoulderTrimR", GetBox(), new Vector3(0.24f, 0.78f, 0.03f), new Vector3(0f, 0f, -18f), new Vector3(0.16f, 0.045f, 0.16f), MatHavenCrimson);
+                AddPart(p, "ChestHarness", GetBox(), new Vector3(0f, 0.64f, 0.03f), Vector3.zero, new Vector3(0.38f, 0.10f, 0.25f), MatObsidian);
+                AddPart(p, "Belt", GetBox(), new Vector3(0f, 0.43f, 0.01f), Vector3.zero, new Vector3(0.38f, 0.09f, 0.26f), MatGold);
+                AddPart(p, "BeltSash", GetBox(), new Vector3(0f, 0.32f, 0.06f), Vector3.zero, new Vector3(0.22f, 0.20f, 0.18f), MatHavenCrimson);
+                AddPart(p, "BrowBand", GetCyl6(), new Vector3(0f, 0.99f, 0f), Vector3.zero, new Vector3(0.24f, 0.06f, 0.24f), MatHavenCrimson);
+                // Heavy 2-handed maul angled forward +Z (crimson grip + dark iron & gold head)
+                AddPart(p, "MaulShaft", GetCyl6(), new Vector3(0.14f, 0.66f, 0.24f), new Vector3(52f, -18f, 12f), new Vector3(0.055f, 0.76f, 0.055f), MatObsidian);
+                AddPart(p, "MaulGrip", GetCyl6(), new Vector3(0.18f, 0.56f, 0.16f), new Vector3(52f, -18f, 12f), new Vector3(0.068f, 0.22f, 0.068f), MatHavenCrimson);
                 AddPart(p, "MaulHead", GetCyl6(), new Vector3(0.04f, 0.92f, 0.48f), new Vector3(52f, -18f, 102f), new Vector3(0.20f, 0.28f, 0.20f), MatSteel);
+                AddPart(p, "MaulBand", GetCyl6(), new Vector3(0.04f, 0.92f, 0.48f), new Vector3(52f, -18f, 102f), new Vector3(0.215f, 0.08f, 0.215f), MatGold);
                 AddPart(p, "MaulSpike", GetCone6(), new Vector3(0.02f, 0.96f, 0.54f), new Vector3(70f, -18f, 0f), new Vector3(0.10f, 0.14f, 0.10f), MatSteel);
                 return 1.15f;
             }
-            if (rank == 1) // Conscript: padded gambeson, steel kettle helm, round buckler + spear
+            if (rank == 1) // Conscript (Upgrade B): bright ivory/white tabard, polished gold hardware, white/gold buckler + gilded spear
             {
-                AddHumanoidBase(p, 0.30f, 0.42f, 0.22f, 0.30f, MatHavenDarkLeather, MatHavenBlue, MatSkin, 0.02f);
-                AddPart(p, "GambesonTrim", GetBox(), new Vector3(0f, 0.40f, 0.01f), Vector3.zero, new Vector3(0.32f, 0.10f, 0.23f), MatHavenLinen);
-                // Kettle helm
-                AddPart(p, "HelmDome", GetLowSphere(), new Vector3(0f, 0.98f, 0f), Vector3.zero, new Vector3(0.24f, 0.18f, 0.24f), MatSteel);
-                AddPart(p, "HelmBrim", GetCyl8(), new Vector3(0f, 0.94f, 0f), Vector3.zero, new Vector3(0.34f, 0.03f, 0.34f), MatSteel);
-                // Round buckler (-X)
-                AddPart(p, "Buckler", GetCyl8(), new Vector3(-0.24f, 0.58f, 0.14f), new Vector3(0f, -20f, 90f), new Vector3(0.30f, 0.05f, 0.30f), MatWood);
-                AddPart(p, "BucklerBoss", GetLowSphere(), new Vector3(-0.27f, 0.58f, 0.15f), Vector3.zero, new Vector3(0.10f, 0.10f, 0.10f), MatSteel);
-                // Forward-tilted spear (+X/+Z)
+                AddHumanoidBase(p, 0.30f, 0.42f, 0.22f, 0.30f, MatSteel, MatHavenWhite, MatSkin, 0.02f);
+                AddPart(p, "WhiteTabard", GetBox(), new Vector3(0f, 0.40f, 0.02f), Vector3.zero, new Vector3(0.32f, 0.26f, 0.24f), MatHavenWhite);
+                AddPart(p, "GoldBelt", GetBox(), new Vector3(0f, 0.44f, 0.03f), Vector3.zero, new Vector3(0.33f, 0.08f, 0.25f), MatGold);
+                AddPart(p, "ChestCrest", GetBox(), new Vector3(0f, 0.64f, 0.04f), Vector3.zero, new Vector3(0.12f, 0.24f, 0.22f), MatGold);
+                AddPart(p, "ShoulderL", GetLowSphere(), new Vector3(-0.21f, 0.74f, 0.01f), Vector3.zero, new Vector3(0.15f, 0.13f, 0.16f), MatGold);
+                AddPart(p, "ShoulderR", GetLowSphere(), new Vector3(0.21f, 0.74f, 0.01f), Vector3.zero, new Vector3(0.15f, 0.13f, 0.16f), MatGold);
+                // Polished silver kettle helm with gold crown band
+                AddPart(p, "HelmDome", GetLowSphere(), new Vector3(0f, 0.98f, 0f), Vector3.zero, new Vector3(0.24f, 0.18f, 0.24f), MatSilver);
+                AddPart(p, "HelmBand", GetCyl8(), new Vector3(0f, 0.96f, 0f), Vector3.zero, new Vector3(0.255f, 0.045f, 0.255f), MatGold);
+                AddPart(p, "HelmBrim", GetCyl8(), new Vector3(0f, 0.94f, 0f), Vector3.zero, new Vector3(0.34f, 0.03f, 0.34f), MatSilver);
+                // White & gold round buckler (-X)
+                AddPart(p, "BucklerRim", GetCyl8(), new Vector3(-0.235f, 0.58f, 0.135f), new Vector3(0f, -20f, 90f), new Vector3(0.33f, 0.045f, 0.33f), MatGold);
+                AddPart(p, "Buckler", GetCyl8(), new Vector3(-0.245f, 0.58f, 0.145f), new Vector3(0f, -20f, 90f), new Vector3(0.28f, 0.052f, 0.28f), MatHavenWhite);
+                AddPart(p, "BucklerBoss", GetLowSphere(), new Vector3(-0.275f, 0.58f, 0.155f), Vector3.zero, new Vector3(0.11f, 0.11f, 0.11f), MatGold);
+                // Forward-tilted gilded spear (+X/+Z)
                 AddPart(p, "SpearShaft", GetCyl6(), new Vector3(0.24f, 0.72f, 0.16f), new Vector3(26f, 0f, -4f), new Vector3(0.042f, 1.05f, 0.042f), MatWood);
-                AddPart(p, "SpearTip", GetCone6(), new Vector3(0.27f, 1.18f, 0.39f), new Vector3(26f, 0f, -4f), new Vector3(0.09f, 0.24f, 0.09f), MatSteel);
+                AddPart(p, "SpearCollar", GetCyl6(), new Vector3(0.265f, 1.06f, 0.33f), new Vector3(26f, 0f, -4f), new Vector3(0.075f, 0.09f, 0.075f), MatGold);
+                AddPart(p, "SpearTip", GetCone6(), new Vector3(0.27f, 1.18f, 0.39f), new Vector3(26f, 0f, -4f), new Vector3(0.095f, 0.25f, 0.095f), MatSilver);
                 return 1.24f;
             }
             // R0 Peasant fallback (never called while Peasant.asset has PeasantMesh.prefab)
@@ -179,16 +201,18 @@ namespace HommClone.Creatures
 
         private static float BuildHavenTier2(Transform p, int rank)
         {
-            // R0 Archer (hood + longbow), R1 Marksman (feathered cap + heavy bow), R2 Crossbowman (brigandine + wide arbalest)
-            Material tunic = (rank == 0) ? MatHavenBlue : (rank == 1 ? MatHavenNavy : MatHavenLeather);
-            Material trim = (rank == 2) ? MatSteel : MatHavenLinen;
+            // R0 Archer (blue hood + longbow), R1 Marksman (white/gold surcoat + gilded bow), R2 Crossbowman (crimson/steel brigandine + wide arbalest)
+            Material legMat = (rank == 0) ? MatHavenDarkLeather : (rank == 1 ? MatHavenLinen : MatObsidian);
+            Material tunic = (rank == 0) ? MatHavenBlue : (rank == 1 ? MatHavenWhite : MatHavenCrimson);
+            Material trim = (rank == 0) ? MatHavenLinen : (rank == 1 ? MatGold : MatSteel);
 
-            AddHumanoidBase(p, 0.30f, 0.44f, 0.20f, 0.29f, MatHavenDarkLeather, tunic, MatSkin, 0.0f);
+            AddHumanoidBase(p, 0.30f, 0.44f, 0.20f, 0.29f, legMat, tunic, MatSkin, 0.0f);
             AddPart(p, "ChestTrim", GetBox(), new Vector3(0f, 0.60f, 0.02f), Vector3.zero, new Vector3(0.28f, 0.26f, 0.22f), trim);
 
             // Quiver on back (-Z)
-            AddPart(p, "Quiver", GetCyl6(), new Vector3(-0.08f, 0.64f, -0.16f), new Vector3(-16f, 0f, 18f), new Vector3(0.11f, 0.36f, 0.11f), MatHavenLeather);
-            AddPart(p, "ArrowFletch", GetCone6(), new Vector3(-0.14f, 0.80f, -0.21f), new Vector3(-16f, 0f, 18f), new Vector3(0.12f, 0.10f, 0.12f), MatHavenWhite);
+            Material quiverMat = (rank == 0) ? MatHavenLeather : (rank == 1 ? MatHavenWhite : MatHavenCrimson);
+            AddPart(p, "Quiver", GetCyl6(), new Vector3(-0.08f, 0.64f, -0.16f), new Vector3(-16f, 0f, 18f), new Vector3(0.11f, 0.36f, 0.11f), quiverMat);
+            AddPart(p, "ArrowFletch", GetCone6(), new Vector3(-0.14f, 0.80f, -0.21f), new Vector3(-16f, 0f, 18f), new Vector3(0.12f, 0.10f, 0.12f), (rank == 2) ? MatGold : MatHavenWhite);
 
             if (rank == 0) // Archer: cloth hood + tall curved longbow (+Z)
             {
@@ -196,29 +220,41 @@ namespace HommClone.Creatures
                 AddBowAssembly(p, 0.0f, 0.66f, 0.28f, 0.56f, MatWood, MatSteel);
                 return 1.16f;
             }
-            if (rank == 1) // Marksman: feathered archer cap + heavy reinforced recurve bow
+            if (rank == 1) // Marksman (Upgrade B): bright white/gold surcoat, gilded cap & shoulder guards, heavy gold-trimmed bow
             {
-                AddPart(p, "Cap", GetFrustum6(), new Vector3(0f, 0.94f, 0f), new Vector3(-6f, 0f, 0f), new Vector3(0.26f, 0.14f, 0.30f), MatHavenNavy);
-                AddPart(p, "FeatherPlume", GetWedge(), new Vector3(0.08f, 1.07f, -0.06f), new Vector3(-32f, 15f, -18f), new Vector3(0.05f, 0.24f, 0.10f), MatHavenWhite);
-                AddPart(p, "GoldTrim", GetBox(), new Vector3(0f, 0.64f, 0.03f), Vector3.zero, new Vector3(0.32f, 0.08f, 0.24f), MatGold);
-                AddBowAssembly(p, 0.0f, 0.66f, 0.30f, 0.66f, MatHavenDarkLeather, MatGold);
+                AddPart(p, "WhiteTabard", GetBox(), new Vector3(0f, 0.42f, 0.02f), Vector3.zero, new Vector3(0.28f, 0.24f, 0.22f), MatHavenWhite);
+                AddPart(p, "GoldBelt", GetBox(), new Vector3(0f, 0.46f, 0.03f), Vector3.zero, new Vector3(0.31f, 0.075f, 0.23f), MatGold);
+                AddPart(p, "ShoulderL", GetLowSphere(), new Vector3(-0.20f, 0.74f, 0.01f), Vector3.zero, new Vector3(0.14f, 0.12f, 0.15f), MatGold);
+                AddPart(p, "ShoulderR", GetLowSphere(), new Vector3(0.20f, 0.74f, 0.01f), Vector3.zero, new Vector3(0.14f, 0.12f, 0.15f), MatGold);
+                AddPart(p, "Cap", GetFrustum6(), new Vector3(0f, 0.94f, 0f), new Vector3(-6f, 0f, 0f), new Vector3(0.27f, 0.14f, 0.30f), MatHavenWhite);
+                AddPart(p, "CapBand", GetCyl8(), new Vector3(0f, 0.95f, 0f), Vector3.zero, new Vector3(0.275f, 0.04f, 0.28f), MatGold);
+                AddPart(p, "FeatherPlume", GetWedge(), new Vector3(0.08f, 1.08f, -0.06f), new Vector3(-32f, 15f, -18f), new Vector3(0.055f, 0.26f, 0.11f), MatGold);
+                AddPart(p, "QuiverBand", GetCyl6(), new Vector3(-0.10f, 0.72f, -0.18f), new Vector3(-16f, 0f, 18f), new Vector3(0.12f, 0.06f, 0.12f), MatGold);
+                AddBowAssembly(p, 0.0f, 0.66f, 0.30f, 0.68f, MatHavenWhite, MatGold);
                 return 1.24f;
             }
-            // R2 Crossbowman: visored helmet, brigandine shoulder plates, wide steel arbalest (+Z)
+            // R2 Crossbowman (Upgrade C): crimson tabard & cloak, plumed steel helm, crimson/gold arbalest (+Z)
+            AddPart(p, "CrimsonTabard", GetBox(), new Vector3(0f, 0.40f, 0.03f), Vector3.zero, new Vector3(0.27f, 0.24f, 0.22f), MatHavenCrimson);
+            AddPart(p, "CrimsonCloak", GetWedge(), new Vector3(0f, 0.56f, -0.14f), new Vector3(-14f, 0f, 0f), new Vector3(0.34f, 0.46f, 0.10f), MatHavenCrimson);
+            AddPart(p, "GoldBelt", GetBox(), new Vector3(0f, 0.45f, 0.03f), Vector3.zero, new Vector3(0.31f, 0.07f, 0.23f), MatGold);
             AddPart(p, "Helm", GetLowSphere(), new Vector3(0f, 0.98f, 0f), Vector3.zero, new Vector3(0.25f, 0.22f, 0.27f), MatSteel);
-            AddPart(p, "ShoulderL", GetBox(), new Vector3(-0.21f, 0.72f, 0f), new Vector3(0f, 0f, 18f), new Vector3(0.14f, 0.12f, 0.18f), MatSteel);
-            AddPart(p, "ShoulderR", GetBox(), new Vector3(0.21f, 0.72f, 0f), new Vector3(0f, 0f, -18f), new Vector3(0.14f, 0.12f, 0.18f), MatSteel);
-            // Crossbow stock + wide steel prod + bolt
-            AddPart(p, "XbowStock", GetBox(), new Vector3(0.02f, 0.64f, 0.24f), Vector3.zero, new Vector3(0.08f, 0.09f, 0.44f), MatWood);
+            AddPart(p, "HelmBand", GetCyl8(), new Vector3(0f, 0.98f, 0f), Vector3.zero, new Vector3(0.26f, 0.045f, 0.275f), MatGold);
+            AddPart(p, "HelmPlume", GetWedge(), new Vector3(0f, 1.14f, -0.04f), new Vector3(-20f, 0f, 0f), new Vector3(0.07f, 0.22f, 0.22f), MatHavenCrimson);
+            AddPart(p, "ShoulderL", GetBox(), new Vector3(-0.21f, 0.72f, 0f), new Vector3(0f, 0f, 18f), new Vector3(0.15f, 0.12f, 0.18f), MatSteel);
+            AddPart(p, "ShoulderR", GetBox(), new Vector3(0.21f, 0.72f, 0f), new Vector3(0f, 0f, -18f), new Vector3(0.15f, 0.12f, 0.18f), MatSteel);
+            AddPart(p, "QuiverBand", GetCyl6(), new Vector3(-0.10f, 0.72f, -0.18f), new Vector3(-16f, 0f, 18f), new Vector3(0.12f, 0.06f, 0.12f), MatGold);
+            // Crossbow stock + wide steel prod + crimson stock inlay + gold bolt
+            AddPart(p, "XbowStock", GetBox(), new Vector3(0.02f, 0.64f, 0.24f), Vector3.zero, new Vector3(0.085f, 0.095f, 0.44f), MatHavenCrimson);
+            AddPart(p, "XbowTrim", GetBox(), new Vector3(0.02f, 0.65f, 0.34f), Vector3.zero, new Vector3(0.095f, 0.06f, 0.12f), MatGold);
             AddPart(p, "XbowProdL", GetBox(), new Vector3(-0.14f, 0.66f, 0.36f), new Vector3(0f, 24f, 0f), new Vector3(0.32f, 0.05f, 0.06f), MatSteel);
             AddPart(p, "XbowProdR", GetBox(), new Vector3(0.18f, 0.66f, 0.36f), new Vector3(0f, -24f, 0f), new Vector3(0.32f, 0.05f, 0.06f), MatSteel);
-            AddPart(p, "XbowBolt", GetCyl6(), new Vector3(0.02f, 0.70f, 0.36f), new Vector3(90f, 0f, 0f), new Vector3(0.03f, 0.36f, 0.03f), MatGold);
-            return 1.18f;
+            AddPart(p, "XbowBolt", GetCyl6(), new Vector3(0.02f, 0.70f, 0.36f), new Vector3(90f, 0f, 0f), new Vector3(0.032f, 0.36f, 0.032f), MatGold);
+            return 1.20f;
         }
 
         private static float BuildHavenTier3(Transform p, int rank)
         {
-            // R0 Footman (heater shield + sword + kettle helm), R1 Squire (tower shield + plumed helm), R2 Vindicator (2H greatsword + horned visor)
+            // R0 Footman (heater shield + sword + kettle helm), R1 Squire (tower shield + plumed helm), R2 Vindicator (horned visor + crimson/iron heater shield + greatsword)
             Material armorMat = (rank == 0) ? MatSteel : (rank == 1 ? MatSilver : MatHavenCrimson);
             Material accentMat = (rank == 0) ? MatHavenBlue : (rank == 1 ? MatGold : MatGold);
 
@@ -227,14 +263,20 @@ namespace HommClone.Creatures
             AddPart(p, "PauldronL", GetLowSphere(), new Vector3(-0.24f, 0.78f, 0f), Vector3.zero, new Vector3(0.19f, 0.16f, 0.20f), armorMat);
             AddPart(p, "PauldronR", GetLowSphere(), new Vector3(0.24f, 0.78f, 0f), Vector3.zero, new Vector3(0.19f, 0.16f, 0.20f), armorMat);
 
-            if (rank == 2) // Vindicator: horned visored great helm + massive 2H greatsword (no shield)
+            if (rank == 2) // Vindicator (Upgrade C): horned visored great helm + medieval heater/kite shield (-X) + crimson warblade (+X)
             {
                 AddPart(p, "GreatHelm", GetCyl8(), new Vector3(0f, 1.02f, 0f), Vector3.zero, new Vector3(0.24f, 0.26f, 0.24f), MatSteel);
                 AddPart(p, "VisorCross", GetBox(), new Vector3(0f, 1.02f, 0.12f), Vector3.zero, new Vector3(0.16f, 0.06f, 0.04f), MatGold);
                 AddPart(p, "HornL", GetCone6(), new Vector3(-0.14f, 1.10f, 0.02f), new Vector3(12f, 0f, 34f), new Vector3(0.08f, 0.22f, 0.08f), MatGold);
                 AddPart(p, "HornR", GetCone6(), new Vector3(0.14f, 1.10f, 0.02f), new Vector3(12f, 0f, -34f), new Vector3(0.08f, 0.22f, 0.08f), MatGold);
-                // Two-handed greatsword angled forward +Z
-                AddSwordAssembly(p, new Vector3(0.14f, 0.64f, 0.22f), new Vector3(38f, -12f, 8f), 0.78f, 0.09f, MatSilver, MatGold);
+                // Distinct medieval heater/kite shield on off-hand (-X): dark iron frame + crimson heraldic face + gold boss & cross trim
+                AddPart(p, "VindicatorShieldFrame", GetShieldHeater(), new Vector3(-0.27f, 0.56f, 0.13f), new Vector3(0f, -22f, 0f), new Vector3(0.36f, 0.68f, 0.075f), MatObsidian);
+                AddPart(p, "VindicatorShieldFace", GetShieldHeater(), new Vector3(-0.285f, 0.56f, 0.15f), new Vector3(0f, -22f, 0f), new Vector3(0.30f, 0.60f, 0.055f), MatHavenCrimson);
+                AddPart(p, "VindicatorShieldCrossV", GetBox(), new Vector3(-0.305f, 0.57f, 0.175f), new Vector3(0f, -22f, 0f), new Vector3(0.055f, 0.42f, 0.03f), MatGold);
+                AddPart(p, "VindicatorShieldCrossH", GetBox(), new Vector3(-0.305f, 0.63f, 0.175f), new Vector3(0f, -22f, 0f), new Vector3(0.21f, 0.055f, 0.03f), MatGold);
+                AddPart(p, "VindicatorShieldBoss", GetLowSphere(), new Vector3(-0.312f, 0.63f, 0.185f), Vector3.zero, new Vector3(0.11f, 0.11f, 0.08f), MatGold);
+                // Heavy sword held cleanly on right hand (+X/+Z)
+                AddSwordAssembly(p, new Vector3(0.26f, 0.64f, 0.19f), new Vector3(40f, -6f, -6f), 0.72f, 0.085f, MatSilver, MatGold);
                 return 1.34f;
             }
 
@@ -262,10 +304,11 @@ namespace HommClone.Creatures
         private static float BuildHavenTier4Griffin(Transform p, int rank)
         {
             // 2x2 Large Flyer: Lion hindquarters, eagle chest/beak (+Z), spread layered wings, upgrades add barding & crest
-            Material lionMat = (rank == 1) ? MatHavenWhite : MatTawnyFur;
+            Material lionMat = (rank == 1) ? MatHavenWhite : (rank == 2 ? MatObsidian : MatTawnyFur);
             Material eagleMat = (rank == 0) ? MatEagleBrown : (rank == 1 ? MatHavenWhite : MatSteel);
-            Material wingMat = (rank == 0) ? MatHavenWhite : (rank == 1 ? MatHavenBlue : MatBronze);
-            Material wingTipMat = (rank == 1) ? MatGold : MatHavenWhite;
+            Material wingMat = (rank == 0) ? MatHavenWhite : (rank == 1 ? MatHavenBlue : MatHavenCrimson);
+            Material wingTipMat = (rank == 1) ? MatGold : (rank == 2 ? MatGold : MatHavenWhite);
+            Material tailTuftMat = (rank == 2) ? MatHavenCrimson : MatEagleBrown;
 
             float hoverY = 0.08f; // Slight lift for athletic flyer stance
 
@@ -276,7 +319,7 @@ namespace HommClone.Creatures
             AddPart(p, "HindLegR", GetCyl6(), new Vector3(0.22f, 0.28f + hoverY * 0.5f, -0.36f), new Vector3(-14f, 0f, 0f), new Vector3(0.15f, 0.52f, 0.16f), lionMat);
             // Lion tail (-Z)
             AddPart(p, "Tail", GetCyl6(), new Vector3(0f, 0.64f + hoverY, -0.64f), new Vector3(-55f, 0f, 0f), new Vector3(0.06f, 0.44f, 0.06f), lionMat);
-            AddPart(p, "TailTuft", GetOcta(), new Vector3(0f, 0.78f + hoverY, -0.80f), Vector3.zero, new Vector3(0.12f, 0.14f, 0.14f), MatEagleBrown);
+            AddPart(p, "TailTuft", GetOcta(), new Vector3(0f, 0.78f + hoverY, -0.80f), Vector3.zero, new Vector3(0.12f, 0.14f, 0.14f), tailTuftMat);
 
             // Feathered eagle chest & forelegs (+Z)
             AddPart(p, "Chest", GetLowSphere(), new Vector3(0f, 0.72f + hoverY, 0.16f), Vector3.zero, new Vector3(0.60f, 0.54f, 0.58f), eagleMat);
@@ -292,7 +335,7 @@ namespace HommClone.Creatures
             AddPart(p, "EarR", GetCone6(), new Vector3(0.11f, 1.34f + hoverY, 0.38f), new Vector3(-28f, 0f, -20f), new Vector3(0.08f, 0.20f, 0.08f), wingTipMat);
 
             // Spread layered feathered wings (wingspan strictly <= 1.62m)
-            float wingScale = (rank == 1) ? 0.78f : 0.72f;
+            float wingScale = (rank == 1) ? 0.78f : 0.74f;
             AddPart(p, "WingL", GetFeatherWingLeft(), new Vector3(-0.22f, 0.90f + hoverY, 0.08f), new Vector3(8f, 12f, -14f), new Vector3(wingScale, 0.72f, 0.68f), wingMat);
             AddPart(p, "WingR", GetFeatherWingRight(), new Vector3(0.22f, 0.90f + hoverY, 0.08f), new Vector3(8f, -12f, 14f), new Vector3(wingScale, 0.72f, 0.68f), wingMat);
             // Secondary pinion layer
@@ -305,21 +348,28 @@ namespace HommClone.Creatures
                 AddPart(p, "ChestPlate", GetShieldHeater(), new Vector3(0f, 0.76f + hoverY, 0.44f), new Vector3(-12f, 0f, 0f), new Vector3(0.32f, 0.34f, 0.10f), MatGold);
                 return 1.66f;
             }
-            if (rank == 2) // Battle Griffin: armored barding plates on chest, helmet, and wing shoulders
+            if (rank == 2) // Battle Griffin (Upgrade C): crimson barding caparison, crimson crest plume, steel & crimson/gold armor plates
             {
+                AddPart(p, "CrimsonCaparison", GetBox(), new Vector3(0f, 0.62f + hoverY, -0.24f), Vector3.zero, new Vector3(0.58f, 0.36f, 0.58f), MatHavenCrimson);
+                AddPart(p, "CaparisonTrim", GetBox(), new Vector3(0f, 0.44f + hoverY, -0.24f), Vector3.zero, new Vector3(0.60f, 0.06f, 0.60f), MatGold);
                 AddPart(p, "BardingChest", GetShieldHeater(), new Vector3(0f, 0.76f + hoverY, 0.45f), new Vector3(-12f, 0f, 0f), new Vector3(0.38f, 0.38f, 0.12f), MatSteel);
-                AddPart(p, "HelmCrest", GetWedge(), new Vector3(0f, 1.40f + hoverY, 0.42f), Vector3.zero, new Vector3(0.10f, 0.22f, 0.30f), MatBronze);
-                AddPart(p, "WingGuardL", GetBox(), new Vector3(-0.34f, 0.94f + hoverY, 0.12f), new Vector3(0f, 0f, -22f), new Vector3(0.26f, 0.12f, 0.24f), MatBronze);
-                AddPart(p, "WingGuardR", GetBox(), new Vector3(0.34f, 0.94f + hoverY, 0.12f), new Vector3(0f, 0f, 22f), new Vector3(0.26f, 0.12f, 0.24f), MatBronze);
-                return 1.64f;
+                AddPart(p, "BardingEmblem", GetShieldHeater(), new Vector3(0f, 0.76f + hoverY, 0.49f), new Vector3(-12f, 0f, 0f), new Vector3(0.24f, 0.24f, 0.06f), MatHavenCrimson);
+                AddPart(p, "HelmCrest", GetWedge(), new Vector3(0f, 1.42f + hoverY, 0.42f), Vector3.zero, new Vector3(0.10f, 0.26f, 0.32f), MatHavenCrimson);
+                AddPart(p, "WingGuardL", GetBox(), new Vector3(-0.34f, 0.94f + hoverY, 0.12f), new Vector3(0f, 0f, -22f), new Vector3(0.26f, 0.12f, 0.24f), MatHavenCrimson);
+                AddPart(p, "WingGuardR", GetBox(), new Vector3(0.34f, 0.94f + hoverY, 0.12f), new Vector3(0f, 0f, 22f), new Vector3(0.26f, 0.12f, 0.24f), MatHavenCrimson);
+                AddPart(p, "WingTrimL", GetBox(), new Vector3(-0.36f, 1.00f + hoverY, 0.12f), new Vector3(0f, 0f, -22f), new Vector3(0.24f, 0.04f, 0.26f), MatGold);
+                AddPart(p, "WingTrimR", GetBox(), new Vector3(0.36f, 1.00f + hoverY, 0.12f), new Vector3(0f, 0f, 22f), new Vector3(0.24f, 0.04f, 0.26f), MatGold);
+                return 1.66f;
             }
             return 1.54f;
         }
 
         private static float BuildHavenTier5Priest(Transform p, int rank)
         {
-            // R0 Priest (hooded vestments + staff), R1 Inquisitor (tall mitre + crosier + halo), R2 Zealot (battle mantle + blazing censer staff)
-            Material robeMat = (rank == 0) ? MatHavenWhite : (rank == 1 ? MatHavenCrimson : MatHavenWhite);
+            // R0 Priest (white/blue hooded vestments + staff),
+            // R1 Inquisitor (Upgrade B: white/gold battle mantle + radiant golden halo + blazing censer staff),
+            // R2 Zealot (Upgrade C: crimson/gold robe + tall crimson mitre + fiery halo + ornate crosier)
+            Material robeMat = (rank == 2) ? MatHavenCrimson : MatHavenWhite;
             Material stoleMat = (rank == 0) ? MatHavenBlue : MatGold;
 
             // Grounded robed silhouette (Y = 0..0.92)
@@ -341,22 +391,22 @@ namespace HommClone.Creatures
                 AddPart(p, "StaffSun", GetOcta(), new Vector3(0.28f, 1.32f, 0.25f), Vector3.zero, new Vector3(0.16f, 0.20f, 0.16f), MatRadiantGold);
                 return 1.38f;
             }
-            if (rank == 1) // Inquisitor: tall bishop mitre + halo + ornate crosier
+            if (rank == 1) // Inquisitor (Upgrade B -- White/Gold): gilded battle mantle, radiant gold halo, sacred censer staff
             {
-                AddPart(p, "Mitre", GetCone6(), new Vector3(0f, 1.12f, 0f), Vector3.zero, new Vector3(0.24f, 0.30f, 0.24f), MatHavenCrimson);
-                AddPart(p, "MitreBand", GetCyl8(), new Vector3(0f, 1.13f, 0f), Vector3.zero, new Vector3(0.25f, 0.05f, 0.25f), MatGold);
-                AddPart(p, "Halo", GetRing(), new Vector3(0f, 1.22f, -0.10f), new Vector3(76f, 0f, 0f), new Vector3(0.34f, 0.34f, 0.34f), MatRadiantGold);
-                AddPart(p, "CrosierCross", GetBox(), new Vector3(0.28f, 1.30f, 0.25f), new Vector3(12f, 0f, 0f), new Vector3(0.22f, 0.07f, 0.07f), MatGold);
-                AddPart(p, "CrosierOrb", GetOcta(), new Vector3(0.28f, 1.38f, 0.26f), Vector3.zero, new Vector3(0.14f, 0.14f, 0.14f), MatRadiantGold);
-                return 1.48f;
+                AddPart(p, "PauldronL", GetLowSphere(), new Vector3(-0.26f, 0.86f, 0f), Vector3.zero, new Vector3(0.20f, 0.18f, 0.22f), MatGold);
+                AddPart(p, "PauldronR", GetLowSphere(), new Vector3(0.26f, 0.86f, 0f), Vector3.zero, new Vector3(0.20f, 0.18f, 0.22f), MatGold);
+                AddPart(p, "InquisitorHalo", GetRing(), new Vector3(0f, 1.24f, -0.08f), new Vector3(82f, 0f, 0f), new Vector3(0.42f, 0.42f, 0.42f), MatRadiantGold);
+                AddPart(p, "CenserRing", GetRing(), new Vector3(0.28f, 1.34f, 0.26f), new Vector3(90f, 0f, 0f), new Vector3(0.22f, 0.22f, 0.22f), MatGold);
+                AddPart(p, "CenserFlame", GetOcta(), new Vector3(0.28f, 1.34f, 0.26f), Vector3.zero, new Vector3(0.16f, 0.22f, 0.16f), MatRadiantGold);
+                return 1.50f;
             }
-            // R2 Zealot: armored battle mantle + radiant crown + blazing censer staff
-            AddPart(p, "PauldronL", GetLowSphere(), new Vector3(-0.26f, 0.86f, 0f), Vector3.zero, new Vector3(0.20f, 0.18f, 0.22f), MatGold);
-            AddPart(p, "PauldronR", GetLowSphere(), new Vector3(0.26f, 0.86f, 0f), Vector3.zero, new Vector3(0.20f, 0.18f, 0.22f), MatGold);
-            AddPart(p, "ZealotHalo", GetRing(), new Vector3(0f, 1.24f, -0.08f), new Vector3(82f, 0f, 0f), new Vector3(0.42f, 0.42f, 0.42f), MatFlameBlade);
-            AddPart(p, "CenserRing", GetRing(), new Vector3(0.28f, 1.34f, 0.26f), new Vector3(90f, 0f, 0f), new Vector3(0.22f, 0.22f, 0.22f), MatGold);
-            AddPart(p, "CenserFlame", GetOcta(), new Vector3(0.28f, 1.34f, 0.26f), Vector3.zero, new Vector3(0.16f, 0.22f, 0.16f), MatFlameBlade);
-            return 1.50f;
+            // R2 Zealot (Upgrade C -- Crimson/Gold): tall crimson mitre, fiery halo, ornate crosier
+            AddPart(p, "Mitre", GetCone6(), new Vector3(0f, 1.12f, 0f), Vector3.zero, new Vector3(0.24f, 0.30f, 0.24f), MatHavenCrimson);
+            AddPart(p, "MitreBand", GetCyl8(), new Vector3(0f, 1.13f, 0f), Vector3.zero, new Vector3(0.25f, 0.05f, 0.25f), MatGold);
+            AddPart(p, "Halo", GetRing(), new Vector3(0f, 1.22f, -0.10f), new Vector3(76f, 0f, 0f), new Vector3(0.36f, 0.36f, 0.36f), MatFlameBlade);
+            AddPart(p, "CrosierCross", GetBox(), new Vector3(0.28f, 1.30f, 0.25f), new Vector3(12f, 0f, 0f), new Vector3(0.22f, 0.07f, 0.07f), MatGold);
+            AddPart(p, "CrosierOrb", GetOcta(), new Vector3(0.28f, 1.38f, 0.26f), Vector3.zero, new Vector3(0.15f, 0.16f, 0.15f), MatFlameBlade);
+            return 1.48f;
         }
 
         private static float BuildHavenTier6Cavalier(Transform p, int rank)
@@ -468,42 +518,55 @@ namespace HommClone.Creatures
 
         private static float BuildNecroTier1Skeleton(Transform p, int rank)
         {
-            // R0 Skeleton (blade + tattered shield), R1 Skeleton Archer (bone bow + quiver), R2 Skeleton Warrior (spiked round shield + battleaxe + horned skull)
-            // Articulated thin bone skeleton frame grounded at Y = 0
-            AddPart(p, "BoneLegL", GetCyl6(), new Vector3(-0.09f, 0.21f, 0f), Vector3.zero, new Vector3(0.065f, 0.42f, 0.065f), MatBone);
-            AddPart(p, "BoneLegR", GetCyl6(), new Vector3(0.09f, 0.21f, 0f), Vector3.zero, new Vector3(0.065f, 0.42f, 0.065f), MatBone);
-            AddPart(p, "Pelvis", GetBox(), new Vector3(0f, 0.43f, 0f), Vector3.zero, new Vector3(0.24f, 0.08f, 0.14f), MatBone);
-            AddPart(p, "Spine", GetCyl6(), new Vector3(0f, 0.64f, -0.02f), Vector3.zero, new Vector3(0.065f, 0.36f, 0.065f), MatBone);
-            // Ribcage slats
-            AddPart(p, "Rib1", GetBox(), new Vector3(0f, 0.58f, 0.02f), Vector3.zero, new Vector3(0.26f, 0.05f, 0.16f), MatBone);
-            AddPart(p, "Rib2", GetBox(), new Vector3(0f, 0.67f, 0.02f), Vector3.zero, new Vector3(0.28f, 0.05f, 0.17f), MatBone);
-            AddPart(p, "Rib3", GetBox(), new Vector3(0f, 0.76f, 0.02f), Vector3.zero, new Vector3(0.26f, 0.05f, 0.16f), MatBone);
-            AddPart(p, "ArmL", GetCyl6(), new Vector3(-0.20f, 0.64f, 0.06f), new Vector3(24f, 0f, 12f), new Vector3(0.055f, 0.34f, 0.055f), MatBone);
-            AddPart(p, "ArmR", GetCyl6(), new Vector3(0.20f, 0.64f, 0.06f), new Vector3(24f, 0f, -12f), new Vector3(0.055f, 0.34f, 0.055f), MatBone);
-            AddPart(p, "Skull", GetLowSphere(), new Vector3(0f, 0.94f, 0.02f), Vector3.zero, new Vector3(0.21f, 0.23f, 0.22f), MatBone);
-            AddPart(p, "EyeL", GetOcta(), new Vector3(-0.045f, 0.95f, 0.12f), Vector3.zero, new Vector3(0.045f, 0.04f, 0.04f), MatNecroGreenGlow);
-            AddPart(p, "EyeR", GetOcta(), new Vector3(0.045f, 0.95f, 0.12f), Vector3.zero, new Vector3(0.045f, 0.04f, 0.04f), MatNecroGreenGlow);
+            // R0 Skeleton (pale bone + tattered shield),
+            // R1 Skeleton Archer (Upgrade B: dark necrotic green bone + moss shroud + pale-green rune bow),
+            // R2 Skeleton Warrior (Upgrade C: amethyst/violet purple armor + obsidian/purple spiked shield + glowing violet axe)
+            Material boneMat = (rank == 0) ? MatBone : (rank == 1 ? MatNecroDarkGreenBone : MatNecroPurpleBone);
+            Material eyeMat = (rank == 0) ? MatNecroGreenGlow : (rank == 1 ? MatNecroPaleGreenGlow : MatGhostViolet);
 
-            if (rank == 1) // Skeleton Archer: tattered hood, bone quiver (-Z), bone bow (+Z)
+            // Articulated thin bone skeleton frame grounded at Y = 0
+            AddPart(p, "BoneLegL", GetCyl6(), new Vector3(-0.09f, 0.21f, 0f), Vector3.zero, new Vector3(0.065f, 0.42f, 0.065f), boneMat);
+            AddPart(p, "BoneLegR", GetCyl6(), new Vector3(0.09f, 0.21f, 0f), Vector3.zero, new Vector3(0.065f, 0.42f, 0.065f), boneMat);
+            AddPart(p, "Pelvis", GetBox(), new Vector3(0f, 0.43f, 0f), Vector3.zero, new Vector3(0.24f, 0.08f, 0.14f), boneMat);
+            AddPart(p, "Spine", GetCyl6(), new Vector3(0f, 0.64f, -0.02f), Vector3.zero, new Vector3(0.065f, 0.36f, 0.065f), boneMat);
+            // Ribcage slats
+            AddPart(p, "Rib1", GetBox(), new Vector3(0f, 0.58f, 0.02f), Vector3.zero, new Vector3(0.26f, 0.05f, 0.16f), boneMat);
+            AddPart(p, "Rib2", GetBox(), new Vector3(0f, 0.67f, 0.02f), Vector3.zero, new Vector3(0.28f, 0.05f, 0.17f), boneMat);
+            AddPart(p, "Rib3", GetBox(), new Vector3(0f, 0.76f, 0.02f), Vector3.zero, new Vector3(0.26f, 0.05f, 0.16f), boneMat);
+            AddPart(p, "ArmL", GetCyl6(), new Vector3(-0.20f, 0.64f, 0.06f), new Vector3(24f, 0f, 12f), new Vector3(0.055f, 0.34f, 0.055f), boneMat);
+            AddPart(p, "ArmR", GetCyl6(), new Vector3(0.20f, 0.64f, 0.06f), new Vector3(24f, 0f, -12f), new Vector3(0.055f, 0.34f, 0.055f), boneMat);
+            AddPart(p, "Skull", GetLowSphere(), new Vector3(0f, 0.94f, 0.02f), Vector3.zero, new Vector3(0.21f, 0.23f, 0.22f), boneMat);
+            AddPart(p, "EyeL", GetOcta(), new Vector3(-0.045f, 0.95f, 0.12f), Vector3.zero, new Vector3(0.048f, 0.042f, 0.042f), eyeMat);
+            AddPart(p, "EyeR", GetOcta(), new Vector3(0.045f, 0.95f, 0.12f), Vector3.zero, new Vector3(0.048f, 0.042f, 0.042f), eyeMat);
+
+            if (rank == 1) // Skeleton Archer (Upgrade B): dark necrotic green hood, oxidized armor trim, glowing pale-green bow
             {
-                AddPart(p, "Hood", GetCone6(), new Vector3(0f, 0.92f, -0.04f), new Vector3(-20f, 0f, 0f), new Vector3(0.28f, 0.24f, 0.28f), MatGraveCloth);
-                AddPart(p, "Quiver", GetCyl6(), new Vector3(-0.09f, 0.64f, -0.15f), new Vector3(-16f, 0f, 16f), new Vector3(0.10f, 0.34f, 0.10f), MatRaggedBrown);
-                AddBowAssembly(p, 0.0f, 0.66f, 0.26f, 0.56f, MatBone, MatNecroGreenGlow);
-                return 1.14f;
+                AddPart(p, "Hood", GetCone6(), new Vector3(0f, 0.92f, -0.04f), new Vector3(-20f, 0f, 0f), new Vector3(0.29f, 0.25f, 0.29f), MatNecroDarkGreenCloth);
+                AddPart(p, "ShoulderL", GetBox(), new Vector3(-0.20f, 0.78f, 0f), new Vector3(0f, 0f, 18f), new Vector3(0.13f, 0.08f, 0.15f), MatNecroDarkGreenArmor);
+                AddPart(p, "ShoulderR", GetBox(), new Vector3(0.20f, 0.78f, 0f), new Vector3(0f, 0f, -18f), new Vector3(0.13f, 0.08f, 0.15f), MatNecroDarkGreenArmor);
+                AddPart(p, "WaistShroud", GetBox(), new Vector3(0f, 0.36f, 0.01f), Vector3.zero, new Vector3(0.22f, 0.18f, 0.16f), MatNecroDarkGreenCloth);
+                AddPart(p, "Quiver", GetCyl6(), new Vector3(-0.09f, 0.64f, -0.15f), new Vector3(-16f, 0f, 16f), new Vector3(0.10f, 0.34f, 0.10f), MatNecroDarkGreenArmor);
+                AddBowAssembly(p, 0.0f, 0.66f, 0.26f, 0.58f, MatNecroDarkGreenArmor, MatNecroPaleGreenGlow);
+                return 1.16f;
             }
-            if (rank == 2) // Skeleton Warrior: horned skull helm, spiked round shield (-X), battleaxe (+X)
+            if (rank == 2) // Skeleton Warrior (Upgrade C): amethyst/violet purple trim, obsidian armor, glowing violet shield & axe
             {
-                AddPart(p, "Helm", GetCyl8(), new Vector3(0f, 1.00f, 0.01f), Vector3.zero, new Vector3(0.24f, 0.14f, 0.24f), MatRustIron);
-                AddPart(p, "HornL", GetCone6(), new Vector3(-0.14f, 1.06f, 0.02f), new Vector3(10f, 0f, 38f), new Vector3(0.07f, 0.20f, 0.07f), MatBone);
-                AddPart(p, "HornR", GetCone6(), new Vector3(0.14f, 1.06f, 0.02f), new Vector3(10f, 0f, -38f), new Vector3(0.07f, 0.20f, 0.07f), MatBone);
-                AddPart(p, "PauldronL", GetBox(), new Vector3(-0.22f, 0.78f, 0f), new Vector3(0f, 0f, 22f), new Vector3(0.14f, 0.09f, 0.16f), MatRustIron);
-                AddPart(p, "PauldronR", GetBox(), new Vector3(0.22f, 0.78f, 0f), new Vector3(0f, 0f, -22f), new Vector3(0.14f, 0.09f, 0.16f), MatRustIron);
-                // Spiked round shield (-X)
-                AddPart(p, "RoundShield", GetCyl8(), new Vector3(-0.26f, 0.58f, 0.14f), new Vector3(0f, -20f, 90f), new Vector3(0.38f, 0.055f, 0.38f), MatObsidian);
-                AddPart(p, "ShieldSpike", GetCone6(), new Vector3(-0.30f, 0.58f, 0.16f), new Vector3(0f, -20f, 90f), new Vector3(0.10f, 0.16f, 0.10f), MatRustIron);
-                // Battleaxe (+X/+Z)
-                AddPart(p, "AxeShaft", GetCyl6(), new Vector3(0.24f, 0.64f, 0.18f), new Vector3(36f, 0f, -6f), new Vector3(0.045f, 0.68f, 0.045f), MatWood);
-                AddPart(p, "AxeBlade", GetWedge(), new Vector3(0.26f, 0.88f, 0.36f), new Vector3(36f, 0f, -90f), new Vector3(0.24f, 0.22f, 0.05f), MatRustIron);
+                AddPart(p, "Helm", GetCyl8(), new Vector3(0f, 1.00f, 0.01f), Vector3.zero, new Vector3(0.24f, 0.14f, 0.24f), MatObsidian);
+                AddPart(p, "HelmTrim", GetCyl8(), new Vector3(0f, 1.01f, 0.01f), Vector3.zero, new Vector3(0.25f, 0.045f, 0.25f), MatNecroPurpleArmor);
+                AddPart(p, "HelmRune", GetOcta(), new Vector3(0f, 1.03f, 0.12f), Vector3.zero, new Vector3(0.06f, 0.07f, 0.04f), MatGhostViolet);
+                AddPart(p, "HornL", GetCone6(), new Vector3(-0.14f, 1.06f, 0.02f), new Vector3(10f, 0f, 38f), new Vector3(0.07f, 0.20f, 0.07f), MatNecroPurpleBone);
+                AddPart(p, "HornR", GetCone6(), new Vector3(0.14f, 1.06f, 0.02f), new Vector3(10f, 0f, -38f), new Vector3(0.07f, 0.20f, 0.07f), MatNecroPurpleBone);
+                AddPart(p, "PauldronL", GetBox(), new Vector3(-0.22f, 0.78f, 0f), new Vector3(0f, 0f, 22f), new Vector3(0.15f, 0.10f, 0.17f), MatNecroPurpleArmor);
+                AddPart(p, "PauldronR", GetBox(), new Vector3(0.22f, 0.78f, 0f), new Vector3(0f, 0f, -22f), new Vector3(0.15f, 0.10f, 0.17f), MatNecroPurpleArmor);
+                AddPart(p, "WaistTabard", GetBox(), new Vector3(0f, 0.34f, 0.02f), Vector3.zero, new Vector3(0.20f, 0.22f, 0.16f), MatNecroViolet);
+                // Spiked obsidian & amethyst round shield (-X)
+                AddPart(p, "RoundShield", GetCyl8(), new Vector3(-0.255f, 0.58f, 0.135f), new Vector3(0f, -20f, 90f), new Vector3(0.40f, 0.05f, 0.40f), MatObsidian);
+                AddPart(p, "ShieldFace", GetCyl8(), new Vector3(-0.268f, 0.58f, 0.145f), new Vector3(0f, -20f, 90f), new Vector3(0.32f, 0.054f, 0.32f), MatNecroViolet);
+                AddPart(p, "ShieldSpike", GetCone6(), new Vector3(-0.305f, 0.58f, 0.165f), new Vector3(0f, -20f, 90f), new Vector3(0.10f, 0.16f, 0.10f), MatGhostViolet);
+                // Obsidian & violet rune battleaxe (+X/+Z)
+                AddPart(p, "AxeShaft", GetCyl6(), new Vector3(0.24f, 0.64f, 0.18f), new Vector3(36f, 0f, -6f), new Vector3(0.045f, 0.68f, 0.045f), MatObsidian);
+                AddPart(p, "AxeBlade", GetWedge(), new Vector3(0.26f, 0.88f, 0.36f), new Vector3(36f, 0f, -90f), new Vector3(0.24f, 0.22f, 0.05f), MatNecroPurpleArmor);
+                AddPart(p, "AxeEdgeGlow", GetBox(), new Vector3(0.27f, 0.92f, 0.44f), new Vector3(36f, 0f, 0f), new Vector3(0.04f, 0.20f, 0.04f), MatGhostViolet);
                 return 1.20f;
             }
             // R0 Skeleton: rusty spear/blade (+X) + tattered shield (-X)
@@ -516,13 +579,17 @@ namespace HommClone.Creatures
 
         private static float BuildNecroTier2Zombie(Transform p, int rank)
         {
-            // R0 Zombie, R1 Plague Zombie (green pustules), R2 Rot Zombie (blight ochre/green + twin hooks/cleaver)
-            Material flesh = (rank == 0) ? MatZombieFlesh : (rank == 1 ? MatPlagueFlesh : MatRotFlesh);
-            Material rag = (rank == 2) ? MatGraveCloth : MatRaggedBrown;
+            // R0 Zombie (olive corpse + brown rags),
+            // R1 Plague Zombie (Upgrade B: deep dark necrotic green flesh/rags + glowing pale-green pustules & eyes),
+            // R2 Rot Zombie (Upgrade C: blighted amethyst/violet purple flesh/cloth + glowing violet spurs & hook)
+            Material flesh = (rank == 0) ? MatZombieFlesh : (rank == 1 ? MatNecroDarkGreenFlesh : MatNecroPurpleFlesh);
+            Material rag = (rank == 0) ? MatRaggedBrown : (rank == 1 ? MatNecroDarkGreenCloth : MatNecroViolet);
+            Material legRag = (rank == 2) ? MatObsidian : rag;
+            Material cleaverMat = (rank == 0) ? MatRustIron : (rank == 1 ? MatNecroDarkGreenArmor : MatObsidian);
 
             // Hunched asymmetrical shambling legs & forward-leaning torso
-            AddPart(p, "LegL", GetCyl6(), new Vector3(-0.12f, 0.20f, -0.04f), new Vector3(-8f, 0f, 4f), new Vector3(0.14f, 0.40f, 0.14f), rag);
-            AddPart(p, "LegR", GetCyl6(), new Vector3(0.12f, 0.19f, 0.06f), new Vector3(12f, 0f, -4f), new Vector3(0.14f, 0.38f, 0.14f), rag);
+            AddPart(p, "LegL", GetCyl6(), new Vector3(-0.12f, 0.20f, -0.04f), new Vector3(-8f, 0f, 4f), new Vector3(0.14f, 0.40f, 0.14f), legRag);
+            AddPart(p, "LegR", GetCyl6(), new Vector3(0.12f, 0.19f, 0.06f), new Vector3(12f, 0f, -4f), new Vector3(0.14f, 0.38f, 0.14f), legRag);
             AddPart(p, "Torso", GetBox(), new Vector3(0.02f, 0.54f, 0.05f), new Vector3(22f, 4f, -8f), new Vector3(0.38f, 0.40f, 0.28f), flesh);
             AddPart(p, "TatteredCoat", GetBox(), new Vector3(0f, 0.42f, -0.02f), new Vector3(14f, 0f, 0f), new Vector3(0.36f, 0.28f, 0.26f), rag);
 
@@ -534,21 +601,28 @@ namespace HommClone.Creatures
             AddPart(p, "ArmR", GetCyl6(), new Vector3(0.24f, 0.58f, 0.14f), new Vector3(34f, 0f, -12f), new Vector3(0.12f, 0.38f, 0.12f), flesh);
 
             // Heavy meat cleaver / club (+X/+Z)
-            AddPart(p, "ClubShaft", GetCyl6(), new Vector3(0.26f, 0.52f, 0.30f), new Vector3(62f, 0f, -8f), new Vector3(0.055f, 0.44f, 0.055f), MatWood);
-            AddPart(p, "CleaverBlade", GetBox(), new Vector3(0.28f, 0.58f, 0.44f), new Vector3(62f, 0f, -8f), new Vector3(0.05f, 0.28f, 0.16f), MatRustIron);
+            AddPart(p, "ClubShaft", GetCyl6(), new Vector3(0.26f, 0.52f, 0.30f), new Vector3(62f, 0f, -8f), new Vector3(0.055f, 0.44f, 0.055f), (rank == 2) ? MatObsidian : MatWood);
+            AddPart(p, "CleaverBlade", GetBox(), new Vector3(0.28f, 0.58f, 0.44f), new Vector3(62f, 0f, -8f), new Vector3(0.05f, 0.28f, 0.16f), cleaverMat);
 
-            if (rank == 1) // Plague Zombie: glowing toxic pustules on hunch & shoulder
+            if (rank == 1) // Plague Zombie (Upgrade B): dark necrotic green flesh/shroud + vivid pale-green eyes, pustules & toxic cleaver edge
             {
-                AddPart(p, "Pustule1", GetLowSphere(), new Vector3(-0.14f, 0.84f, -0.02f), Vector3.zero, new Vector3(0.13f, 0.12f, 0.13f), MatNecroGreenGlow);
-                AddPart(p, "Pustule2", GetLowSphere(), new Vector3(0.16f, 0.76f, 0.04f), Vector3.zero, new Vector3(0.11f, 0.11f, 0.11f), MatNecroGreenGlow);
-                AddPart(p, "Pustule3", GetLowSphere(), new Vector3(-0.04f, 0.64f, 0.16f), Vector3.zero, new Vector3(0.10f, 0.10f, 0.10f), MatGold);
+                AddPart(p, "EyeL", GetOcta(), new Vector3(-0.01f, 0.86f, 0.27f), Vector3.zero, new Vector3(0.045f, 0.04f, 0.04f), MatNecroPaleGreenGlow);
+                AddPart(p, "EyeR", GetOcta(), new Vector3(0.08f, 0.85f, 0.27f), Vector3.zero, new Vector3(0.045f, 0.04f, 0.04f), MatNecroPaleGreenGlow);
+                AddPart(p, "Pustule1", GetLowSphere(), new Vector3(-0.14f, 0.84f, -0.02f), Vector3.zero, new Vector3(0.14f, 0.13f, 0.14f), MatNecroPaleGreenGlow);
+                AddPart(p, "Pustule2", GetLowSphere(), new Vector3(0.16f, 0.76f, 0.04f), Vector3.zero, new Vector3(0.12f, 0.12f, 0.12f), MatNecroPaleGreenGlow);
+                AddPart(p, "Pustule3", GetLowSphere(), new Vector3(-0.04f, 0.64f, 0.16f), Vector3.zero, new Vector3(0.11f, 0.11f, 0.11f), MatNecroPaleGreenGlow);
+                AddPart(p, "CleaverEdge", GetBox(), new Vector3(0.28f, 0.61f, 0.51f), new Vector3(62f, 0f, -8f), new Vector3(0.035f, 0.26f, 0.04f), MatNecroPaleGreenGlow);
                 return 1.06f;
             }
-            if (rank == 2) // Rot Zombie: exposed necrotic blight spurs + left meat hook
+            if (rank == 2) // Rot Zombie (Upgrade C): amethyst/violet purple blight spurs, glowing violet eyes, dark obsidian/violet meat hook
             {
-                AddPart(p, "BlightSpur1", GetCone6(), new Vector3(-0.14f, 0.82f, -0.04f), new Vector3(-16f, 0f, 22f), new Vector3(0.10f, 0.22f, 0.10f), MatNecroGreenGlow);
-                AddPart(p, "BlightSpur2", GetCone6(), new Vector3(0.06f, 0.84f, -0.08f), new Vector3(-22f, 0f, -14f), new Vector3(0.09f, 0.20f, 0.09f), MatBone);
-                AddPart(p, "LeftHook", GetScytheBlade(), new Vector3(-0.24f, 0.58f, 0.34f), new Vector3(12f, 0f, 12f), new Vector3(0.32f, 0.32f, 0.32f), MatRustIron);
+                AddPart(p, "EyeL", GetOcta(), new Vector3(-0.01f, 0.86f, 0.27f), Vector3.zero, new Vector3(0.048f, 0.042f, 0.042f), MatGhostViolet);
+                AddPart(p, "EyeR", GetOcta(), new Vector3(0.08f, 0.85f, 0.27f), Vector3.zero, new Vector3(0.048f, 0.042f, 0.042f), MatGhostViolet);
+                AddPart(p, "ShoulderGuard", GetBox(), new Vector3(-0.20f, 0.74f, 0.06f), new Vector3(12f, 0f, 18f), new Vector3(0.16f, 0.09f, 0.18f), MatNecroPurpleArmor);
+                AddPart(p, "BlightSpur1", GetCone6(), new Vector3(-0.14f, 0.82f, -0.04f), new Vector3(-16f, 0f, 22f), new Vector3(0.11f, 0.24f, 0.11f), MatGhostViolet);
+                AddPart(p, "BlightSpur2", GetCone6(), new Vector3(0.06f, 0.84f, -0.08f), new Vector3(-22f, 0f, -14f), new Vector3(0.10f, 0.22f, 0.10f), MatNecroPurpleBone);
+                AddPart(p, "CleaverGlow", GetBox(), new Vector3(0.28f, 0.61f, 0.51f), new Vector3(62f, 0f, -8f), new Vector3(0.035f, 0.26f, 0.04f), MatGhostViolet);
+                AddPart(p, "LeftHook", GetScytheBlade(), new Vector3(-0.24f, 0.58f, 0.34f), new Vector3(12f, 0f, 12f), new Vector3(0.34f, 0.34f, 0.34f), MatGhostViolet);
                 return 1.08f;
             }
             return 1.02f;
@@ -557,15 +631,16 @@ namespace HommClone.Creatures
         private static float BuildNecroTier3Ghost(Transform p, int rank)
         {
             // 1x1 Flyer: Hovering legless tattered shroud + wispy tail starting ~0.25m above local Y = 0
-            Material shroudMat = (rank == 0) ? MatGhostCyan : (rank == 1 ? MatGhostTeal : MatGhostViolet);
-            Material coreMat = (rank == 0) ? MatGhostCyan : (rank == 1 ? MatNecroGreenGlow : MatGhostViolet);
+            // R0 Ghost (cyan), R1 Spectre (Upgrade B: deep dark necrotic green + vivid pale-green scythe), R2 Poltergeist (Upgrade C: purple intact)
+            Material shroudMat = (rank == 0) ? MatGhostCyan : (rank == 1 ? MatSpectreDarkGreen : MatGhostViolet);
+            Material coreMat = (rank == 0) ? MatGhostCyan : (rank == 1 ? MatNecroPaleGreenGlow : MatGhostViolet);
 
             // Wispy curled tail hovering at Y = 0.25m..0.58m (clearly legless)
             AddPart(p, "WispTail", GetCone6(), new Vector3(0f, 0.58f, -0.04f), new Vector3(166f, 0f, 0f), new Vector3(0.36f, 0.34f, 0.34f), shroudMat);
             // Floating tattered torso & mantle
             AddPart(p, "ShroudBody", GetFrustum6(), new Vector3(0f, 0.52f, 0f), new Vector3(6f, 0f, 0f), new Vector3(0.46f, 0.50f, 0.40f), shroudMat);
             // Hooded cowl & hollow shadow face with glowing eyes
-            AddPart(p, "Cowl", GetCone6(), new Vector3(0f, 0.96f, -0.04f), new Vector3(-22f, 0f, 0f), new Vector3(0.36f, 0.36f, 0.38f), shroudMat);
+            AddPart(p, "Cowl", GetCone6(), new Vector3(0f, 0.96f, -0.04f), new Vector3(-22f, 0f, 0f), new Vector3(0.36f, 0.36f, 0.38f), (rank == 1) ? MatNecroDarkGreenCloth : shroudMat);
             AddPart(p, "ShadowFace", GetLowSphere(), new Vector3(0f, 1.06f, 0.04f), Vector3.zero, new Vector3(0.18f, 0.20f, 0.16f), MatObsidian);
             AddPart(p, "EyeL", GetOcta(), new Vector3(-0.045f, 1.08f, 0.12f), Vector3.zero, new Vector3(0.05f, 0.04f, 0.04f), coreMat);
             AddPart(p, "EyeR", GetOcta(), new Vector3(0.045f, 1.08f, 0.12f), Vector3.zero, new Vector3(0.05f, 0.04f, 0.04f), coreMat);
@@ -574,11 +649,12 @@ namespace HommClone.Creatures
             AddPart(p, "ArmL", GetCone6(), new Vector3(-0.22f, 0.86f, 0.10f), new Vector3(72f, -12f, 12f), new Vector3(0.11f, 0.38f, 0.11f), shroudMat);
             AddPart(p, "ArmR", GetCone6(), new Vector3(0.22f, 0.86f, 0.10f), new Vector3(72f, 12f, -12f), new Vector3(0.11f, 0.38f, 0.11f), shroudMat);
 
-            if (rank == 1) // Spectre: spectral curved sickle/scythe + eerie green chest wisps
+            if (rank == 1) // Spectre (Upgrade B): dark moss-green mantle + vivid pale-green core & spectral scythe
             {
-                AddPart(p, "CoreGlow", GetOcta(), new Vector3(0f, 0.82f, 0.14f), Vector3.zero, new Vector3(0.14f, 0.20f, 0.12f), MatNecroGreenGlow);
-                AddPart(p, "ScytheShaft", GetCyl6(), new Vector3(0.26f, 0.78f, 0.18f), new Vector3(26f, 0f, -8f), new Vector3(0.04f, 0.88f, 0.04f), MatObsidian);
-                AddPart(p, "ScytheBlade", GetScytheBlade(), new Vector3(0.28f, 1.18f, 0.36f), new Vector3(14f, 0f, -8f), new Vector3(0.55f, 0.55f, 0.55f), MatNecroGreenGlow);
+                AddPart(p, "DarkMantle", GetFrustum6(), new Vector3(0f, 0.80f, -0.02f), Vector3.zero, new Vector3(0.50f, 0.18f, 0.42f), MatNecroDarkGreenCloth);
+                AddPart(p, "CoreGlow", GetOcta(), new Vector3(0f, 0.82f, 0.14f), Vector3.zero, new Vector3(0.15f, 0.22f, 0.13f), MatNecroPaleGreenGlow);
+                AddPart(p, "ScytheShaft", GetCyl6(), new Vector3(0.26f, 0.78f, 0.18f), new Vector3(26f, 0f, -8f), new Vector3(0.04f, 0.88f, 0.04f), MatNecroDarkGreenArmor);
+                AddPart(p, "ScytheBlade", GetScytheBlade(), new Vector3(0.28f, 1.18f, 0.36f), new Vector3(14f, 0f, -8f), new Vector3(0.56f, 0.56f, 0.56f), MatNecroPaleGreenGlow);
                 return 1.38f;
             }
             if (rank == 2) // Poltergeist: violet orbiting shards + glowing spectral claws
@@ -596,37 +672,46 @@ namespace HommClone.Creatures
 
         private static float BuildNecroTier4Vampire(Transform p, int rank)
         {
-            // R0 Vampire (grounded, high-collared dark cape + rapier), R1 Vampire Lord & R2 Vampire Prince (hovering + wide bat-wing cloak + long sword)
+            // R0 Vampire (grounded, obsidian + crimson collar),
+            // R1 Vampire Lord (Upgrade B: dark necrotic green skin/armor/cloak + vivid pale-green eyes & rune accents),
+            // R2 Vampire Prince (Upgrade C: purple theme intact)
             bool isFlying = (rank >= 1);
             float liftY = (rank == 0) ? 0f : (rank == 1 ? 0.12f : 0.16f);
-            Material armorMat = (rank == 0) ? MatObsidian : (rank == 1 ? MatVampCrimson : MatNecroViolet);
-            Material trimMat = (rank == 2) ? MatSilver : MatGold;
+            Material armorMat = (rank == 0) ? MatObsidian : (rank == 1 ? MatNecroDarkGreenArmor : MatNecroViolet);
+            Material capeMat = (rank == 1) ? MatNecroDarkGreenCloth : MatObsidian;
+            Material collarMat = (rank == 1) ? MatNecroDarkGreenArmor : MatVampCrimson;
+            Material skinMat = (rank == 1) ? MatNecroDarkGreenBone : MatVampSkin;
+            Material eyeMat = (rank == 1) ? MatNecroPaleGreenGlow : MatRedEyeGlow;
+            Material trimMat = (rank == 0) ? MatGold : (rank == 1 ? MatNecroPaleGreenGlow : MatSilver);
 
             // Legs & aristocratic torso
-            AddPart(p, "LegL", GetCyl6(), new Vector3(-0.09f, 0.22f + liftY, 0f), Vector3.zero, new Vector3(0.11f, 0.44f, 0.11f), MatObsidian);
-            AddPart(p, "LegR", GetCyl6(), new Vector3(0.09f, 0.22f + liftY, 0f), Vector3.zero, new Vector3(0.11f, 0.44f, 0.11f), MatObsidian);
+            AddPart(p, "LegL", GetCyl6(), new Vector3(-0.09f, 0.22f + liftY, 0f), Vector3.zero, new Vector3(0.11f, 0.44f, 0.11f), (rank == 1) ? MatNecroDarkGreenArmor : MatObsidian);
+            AddPart(p, "LegR", GetCyl6(), new Vector3(0.09f, 0.22f + liftY, 0f), Vector3.zero, new Vector3(0.11f, 0.44f, 0.11f), (rank == 1) ? MatNecroDarkGreenArmor : MatObsidian);
             AddPart(p, "Torso", GetBox(), new Vector3(0f, 0.64f + liftY, 0f), Vector3.zero, new Vector3(0.32f, 0.42f, 0.22f), armorMat);
             AddPart(p, "ChestCrest", GetBox(), new Vector3(0f, 0.66f + liftY, 0.08f), Vector3.zero, new Vector3(0.14f, 0.24f, 0.10f), trimMat);
 
             // Sweeping dark cloak + iconic high gothic pointed collar
-            AddPart(p, "CapeBack", GetFrustum6(), new Vector3(0f, 0.08f + liftY, -0.10f), new Vector3(-10f, 0f, 0f), new Vector3(0.52f, 0.80f, 0.24f), MatObsidian);
-            AddPart(p, "HighCollarL", GetWedge(), new Vector3(-0.16f, 0.98f + liftY, -0.06f), new Vector3(-16f, 18f, 20f), new Vector3(0.06f, 0.28f, 0.20f), MatVampCrimson);
-            AddPart(p, "HighCollarR", GetWedge(), new Vector3(0.16f, 0.98f + liftY, -0.06f), new Vector3(-16f, -18f, -20f), new Vector3(0.06f, 0.28f, 0.20f), MatVampCrimson);
+            AddPart(p, "CapeBack", GetFrustum6(), new Vector3(0f, 0.08f + liftY, -0.10f), new Vector3(-10f, 0f, 0f), new Vector3(0.52f, 0.80f, 0.24f), capeMat);
+            AddPart(p, "HighCollarL", GetWedge(), new Vector3(-0.16f, 0.98f + liftY, -0.06f), new Vector3(-16f, 18f, 20f), new Vector3(0.06f, 0.28f, 0.20f), collarMat);
+            AddPart(p, "HighCollarR", GetWedge(), new Vector3(0.16f, 0.98f + liftY, -0.06f), new Vector3(-16f, -18f, -20f), new Vector3(0.06f, 0.28f, 0.20f), collarMat);
 
-            // Pale gaunt vampire head + glowing crimson eyes
-            AddPart(p, "Head", GetLowSphere(), new Vector3(0f, 0.98f + liftY, 0.02f), Vector3.zero, new Vector3(0.20f, 0.23f, 0.21f), MatVampSkin);
+            // Gaunt vampire head + glowing eyes
+            AddPart(p, "Head", GetLowSphere(), new Vector3(0f, 0.98f + liftY, 0.02f), Vector3.zero, new Vector3(0.20f, 0.23f, 0.21f), skinMat);
             AddPart(p, "Hair", GetCone6(), new Vector3(0f, 1.04f + liftY, -0.04f), new Vector3(-34f, 0f, 0f), new Vector3(0.22f, 0.18f, 0.24f), MatObsidian);
-            AddPart(p, "EyeL", GetOcta(), new Vector3(-0.045f, 1.00f + liftY, 0.11f), Vector3.zero, new Vector3(0.04f, 0.035f, 0.035f), MatRedEyeGlow);
-            AddPart(p, "EyeR", GetOcta(), new Vector3(0.045f, 1.00f + liftY, 0.11f), Vector3.zero, new Vector3(0.04f, 0.035f, 0.035f), MatRedEyeGlow);
+            AddPart(p, "EyeL", GetOcta(), new Vector3(-0.045f, 1.00f + liftY, 0.11f), Vector3.zero, new Vector3(0.045f, 0.04f, 0.04f), eyeMat);
+            AddPart(p, "EyeR", GetOcta(), new Vector3(0.045f, 1.00f + liftY, 0.11f), Vector3.zero, new Vector3(0.045f, 0.04f, 0.04f), eyeMat);
 
-            if (isFlying) // Vampire Lord & Vampire Prince: wide bat-wing cloak (fits <= 0.78m) + long sword
+            if (isFlying) // Vampire Lord (dark necrotic green) & Vampire Prince (purple intact)
             {
-                Material wingMem = (rank == 1) ? MatVampCrimson : MatNecroViolet;
+                Material wingMem = (rank == 1) ? MatSpectreDarkGreen : MatNecroViolet;
+                Material pauldronMat = (rank == 1) ? MatNecroDarkGreenArmor : trimMat;
+                Material swordBlade = (rank == 1) ? MatNecroPaleGreenGlow : MatSilver;
+                Material swordHilt = (rank == 1) ? MatNecroDarkGreenArmor : MatVampCrimson;
                 AddPart(p, "BatCloakL", GetBatWingLeft(), new Vector3(-0.12f, 0.78f + liftY, -0.08f), new Vector3(6f, 18f, -6f), new Vector3(0.36f, 0.44f, 0.36f), wingMem);
                 AddPart(p, "BatCloakR", GetBatWingRight(), new Vector3(0.12f, 0.78f + liftY, -0.08f), new Vector3(6f, -18f, 6f), new Vector3(0.36f, 0.44f, 0.36f), wingMem);
-                AddPart(p, "PauldronL", GetLowSphere(), new Vector3(-0.22f, 0.82f + liftY, 0f), Vector3.zero, new Vector3(0.16f, 0.15f, 0.18f), trimMat);
-                AddPart(p, "PauldronR", GetLowSphere(), new Vector3(0.22f, 0.82f + liftY, 0f), Vector3.zero, new Vector3(0.16f, 0.15f, 0.18f), trimMat);
-                AddSwordAssembly(p, new Vector3(0.24f, 0.62f + liftY, 0.18f), new Vector3(42f, 0f, -8f), 0.66f, 0.07f, MatSilver, MatVampCrimson);
+                AddPart(p, "PauldronL", GetLowSphere(), new Vector3(-0.22f, 0.82f + liftY, 0f), Vector3.zero, new Vector3(0.16f, 0.15f, 0.18f), pauldronMat);
+                AddPart(p, "PauldronR", GetLowSphere(), new Vector3(0.22f, 0.82f + liftY, 0f), Vector3.zero, new Vector3(0.16f, 0.15f, 0.18f), pauldronMat);
+                AddSwordAssembly(p, new Vector3(0.24f, 0.62f + liftY, 0.18f), new Vector3(42f, 0f, -8f), 0.66f, 0.07f, swordBlade, swordHilt);
 
                 if (rank == 2) // Vampire Prince royal circlet crown
                 {
@@ -644,9 +729,11 @@ namespace HommClone.Creatures
         private static float BuildNecroTier5Lich(Transform p, int rank)
         {
             // 2x2 Large Ranged/Caster: Floating robed necromancer over carved dark-stone rune dais, crowned skull, tall skull-topped staff with glowing orb
-            Material robeMat = (rank == 0) ? MatGraveCloth : (rank == 1 ? MatObsidian : MatNecroViolet);
-            Material trimMat = (rank == 0) ? MatBronze : MatGold;
-            Material orbMat = (rank == 2) ? MatGhostCyan : MatNecroGreenGlow;
+            // R0 Lich (gravecloth + bronze), R1 Archlich (Upgrade B: dark necrotic green robes/bone + pale-green glow), R2 Lich Master (Upgrade C: purple intact)
+            Material robeMat = (rank == 0) ? MatGraveCloth : (rank == 1 ? MatNecroDarkGreenCloth : MatNecroViolet);
+            Material trimMat = (rank == 0) ? MatBronze : (rank == 1 ? MatNecroDarkGreenArmor : MatGold);
+            Material skullMat = (rank == 1) ? MatNecroDarkGreenBone : MatBone;
+            Material orbMat = (rank == 0) ? MatNecroGreenGlow : (rank == 1 ? MatNecroPaleGreenGlow : MatGhostCyan);
 
             // Carved hexagonal dark-stone necromantic dais grounded strictly at Y = 0
             AddPart(p, "DaisBase", GetFrustum6(), new Vector3(0f, 0f, 0f), Vector3.zero, new Vector3(1.16f, 0.18f, 1.16f), MatDarkStone);
@@ -657,12 +744,12 @@ namespace HommClone.Creatures
             // Tall floating necromancer robes + wide ritual shoulder mantle
             AddPart(p, "LichSkirt", GetFrustum6(), new Vector3(0f, floatY, 0f), Vector3.zero, new Vector3(0.76f, 0.78f, 0.66f), robeMat);
             AddPart(p, "LichTorso", GetBox(), new Vector3(0f, 0.92f + floatY, 0f), Vector3.zero, new Vector3(0.46f, 0.44f, 0.32f), robeMat);
-            AddPart(p, "LichStole", GetBox(), new Vector3(0f, 0.72f + floatY, 0.14f), Vector3.zero, new Vector3(0.18f, 0.72f, 0.12f), trimMat);
+            AddPart(p, "LichStole", GetBox(), new Vector3(0f, 0.72f + floatY, 0.14f), Vector3.zero, new Vector3(0.18f, 0.72f, 0.12f), (rank == 1) ? MatNecroPaleGreenGlow : trimMat);
             AddPart(p, "MantleL", GetWedge(), new Vector3(-0.34f, 1.12f + floatY, -0.02f), new Vector3(0f, 0f, 24f), new Vector3(0.24f, 0.18f, 0.34f), trimMat);
             AddPart(p, "MantleR", GetWedge(), new Vector3(0.34f, 1.12f + floatY, -0.02f), new Vector3(0f, 0f, -24f), new Vector3(0.24f, 0.18f, 0.34f), trimMat);
 
             // Crowned skull head
-            AddPart(p, "Skull", GetLowSphere(), new Vector3(0f, 1.30f + floatY, 0.03f), Vector3.zero, new Vector3(0.26f, 0.28f, 0.26f), MatBone);
+            AddPart(p, "Skull", GetLowSphere(), new Vector3(0f, 1.30f + floatY, 0.03f), Vector3.zero, new Vector3(0.26f, 0.28f, 0.26f), skullMat);
             AddPart(p, "EyeL", GetOcta(), new Vector3(-0.06f, 1.32f + floatY, 0.15f), Vector3.zero, new Vector3(0.055f, 0.045f, 0.04f), orbMat);
             AddPart(p, "EyeR", GetOcta(), new Vector3(0.06f, 1.32f + floatY, 0.15f), Vector3.zero, new Vector3(0.055f, 0.045f, 0.04f), orbMat);
             // Tall necromancer crown (taller & richer on Archlich / Lich Master)
@@ -670,14 +757,15 @@ namespace HommClone.Creatures
             AddPart(p, "Crown", GetCone6(), new Vector3(0f, 1.38f + floatY, 0f), Vector3.zero, new Vector3(0.30f, crownH, 0.30f), trimMat);
 
             // Tall skull-topped staff (+X/+Z) with glowing death-cloud orb
-            AddPart(p, "StaffShaft", GetCyl6(), new Vector3(0.38f, 0.78f + floatY, 0.20f), new Vector3(14f, 0f, -6f), new Vector3(0.065f, 1.38f, 0.065f), MatObsidian);
-            AddPart(p, "StaffSkull", GetLowSphere(), new Vector3(0.44f, 1.44f + floatY, 0.36f), Vector3.zero, new Vector3(0.18f, 0.18f, 0.18f), MatBone);
+            AddPart(p, "StaffShaft", GetCyl6(), new Vector3(0.38f, 0.78f + floatY, 0.20f), new Vector3(14f, 0f, -6f), new Vector3(0.065f, 1.38f, 0.065f), (rank == 1) ? MatNecroDarkGreenArmor : MatObsidian);
+            AddPart(p, "StaffSkull", GetLowSphere(), new Vector3(0.44f, 1.44f + floatY, 0.36f), Vector3.zero, new Vector3(0.18f, 0.18f, 0.18f), skullMat);
             AddPart(p, "StaffOrb", GetOcta(), new Vector3(0.45f, 1.62f + floatY, 0.38f), Vector3.zero, new Vector3(0.22f, 0.24f, 0.22f), orbMat);
 
-            if (rank == 1) // Archlich: floating necromantic tome (-X) + collar horns
+            if (rank == 1) // Archlich (Upgrade B): floating dark-green necromantic tome (-X) + vivid pale-green crown rune
             {
-                AddPart(p, "Grimoire", GetBox(), new Vector3(-0.42f, 0.98f + floatY, 0.22f), new Vector3(24f, 20f, -12f), new Vector3(0.24f, 0.08f, 0.30f), MatObsidian);
-                AddPart(p, "GrimoireGlow", GetOcta(), new Vector3(-0.42f, 1.12f + floatY, 0.22f), Vector3.zero, new Vector3(0.14f, 0.16f, 0.14f), MatNecroGreenGlow);
+                AddPart(p, "CrownRune", GetCyl8(), new Vector3(0f, 1.40f + floatY, 0f), Vector3.zero, new Vector3(0.31f, 0.055f, 0.31f), MatNecroPaleGreenGlow);
+                AddPart(p, "Grimoire", GetBox(), new Vector3(-0.42f, 0.98f + floatY, 0.22f), new Vector3(24f, 20f, -12f), new Vector3(0.24f, 0.08f, 0.30f), MatNecroDarkGreenArmor);
+                AddPart(p, "GrimoireGlow", GetOcta(), new Vector3(-0.42f, 1.12f + floatY, 0.22f), Vector3.zero, new Vector3(0.15f, 0.18f, 0.15f), MatNecroPaleGreenGlow);
                 return 1.94f;
             }
             if (rank == 2) // Lich Master: twin orbiting cyan soul crystals + horned crown
@@ -694,9 +782,10 @@ namespace HommClone.Creatures
         private static float BuildNecroTier6Wight(Transform p, int rank)
         {
             // 2x2 Large Melee: Tall armored spectral reaper, hooded cowl, tattered cloak, curved war scythe / howling aura blades (Banshee)
-            Material cloakMat = (rank == 0) ? MatGraveCloth : (rank == 1 ? MatObsidian : MatNecroViolet);
-            Material armorMat = (rank == 0) ? MatRustIron : (rank == 1 ? MatObsidian : MatSilver);
-            Material glowMat = (rank == 2) ? MatGhostViolet : MatNecroGreenGlow;
+            // R0 Wight (gravecloth + rust iron), R1 Wraith (Upgrade B: dark necrotic green cloak/armor + pale-green glow), R2 Banshee (Upgrade C: purple intact)
+            Material cloakMat = (rank == 0) ? MatGraveCloth : (rank == 1 ? MatNecroDarkGreenCloth : MatNecroViolet);
+            Material armorMat = (rank == 0) ? MatRustIron : (rank == 1 ? MatNecroDarkGreenArmor : MatSilver);
+            Material glowMat = (rank == 0) ? MatNecroGreenGlow : (rank == 1 ? MatNecroPaleGreenGlow : MatGhostViolet);
 
             // Wide sweeping tattered reaper cloak grounded near Y = 0.02
             AddPart(p, "CloakBase", GetFrustum6(), new Vector3(0f, 0.02f, -0.04f), Vector3.zero, new Vector3(0.96f, 0.94f, 0.82f), cloakMat);
@@ -725,15 +814,15 @@ namespace HommClone.Creatures
             }
 
             // Wight / Wraith: massive curved two-handed war scythe (+X/+Z)
-            Material bladeMat = (rank == 1) ? MatNecroGreenGlow : MatSilver;
-            AddPart(p, "ScytheShaft", GetCyl6(), new Vector3(0.34f, 0.96f, 0.24f), new Vector3(24f, 0f, -8f), new Vector3(0.065f, 1.66f, 0.065f), MatObsidian);
+            Material bladeMat = (rank == 1) ? MatNecroPaleGreenGlow : MatSilver;
+            AddPart(p, "ScytheShaft", GetCyl6(), new Vector3(0.34f, 0.96f, 0.24f), new Vector3(24f, 0f, -8f), new Vector3(0.065f, 1.66f, 0.065f), (rank == 1) ? MatNecroDarkGreenArmor : MatObsidian);
             AddPart(p, "ScytheBlade", GetScytheBlade(), new Vector3(0.38f, 1.68f, 0.54f), new Vector3(14f, 0f, -8f), new Vector3(1.05f, 1.05f, 1.05f), bladeMat);
 
-            if (rank == 1) // Wraith: glowing emerald chest core + horned hood crown
+            if (rank == 1) // Wraith (Upgrade B): glowing pale-green chest core + dark necrotic green bone horns
             {
-                AddPart(p, "ChestCore", GetOcta(), new Vector3(0f, 1.14f, 0.20f), Vector3.zero, new Vector3(0.18f, 0.24f, 0.14f), MatNecroGreenGlow);
-                AddPart(p, "WraithHornL", GetCone6(), new Vector3(-0.18f, 1.66f, 0.02f), new Vector3(12f, 0f, 34f), new Vector3(0.09f, 0.28f, 0.09f), MatObsidian);
-                AddPart(p, "WraithHornR", GetCone6(), new Vector3(0.18f, 1.66f, 0.02f), new Vector3(12f, 0f, -34f), new Vector3(0.09f, 0.28f, 0.09f), MatObsidian);
+                AddPart(p, "ChestCore", GetOcta(), new Vector3(0f, 1.14f, 0.20f), Vector3.zero, new Vector3(0.20f, 0.26f, 0.15f), MatNecroPaleGreenGlow);
+                AddPart(p, "WraithHornL", GetCone6(), new Vector3(-0.18f, 1.66f, 0.02f), new Vector3(12f, 0f, 34f), new Vector3(0.09f, 0.28f, 0.09f), MatNecroDarkGreenBone);
+                AddPart(p, "WraithHornR", GetCone6(), new Vector3(0.18f, 1.66f, 0.02f), new Vector3(12f, 0f, -34f), new Vector3(0.09f, 0.28f, 0.09f), MatNecroDarkGreenBone);
                 return 1.96f;
             }
             return 1.88f;
@@ -742,9 +831,10 @@ namespace HommClone.Creatures
         private static float BuildNecroTier7Dragon(Transform p, int rank)
         {
             // 2x2 Large Flyer: Skeletal rearing undead dragon with segmented spine, ribcage, horned skull, jaw, tail, wide bat wings
-            Material boneMat = (rank == 0) ? MatBone : (rank == 1 ? MatCharBone : MatGhostBone);
-            Material wingMat = (rank == 0) ? MatWingDark : (rank == 1 ? MatGhostTeal : MatGhostViolet);
-            Material glowMat = (rank == 0) ? MatNecroGreenGlow : (rank == 1 ? MatNecroGreenGlow : MatGhostCyan);
+            // R0 Bone Dragon (ivory bone + dark wings), R1 Spectral Dragon (Upgrade B: dark necrotic green bone/wings + pale-green glow), R2 Ghost Dragon (Upgrade C: purple intact)
+            Material boneMat = (rank == 0) ? MatBone : (rank == 1 ? MatNecroDarkGreenBone : MatGhostBone);
+            Material wingMat = (rank == 0) ? MatWingDark : (rank == 1 ? MatSpectreDarkGreen : MatGhostViolet);
+            Material glowMat = (rank == 0) ? MatNecroGreenGlow : (rank == 1 ? MatNecroPaleGreenGlow : MatGhostCyan);
 
             float hoverY = 0.14f;
 
