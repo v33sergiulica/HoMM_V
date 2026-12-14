@@ -130,7 +130,12 @@ namespace HommClone.Heroes
             int finalDamage = target.CalculateRealDamage(rawDamage, target.Defense);
             
             // Apply damage
+            int countBefore = target.Count;
             target.TakeDamage(finalDamage);
+            int kills = Mathf.Max(0, countBefore - target.Count);
+            string killSuffix = kills > 0 ? $" ({kills} slain)" : "";
+            UI.BattleUIManager.LogCombatEvent(
+                $"{UI.BattleUIManager.FormatParticipantTag(heroName, playerIndex)} strikes {UI.BattleUIManager.FormatParticipantTag(target.Name, target.PlayerIndex)} for <b>{finalDamage}</b> dmg{killSuffix}.");
 
             // Spawn floating text in gold color
             var uiManager = FindFirstObjectByType<UI.BattleUIManager>();

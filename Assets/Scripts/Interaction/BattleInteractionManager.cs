@@ -266,12 +266,13 @@ namespace HommClone.Interaction
                     return;
                 }
             }
-            else if (activeUnit.PlayerIndex == 2)
+            else
             {
                 var aiManager = FindFirstObjectByType<AI.BattleAIManager>();
-                if (aiManager != null && aiManager.AIEnabled)
+                if (aiManager != null && aiManager.IsPlayerControlledByAI(activeUnit.PlayerIndex))
                 {
                     ClearHighlights();
+                    if (_uiManager != null) _uiManager.HideHoverTooltip();
                     return;
                 }
             }

@@ -46,12 +46,17 @@ namespace HommClone.Spells
             var uiManager = FindFirstObjectByType<UI.BattleUIManager>();
 
             // Apply damage to all units in the 3x3 area
+            HashSet<CreatureStack> hitTargets = new HashSet<CreatureStack>();
+            int totalKills = 0;
             foreach (var pos in targetPositions)
             {
                 CreatureStack victim = gridManager.GetCreatureAt(pos);
                 if (victim != null && !victim.IsDead && !victim.IsHero)
                 {
+                    int countBefore = victim.Count;
                     victim.TakeDamage(spellDamage);
+                    totalKills += Mathf.Max(0, countBefore - victim.Count);
+                    hitTargets.Add(victim);
 
                     if (uiManager != null)
                     {
@@ -62,6 +67,14 @@ namespace HommClone.Spells
                         );
                     }
                 }
+            }
+
+            if (hitTargets.Count > 0)
+            {
+                string targetPlural = hitTargets.Count == 1 ? "target" : "targets";
+                string killSuffix = totalKills > 0 ? $", {totalKills} slain" : "";
+                UI.BattleUIManager.LogCombatEvent(
+                    $"{UI.BattleUIManager.FormatParticipantTag(caster.Name, caster.PlayerIndex)} casts <color=#FF7733>Fireball</color> ({hitTargets.Count} {targetPlural}, <b>{spellDamage}</b> dmg{killSuffix}).");
             }
         }
     }

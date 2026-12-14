@@ -27,7 +27,12 @@ namespace HommClone.Spells
             Debug.Log($"[Spell Cast] {caster.Name} casts Ice Bolt on {target.gameObject.name}. SpellPower: {caster.SpellPower}, Mastery: {mastery}, Damage: {spellDamage}");
             
             // Apply damage directly
+            int countBefore = target.Count;
             target.TakeDamage(spellDamage);
+            int kills = Mathf.Max(0, countBefore - target.Count);
+            string killSuffix = kills > 0 ? $" ({kills} slain)" : "";
+            UI.BattleUIManager.LogCombatEvent(
+                $"{UI.BattleUIManager.FormatParticipantTag(caster.Name, caster.PlayerIndex)} casts <color={UI.MedievalUITheme.HexAzure}>Ice Bolt</color> on {UI.BattleUIManager.FormatParticipantTag(target.Name, target.PlayerIndex)} for <b>{spellDamage}</b> dmg{killSuffix}.");
 
             // Spawn floating text in a nice ice blue/cyan color
             var uiManager = FindFirstObjectByType<UI.BattleUIManager>();

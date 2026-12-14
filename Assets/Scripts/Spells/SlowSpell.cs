@@ -49,6 +49,8 @@ namespace HommClone.Spells
             {
                 uiManager.SpawnDamageText(target.transform.position + Vector3.up * 1.8f, $"Slowed!\n<color=#c080ff><size=75%>-{initiativeReduction:F1} Initiative</size></color>", new Color(0.75f, 0.5f, 1f));
             }
+            UI.BattleUIManager.LogCombatEvent(
+                $"{UI.BattleUIManager.FormatParticipantTag(caster.Name, caster.PlayerIndex)} casts <color=#C080FF>Slow</color> on {UI.BattleUIManager.FormatParticipantTag(target.Name, target.PlayerIndex)} (-{initiativeReduction:F1} Init, {duration} rnds).");
         }
     }
 }

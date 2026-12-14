@@ -43,6 +43,8 @@ namespace HommClone.Creatures
         private static Material _sharedBadgeBgMatP2;
         private static Texture2D _sharedBadgePillTexP1;
         private static Texture2D _sharedBadgePillTexP2;
+        private static Material _sharedBadgeTextSourceMat;
+        private static Material _sharedBadgeTextMat;
 
         private Transform _stackBadgeBgTransform;
         private float _badgeGroundLocalY = -0.50f;
@@ -389,18 +391,20 @@ namespace HommClone.Creatures
                 boxCol.center = new Vector3(0f, localGroundY + colliderH * 0.5f, 0f);
             }
 
-            // Position and style stackSizeText cleanly at the unit's low-left (P1) or low-right (P2) foot corner
+            // Position and style stackSizeText cleanly directly over the unit's bottom team ring rim
             if (stackSizeText != null)
             {
-                stackSizeText.color = new Color(0.98f, 0.96f, 0.90f, 1f);
+                stackSizeText.color = Color.white;
                 stackSizeText.fontStyle = FontStyles.Bold;
-                stackSizeText.fontSize = 2.75f;
+                stackSizeText.fontSize = 3.65f;
+                stackSizeText.extraPadding = true;
                 stackSizeText.alignment = TextAlignmentOptions.Center;
                 stackSizeText.textWrappingMode = TextWrappingModes.NoWrap;
                 stackSizeText.overflowMode = TextOverflowModes.Overflow;
-                stackSizeText.transform.localPosition = new Vector3(0f, _badgeGroundLocalY + 0.14f, 0f);
+                stackSizeText.transform.localPosition = new Vector3(0f, _badgeGroundLocalY + 0.24f, 0f);
                 stackSizeText.gameObject.SetActive(!IsDead);
 
+                ConfigureStackBadgeTextMaterial();
                 EnsureStackBadgeBackground();
                 UpdateVisualLabels();
 
@@ -410,6 +414,43 @@ namespace HommClone.Creatures
                     UpdateStackBadgeBillboard(cam);
                 }
             }
+        }
+
+        private void ConfigureStackBadgeTextMaterial()
+        {
+            if (stackSizeText == null) return;
+
+            Material baseMat = stackSizeText.fontSharedMaterial;
+            if (baseMat != null && baseMat != _sharedBadgeTextMat)
+            {
+                if (_sharedBadgeTextMat == null || _sharedBadgeTextSourceMat != baseMat)
+                {
+                    _sharedBadgeTextSourceMat = baseMat;
+                    _sharedBadgeTextMat = new Material(baseMat)
+                    {
+                        name = "Mat_StackBadgeTMP_CrispWhite",
+                        renderQueue = 3085
+                    };
+
+                    if (_sharedBadgeTextMat.HasProperty(ShaderUtilities.ID_FaceColor))
+                    {
+                        _sharedBadgeTextMat.SetColor(ShaderUtilities.ID_FaceColor, Color.white);
+                    }
+                    if (_sharedBadgeTextMat.HasProperty(ShaderUtilities.ID_OutlineWidth))
+                    {
+                        _sharedBadgeTextMat.EnableKeyword("OUTLINE_ON");
+                        _sharedBadgeTextMat.SetFloat(ShaderUtilities.ID_OutlineWidth, 0.14f);
+                    }
+                    if (_sharedBadgeTextMat.HasProperty(ShaderUtilities.ID_OutlineColor))
+                    {
+                        _sharedBadgeTextMat.SetColor(ShaderUtilities.ID_OutlineColor, new Color32(8, 10, 14, 255));
+                    }
+                }
+
+                stackSizeText.fontSharedMaterial = _sharedBadgeTextMat;
+            }
+
+            stackSizeText.sortingOrder = 10;
         }
 
         private void EnsureStackBadgeBackground()
@@ -454,6 +495,7 @@ namespace HommClone.Creatures
                 bgRenderer.sharedMaterial = GetSharedBadgeBgMaterial(playerIndex);
                 bgRenderer.shadowCastingMode = ShadowCastingMode.Off;
                 bgRenderer.receiveShadows = false;
+                bgRenderer.sortingOrder = 5;
             }
         }
 
@@ -466,8 +508,8 @@ namespace HommClone.Creatures
             if (_stackBadgeBgTransform == null) return;
 
             int digits = (count > 0) ? Mathf.Max(1, count.ToString().Length) : 4;
-            float pillWidth = 0.25f + digits * 0.14f;
-            _stackBadgeBgTransform.localScale = new Vector3(pillWidth, 0.29f, 1f);
+            float pillWidth = 0.30f + digits * 0.19f;
+            _stackBadgeBgTransform.localScale = new Vector3(pillWidth, 0.38f, 1f);
         }
 
         private static Material GetSharedBadgeBgMaterial(int pIndex)
@@ -480,14 +522,14 @@ namespace HommClone.Creatures
                     {
                         _sharedBadgePillTexP2 = BuildBadgePillTexture(
                             "Tex_StackBadgePill_P2",
-                            fillColor: new Color(0.20f, 0.05f, 0.06f, 0.90f),
-                            borderColor: new Color(0.96f, 0.28f, 0.24f, 0.98f));
+                            fillColor: new Color(0.20f, 0.04f, 0.05f, 0.95f),
+                            borderColor: new Color(1.00f, 0.34f, 0.28f, 1.00f));
                     }
                     _sharedBadgeBgMatP2 = MaterialUtils.CreateURPTransparentUnlitMaterial(
                         "Mat_StackBadgeBg_P2",
                         Color.white,
                         mainTex: _sharedBadgePillTexP2,
-                        renderQueue: 3075);
+                        renderQueue: 3080);
                 }
                 return _sharedBadgeBgMatP2;
             }
@@ -498,30 +540,30 @@ namespace HommClone.Creatures
                 {
                     _sharedBadgePillTexP1 = BuildBadgePillTexture(
                         "Tex_StackBadgePill_P1",
-                        fillColor: new Color(0.05f, 0.10f, 0.23f, 0.90f),
-                        borderColor: new Color(0.26f, 0.62f, 1.00f, 0.98f));
+                        fillColor: new Color(0.04f, 0.09f, 0.22f, 0.95f),
+                        borderColor: new Color(0.34f, 0.70f, 1.00f, 1.00f));
                 }
                 _sharedBadgeBgMatP1 = MaterialUtils.CreateURPTransparentUnlitMaterial(
                     "Mat_StackBadgeBg_P1",
                     Color.white,
                     mainTex: _sharedBadgePillTexP1,
-                    renderQueue: 3075);
+                    renderQueue: 3080);
             }
             return _sharedBadgeBgMatP1;
         }
 
         private static Texture2D BuildBadgePillTexture(string texName, Color fillColor, Color borderColor)
         {
-            const int w = 64;
-            const int h = 32;
+            const int w = 128;
+            const int h = 64;
             Texture2D tex = new Texture2D(w, h, TextureFormat.RGBA32, false, false);
             tex.name = texName;
             tex.wrapMode = TextureWrapMode.Clamp;
             tex.filterMode = FilterMode.Bilinear;
 
             Color[] pixels = new Color[w * h];
-            float cornerR = 9f;
-            float borderW = 3.2f;
+            float cornerR = 18f;
+            float borderW = 5.5f;
 
             for (int y = 0; y < h; y++)
             {
@@ -838,6 +880,8 @@ namespace HommClone.Creatures
                     {
                         uiManager.SpawnDamageText(transform.position + Vector3.up * 2.2f, "Good Luck!", new Color(0.2f, 0.9f, 1f));
                     }
+                    UI.BattleUIManager.LogCombatEvent(
+                        $"{UI.BattleUIManager.FormatParticipantTag(Name, playerIndex)} rolls <color={UI.MedievalUITheme.HexGold}>Good Luck</color>! (2x damage)");
                 }
             }
             else if (luckScore < 0)
@@ -852,6 +896,8 @@ namespace HommClone.Creatures
                     {
                         uiManager.SpawnDamageText(transform.position + Vector3.up * 2.2f, "Bad Luck!", new Color(0.8f, 0.3f, 0.1f));
                     }
+                    UI.BattleUIManager.LogCombatEvent(
+                        $"{UI.BattleUIManager.FormatParticipantTag(Name, playerIndex)} suffers <color={UI.MedievalUITheme.HexCrimson}>Bad Luck</color>! (0.5x damage)");
                 }
             }
 
@@ -972,6 +1018,8 @@ namespace HommClone.Creatures
                 _defendBonusAmount = amount;
                 AddDefenseBonus(amount);
                 Debug.Log($"[CreatureStack] {gameObject.name} defends. Added +{amount} defense (Total: {Defense}).");
+                UI.BattleUIManager.LogCombatEvent(
+                    $"{UI.BattleUIManager.FormatParticipantTag(Name, playerIndex)} defends (+{amount} Defense).");
             }
         }
 
@@ -1556,7 +1604,12 @@ namespace HommClone.Creatures
 
                 int finalDamage = CalculateRealDamage(rawDamage, target.Defense);
                 Debug.Log($"[Melee Attack] {gameObject.name} (Player {playerIndex}) attacks {target.gameObject.name} (Player {target.PlayerIndex}). Raw: {rawDamage}, Final: {finalDamage}");
+                int targetCountBefore = target.Count;
                 target.TakeDamage(finalDamage);
+                int kills = Mathf.Max(0, targetCountBefore - target.Count);
+                string killSuffix = kills > 0 ? $" ({kills} slain)" : "";
+                UI.BattleUIManager.LogCombatEvent(
+                    $"{UI.BattleUIManager.FormatParticipantTag(Name, playerIndex)} strikes {UI.BattleUIManager.FormatParticipantTag(target.Name, target.PlayerIndex)} for <b>{finalDamage}</b> dmg{killSuffix}.");
 
                 // 3. Handle Retaliation if target survives
                 if (target != null && !target.IsDead)
@@ -1720,7 +1773,12 @@ namespace HommClone.Creatures
 
                 int finalDamage = CalculateRealDamage(rawDamage, target.Defense);
                 Debug.Log($"[Ranged Attack] {gameObject.name} shoots {target.gameObject.name} (No Retaliation). Final Damage: {finalDamage}");
+                int targetCountBefore = target.Count;
                 target.TakeDamage(finalDamage);
+                int kills = Mathf.Max(0, targetCountBefore - target.Count);
+                string killSuffix = kills > 0 ? $" ({kills} slain)" : "";
+                UI.BattleUIManager.LogCombatEvent(
+                    $"{UI.BattleUIManager.FormatParticipantTag(Name, playerIndex)} shoots {UI.BattleUIManager.FormatParticipantTag(target.Name, target.PlayerIndex)} for <b>{finalDamage}</b> dmg{killSuffix}.");
 
                 // 4. Wait briefly for numbers to float up
                 yield return new WaitForSeconds(1.8f);
@@ -1779,7 +1837,12 @@ namespace HommClone.Creatures
             int finalDamage = CalculateRealDamage(rawDamage, attacker.Defense);
 
             Debug.Log($"[Retaliation] {gameObject.name} strikes back at {attacker.gameObject.name} for {finalDamage} damage!");
+            int attackerCountBefore = attacker.Count;
             attacker.TakeDamage(finalDamage);
+            int retalKills = Mathf.Max(0, attackerCountBefore - attacker.Count);
+            string retalKillSuffix = retalKills > 0 ? $" ({retalKills} slain)" : "";
+            UI.BattleUIManager.LogCombatEvent(
+                $"{UI.BattleUIManager.FormatParticipantTag(Name, playerIndex)} retaliates against {UI.BattleUIManager.FormatParticipantTag(attacker.Name, attacker.PlayerIndex)} for <b>{finalDamage}</b> dmg{retalKillSuffix}.");
 
             // Vanguard Valor Perk: Troops gain positive morale bonus on retaliation (+33 ATB)
             if (Morale > 0 && HasHeroSpecialPerk("vanguard_valor") && !hasHadVanguardRetaliationThisRound)
@@ -1795,10 +1858,12 @@ namespace HommClone.Creatures
                     Debug.Log($"[Vanguard Valor] {gameObject.name} got Good Morale on Retaliation! ATB increased by +33 (Current ATB: {this.atb}).");
 
                     string vText = "Vanguard Valor!\n<color=#44ff88><size=75%>+33 ATB</size></color>";
+                    string vLogNote = "";
                     if (HasHeroSpecialPerk("fervent_strike"))
                     {
                         AddFerventAttackBonus(3);
                         vText += "\n<color=#ffaa33><size=75%>+3 Attack (Fervent Strike)</size></color>";
+                        vLogNote = ", +3 Atk";
                         Debug.Log($"[Vanguard Valor + Fervent Strike] {gameObject.name} gained +3 Attack on Retaliation Morale!");
                     }
 
@@ -1807,6 +1872,8 @@ namespace HommClone.Creatures
                     {
                         uiManager.SpawnDamageText(transform.position + Vector3.up * 2.2f, vText, new Color(0.2f, 1f, 0.4f));
                     }
+                    UI.BattleUIManager.LogCombatEvent(
+                        $"{UI.BattleUIManager.FormatParticipantTag(Name, playerIndex)} triggers <color={UI.MedievalUITheme.HexEmerald}>Vanguard Valor</color>! (+33 ATB{vLogNote})");
                 }
             }
 
@@ -2013,12 +2080,22 @@ namespace HommClone.Creatures
             Vector3 flatForward = Vector3.ProjectOnPlane(cam.transform.forward, Vector3.up);
             flatForward = flatForward.sqrMagnitude > 0.0001f ? flatForward.normalized : Vector3.forward;
 
-            Vector3 groundAnchor = transform.position + Vector3.up * (_badgeGroundLocalY + 0.15f);
-            float lateralOffset = IsLarge ? 0.62f : 0.34f;
-            float forwardPull = IsLarge ? 0.56f : 0.32f;
+            float rimRadius = IsLarge ? 0.74f : 0.36f;
+            float lateral = rimRadius * 0.74f;
+            float forwardPull = rimRadius * 0.67f;
             float sideSign = (PlayerIndex == 2) ? 1f : -1f;
 
-            stackSizeText.transform.position = groundAnchor + flatRight * (sideSign * lateralOffset) - flatForward * forwardPull;
+            Vector3 ringRimPoint = transform.position
+                + Vector3.up * (_badgeGroundLocalY + 0.028f)
+                + flatRight * (sideSign * lateral)
+                - flatForward * forwardPull;
+
+            float pullTowardCam = Mathf.Clamp(
+                (0.24f - 0.028f) / Mathf.Max(0.35f, -cam.transform.forward.y),
+                0.22f,
+                0.55f);
+
+            stackSizeText.transform.position = ringRimPoint - cam.transform.forward * pullTowardCam;
             stackSizeText.transform.rotation = cam.transform.rotation;
         }
     }

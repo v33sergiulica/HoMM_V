@@ -112,6 +112,20 @@ namespace HommClone.Turns
                 Debug.Log($"[Setup] Layout: {(_isVerticalLayout ? "VERTICAL (10-tile Z edges)" : "HORIZONTAL (X edges)")}, Player 1 LOW INDEX, Player 2 HIGH INDEX.");
             }
 
+            // Resolve PvP vs PvE / Quick Duel AI mode BEFORE spawning sideline heroes
+            var gameData = HommClone.World.GameDataManager.GetOrCreateInstance();
+            var net = Network.GameNetManager.Instance;
+            bool isLanConnected = net != null && net.IsConnected;
+            if (gameData != null)
+            {
+                bool isQuickDuelVsAI = !isLanConnected && gameData.gameMode == GameDataManager.GameMode.QuickDuel;
+                if (isQuickDuelVsAI)
+                {
+                    gameData.isPvPBattle = false;
+                }
+                _isPVP = gameData.isPvPBattle;
+            }
+
             SpawnSidelineHeroes();
 
             // Auto-gather available creatures from existing stacks in the scene if list is empty
@@ -128,10 +142,8 @@ namespace HommClone.Turns
             }
 
             // Check if entering battle from a World Map encounter or with Hero Army
-            var gameData = HommClone.World.GameDataManager.GetOrCreateInstance();
             if (gameData != null)
             {
-                _isPVP = gameData.isPvPBattle;
                 gameData.InitializeStarterArmies(availableCreatures);
 
                 bool hasPendingBattle = gameData.pendingBattleEnemyArmy != null && gameData.pendingBattleEnemyArmy.Count > 0;
@@ -189,7 +201,7 @@ namespace HommClone.Turns
                     }
                     else
                     {
-                        // PvE Combat: Left side is Active Hero, Right side is AI Monster
+                        // PvE / Quick Duel vs AI Combat: Left side is Active Hero, Right side is AI Enemy
                         if (hasHeroArmy)
                         {
                             foreach (var slot in activeHeroForBattle.army)
@@ -205,6 +217,17 @@ namespace HommClone.Turns
                         if (hasPendingBattle)
                         {
                             foreach (var slot in gameData.pendingBattleEnemyArmy)
+                            {
+                                if (slot != null && slot.creatureData != null && slot.count > 0)
+                                {
+                                    _p2DraftedTypes.Add(slot.creatureData);
+                                    _p2DraftedCounts.Add(slot.count);
+                                }
+                            }
+                        }
+                        else if (gameData.gameMode == GameDataManager.GameMode.QuickDuel && gameData.player2Hero != null && gameData.player2Hero.army != null)
+                        {
+                            foreach (var slot in gameData.player2Hero.army)
                             {
                                 if (slot != null && slot.creatureData != null && slot.count > 0)
                                 {
@@ -1479,12 +1502,14 @@ namespace HommClone.Turns
             }
 
             // Sidelined Heroes (P1 and P2)
+            var combatGameData = World.GameDataManager.Instance;
+            bool registerP2Hero = _isPVP || (combatGameData != null && combatGameData.gameMode == GameDataManager.GameMode.QuickDuel && combatGameData.player2Hero != null);
             if (_sidelineHeroP1 != null)
             {
                 _sidelineHeroP1.gameObject.SetActive(true);
                 if (_turnManager != null) _turnManager.RegisterParticipant(_sidelineHeroP1);
             }
-            if (_sidelineHeroP2 != null && _isPVP)
+            if (_sidelineHeroP2 != null && registerP2Hero)
             {
                 _sidelineHeroP2.gameObject.SetActive(true);
                 if (_turnManager != null) _turnManager.RegisterParticipant(_sidelineHeroP2);
@@ -2077,8 +2102,9 @@ namespace HommClone.Turns
                 Debug.Log($"[Hero Stats Applied] Left Sideline Hero '{p1Hero.Name}' stats set from '{leftHeroData.heroName}' (with Artifacts) -> Attack: {p1Hero.Attack}, Defense: {p1Hero.Defense}, Morale: {p1Hero.Morale}, Luck: {p1Hero.Luck}, Known Spells: {p1Hero.Spells.Count}");
             }
 
-            // Spawn Player 2 Hero 3D Object on the upper-right flank ONLY in PVP mode
-            if (p2Hero == null && _isPVP)
+            // Spawn Player 2 Hero 3D Object on the upper-right flank in PVP mode or Quick Duel Arena
+            bool shouldSpawnP2Hero = _isPVP || (gameData != null && gameData.gameMode == GameDataManager.GameMode.QuickDuel && rightHeroData != null);
+            if (p2Hero == null && shouldSpawnP2Hero)
             {
                 GameObject p2Obj = new GameObject("Player2_Hero3D");
                 p2Obj.transform.position = p2HeroPos;

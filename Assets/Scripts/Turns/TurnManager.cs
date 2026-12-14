@@ -23,6 +23,9 @@ namespace HommClone.Turns
 
         private List<ITimelineParticipant> activeParticipants = new List<ITimelineParticipant>();
         private ITimelineParticipant _activeParticipant;
+        private readonly List<BattleStackSnapshot> _initialStackSnapshots = new List<BattleStackSnapshot>();
+        private Heroes.Hero _participatingHeroP1;
+        private Heroes.Hero _participatingHeroP2;
 
         public ITimelineParticipant ActiveUnit => _activeParticipant;
         
@@ -30,6 +33,16 @@ namespace HommClone.Turns
         public CreatureStack ActiveStack => _activeParticipant as CreatureStack;
         public List<CreatureStack> ActiveStacks => activeParticipants.OfType<CreatureStack>().ToList();
         public List<ITimelineParticipant> ActiveParticipants => activeParticipants;
+        public IReadOnlyList<BattleStackSnapshot> InitialStackSnapshots => _initialStackSnapshots;
+
+        public Heroes.Hero GetParticipatingHero(int playerIndex)
+        {
+            if (playerIndex == 1) return _participatingHeroP1;
+            if (playerIndex == 2) return _participatingHeroP2;
+            return null;
+        }
+
+        public bool HasParticipatingHero(int playerIndex) => GetParticipatingHero(playerIndex) != null;
 
         public event System.Action OnTurnChanged;
 
@@ -83,7 +96,28 @@ namespace HommClone.Turns
         public void ClearParticipants()
         {
             activeParticipants.Clear();
+            _initialStackSnapshots.Clear();
+            _participatingHeroP1 = null;
+            _participatingHeroP2 = null;
             _activeParticipant = null;
+        }
+
+        /// <summary>
+        /// Builds a per-stack casualty breakdown for the specified player using the battle-start snapshot.
+        /// </summary>
+        public List<BattleStackCasualty> BuildCasualtyReport(int playerIndex)
+        {
+            List<BattleStackCasualty> report = new List<BattleStackCasualty>();
+            for (int i = 0; i < _initialStackSnapshots.Count; i++)
+            {
+                BattleStackSnapshot snap = _initialStackSnapshots[i];
+                if (snap == null || snap.PlayerIndex != playerIndex || snap.Data == null) continue;
+
+                int surviving = (snap.StackRef != null && !snap.StackRef.IsDead) ? Mathf.Max(0, snap.StackRef.Count) : 0;
+                int lost = Mathf.Clamp(snap.InitialCount - surviving, 0, snap.InitialCount);
+                report.Add(new BattleStackCasualty(snap.Data, snap.InitialCount, surviving, lost));
+            }
+            return report;
         }
 
         /// <summary>
@@ -282,9 +316,24 @@ namespace HommClone.Turns
                 return;
             }
 
-            // Find heroes to link to friendly troops
+            // Find heroes to link to friendly troops and record real participating Heroes per side
             List<Heroes.Hero> heroes = activeParticipants.OfType<Heroes.Hero>().Where(h => h != null).ToList();
             List<CreatureStack> troops = activeParticipants.OfType<CreatureStack>().Where(s => s != null).ToList();
+
+            _participatingHeroP1 = heroes.Find(h => h.PlayerIndex == 1);
+            _participatingHeroP2 = heroes.Find(h => h.PlayerIndex == 2);
+
+            // Snapshot starting stacks before combat begins so wiped stacks remain in Post-Battle Summary
+            _initialStackSnapshots.Clear();
+            for (int i = 0; i < troops.Count; i++)
+            {
+                CreatureStack troop = troops[i];
+                if (troop != null && troop.Data != null && troop.Count > 0)
+                {
+                    _initialStackSnapshots.Add(new BattleStackSnapshot(troop, troop.Data, troop.PlayerIndex, troop.Count));
+                }
+            }
+
             foreach (var hero in heroes)
             {
                 int hOwner = hero.PlayerIndex;
@@ -332,10 +381,11 @@ namespace HommClone.Turns
 
                 var manager = HommClone.World.GameDataManager.GetOrCreateInstance();
                 bool isPvP = manager != null && manager.isPvPBattle;
+                bool isQuickDuel = manager != null && manager.gameMode == HommClone.World.GameDataManager.GameMode.QuickDuel;
                 int activePlayerIdx = manager != null ? manager.activePlayerIndex : 1;
 
                 string winner;
-                if (isPvP)
+                if (isPvP || isQuickDuel)
                 {
                     winner = p1Alive ? "Player 1" : (p2Alive ? "Player 2" : "No one");
                 }
@@ -430,6 +480,8 @@ namespace HommClone.Turns
                         {
                             uiManager.SpawnDamageText(activeStack.transform.position + Vector3.up * 2.2f, "Bad Morale!", new Color(1f, 0.2f, 0.2f));
                         }
+                        UI.BattleUIManager.LogCombatEvent(
+                            $"{UI.BattleUIManager.FormatParticipantTag(activeStack.Name, activeStack.PlayerIndex)} suffers <color={UI.MedievalUITheme.HexCrimson}>Bad Morale</color>! (Turn delayed)");
 
                         // Clear defend bonus and tick effects
                         activeStack.OnTurnStart();
@@ -469,16 +521,19 @@ namespace HommClone.Turns
                     Debug.Log($"[Good Morale] {activeStack.gameObject.name} got Good Morale! ATB set to 50.");
 
                     string text = "Good Morale!";
+                    string perkNote = "";
                     if (activeStack.LastAction == CreatureStack.StackLastActionType.Attack && activeStack.HasHeroSpecialPerk("fervent_strike"))
                     {
                         activeStack.AddFerventAttackBonus(3);
                         text += "\n<color=#ffaa33><size=75%>+3 Attack (Fervent Strike)</size></color>";
+                        perkNote = ", +3 Atk";
                         Debug.Log($"[Fervent Strike] {activeStack.Name} gained +3 Attack until next turn!");
                     }
                     else if (activeStack.LastAction == CreatureStack.StackLastActionType.Move && activeStack.HasHeroSpecialPerk("momentum_of_victory"))
                     {
                         activeStack.AddMomentumSpeedBonus(2);
                         text += "\n<color=#33ccff><size=75%>+2 Speed (Momentum of Victory)</size></color>";
+                        perkNote = ", +2 Spd";
                         Debug.Log($"[Momentum of Victory] {activeStack.Name} gained +2 Speed until next turn!");
                     }
 
@@ -487,6 +542,8 @@ namespace HommClone.Turns
                     {
                         uiManager.SpawnDamageText(activeStack.transform.position + Vector3.up * 2.2f, text, new Color(0.2f, 1f, 0.2f));
                     }
+                    UI.BattleUIManager.LogCombatEvent(
+                        $"{UI.BattleUIManager.FormatParticipantTag(activeStack.Name, activeStack.PlayerIndex)} triggers <color={UI.MedievalUITheme.HexEmerald}>Good Morale</color>! (+50 ATB{perkNote})");
 
                     AdvanceTimeToNextTurn();
                     return;
@@ -514,6 +571,9 @@ namespace HommClone.Turns
                     return;
                 }
             }
+
+            UI.BattleUIManager.LogCombatEvent(
+                $"{UI.BattleUIManager.FormatParticipantTag(_activeParticipant.Name, _activeParticipant.PlayerIndex)} waits.");
 
             _activeParticipant.ATB = 50f;
             AdvanceTimeToNextTurn();
@@ -549,10 +609,12 @@ namespace HommClone.Turns
                         Debug.Log($"[Good Morale] {stack.gameObject.name} got Good Morale on Defend! ATB set to 50.");
 
                         string text = "Good Morale!";
+                        string perkNote = "";
                         if (stack.HasHeroSpecialPerk("rallying_defense"))
                         {
                             stack.AddRallyingDefenseBonus(6);
                             text += "\n<color=#44ccff><size=75%>+6 Defense (Rallying Defense)</size></color>";
+                            perkNote = ", +6 Def";
                             Debug.Log($"[Rallying Defense] {stack.Name} gained +6 Defense until next turn!");
                         }
 
@@ -561,11 +623,18 @@ namespace HommClone.Turns
                         {
                             uiManager.SpawnDamageText(stack.transform.position + Vector3.up * 2.2f, text, new Color(0.2f, 1f, 0.2f));
                         }
+                        UI.BattleUIManager.LogCombatEvent(
+                            $"{UI.BattleUIManager.FormatParticipantTag(stack.Name, stack.PlayerIndex)} triggers <color={UI.MedievalUITheme.HexEmerald}>Good Morale</color>! (+50 ATB{perkNote})");
 
                         AdvanceTimeToNextTurn();
                         return;
                     }
                 }
+            }
+            else if (_activeParticipant is Heroes.Hero hero)
+            {
+                UI.BattleUIManager.LogCombatEvent(
+                    $"{UI.BattleUIManager.FormatParticipantTag(hero.Name, hero.PlayerIndex)} holds position.");
             }
             
             _activeParticipant.ATB = 0f;
@@ -669,6 +738,38 @@ namespace HommClone.Turns
                 initiative = p.Initiative;
                 playerIndex = p.PlayerIndex;
             }
+        }
+    }
+
+    public class BattleStackSnapshot
+    {
+        public CreatureStack StackRef { get; }
+        public CreatureData Data { get; }
+        public int PlayerIndex { get; }
+        public int InitialCount { get; }
+
+        public BattleStackSnapshot(CreatureStack stackRef, CreatureData data, int playerIndex, int initialCount)
+        {
+            StackRef = stackRef;
+            Data = data;
+            PlayerIndex = playerIndex;
+            InitialCount = initialCount;
+        }
+    }
+
+    public class BattleStackCasualty
+    {
+        public CreatureData Data { get; }
+        public int InitialCount { get; }
+        public int SurvivingCount { get; }
+        public int LostCount { get; }
+
+        public BattleStackCasualty(CreatureData data, int initialCount, int survivingCount, int lostCount)
+        {
+            Data = data;
+            InitialCount = initialCount;
+            SurvivingCount = survivingCount;
+            LostCount = lostCount;
         }
     }
 }

@@ -34,6 +34,95 @@ namespace HommClone.AI
         private BattleInteractionManager _interactionManager;
         private GridManager _gridManager;
         private Coroutine _aiTurnCoroutine;
+        private bool _autoCombatForPlayer1 = false;
+        private bool _aiActionCommitted = false;
+        private int _aiTurnToken = 0;
+
+        public bool IsAutoCombatEnabled => _autoCombatForPlayer1;
+
+        public bool IsAutoCombatAllowed()
+        {
+            if (!aiEnabled) return false;
+
+            var net = Network.GameNetManager.Instance;
+            if (net != null && net.IsConnected) return false;
+
+            var setup = BattleSetupManager.Instance ?? FindFirstObjectByType<BattleSetupManager>();
+            if (setup != null)
+            {
+                if (setup.CurrentState != BattleSetupManager.SetupState.Combat) return false;
+                if (setup.IsPVP) return false;
+            }
+            else
+            {
+                var gdm = World.GameDataManager.Instance;
+                if (gdm != null && gdm.isPvPBattle && gdm.gameMode != World.GameDataManager.GameMode.QuickDuel)
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        public bool IsPlayerControlledByAI(int playerIndex)
+        {
+            if (!IsAutoCombatAllowed()) return false;
+            return (playerIndex == 2) || (playerIndex == 1 && _autoCombatForPlayer1);
+        }
+
+        public void SetAutoCombatForPlayer1(bool enabled)
+        {
+            if (!IsAutoCombatAllowed())
+            {
+                _autoCombatForPlayer1 = false;
+                return;
+            }
+
+            bool wasEnabled = _autoCombatForPlayer1;
+            _autoCombatForPlayer1 = enabled;
+
+            if (_turnManager == null) _turnManager = FindFirstObjectByType<TurnManager>();
+            if (_interactionManager == null) _interactionManager = FindFirstObjectByType<BattleInteractionManager>();
+            var uiManager = FindFirstObjectByType<UI.BattleUIManager>();
+
+            if (_autoCombatForPlayer1)
+            {
+                if (_interactionManager != null)
+                {
+                    _interactionManager.CancelSpellTargeting();
+                }
+                if (uiManager != null)
+                {
+                    uiManager.HideSpellBook();
+                }
+
+                if (!wasEnabled)
+                {
+                    UI.BattleUIManager.LogCombatEvent($"<color={UI.MedievalUITheme.HexGold}>Auto-Combat enabled</color> for Player 1.");
+                }
+
+                if (_turnManager != null &&
+                    _turnManager.ActiveUnit != null &&
+                    !_turnManager.ActiveUnit.IsDead &&
+                    IsPlayerControlledByAI(_turnManager.ActiveUnit.PlayerIndex) &&
+                    _aiTurnCoroutine == null &&
+                    !_aiActionCommitted &&
+                    (_interactionManager == null || !_interactionManager.IsBusy))
+                {
+                    _aiTurnCoroutine = StartCoroutine(PlayAITurnCoroutine());
+                }
+            }
+            else if (wasEnabled)
+            {
+                UI.BattleUIManager.LogCombatEvent($"<color={UI.MedievalUITheme.HexMuted}>Auto-Combat disabled</color> -- manual control will resume.");
+            }
+
+            if (uiManager != null)
+            {
+                uiManager.RefreshUI();
+            }
+        }
 
         private enum AIActionType
         {
@@ -76,305 +165,365 @@ namespace HommClone.AI
 
         private void HandleTurnChanged()
         {
-            if (!aiEnabled) return;
-            if (_turnManager == null || _turnManager.ActiveUnit == null) return;
+            if (_turnManager == null) _turnManager = FindFirstObjectByType<TurnManager>();
+            if (_interactionManager == null) _interactionManager = FindFirstObjectByType<BattleInteractionManager>();
 
-            // If it is Player 2's turn, trigger the AI decision loop after a delay
-            if (_turnManager.ActiveUnit.PlayerIndex == 2 && !_turnManager.ActiveUnit.IsDead)
+            if (_turnManager == null || _turnManager.ActiveUnit == null)
             {
-                if (_aiTurnCoroutine != null) StopCoroutine(_aiTurnCoroutine);
+                _autoCombatForPlayer1 = false;
+                return;
+            }
+
+            if (!IsAutoCombatAllowed())
+            {
+                _autoCombatForPlayer1 = false;
+                return;
+            }
+
+            // Trigger AI for Player 2 (always in PvE) or Player 1 (when Auto-Combat is enabled)
+            if (IsPlayerControlledByAI(_turnManager.ActiveUnit.PlayerIndex) && !_turnManager.ActiveUnit.IsDead)
+            {
+                if (_aiActionCommitted || _aiTurnCoroutine != null) return;
                 _aiTurnCoroutine = StartCoroutine(PlayAITurnCoroutine());
+            }
+        }
+
+        private void ClearTurnExecutionState(int turnToken)
+        {
+            if (_aiTurnToken == turnToken)
+            {
+                _aiActionCommitted = false;
+                _aiTurnCoroutine = null;
+                if (_interactionManager != null)
+                {
+                    _interactionManager.IsBusy = false;
+                }
+            }
+        }
+
+        private void FinishAITurn(int turnToken)
+        {
+            ClearTurnExecutionState(turnToken);
+            if (_turnManager != null)
+            {
+                _turnManager.ExecuteAction();
+            }
+        }
+
+        private void AbortBeforeCommit(int turnToken)
+        {
+            ClearTurnExecutionState(turnToken);
+            var uiManager = FindFirstObjectByType<UI.BattleUIManager>();
+            if (uiManager != null)
+            {
+                uiManager.RefreshUI();
             }
         }
 
         private IEnumerator PlayAITurnCoroutine()
         {
+            int turnToken = ++_aiTurnToken;
+            _aiActionCommitted = false;
+
             // Lock interaction manager so the player cannot click during AI thinking/moving
             if (_interactionManager != null)
             {
                 _interactionManager.IsBusy = true;
             }
 
-            // Wait 1.0 second to simulate natural decision-making and show the state
-            yield return new WaitForSeconds(1.0f);
-
-            ITimelineParticipant activeUnit = _turnManager.ActiveUnit;
-            if (activeUnit == null || activeUnit.IsDead || activeUnit.PlayerIndex != 2)
+            try
             {
-                if (_interactionManager != null) _interactionManager.IsBusy = false;
-                yield break;
-            }
-
-            if (activeUnit is Heroes.Hero hero)
-            {
-                Debug.Log($"[AI Hero] Thinking for active Hero: {hero.Name} (Player 2)...");
-                // Select a random enemy troop stack to strike directly
-                var targets = _turnManager.ActiveStacks.Where(s => s.PlayerIndex == 1 && !s.IsDead).ToList();
-                if (targets.Count > 0)
+                // Brief natural delay (snappier when P1 Auto-Combat is active); abort immediately if toggled OFF
+                float thinkDelay = _autoCombatForPlayer1 ? 0.45f : 1.0f;
+                float elapsed = 0f;
+                while (elapsed < thinkDelay)
                 {
-                    CreatureStack target = targets[Random.Range(0, targets.Count)];
-                    yield return StartCoroutine(hero.DirectAttackCoroutine(target, () =>
+                    ITimelineParticipant pendingUnit = _turnManager != null ? _turnManager.ActiveUnit : null;
+                    if (pendingUnit == null || pendingUnit.IsDead || !IsPlayerControlledByAI(pendingUnit.PlayerIndex))
                     {
-                        if (_interactionManager != null) _interactionManager.IsBusy = false;
-                        _turnManager.ExecuteAction();
-                    }));
-                }
-                else
-                {
-                    if (_interactionManager != null) _interactionManager.IsBusy = false;
-                    _turnManager.ExecuteAction();
-                }
-                yield break;
-            }
-
-            CreatureStack activeStack = activeUnit as CreatureStack;
-            if (activeStack == null || activeStack.IsDead || activeStack.PlayerIndex != 2)
-            {
-                if (_interactionManager != null) _interactionManager.IsBusy = false;
-                yield break;
-            }
-
-            Debug.Log($"[AI] Thinking for active stack: {activeStack.gameObject.name} (Player 2)...");
-
-            // 1. Gather all active enemies (Player 1)
-            List<CreatureStack> enemies = new List<CreatureStack>();
-            foreach (var stack in _turnManager.ActiveStacks)
-            {
-                if (stack != null && !stack.IsDead && stack.PlayerIndex == 1)
-                {
-                    enemies.Add(stack);
-                }
-            }
-
-            if (enemies.Count == 0)
-            {
-                Debug.Log("[AI] No active enemies found.");
-                if (_interactionManager != null) _interactionManager.IsBusy = false;
-                _turnManager.ExecuteAction();
-                yield break;
-            }
-
-            // --- MINIMAX SEARCH ENGINE INTEGRATION (ASYNC NON-BLOCKING THREAD) ---
-            if (useMinimax)
-            {
-                VirtualBattleState initialState = BuildVirtualBattleState();
-                MinimaxSettings settings = new MinimaxSettings
-                {
-                    maxThinkingTimeSeconds = this.maxThinkingTimeSeconds,
-                    directAttackBonus = this.directAttackBonus,
-                    weightKillShot = this.weightKillShot,
-                    weightBlockShooters = this.weightBlockShooters,
-                    weightRetaliationPenalty = this.weightRetaliationPenalty,
-                    allowKitingWhenAttackAvailable = this.allowKitingWhenAttackAvailable
-                };
-
-                MinimaxAction bestMinimaxAction = null;
-                bool isMinimaxCompleted = false;
-                int activeStackId = activeStack.GetInstanceID();
-
-                // Launch Minimax calculation asynchronously on background thread to keep UI & Camera 60 FPS responsive!
-                System.Threading.Tasks.Task.Run(() =>
-                {
-                    try
-                    {
-                        bestMinimaxAction = MinimaxSearchEngine.FindBestAction(initialState, activeStackId, settings, null);
+                        AbortBeforeCommit(turnToken);
+                        yield break;
                     }
-                    catch (System.Exception ex)
-                    {
-                        Debug.LogError($"[AI Minimax Async Exception] {ex.Message}");
-                    }
-                    finally
-                    {
-                        isMinimaxCompleted = true;
-                    }
-                });
-
-                // Yield control to main Unity loop so player can pan camera, click UI & interact smoothly
-                while (!isMinimaxCompleted)
-                {
+                    elapsed += Time.deltaTime;
                     yield return null;
                 }
 
-                if (bestMinimaxAction != null)
+                ITimelineParticipant activeUnit = _turnManager != null ? _turnManager.ActiveUnit : null;
+                if (activeUnit == null || activeUnit.IsDead || !IsPlayerControlledByAI(activeUnit.PlayerIndex))
                 {
-                    yield return StartCoroutine(ExecuteMinimaxActionCoroutine(activeStack, bestMinimaxAction));
+                    AbortBeforeCommit(turnToken);
                     yield break;
                 }
-            }
 
-            // 2. Evaluate all candidate actions
-            List<AICandidateAction> candidates = new List<AICandidateAction>();
+                int actingPlayerIndex = activeUnit.PlayerIndex;
 
-            // Option A: Ranged Attack (if can shoot)
-            if (activeStack.CanShoot())
-            {
+                if (activeUnit is Heroes.Hero hero)
+                {
+                    Debug.Log($"[AI Hero] Thinking for active Hero: {hero.Name} (Player {actingPlayerIndex})...");
+                    var targets = _turnManager.ActiveStacks.Where(s => s != null && s.PlayerIndex != actingPlayerIndex && !s.IsDead).ToList();
+                    _aiActionCommitted = true;
+                    if (targets.Count > 0)
+                    {
+                        CreatureStack target = targets[Random.Range(0, targets.Count)];
+                        yield return StartCoroutine(hero.DirectAttackCoroutine(target, null));
+                    }
+                    FinishAITurn(turnToken);
+                    yield break;
+                }
+
+                CreatureStack activeStack = activeUnit as CreatureStack;
+                if (activeStack == null || activeStack.IsDead || !IsPlayerControlledByAI(activeStack.PlayerIndex))
+                {
+                    AbortBeforeCommit(turnToken);
+                    yield break;
+                }
+
+                Debug.Log($"[AI] Thinking for active stack: {activeStack.gameObject.name} (Player {actingPlayerIndex})...");
+
+                // 1. Gather all active opposing stacks
+                List<CreatureStack> enemies = new List<CreatureStack>();
+                foreach (var stack in _turnManager.ActiveStacks)
+                {
+                    if (stack != null && !stack.IsDead && stack.PlayerIndex != actingPlayerIndex)
+                    {
+                        enemies.Add(stack);
+                    }
+                }
+
+                if (enemies.Count == 0)
+                {
+                    Debug.Log("[AI] No active enemies found.");
+                    _aiActionCommitted = true;
+                    FinishAITurn(turnToken);
+                    yield break;
+                }
+
+                // --- MINIMAX SEARCH ENGINE INTEGRATION (ASYNC NON-BLOCKING THREAD) ---
+                if (useMinimax)
+                {
+                    VirtualBattleState initialState = BuildVirtualBattleState();
+                    MinimaxSettings settings = new MinimaxSettings
+                    {
+                        maxThinkingTimeSeconds = this.maxThinkingTimeSeconds,
+                        directAttackBonus = this.directAttackBonus,
+                        weightKillShot = this.weightKillShot,
+                        weightBlockShooters = this.weightBlockShooters,
+                        weightRetaliationPenalty = this.weightRetaliationPenalty,
+                        allowKitingWhenAttackAvailable = this.allowKitingWhenAttackAvailable
+                    };
+
+                    MinimaxAction bestMinimaxAction = null;
+                    bool isMinimaxCompleted = false;
+                    int activeStackId = activeStack.GetInstanceID();
+
+                    // Launch Minimax calculation asynchronously on background thread to keep UI & Camera 60 FPS responsive!
+                    System.Threading.Tasks.Task.Run(() =>
+                    {
+                        try
+                        {
+                            bestMinimaxAction = MinimaxSearchEngine.FindBestAction(initialState, activeStackId, settings, null);
+                        }
+                        catch (System.Exception ex)
+                        {
+                            Debug.LogError($"[AI Minimax Async Exception] {ex.Message}");
+                        }
+                        finally
+                        {
+                            isMinimaxCompleted = true;
+                        }
+                    });
+
+                    // Yield control to main Unity loop so player can pan camera, click UI & toggle Auto-Combat smoothly
+                    while (!isMinimaxCompleted)
+                    {
+                        yield return null;
+                    }
+
+                    // If player toggled Auto-Combat OFF while Minimax was thinking on P1's turn, hand back manual control cleanly
+                    if (activeStack == null || activeStack.IsDead || !ReferenceEquals(_turnManager.ActiveUnit, activeStack) || !IsPlayerControlledByAI(activeStack.PlayerIndex))
+                    {
+                        AbortBeforeCommit(turnToken);
+                        yield break;
+                    }
+
+                    if (bestMinimaxAction != null)
+                    {
+                        _aiActionCommitted = true;
+                        yield return StartCoroutine(ExecuteMinimaxActionCoroutine(activeStack, bestMinimaxAction));
+                        FinishAITurn(turnToken);
+                        yield break;
+                    }
+                }
+
+                // Re-check before committing utility fallback action
+                if (activeStack == null || activeStack.IsDead || !ReferenceEquals(_turnManager.ActiveUnit, activeStack) || !IsPlayerControlledByAI(activeStack.PlayerIndex))
+                {
+                    AbortBeforeCommit(turnToken);
+                    yield break;
+                }
+
+                // 2. Evaluate all candidate actions
+                List<AICandidateAction> candidates = new List<AICandidateAction>();
+
+                // Option A: Ranged Attack (if can shoot)
+                if (activeStack.CanShoot())
+                {
+                    foreach (var enemy in enemies)
+                    {
+                        float score = EvaluateRangedScore(activeStack, enemy);
+                        candidates.Add(new AICandidateAction
+                        {
+                            actionType = AIActionType.RangedAttack,
+                            target = enemy,
+                            score = score
+                        });
+                    }
+                }
+
+                if (_gridManager == null)
+                {
+                    _gridManager = FindFirstObjectByType<GridManager>();
+                }
+
+                // Option B: Melee Attack (from reachable adjacent tiles, supporting 1x1 and 2x2 footprints)
+                var reachable = _gridManager.GetReachableTiles(
+                    activeStack.GridPosition,
+                    activeStack.Speed,
+                    activeStack.Data.IsFlying,
+                    activeStack.IsLarge
+                );
+
+                // Include current position in reachable tiles
+                if (!reachable.ContainsKey(activeStack.GridPosition))
+                {
+                    reachable[activeStack.GridPosition] = new List<Vector2Int>();
+                }
+
+                int minOffset = activeStack.IsLarge ? -2 : -1;
                 foreach (var enemy in enemies)
                 {
-                    float score = EvaluateRangedScore(activeStack, enemy);
-                    candidates.Add(new AICandidateAction
+                    HashSet<Vector2Int> seenAttackOrigins = new HashSet<Vector2Int>();
+                    foreach (var tTile in enemy.GetOccupiedTiles())
                     {
-                        actionType = AIActionType.RangedAttack,
-                        target = enemy,
-                        score = score
-                    });
-                }
-            }
-
-            if (_gridManager == null)
-            {
-                _gridManager = FindFirstObjectByType<GridManager>();
-            }
-
-            // Option B: Melee Attack (from reachable adjacent tiles, supporting 1x1 and 2x2 footprints)
-            var reachable = _gridManager.GetReachableTiles(
-                activeStack.GridPosition,
-                activeStack.Speed,
-                activeStack.Data.IsFlying,
-                activeStack.IsLarge
-            );
-
-            // Include current position in reachable tiles
-            if (!reachable.ContainsKey(activeStack.GridPosition))
-            {
-                reachable[activeStack.GridPosition] = new List<Vector2Int>();
-            }
-
-            int minOffset = activeStack.IsLarge ? -2 : -1;
-            foreach (var enemy in enemies)
-            {
-                HashSet<Vector2Int> seenAttackOrigins = new HashSet<Vector2Int>();
-                foreach (var tTile in enemy.GetOccupiedTiles())
-                {
-                    for (int dx = minOffset; dx <= 1; dx++)
-                    {
-                        for (int dy = minOffset; dy <= 1; dy++)
+                        for (int dx = minOffset; dx <= 1; dx++)
                         {
-                            if (dx == 0 && dy == 0) continue;
-                            Vector2Int nPos = new Vector2Int(tTile.x + dx, tTile.y + dy);
-                            if (!seenAttackOrigins.Add(nPos)) continue;
-                            if (!reachable.ContainsKey(nPos)) continue;
-                            if (!IsFootprintClearLive(activeStack, nPos)) continue;
-                            if (!IsFootprintAdjacentToStack(nPos, activeStack.IsLarge, enemy)) continue;
-
-                            float score = EvaluateMeleeScore(activeStack, enemy, nPos);
-                            candidates.Add(new AICandidateAction
+                            for (int dy = minOffset; dy <= 1; dy++)
                             {
-                                actionType = AIActionType.MeleeAttack,
-                                target = enemy,
-                                moveTile = nPos,
-                                score = score
-                            });
+                                if (dx == 0 && dy == 0) continue;
+                                Vector2Int nPos = new Vector2Int(tTile.x + dx, tTile.y + dy);
+                                if (!seenAttackOrigins.Add(nPos)) continue;
+                                if (!reachable.ContainsKey(nPos)) continue;
+                                if (!IsFootprintClearLive(activeStack, nPos)) continue;
+                                if (!IsFootprintAdjacentToStack(nPos, activeStack.IsLarge, enemy)) continue;
+
+                                float score = EvaluateMeleeScore(activeStack, enemy, nPos);
+                                candidates.Add(new AICandidateAction
+                                {
+                                    actionType = AIActionType.MeleeAttack,
+                                    target = enemy,
+                                    moveTile = nPos,
+                                    score = score
+                                });
+                            }
                         }
                     }
                 }
-            }
 
-            // Option C: Pure Move (if we need to advance)
-            foreach (var rPos in reachable.Keys)
-            {
-                if (!IsFootprintClearLive(activeStack, rPos))
+                // Option C: Pure Move (if we need to advance)
+                foreach (var rPos in reachable.Keys)
                 {
-                    continue;
+                    if (!IsFootprintClearLive(activeStack, rPos))
+                    {
+                        continue;
+                    }
+
+                    float score = EvaluateMoveOnlyScore(activeStack, rPos, enemies);
+                    candidates.Add(new AICandidateAction
+                    {
+                        actionType = AIActionType.MoveOnly,
+                        moveTile = rPos,
+                        score = score
+                    });
                 }
 
-                float score = EvaluateMoveOnlyScore(activeStack, rPos, enemies);
+                // Option D: Defend (always a backup)
                 candidates.Add(new AICandidateAction
                 {
-                    actionType = AIActionType.MoveOnly,
-                    moveTile = rPos,
-                    score = score
+                    actionType = AIActionType.Defend,
+                    score = 15f // Baseline utility
                 });
-            }
 
-            // Option D: Defend (always a backup)
-            candidates.Add(new AICandidateAction
-            {
-                actionType = AIActionType.Defend,
-                score = 15f // Baseline utility
-            });
-
-            // 3. Select action with highest utility score
-            AICandidateAction bestAction = null;
-            float maxScore = float.MinValue;
-            foreach (var cand in candidates)
-            {
-                if (cand.score > maxScore)
+                // 3. Select action with highest utility score
+                AICandidateAction bestAction = null;
+                float maxScore = float.MinValue;
+                foreach (var cand in candidates)
                 {
-                    maxScore = cand.score;
-                    bestAction = cand;
+                    if (cand.score > maxScore)
+                    {
+                        maxScore = cand.score;
+                        bestAction = cand;
+                    }
                 }
-            }
 
-            // 4. Execute Chosen Action
-            if (bestAction != null)
-            {
-                Debug.Log($"[AI] Chosen action: {bestAction.actionType} (Utility Score: {bestAction.score:F1}) against {(bestAction.target != null ? bestAction.target.gameObject.name : "None")}");
-                
-                switch (bestAction.actionType)
+                // 4. Execute Chosen Action (sequentially so animations finish cleanly before releasing IsBusy)
+                _aiActionCommitted = true;
+                if (bestAction != null)
                 {
-                    case AIActionType.RangedAttack:
-                        yield return StartCoroutine(activeStack.RangedAttackCoroutine(bestAction.target, () =>
-                        {
-                            if (_interactionManager != null) _interactionManager.IsBusy = false;
-                            _turnManager.ExecuteAction();
-                        }));
-                        break;
+                    Debug.Log($"[AI] Chosen action: {bestAction.actionType} (Utility Score: {bestAction.score:F1}) against {(bestAction.target != null ? bestAction.target.gameObject.name : "None")}");
 
-                    case AIActionType.MeleeAttack:
-                        List<Vector2Int> path = reachable[bestAction.moveTile];
-                        if (path.Count > 0)
-                        {
-                            yield return StartCoroutine(activeStack.MoveAlongPathCoroutine(path, () =>
-                            {
-                                StartCoroutine(activeStack.MeleeAttackCoroutine(bestAction.target, () =>
-                                {
-                                    if (_interactionManager != null) _interactionManager.IsBusy = false;
-                                    _turnManager.ExecuteAction();
-                                }));
-                            }, bestAction.target));
-                        }
-                        else
-                        {
-                            yield return StartCoroutine(activeStack.MeleeAttackCoroutine(bestAction.target, () =>
-                            {
-                                if (_interactionManager != null) _interactionManager.IsBusy = false;
-                                _turnManager.ExecuteAction();
-                            }));
-                        }
-                        break;
+                    switch (bestAction.actionType)
+                    {
+                        case AIActionType.RangedAttack:
+                            activeStack.LastAction = CreatureStack.StackLastActionType.Attack;
+                            yield return StartCoroutine(activeStack.RangedAttackCoroutine(bestAction.target, null));
+                            break;
 
-                    case AIActionType.MoveOnly:
-                        List<Vector2Int> movePath = reachable[bestAction.moveTile];
-                        if (movePath.Count > 0)
-                        {
-                            yield return StartCoroutine(activeStack.MoveAlongPathCoroutine(movePath, () =>
+                        case AIActionType.MeleeAttack:
+                            activeStack.LastAction = CreatureStack.StackLastActionType.Attack;
+                            List<Vector2Int> path = reachable[bestAction.moveTile];
+                            if (path != null && path.Count > 0)
                             {
-                                if (_interactionManager != null) _interactionManager.IsBusy = false;
-                                _turnManager.ExecuteAction();
-                            }));
-                        }
-                        else
-                        {
+                                yield return StartCoroutine(activeStack.MoveAlongPathCoroutine(path, null, bestAction.target));
+                            }
+                            if (activeStack != null && !activeStack.IsDead && bestAction.target != null && !bestAction.target.IsDead)
+                            {
+                                yield return StartCoroutine(activeStack.MeleeAttackCoroutine(bestAction.target, null));
+                            }
+                            break;
+
+                        case AIActionType.MoveOnly:
+                            List<Vector2Int> movePath = reachable[bestAction.moveTile];
+                            if (movePath != null && movePath.Count > 0)
+                            {
+                                activeStack.LastAction = CreatureStack.StackLastActionType.Move;
+                                yield return StartCoroutine(activeStack.MoveAlongPathCoroutine(movePath, null));
+                            }
+                            else
+                            {
+                                activeStack.LastAction = CreatureStack.StackLastActionType.Defend;
+                                activeStack.ApplyDefendBonus(5);
+                            }
+                            break;
+
+                        case AIActionType.Defend:
+                        default:
+                            activeStack.LastAction = CreatureStack.StackLastActionType.Defend;
                             activeStack.ApplyDefendBonus(5);
-                            if (_interactionManager != null) _interactionManager.IsBusy = false;
-                            _turnManager.ExecuteAction();
-                        }
-                        break;
-
-                    case AIActionType.Defend:
-                    default:
-                        activeStack.ApplyDefendBonus(5);
-                        if (_interactionManager != null) _interactionManager.IsBusy = false;
-                        _turnManager.ExecuteAction();
-                        break;
+                            break;
+                    }
                 }
+                else
+                {
+                    Debug.LogWarning("[AI] Failed to determine best action, defaulting to Defend.");
+                    activeStack.LastAction = CreatureStack.StackLastActionType.Defend;
+                    activeStack.ApplyDefendBonus(5);
+                }
+
+                FinishAITurn(turnToken);
             }
-            else
+            finally
             {
-                Debug.LogWarning("[AI] Failed to determine best action, defaulting to Defend.");
-                activeStack.ApplyDefendBonus(5);
-                if (_interactionManager != null) _interactionManager.IsBusy = false;
-                _turnManager.ExecuteAction();
+                ClearTurnExecutionState(turnToken);
             }
         }
 
@@ -552,11 +701,8 @@ namespace HommClone.AI
 
             if (action.actionType == MinimaxActionType.RangedAttack && targetStack != null && !targetStack.IsDead)
             {
-                yield return StartCoroutine(activeStack.RangedAttackCoroutine(targetStack, () =>
-                {
-                    if (_interactionManager != null) _interactionManager.IsBusy = false;
-                    _turnManager.ExecuteAction();
-                }));
+                activeStack.LastAction = CreatureStack.StackLastActionType.Attack;
+                yield return StartCoroutine(activeStack.RangedAttackCoroutine(targetStack, null));
             }
             else if (action.actionType == MinimaxActionType.MeleeAttack && targetStack != null && !targetStack.IsDead)
             {
@@ -573,22 +719,17 @@ namespace HommClone.AI
 
                 if (path != null && path.Count > 0)
                 {
-                    yield return StartCoroutine(activeStack.MoveAlongPathCoroutine(path, () =>
+                    activeStack.LastAction = CreatureStack.StackLastActionType.Attack;
+                    yield return StartCoroutine(activeStack.MoveAlongPathCoroutine(path, null, targetStack));
+                    if (activeStack != null && !activeStack.IsDead && targetStack != null && !targetStack.IsDead)
                     {
-                        StartCoroutine(activeStack.MeleeAttackCoroutine(targetStack, () =>
-                        {
-                            if (_interactionManager != null) _interactionManager.IsBusy = false;
-                            _turnManager.ExecuteAction();
-                        }));
-                    }, targetStack));
+                        yield return StartCoroutine(activeStack.MeleeAttackCoroutine(targetStack, null));
+                    }
                 }
                 else if (IsAdjacent(activeStack, targetStack))
                 {
-                    yield return StartCoroutine(activeStack.MeleeAttackCoroutine(targetStack, () =>
-                    {
-                        if (_interactionManager != null) _interactionManager.IsBusy = false;
-                        _turnManager.ExecuteAction();
-                    }));
+                    activeStack.LastAction = CreatureStack.StackLastActionType.Attack;
+                    yield return StartCoroutine(activeStack.MeleeAttackCoroutine(targetStack, null));
                 }
                 else
                 {
@@ -611,11 +752,8 @@ namespace HommClone.AI
 
                 if (path != null && path.Count > 0)
                 {
-                    yield return StartCoroutine(activeStack.MoveAlongPathCoroutine(path, () =>
-                    {
-                        if (_interactionManager != null) _interactionManager.IsBusy = false;
-                        _turnManager.ExecuteAction();
-                    }));
+                    activeStack.LastAction = CreatureStack.StackLastActionType.Move;
+                    yield return StartCoroutine(activeStack.MoveAlongPathCoroutine(path, null));
                 }
                 else
                 {
@@ -625,9 +763,8 @@ namespace HommClone.AI
             }
             else // Defend
             {
+                activeStack.LastAction = CreatureStack.StackLastActionType.Defend;
                 activeStack.ApplyDefendBonus(5);
-                if (_interactionManager != null) _interactionManager.IsBusy = false;
-                _turnManager.ExecuteAction();
             }
         }
 
@@ -674,17 +811,13 @@ namespace HommClone.AI
 
             if (bestPath != null && bestPath.Count > 0)
             {
-                yield return StartCoroutine(activeStack.MoveAlongPathCoroutine(bestPath, () =>
-                {
-                    if (_interactionManager != null) _interactionManager.IsBusy = false;
-                    _turnManager.ExecuteAction();
-                }));
+                activeStack.LastAction = CreatureStack.StackLastActionType.Move;
+                yield return StartCoroutine(activeStack.MoveAlongPathCoroutine(bestPath, null));
             }
             else
             {
+                activeStack.LastAction = CreatureStack.StackLastActionType.Defend;
                 activeStack.ApplyDefendBonus(5);
-                if (_interactionManager != null) _interactionManager.IsBusy = false;
-                _turnManager.ExecuteAction();
             }
         }
 

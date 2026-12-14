@@ -49,6 +49,8 @@ namespace HommClone.Spells
             {
                 uiManager.SpawnDamageText(target.transform.position + Vector3.up * 1.8f, $"Hasted!\n<color=#ffe044><size=75%>+{initiativeIncrease:F1} Initiative</size></color>", new Color(1f, 0.85f, 0.2f));
             }
+            UI.BattleUIManager.LogCombatEvent(
+                $"{UI.BattleUIManager.FormatParticipantTag(caster.Name, caster.PlayerIndex)} casts <color={UI.MedievalUITheme.HexGold}>Haste</color> on {UI.BattleUIManager.FormatParticipantTag(target.Name, target.PlayerIndex)} (+{initiativeIncrease:F1} Init, {duration} rnds).");
         }
     }
 }
