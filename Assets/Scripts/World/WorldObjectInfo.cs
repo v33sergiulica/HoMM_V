@@ -236,14 +236,15 @@ namespace HommClone.World
                 var gdm = GameDataManager.Instance;
                 HeroData activeHero = gdm != null ? gdm.GetActiveHero() : null;
                 bool alreadyKnown = shrine.SpellToTeach != null && activeHero != null &&
-                                    activeHero.knownSpells != null && activeHero.knownSpells.Contains(shrine.SpellToTeach);
+                                    activeHero.KnowsSpell(shrine.SpellToTeach);
 
                 card.Category = "ARCANE SHRINE";
                 if (shrine.SpellToTeach != null)
                 {
                     card.Title = $"Shrine of {shrine.SpellToTeach.SpellName}";
                     card.Description = $"Teaches <b>{shrine.SpellToTeach.SpellName}</b> ({shrine.SpellToTeach.School} Magic, <b>{shrine.SpellToTeach.ManaCost} MP</b>) to any visiting hero.";
-                    card.Icon = shrine.SpellToTeach.Icon != null ? shrine.SpellToTeach.Icon : MedievalUITheme.IconStatSpellPower;
+                    Sprite spellSprite = Spells.SpellCatalog.ResolveSpellIcon(shrine.SpellToTeach);
+                    card.Icon = spellSprite != null ? spellSprite : MedievalUITheme.IconStatSpellPower;
                     card.AccentColor = (shrine.SpellToTeach.School == Spells.MagicSchool.Light) ? MedievalUITheme.GoldHighlight :
                                        (shrine.SpellToTeach.School == Spells.MagicSchool.Dark) ? new Color(0.75f, 0.45f, 1f, 1f) :
                                        new Color(0.95f, 0.38f, 0.32f, 1f);

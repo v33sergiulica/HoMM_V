@@ -1305,16 +1305,15 @@ namespace HommClone.World
                 }
             }
 
-            // Restore Spells
-            var allSpells = new List<HommClone.Spells.Spell>(Resources.FindObjectsOfTypeAll<HommClone.Spells.Spell>());
+            // Restore Spells via canonical SpellCatalog (works reliably on cold start from Main Menu)
             if (hero.knownSpells == null) hero.knownSpells = new List<HommClone.Spells.Spell>();
             hero.knownSpells.Clear();
             if (s.knownSpells != null)
             {
                 foreach (var spName in s.knownSpells)
                 {
-                    var sp = allSpells.Find(spell => spell != null && spell.SpellName == spName);
-                    if (sp != null) hero.knownSpells.Add(sp);
+                    var sp = HommClone.Spells.SpellCatalog.ResolveByName(spName);
+                    if (sp != null) hero.TeachSpell(sp);
                 }
             }
 

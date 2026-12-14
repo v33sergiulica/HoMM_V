@@ -114,6 +114,8 @@ namespace HommClone.UI
         // Phase 6D: Open Parchment Grimoire Spellbook State & Static Procedural Sprites
         private int _spellBookPageIndex = 0;
         private string _hoveredSpellTooltipContent = null;
+        private GameObject _spellTargetingHintBar;
+        private TextMeshProUGUI _spellTargetingHintText;
         private static Sprite _grimoireCoverSprite;
         private static Sprite _grimoireSpineSprite;
         private static Sprite _grimoireLeftPageSprite;
@@ -133,6 +135,7 @@ namespace HommClone.UI
                     UnityEngine.InputSystem.Keyboard.current.escapeKey.wasPressedThisFrame)
                 {
                     HideSpellBook();
+                    MedievalUITheme.ConsumeEscapeThisFrame();
                     return;
                 }
 
@@ -353,11 +356,7 @@ namespace HommClone.UI
                             }
                         }
 
-                        if (stack.HasAbility<CasterAbility>())
-                        {
-                            var casterAbility = stack.GetAbility<CasterAbility>();
-                            isCaster = casterAbility != null && casterAbility.Spells != null && casterAbility.Spells.Count > 0 && stack.Data != null && stack.Data.MaxMana > 0;
-                        }
+                        isCaster = stack.IsSpellCaster;
 
                         if (isCaster)
                         {
@@ -401,6 +400,7 @@ namespace HommClone.UI
                     if (!isHumanControlled || !isCaster)
                     {
                         HideSpellBook();
+                        HideSpellTargetingHint();
                     }
                     RefreshAutoCombatToggleUI(isBattleOver: false);
                 }
@@ -411,6 +411,7 @@ namespace HommClone.UI
                     SetActionButtonInteractable(_defendButton, _defendBtnLabel, false);
                     SetActionButtonInteractable(_spellsButton, _spellsBtnLabel, false);
                     HideSpellBook();
+                    HideSpellTargetingHint();
                     RefreshAutoCombatToggleUI(isBattleOver: true);
                 }
             }
@@ -1230,6 +1231,12 @@ namespace HommClone.UI
             // Bottom-Left: WAIT (138x48, fontSize 17)
             _waitButton = CreateActionButton(actionPanelObj.transform, "WaitButton", "WAIT", () =>
             {
+                var interaction = Interaction.BattleInteractionManager.Instance;
+                if (interaction != null && interaction.IsSpellTargetingMode)
+                {
+                    interaction.CancelSpellTargeting();
+                }
+
                 if (_turnManager != null)
                 {
                     var net = Network.GameNetManager.Instance;
@@ -1261,6 +1268,12 @@ namespace HommClone.UI
             // Bottom-Right: DEFEND (138x48, fontSize 17)
             _defendButton = CreateActionButton(actionPanelObj.transform, "DefendButton", "DEFEND", () =>
             {
+                var interaction = Interaction.BattleInteractionManager.Instance;
+                if (interaction != null && interaction.IsSpellTargetingMode)
+                {
+                    interaction.CancelSpellTargeting();
+                }
+
                 if (_turnManager != null)
                 {
                     var net = Network.GameNetManager.Instance;
@@ -2375,10 +2388,80 @@ namespace HommClone.UI
             }
         }
 
+        public void ShowSpellTargetingHint(Spell spell)
+        {
+            if (spell == null || _canvasObj == null) return;
+
+            if (_spellTargetingHintBar == null)
+            {
+                _spellTargetingHintBar = new GameObject("SpellTargetingHintBar", typeof(RectTransform), typeof(Image), typeof(CanvasGroup));
+                _spellTargetingHintBar.transform.SetParent(_canvasObj.transform, false);
+
+                RectTransform rt = _spellTargetingHintBar.GetComponent<RectTransform>();
+                rt.anchorMin = new Vector2(0.5f, 1f);
+                rt.anchorMax = new Vector2(0.5f, 1f);
+                rt.pivot = new Vector2(0.5f, 1f);
+                rt.anchoredPosition = new Vector2(0f, -74f);
+                rt.sizeDelta = new Vector2(600f, 36f);
+                rt.localScale = Vector3.one;
+
+                CanvasGroup cg = _spellTargetingHintBar.GetComponent<CanvasGroup>();
+                cg.blocksRaycasts = false;
+                cg.interactable = false;
+
+                Image bg = _spellTargetingHintBar.GetComponent<Image>();
+                MedievalUITheme.ApplyIronPanel(bg);
+                bg.raycastTarget = false;
+
+                Outline outline = _spellTargetingHintBar.AddComponent<Outline>();
+                outline.effectColor = MedievalUITheme.GoldHighlight;
+                outline.effectDistance = new Vector2(1.4f, -1.4f);
+
+                Shadow shadow = _spellTargetingHintBar.AddComponent<Shadow>();
+                shadow.effectColor = new Color(0f, 0f, 0f, 0.65f);
+                shadow.effectDistance = new Vector2(0f, -4f);
+
+                GameObject txtObj = new GameObject("HintText", typeof(RectTransform), typeof(TextMeshProUGUI));
+                txtObj.transform.SetParent(_spellTargetingHintBar.transform, false);
+                RectTransform tRect = txtObj.GetComponent<RectTransform>();
+                tRect.anchorMin = Vector2.zero;
+                tRect.anchorMax = Vector2.one;
+                tRect.offsetMin = new Vector2(14f, 2f);
+                tRect.offsetMax = new Vector2(-14f, -2f);
+                tRect.localScale = Vector3.one;
+
+                _spellTargetingHintText = txtObj.GetComponent<TextMeshProUGUI>();
+                _spellTargetingHintText.fontSize = 14.5f;
+                _spellTargetingHintText.alignment = TextAlignmentOptions.Center;
+                _spellTargetingHintText.color = MedievalUITheme.IvoryLight;
+                _spellTargetingHintText.textWrappingMode = TextWrappingModes.NoWrap;
+                _spellTargetingHintText.overflowMode = TextOverflowModes.Ellipsis;
+                _spellTargetingHintText.raycastTarget = false;
+            }
+
+            string cleanName = MedievalUITheme.SanitizeAscii(spell.SpellName);
+            string castPrompt = spell.IsAreaOfEffect
+                ? "Left-Click any tile: Cast (Friendly Fire)"
+                : "Left-Click: Cast";
+            _spellTargetingHintText.text =
+                $"Targeting: <color={MedievalUITheme.HexGold}><b>{cleanName}</b></color>  |  {castPrompt}  |  Right-Click / Esc: Cancel";
+            _spellTargetingHintBar.SetActive(true);
+            _spellTargetingHintBar.transform.SetAsLastSibling();
+        }
+
+        public void HideSpellTargetingHint()
+        {
+            if (_spellTargetingHintBar != null)
+            {
+                _spellTargetingHintBar.SetActive(false);
+            }
+        }
+
         private void SuppressCombatHudForSpellBook()
         {
             _hoveredSpellTooltipContent = null;
             HideHoverTooltip();
+            HideSpellTargetingHint();
             HideUnitInfoPanel();
             SetCombatLogExpanded(false);
             if (_bottomCommandDock != null) _bottomCommandDock.SetActive(false);
@@ -3508,7 +3591,10 @@ namespace HommClone.UI
         private static Sprite GetSpellGrimoireIcon(Spell spell)
         {
             if (spell == null) return null;
-            if (spell.Icon != null) return spell.Icon;
+
+            // Strictly prioritize any real assigned Sprite icon (including across duplicate asset copies or Resources/UI/Spells)
+            Sprite resolvedIcon = SpellCatalog.ResolveSpellIcon(spell);
+            if (resolvedIcon != null) return resolvedIcon;
 
             string key;
             if (spell is IceBoltSpell) key = "IceBolt";
@@ -3702,14 +3788,17 @@ namespace HommClone.UI
 
         private static SpellMastery ResolveActiveCastMastery(ITimelineParticipant caster, Spell spell, HommClone.World.HeroData heroData)
         {
-            if (caster is Heroes.Hero)
+            if (caster is Heroes.Hero hero)
             {
-                return SpellMastery.Expert;
+                if (heroData != null && spell != null)
+                {
+                    return heroData.GetSchoolMastery(spell.School);
+                }
+                return hero.ResolveMasteryForSpell(spell);
             }
             if (caster is CreatureStack stack)
             {
-                var casterAbility = stack.GetAbility<CasterAbility>();
-                if (casterAbility != null) return casterAbility.Mastery;
+                return stack.GetMasteryForSpell(spell);
             }
             if (heroData != null && spell != null)
             {
@@ -3746,7 +3835,7 @@ namespace HommClone.UI
                     _ => 15f
                 };
                 int dmg = Mathf.RoundToInt(sp * mult);
-                return $"Blasts a 3x3 area for <b>{dmg}</b> fire damage to all units.";
+                return $"Blasts a 3x3 area for <b>{dmg}</b> fire damage to all units (friendly fire).";
             }
 
             if (spell is HasteSpell)
@@ -3838,36 +3927,42 @@ namespace HommClone.UI
             { "Weakening Strike", "Lowers the target's Defense when attacking." }
         };
 
-        private static string ResolveAbilityDescription(CreatureAbility ability, string cleanName)
+        private static string ResolveAbilityDescription(CreatureAbility ability, string cleanName, CreatureStack ownerStack = null)
         {
             if (ability != null)
             {
+                if (ability is CasterAbility)
+                {
+                    if (ownerStack != null && ownerStack.Spells != null && ownerStack.Spells.Count > 0)
+                    {
+                        List<string> spellParts = new List<string>();
+                        for (int i = 0; i < ownerStack.Spells.Count; i++)
+                        {
+                            Spell sp = ownerStack.Spells[i];
+                            if (sp != null)
+                            {
+                                SpellMastery m = ownerStack.GetMasteryForSpell(sp);
+                                spellParts.Add($"{MedievalUITheme.SanitizeAscii(sp.SpellName)} ({m})");
+                            }
+                        }
+                        if (spellParts.Count > 0)
+                        {
+                            return $"Casts {string.Join(", ", spellParts)}.";
+                        }
+                    }
+                    return "Can cast combat spells using its Mana pool.";
+                }
+
                 string rawDesc = MedievalUITheme.SanitizeAscii(ability.Description);
                 if (!string.IsNullOrWhiteSpace(rawDesc) &&
                     !rawDesc.StartsWith("Stub ability", System.StringComparison.OrdinalIgnoreCase))
                 {
-                    if (ability is CasterAbility casterAb && casterAb.Spells != null && casterAb.Spells.Count > 0)
-                    {
-                        List<string> spellNames = new List<string>();
-                        for (int i = 0; i < casterAb.Spells.Count; i++)
-                        {
-                            if (casterAb.Spells[i] != null)
-                            {
-                                spellNames.Add(MedievalUITheme.SanitizeAscii(casterAb.Spells[i].SpellName));
-                            }
-                        }
-                        if (spellNames.Count > 0)
-                        {
-                            return $"Casts {string.Join(", ", spellNames)} ({casterAb.Mastery} mastery).";
-                        }
-                    }
                     return rawDesc;
                 }
 
                 if (ability is FlyingAbility) return "Flies over obstacles and other creatures during movement.";
                 if (ability is LargeCreatureAbility) return "Occupies a 2x2 footprint on the battlefield.";
                 if (ability is NoRangePenaltyAbility) return "Deals full ranged damage at any distance (no half-range penalty beyond 6 tiles).";
-                if (ability is CasterAbility) return "Can cast combat spells using its Mana pool.";
             }
 
             if (!string.IsNullOrEmpty(cleanName) && KnownAbilityDescriptions.TryGetValue(cleanName, out string mapped))
@@ -4216,7 +4311,7 @@ namespace HommClone.UI
                         : ab.GetType().Name.Replace("Ability", "");
                     if (!seenNames.Add(abName)) continue;
 
-                    string abDesc = ResolveAbilityDescription(ab, abName);
+                    string abDesc = ResolveAbilityDescription(ab, abName, stack);
                     abilityLines.Add($"<color={MedievalUITheme.HexGold}><b>{abName}:</b></color> {abDesc}");
                 }
             }

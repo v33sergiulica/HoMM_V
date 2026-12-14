@@ -14,4 +14,8 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   spellName: Ice Bolt
   manaCost: 7
+  spellLevel: 2
   spellType: 0
+  magicSchool: 2
+  icon: {fileID: 0}
+  description: Hurls a jagged shard of freezing ice at a single enemy stack.

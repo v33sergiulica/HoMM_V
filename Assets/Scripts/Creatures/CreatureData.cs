@@ -17,6 +17,19 @@ namespace HommClone.Creatures
         Neutrals
     }
 
+    [System.Serializable]
+    public struct CreatureSpellEntry
+    {
+        public Spell spell;
+        public SpellMastery mastery;
+
+        public CreatureSpellEntry(Spell spell, SpellMastery mastery)
+        {
+            this.spell = spell;
+            this.mastery = mastery;
+        }
+    }
+
     /// <summary>
     /// Static data configuration template for a creature type.
     /// Created as a ScriptableObject asset inside the Unity Editor.
@@ -61,6 +74,7 @@ namespace HommClone.Creatures
         [Header("Special Attributes")]
         [SerializeField] private int maxAmmo = 0;
         [SerializeField] private int maxMana = 0;
+        [SerializeField] private List<CreatureSpellEntry> innateSpells = new List<CreatureSpellEntry>();
         [SerializeField] private bool isRanged = false;
 
         [Header("Abilities")]
@@ -95,6 +109,7 @@ namespace HommClone.Creatures
         public int MaxDamage => maxDamage;
         public int MaxAmmo => maxAmmo;
         public int MaxMana => maxMana;
+        public IReadOnlyList<CreatureSpellEntry> InnateSpells => innateSpells;
         public bool IsRanged => isRanged;
         public List<CreatureAbility> Abilities => abilities;
 

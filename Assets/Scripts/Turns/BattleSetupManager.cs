@@ -2088,7 +2088,10 @@ namespace HommClone.Turns
             else
             {
                 p1Hero.transform.position = p1HeroPos;
-                var view = p1Hero.GetComponent<Heroes.Hero3DView>() ?? p1Hero.gameObject.AddComponent<Heroes.Hero3DView>();
+                if (!p1Hero.TryGetComponent<Heroes.Hero3DView>(out Heroes.Hero3DView view))
+                {
+                    view = p1Hero.gameObject.AddComponent<Heroes.Hero3DView>();
+                }
                 view.ConfigureCombatHeroVisual(leftHeroData, 1, p1InwardDir);
             }
 
@@ -2131,7 +2134,24 @@ namespace HommClone.Turns
                 if (p2Hero != null)
                 {
                     p2Hero.transform.position = p2HeroPos;
-                    var view = p2Hero.GetComponent<Heroes.Hero3DView>() ?? p2Hero.gameObject.AddComponent<Heroes.Hero3DView>();
+                    if (rightHeroData != null)
+                    {
+                        p2Hero.SetStats(
+                            rightHeroData.GetTotalAttack(),
+                            rightHeroData.GetTotalDefense(),
+                            rightHeroData.GetTotalSpellPower(),
+                            rightHeroData.GetTotalKnowledge(),
+                            rightHeroData.GetTotalMorale(),
+                            rightHeroData.GetTotalLuck(),
+                            rightHeroData.heroName,
+                            rightHeroData.heroPortrait,
+                            2);
+                        p2Hero.SyncSpellsFromData(rightHeroData);
+                    }
+                    if (!p2Hero.TryGetComponent<Heroes.Hero3DView>(out Heroes.Hero3DView view))
+                    {
+                        view = p2Hero.gameObject.AddComponent<Heroes.Hero3DView>();
+                    }
                     view.ConfigureCombatHeroVisual(rightHeroData, 2, p2InwardDir);
                 }
                 _sidelineHeroP2 = p2Hero;

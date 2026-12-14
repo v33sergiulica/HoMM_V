@@ -1074,7 +1074,7 @@ namespace HommClone.Towns.UI
             if (town != null && !_allPlayerTowns.Contains(town)) _allPlayerTowns.Add(town);
             _currentTownIndex = Mathf.Max(0, _allPlayerTowns.IndexOf(town));
 
-            // Strictly hide all modals on Town entry — player enters cleanly to Town view
+            // Strictly hide all modals on Town entry -- player enters cleanly to Town view
             if (_buildingTreeUI != null) _buildingTreeUI.Hide();
             if (_recruitmentUI != null) _recruitmentUI.Hide();
 
@@ -1083,6 +1083,43 @@ namespace HommClone.Towns.UI
             RefreshScreen();
             if (_activeTown != null) PlayOrPrepareTownVideo(_activeTown.faction, forceRestart: true);
             UpdateCenterEmblemVisibility();
+            NotifyAndTeachMageGuildSpells(_activeTown, _visitingHero);
+        }
+
+        public static void NotifyAndTeachMageGuildSpells(TownData town, HeroData visitingHero)
+        {
+            if (town == null || visitingHero == null) return;
+            int guildLevel = town.GetMageGuildLevel();
+            if (guildLevel <= 0) return;
+
+            var learned = town.TeachMageGuildSpellsToHero(visitingHero);
+            if (learned == null || learned.Count == 0) return;
+
+            var names = new List<string>(learned.Count);
+            Sprite firstIcon = null;
+            for (int i = 0; i < learned.Count; i++)
+            {
+                var sp = learned[i];
+                if (sp == null) continue;
+                names.Add(MedievalUITheme.SanitizeAscii(sp.SpellName));
+                if (firstIcon == null)
+                {
+                    firstIcon = HommClone.Spells.SpellCatalog.ResolveSpellIcon(sp);
+                }
+            }
+
+            if (names.Count == 0) return;
+
+            string safeHero = MedievalUITheme.SanitizeAscii(string.IsNullOrEmpty(visitingHero.heroName) ? "Hero" : visitingHero.heroName);
+            string spellSummary = string.Join(", ", names);
+            Debug.Log($"[MageGuild] '{town.townName}' (Level {guildLevel}) taught {spellSummary} to '{safeHero}'.");
+
+            HommClone.UI.WorldNotificationUI.ShowNotification(
+                $"MAGE GUILD LEVEL {guildLevel}",
+                $"<b>{safeHero}</b> learned: <b>{spellSummary}</b>",
+                icon: firstIcon != null ? firstIcon : MedievalUITheme.IconStatSpellPower,
+                accentColor: MedievalUITheme.GoldHighlight
+            );
         }
 
         public void CloseTownScreen()

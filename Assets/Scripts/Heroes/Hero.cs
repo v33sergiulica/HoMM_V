@@ -30,6 +30,9 @@ namespace HommClone.Heroes
 
         private float atb = 0f;
         private int currentMana;
+        private SpellMastery _lightMastery = SpellMastery.Basic;
+        private SpellMastery _darkMastery = SpellMastery.Basic;
+        private SpellMastery _destructiveMastery = SpellMastery.Basic;
 
         // ITimelineParticipant implementations
         public string Name => heroName;
@@ -67,13 +70,46 @@ namespace HommClone.Heroes
         public void SyncSpellsFromData(HommClone.World.HeroData data)
         {
             spells.Clear();
-            if (data != null && data.knownSpells != null)
+            _lightMastery = SpellMastery.Basic;
+            _darkMastery = SpellMastery.Basic;
+            _destructiveMastery = SpellMastery.Basic;
+
+            if (data == null) return;
+
+            _lightMastery = data.GetSchoolMastery(MagicSchool.Light);
+            _darkMastery = data.GetSchoolMastery(MagicSchool.Dark);
+            _destructiveMastery = data.GetSchoolMastery(MagicSchool.Destructive);
+
+            if (data.knownSpells != null)
             {
-                foreach (var s in data.knownSpells)
+                for (int i = 0; i < data.knownSpells.Count; i++)
                 {
-                    if (s != null && !spells.Contains(s)) spells.Add(s);
+                    Spell raw = data.knownSpells[i];
+                    if (raw == null) continue;
+                    Spell canonical = SpellCatalog.Canonicalize(raw);
+                    if (canonical != null && !SpellCatalog.ContainsSameSpell(spells, canonical))
+                    {
+                        spells.Add(canonical);
+                    }
                 }
             }
+        }
+
+        public SpellMastery ResolveMasteryForSpell(Spell spell)
+        {
+            if (spell == null) return SpellMastery.Basic;
+            switch (spell.School)
+            {
+                case MagicSchool.Light: return _lightMastery;
+                case MagicSchool.Dark: return _darkMastery;
+                case MagicSchool.Destructive: return _destructiveMastery;
+                default: return SpellMastery.Basic;
+            }
+        }
+
+        public bool KnowsSpell(Spell spell)
+        {
+            return SpellCatalog.ContainsSameSpell(spells, spell);
         }
 
         private void Awake()
@@ -153,11 +189,28 @@ namespace HommClone.Heroes
         }
 
         /// <summary>
-        /// Launches a spellcast, consumes mana, and applies effect using Expert mastery.
+        /// Launches a targeted spellcast, consumes mana, and applies effect using the hero's school mastery.
         /// </summary>
         public System.Collections.IEnumerator CastSpellCoroutine(Spell spell, CreatureStack target, System.Action onComplete)
         {
-            if (spell == null || target == null || currentMana < spell.ManaCost)
+            if (spell == null || currentMana < spell.ManaCost)
+            {
+                onComplete?.Invoke();
+                yield break;
+            }
+
+            if (spell.IsAreaOfEffect)
+            {
+                if (target == null)
+                {
+                    onComplete?.Invoke();
+                    yield break;
+                }
+                yield return CastSpellAtTileCoroutine(spell, target.GridPosition, onComplete);
+                yield break;
+            }
+
+            if (target == null || target.IsDead)
             {
                 onComplete?.Invoke();
                 yield break;
@@ -165,13 +218,35 @@ namespace HommClone.Heroes
 
             // Consume mana
             ConsumeMana(spell.ManaCost);
-            Debug.Log($"[Hero Spell] {heroName} casts {spell.SpellName}. Mana remaining: {currentMana}/{MaxMana}");
+            SpellMastery mastery = ResolveMasteryForSpell(spell);
+            Debug.Log($"[Hero Spell] {heroName} casts {spell.SpellName} ({mastery}). Mana remaining: {currentMana}/{MaxMana}");
 
-            var view = GetComponent<Hero3DView>();
-            if (view != null) view.PlayCastAnimation();
+            if (TryGetComponent<Hero3DView>(out Hero3DView view)) view.PlayCastAnimation();
 
-            // Apply effect using Expert mastery for Heroes
-            spell.ApplyEffect(this, target, SpellMastery.Expert);
+            spell.ApplyEffect(this, target, mastery);
+
+            yield return new WaitForSeconds(1.5f);
+            onComplete?.Invoke();
+        }
+
+        /// <summary>
+        /// Launches an area-of-effect spell centered on any valid battle grid tile (occupied or empty).
+        /// </summary>
+        public System.Collections.IEnumerator CastSpellAtTileCoroutine(Spell spell, Vector2Int targetTile, System.Action onComplete)
+        {
+            if (spell == null || currentMana < spell.ManaCost)
+            {
+                onComplete?.Invoke();
+                yield break;
+            }
+
+            ConsumeMana(spell.ManaCost);
+            SpellMastery mastery = ResolveMasteryForSpell(spell);
+            Debug.Log($"[Hero Spell] {heroName} casts {spell.SpellName} ({mastery}) at ({targetTile.x}, {targetTile.y}). Mana remaining: {currentMana}/{MaxMana}");
+
+            if (TryGetComponent<Hero3DView>(out Hero3DView view)) view.PlayCastAnimation();
+
+            spell.ApplyEffectAtTile(this, targetTile, mastery);
 
             yield return new WaitForSeconds(1.5f);
             onComplete?.Invoke();

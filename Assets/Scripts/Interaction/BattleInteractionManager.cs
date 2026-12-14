@@ -82,6 +82,9 @@ namespace HommClone.Interaction
         private Spells.Spell _selectedSpell = null;
         private bool _isSpellTargetingMode = false;
 
+        public bool IsSpellTargetingMode => _isSpellTargetingMode;
+        public Spells.Spell SelectedSpell => _selectedSpell;
+
         private void Awake()
         {
             if (Instance != null && Instance != this)
@@ -151,10 +154,16 @@ namespace HommClone.Interaction
 
         private void HandleTurnChanged()
         {
+            _selectedSpell = null;
+            _isSpellTargetingMode = false;
             _lastActiveStack = null;
             InvalidateSecondaryRangeCache();
             ClearHighlights();
-            if (_uiManager != null) _uiManager.HideHoverTooltip();
+            if (_uiManager != null)
+            {
+                _uiManager.HideHoverTooltip();
+                _uiManager.HideSpellTargetingHint();
+            }
 
             if (!_isBusy && !_suppressAutoDrainOnBusyClear)
             {
@@ -219,13 +228,36 @@ namespace HommClone.Interaction
                 return;
             }
 
+            // High-priority Spell Cancel: intercept Right-Click and Escape BEFORE right-click unit
+            // inspection AND BEFORE IsPointerOverGameObject so cancelling never opens ShowUnitInfoPanel.
+            if (_isSpellTargetingMode)
+            {
+                bool rightClickCancel = Mouse.current.rightButton.wasPressedThisFrame;
+                bool escapeCancel = Keyboard.current != null && Keyboard.current.escapeKey.wasPressedThisFrame;
+                if (rightClickCancel || escapeCancel)
+                {
+                    CancelSpellTargeting();
+                    if (escapeCancel)
+                    {
+                        UI.MedievalUITheme.ConsumeEscapeThisFrame();
+                    }
+
+                    if (!_isBusy && !IsActiveActorAnimating() && _turnManager.ActiveUnit != null)
+                    {
+                        DrawReachableRange(false);
+                    }
+                    return;
+                }
+            }
+
             // Handle right-click detailed info sheet on CreatureStacks or Heroes
             if (!_isSpellTargetingMode && Mouse.current.rightButton.wasPressedThisFrame)
             {
                 Ray infoRay = Camera.main.ScreenPointToRay(Mouse.current.position.ReadValue());
                 if (Physics.Raycast(infoRay, out RaycastHit infoHit, 100f))
                 {
-                    CreatureStack stack = infoHit.collider.GetComponentInParent<CreatureStack>() ?? infoHit.collider.GetComponent<CreatureStack>();
+                    CreatureStack stack = infoHit.collider.GetComponentInParent<CreatureStack>();
+                    if (stack == null) infoHit.collider.TryGetComponent<CreatureStack>(out stack);
                     if (stack != null && !stack.IsDead)
                     {
                         if (_uiManager != null)
@@ -235,7 +267,8 @@ namespace HommClone.Interaction
                         }
                     }
 
-                    Heroes.Hero hero = infoHit.collider.GetComponentInParent<Heroes.Hero>() ?? infoHit.collider.GetComponent<Heroes.Hero>();
+                    Heroes.Hero hero = infoHit.collider.GetComponentInParent<Heroes.Hero>();
+                    if (hero == null) infoHit.collider.TryGetComponent<Heroes.Hero>(out hero);
                     if (hero != null)
                     {
                         if (_uiManager != null)
@@ -438,215 +471,306 @@ namespace HommClone.Interaction
             }
         }
 
+        private static SpellMastery ResolveActiveSpellMastery(ITimelineParticipant activeUnit, Spells.Spell spell)
+        {
+            if (activeUnit is Heroes.Hero hero)
+            {
+                return hero.ResolveMasteryForSpell(spell);
+            }
+            if (activeUnit is CreatureStack casterStack)
+            {
+                return casterStack.GetMasteryForSpell(spell);
+            }
+            return SpellMastery.Basic;
+        }
+
         private void HandleSpellTargeting(ITimelineParticipant activeUnit)
         {
-            if (Keyboard.current != null && Keyboard.current.escapeKey.wasPressedThisFrame)
-            {
-                CancelSpellTargeting();
-                return;
-            }
-
             if (_uiManager != null) _uiManager.HideHoverTooltip();
             ClearHighlights();
 
             Ray spellRay = Camera.main.ScreenPointToRay(Mouse.current.position.ReadValue());
-            if (Physics.Raycast(spellRay, out RaycastHit spellHit, 100f))
-            {
-                CreatureStack hitStack = spellHit.collider.GetComponentInParent<CreatureStack>();
-                if (hitStack != null && !hitStack.IsDead)
-                {
-                    bool isValid = false;
-                    if (_selectedSpell.Type == Spells.SpellType.Buff)
-                    {
-                        isValid = (hitStack.PlayerIndex == activeUnit.PlayerIndex);
-                    }
-                    else
-                    {
-                        isValid = (hitStack.PlayerIndex != activeUnit.PlayerIndex);
-                    }
+            SpellMastery mastery = ResolveActiveSpellMastery(activeUnit, _selectedSpell);
 
-                    if (isValid)
+            // Free-placement Area-of-Effect targeting (e.g. Fireball): any valid battle grid tile, occupied or empty, with full friendly fire
+            if (_selectedSpell.IsAreaOfEffect)
+            {
+                Tile centerTile = ResolveUnderlyingTile(spellRay);
+                if (centerTile == null) return;
+
+                Vector2Int centerPos = centerTile.GridPosition;
+                int radius = Mathf.Max(0, _selectedSpell.AreaRadius);
+
+                HashSet<CreatureStack> affectedStacks = new HashSet<CreatureStack>();
+                int enemyHits = 0;
+                int allyHits = 0;
+                int totalEstimatedKills = 0;
+
+                float multiplier = mastery switch
+                {
+                    SpellMastery.Intermediate => 20f,
+                    SpellMastery.Advanced => 25f,
+                    SpellMastery.Expert => 35f,
+                    _ => 15f
+                };
+                int spellDamage = Mathf.RoundToInt(Mathf.Max(1, activeUnit.SpellPower) * multiplier);
+
+                Color emptyBlastColor = new Color(1.0f, 0.50f, 0.14f, 0.78f);
+                Color enemyHitColor = new Color(1.0f, 0.22f, 0.12f, 0.96f);
+                Color allyHitColor = new Color(1.0f, 0.78f, 0.14f, 0.96f);
+
+                _hasActiveHighlights = true;
+
+                // First pass: paint every in-bounds tile in the AoE footprint & gather unique affected stacks
+                for (int dx = -radius; dx <= radius; dx++)
+                {
+                    for (int dy = -radius; dy <= radius; dy++)
                     {
-                        Color highlightColor = (_selectedSpell.Type == Spells.SpellType.Damage) 
-                            ? new Color(0f, 0.8f, 1f, 0.9f)   // Cyan
-                            : new Color(0.7f, 0.4f, 1f, 0.9f); // Purple
-                        
-                        if (_selectedSpell is Spells.FireballSpell)
+                        Vector2Int pos = new Vector2Int(centerPos.x + dx, centerPos.y + dy);
+                        Tile t = _gridManager.GetTileAt(pos);
+                        if (t == null) continue;
+
+                        CreatureStack occ = _gridManager.GetCreatureAt(pos);
+                        if (occ != null && !occ.IsDead && !occ.IsHero)
                         {
-                            _hasActiveHighlights = true;
-                            List<Grid.Tile> neighbors = _gridManager.GetNeighbours(hitStack.GridPosition, allowDiagonals: true);
-                            Grid.Tile centerTile = _gridManager.GetTileAt(hitStack.GridPosition);
-                            if (centerTile != null) centerTile.SetColor(highlightColor);
-                            foreach (var neighbor in neighbors)
+                            if (affectedStacks.Add(occ))
                             {
-                                if (neighbor != null) neighbor.SetColor(highlightColor);
+                                if (occ.PlayerIndex == activeUnit.PlayerIndex) allyHits++;
+                                else enemyHits++;
+
+                                if (_selectedSpell is Spells.FireballSpell)
+                                {
+                                    totalEstimatedKills += occ.CalculateCasualties(occ, spellDamage);
+                                }
+                            }
+                            t.SetColor(occ.PlayerIndex == activeUnit.PlayerIndex ? allyHitColor : enemyHitColor);
+                        }
+                        else
+                        {
+                            t.SetColor(emptyBlastColor);
+                        }
+                    }
+                }
+
+                // Second pass: ensure all footprint tiles of affected 2x2 Large stacks show clear hit tint
+                foreach (CreatureStack affected in affectedStacks)
+                {
+                    Color hitCol = (affected.PlayerIndex == activeUnit.PlayerIndex) ? allyHitColor : enemyHitColor;
+                    foreach (Vector2Int occPos in affected.GetOccupiedTiles())
+                    {
+                        Tile occTile = _gridManager.GetTileAt(occPos);
+                        if (occTile != null) occTile.SetColor(hitCol);
+                    }
+                }
+
+                if (_uiManager != null)
+                {
+                    int gridSpan = radius * 2 + 1;
+                    string tooltip =
+                        $"<color={UI.MedievalUITheme.HexGold}><b>Cast {_selectedSpell.SpellName}</b></color> <color={UI.MedievalUITheme.HexMuted}>({mastery})</color>\n";
+
+                    if (_selectedSpell is Spells.FireballSpell)
+                    {
+                        tooltip += $"AoE: <b>{gridSpan}x{gridSpan} Grid</b> | Damage: <b>{spellDamage}</b>\n";
+                        if (affectedStacks.Count > 0)
+                        {
+                            tooltip += $"Targets: <b>{enemyHits}</b> enemy, <b>{allyHits}</b> ally | Est. Kills: <b>{totalEstimatedKills}</b>";
+                            if (allyHits > 0)
+                            {
+                                tooltip += $"\n<color={UI.MedievalUITheme.HexCrimson}><b>Warning: Friendly Fire!</b></color>";
                             }
                         }
                         else
                         {
-                            Tile enemyTile = _gridManager.GetTileAt(hitStack.GridPosition);
-                            if (enemyTile != null)
+                            tooltip += $"<color={UI.MedievalUITheme.HexMuted}>Empty area (0 units in blast)</color>";
+                        }
+                    }
+                    else
+                    {
+                        tooltip += $"AoE: <b>{gridSpan}x{gridSpan} Grid</b> | Cost: <color={UI.MedievalUITheme.HexAzure}><b>{_selectedSpell.ManaCost} MP</b></color>";
+                    }
+
+                    _uiManager.ShowHoverTooltip(Mouse.current.position.ReadValue(), tooltip);
+                }
+
+                if (Mouse.current.leftButton.wasPressedThisFrame)
+                {
+                    IsBusy = true;
+                    InvalidateSecondaryRangeCache();
+                    ClearHighlights();
+                    if (_uiManager != null) _uiManager.HideHoverTooltip();
+
+                    Spells.Spell spellToCast = _selectedSpell;
+                    CancelSpellTargeting();
+
+                    var net = Network.GameNetManager.Instance;
+                    if (net != null && net.IsConnected)
+                    {
+                        net.BroadcastBattleAction(new Network.NetBattleActionData
+                        {
+                            actionType = Network.NetBattleActionType.CastSpell,
+                            unitPos = (activeUnit is CreatureStack cs ? cs.GridPosition : Vector2Int.zero),
+                            targetPos = centerPos,
+                            spellName = spellToCast.SpellName
+                        });
+                    }
+
+                    if (activeUnit is Heroes.Hero hero)
+                    {
+                        StartCoroutine(hero.CastSpellAtTileCoroutine(spellToCast, centerPos, () =>
+                        {
+                            EndTurn();
+                        }));
+                    }
+                    else if (activeUnit is CreatureStack stack)
+                    {
+                        StartCoroutine(stack.CastSpellAtTileCoroutine(spellToCast, centerPos, () =>
+                        {
+                            EndTurn();
+                        }));
+                    }
+                }
+
+                return;
+            }
+
+            // Single-target spell raycast (check direct stack collider first, then underlying tile occupant)
+            CreatureStack hitStack = null;
+            if (Physics.Raycast(spellRay, out RaycastHit spellHit, 100f))
+            {
+                hitStack = spellHit.collider.GetComponentInParent<CreatureStack>();
+            }
+            if (hitStack == null)
+            {
+                Tile hoveredTile = ResolveUnderlyingTile(spellRay);
+                if (hoveredTile != null)
+                {
+                    hitStack = _gridManager.GetCreatureAt(hoveredTile.GridPosition);
+                }
+            }
+
+            if (hitStack != null && !hitStack.IsDead && !hitStack.IsHero)
+            {
+                bool isValid = (_selectedSpell.Type == Spells.SpellType.Buff)
+                    ? (hitStack.PlayerIndex == activeUnit.PlayerIndex)
+                    : (hitStack.PlayerIndex != activeUnit.PlayerIndex);
+
+                if (isValid)
+                {
+                    Color highlightColor = (_selectedSpell.Type == Spells.SpellType.Damage)
+                        ? new Color(0f, 0.8f, 1f, 0.9f)
+                        : (_selectedSpell.Type == Spells.SpellType.Buff
+                            ? new Color(0.95f, 0.82f, 0.24f, 0.9f)
+                            : new Color(0.7f, 0.4f, 1f, 0.9f));
+
+                    foreach (Vector2Int occPos in hitStack.GetOccupiedTiles())
+                    {
+                        Tile targetTile = _gridManager.GetTileAt(occPos);
+                        if (targetTile != null)
+                        {
+                            _hasActiveHighlights = true;
+                            targetTile.SetColor(highlightColor);
+                        }
+                    }
+
+                    // Spell Hover Tooltip
+                    if (_uiManager != null)
+                    {
+                        string tooltip = "";
+                        if (_selectedSpell is Spells.IceBoltSpell)
+                        {
+                            float cst = mastery switch
                             {
-                                _hasActiveHighlights = true;
-                                enemyTile.SetColor(highlightColor);
-                            }
+                                SpellMastery.Intermediate => 1.2f,
+                                SpellMastery.Advanced => 1.5f,
+                                SpellMastery.Expert => 2.0f,
+                                _ => 1.0f
+                            };
+                            int spellDamage = Mathf.RoundToInt(Mathf.Max(1, activeUnit.SpellPower) * (cst * cst * 20f));
+                            int kills = hitStack.CalculateCasualties(hitStack, spellDamage);
+
+                            tooltip =
+                                $"<color={UI.MedievalUITheme.HexGold}><b>Cast {_selectedSpell.SpellName}</b></color> <color={UI.MedievalUITheme.HexMuted}>({mastery})</color>\n" +
+                                $"Damage: <b>{spellDamage}</b>\n" +
+                                $"Kills: <b>{kills}</b>";
+                        }
+                        else if (_selectedSpell is Spells.SlowSpell)
+                        {
+                            float reductionPercent = mastery switch
+                            {
+                                SpellMastery.Intermediate => 0.30f,
+                                SpellMastery.Advanced => 0.45f,
+                                SpellMastery.Expert => 0.60f,
+                                _ => 0.20f
+                            };
+                            float initReductionRaw = hitStack.Initiative * reductionPercent;
+                            float initiativeReduction = Mathf.Max(1f, Mathf.Round(initReductionRaw * 10f) / 10f);
+                            tooltip =
+                                $"<color={UI.MedievalUITheme.HexGold}><b>Cast {_selectedSpell.SpellName}</b></color> <color={UI.MedievalUITheme.HexMuted}>({mastery})</color>\n" +
+                                $"Effect: <color=#C080FF><b>-{initiativeReduction:F1} Initiative</b></color>\n" +
+                                $"Duration: <b>{Mathf.Max(1, activeUnit.SpellPower)}</b> rounds";
+                        }
+                        else if (_selectedSpell is Spells.HasteSpell)
+                        {
+                            float boostPercent = mastery switch
+                            {
+                                SpellMastery.Intermediate => 0.30f,
+                                SpellMastery.Advanced => 0.45f,
+                                SpellMastery.Expert => 0.60f,
+                                _ => 0.20f
+                            };
+                            float initBoostRaw = hitStack.Initiative * boostPercent;
+                            float initiativeIncrease = Mathf.Max(1f, Mathf.Round(initBoostRaw * 10f) / 10f);
+                            tooltip =
+                                $"<color={UI.MedievalUITheme.HexGold}><b>Cast {_selectedSpell.SpellName}</b></color> <color={UI.MedievalUITheme.HexMuted}>({mastery})</color>\n" +
+                                $"Effect: <color={UI.MedievalUITheme.HexEmerald}><b>+{initiativeIncrease:F1} Initiative</b></color>\n" +
+                                $"Duration: <b>{Mathf.Max(1, activeUnit.SpellPower)}</b> rounds";
+                        }
+                        else
+                        {
+                            tooltip =
+                                $"<color={UI.MedievalUITheme.HexGold}><b>Cast {_selectedSpell.SpellName}</b></color> <color={UI.MedievalUITheme.HexMuted}>({mastery})</color>\n" +
+                                $"Cost: <color={UI.MedievalUITheme.HexAzure}><b>{_selectedSpell.ManaCost} MP</b></color>";
                         }
 
-                        // Spell Hover Tooltip
-                        if (_uiManager != null)
-                        {
-                            string tooltip = "";
-                            if (_selectedSpell is Spells.IceBoltSpell)
-                            {
-                                float cst = 1.0f;
-                                SpellMastery mastery = (activeUnit is Heroes.Hero) ? SpellMastery.Expert : SpellMastery.Basic;
-                                if (activeUnit is CreatureStack casterStack)
-                                {
-                                    var casterAbility = casterStack.GetAbility<CasterAbility>();
-                                    if (casterAbility != null)
-                                    {
-                                        mastery = casterAbility.Mastery;
-                                    }
-                                }
-                                switch (mastery)
-                                {
-                                    case SpellMastery.Basic: cst = 1.0f; break;
-                                    case SpellMastery.Intermediate: cst = 1.2f; break;
-                                    case SpellMastery.Advanced: cst = 1.5f; break;
-                                    case SpellMastery.Expert: cst = 2.0f; break;
-                                }
-                                int spellDamage = Mathf.RoundToInt(activeUnit.SpellPower * (cst * cst * 20f));
-                                int kills = hitStack.CalculateCasualties(hitStack, spellDamage);
-                                
-                                tooltip =
-                                    $"<color={UI.MedievalUITheme.HexGold}><b>Cast {_selectedSpell.SpellName}</b></color>\n" +
-                                    $"Damage: <b>{spellDamage}</b>\n" +
-                                    $"Kills: <b>{kills}</b>";
-                            }
-                            else if (_selectedSpell is Spells.SlowSpell)
-                            {
-                                float reductionPercent = 0.20f;
-                                SpellMastery mastery = (activeUnit is Heroes.Hero) ? SpellMastery.Expert : SpellMastery.Basic;
-                                if (activeUnit is CreatureStack casterStack)
-                                {
-                                    var casterAbility = casterStack.GetAbility<CasterAbility>();
-                                    if (casterAbility != null)
-                                    {
-                                        mastery = casterAbility.Mastery;
-                                    }
-                                }
-                                switch (mastery)
-                                {
-                                    case SpellMastery.Basic: reductionPercent = 0.20f; break;
-                                    case SpellMastery.Intermediate: reductionPercent = 0.30f; break;
-                                    case SpellMastery.Advanced: reductionPercent = 0.45f; break;
-                                    case SpellMastery.Expert: reductionPercent = 0.60f; break;
-                                }
-                                float initReductionRaw = hitStack.Initiative * reductionPercent;
-                                float initiativeReduction = Mathf.Max(1f, Mathf.Round(initReductionRaw * 10f) / 10f);
-                                tooltip =
-                                    $"<color={UI.MedievalUITheme.HexGold}><b>Cast {_selectedSpell.SpellName}</b></color>\n" +
-                                    $"Effect: <color=#C080FF><b>-{initiativeReduction:F1} Initiative</b></color>\n" +
-                                    $"Duration: <b>{activeUnit.SpellPower}</b> rounds";
-                            }
-                            else if (_selectedSpell is Spells.HasteSpell)
-                            {
-                                float boostPercent = 0.20f;
-                                SpellMastery mastery = (activeUnit is Heroes.Hero) ? SpellMastery.Expert : SpellMastery.Basic;
-                                if (activeUnit is CreatureStack casterStack)
-                                {
-                                    var casterAbility = casterStack.GetAbility<CasterAbility>();
-                                    if (casterAbility != null)
-                                    {
-                                        mastery = casterAbility.Mastery;
-                                    }
-                                }
-                                switch (mastery)
-                                {
-                                    case SpellMastery.Basic: boostPercent = 0.20f; break;
-                                    case SpellMastery.Intermediate: boostPercent = 0.30f; break;
-                                    case SpellMastery.Advanced: boostPercent = 0.45f; break;
-                                    case SpellMastery.Expert: boostPercent = 0.60f; break;
-                                }
-                                float initBoostRaw = hitStack.Initiative * boostPercent;
-                                float initiativeIncrease = Mathf.Max(1f, Mathf.Round(initBoostRaw * 10f) / 10f);
-                                tooltip =
-                                    $"<color={UI.MedievalUITheme.HexGold}><b>Cast {_selectedSpell.SpellName}</b></color>\n" +
-                                    $"Effect: <color={UI.MedievalUITheme.HexEmerald}><b>+{initiativeIncrease:F1} Initiative</b></color>\n" +
-                                    $"Duration: <b>{activeUnit.SpellPower}</b> rounds";
-                            }
-                            else if (_selectedSpell is Spells.FireballSpell)
-                            {
-                                float multiplier = 15f;
-                                SpellMastery mastery = (activeUnit is Heroes.Hero) ? SpellMastery.Expert : SpellMastery.Basic;
-                                if (activeUnit is CreatureStack casterStack)
-                                {
-                                    var casterAbility = casterStack.GetAbility<CasterAbility>();
-                                    if (casterAbility != null)
-                                    {
-                                        mastery = casterAbility.Mastery;
-                                    }
-                                }
-                                switch (mastery)
-                                {
-                                    case SpellMastery.Basic: multiplier = 15f; break;
-                                    case SpellMastery.Intermediate: multiplier = 20f; break;
-                                    case SpellMastery.Advanced: multiplier = 25f; break;
-                                    case SpellMastery.Expert: multiplier = 35f; break;
-                                }
-                                int spellDamage = Mathf.RoundToInt(activeUnit.SpellPower * multiplier);
-                                int centerKills = hitStack.CalculateCasualties(hitStack, spellDamage);
-                                tooltip =
-                                    $"<color={UI.MedievalUITheme.HexGold}><b>Cast {_selectedSpell.SpellName}</b></color>\n" +
-                                    $"AoE: <b>3x3 Grid</b> | Damage: <b>{spellDamage}</b>\n" +
-                                    $"Kills (Center): <b>{centerKills}</b>";
-                            }
-                            else
-                            {
-                                tooltip =
-                                    $"<color={UI.MedievalUITheme.HexGold}><b>Cast {_selectedSpell.SpellName}</b></color>\n" +
-                                    $"Cost: <color={UI.MedievalUITheme.HexAzure}><b>{_selectedSpell.ManaCost} MP</b></color>";
-                            }
+                        _uiManager.ShowHoverTooltip(Mouse.current.position.ReadValue(), tooltip);
+                    }
 
-                            _uiManager.ShowHoverTooltip(Mouse.current.position.ReadValue(), tooltip);
+                    if (Mouse.current.leftButton.wasPressedThisFrame)
+                    {
+                        IsBusy = true;
+                        InvalidateSecondaryRangeCache();
+                        ClearHighlights();
+                        if (_uiManager != null) _uiManager.HideHoverTooltip();
+
+                        Spells.Spell spellToCast = _selectedSpell;
+                        CancelSpellTargeting();
+
+                        var net = Network.GameNetManager.Instance;
+                        if (net != null && net.IsConnected)
+                        {
+                            net.BroadcastBattleAction(new Network.NetBattleActionData
+                            {
+                                actionType = Network.NetBattleActionType.CastSpell,
+                                unitPos = (activeUnit is CreatureStack cs ? cs.GridPosition : Vector2Int.zero),
+                                targetPos = hitStack.GridPosition,
+                                spellName = spellToCast.SpellName
+                            });
                         }
 
-                        if (Mouse.current.leftButton.wasPressedThisFrame)
+                        if (activeUnit is Heroes.Hero hero)
                         {
-                            IsBusy = true;
-                            InvalidateSecondaryRangeCache();
-                            ClearHighlights();
-                            if (_uiManager != null) _uiManager.HideHoverTooltip();
-
-                            Spells.Spell spellToCast = _selectedSpell;
-                            CancelSpellTargeting();
-
-                            var net = Network.GameNetManager.Instance;
-                            if (net != null && net.IsConnected)
+                            StartCoroutine(hero.CastSpellCoroutine(spellToCast, hitStack, () =>
                             {
-                                net.BroadcastBattleAction(new Network.NetBattleActionData
-                                {
-                                    actionType = Network.NetBattleActionType.CastSpell,
-                                    unitPos = (activeUnit is CreatureStack cs ? cs.GridPosition : Vector2Int.zero),
-                                    targetPos = hitStack.GridPosition,
-                                    spellName = spellToCast.SpellName
-                                });
-                            }
-
-                            if (activeUnit is Heroes.Hero hero)
+                                EndTurn();
+                            }));
+                        }
+                        else if (activeUnit is CreatureStack stack)
+                        {
+                            StartCoroutine(stack.CastSpellCoroutine(spellToCast, hitStack, () =>
                             {
-                                StartCoroutine(hero.CastSpellCoroutine(spellToCast, hitStack, () =>
-                                {
-                                    EndTurn();
-                                }));
-                            }
-                            else if (activeUnit is CreatureStack stack)
-                            {
-                                StartCoroutine(stack.CastSpellCoroutine(spellToCast, hitStack, () =>
-                                {
-                                    EndTurn();
-                                }));
-                            }
+                                EndTurn();
+                            }));
                         }
                     }
                 }
@@ -1353,9 +1477,16 @@ namespace HommClone.Interaction
         public void StartSpellTargeting(Spells.Spell spell)
         {
             if (spell == null) return;
-            _selectedSpell = spell;
+            Spells.Spell canonical = Spells.SpellCatalog.Canonicalize(spell);
+            _selectedSpell = canonical != null ? canonical : spell;
             _isSpellTargetingMode = true;
-            Debug.Log($"[Spell targeting] Entered spell targeting for: {spell.SpellName}");
+            ClearHighlights();
+            if (_uiManager != null)
+            {
+                _uiManager.HideHoverTooltip();
+                _uiManager.ShowSpellTargetingHint(_selectedSpell);
+            }
+            Debug.Log($"[Spell targeting] Entered spell targeting for: {_selectedSpell.SpellName}");
         }
 
         public void CancelSpellTargeting()
@@ -1363,7 +1494,11 @@ namespace HommClone.Interaction
             _selectedSpell = null;
             _isSpellTargetingMode = false;
             ClearHighlights();
-            if (_uiManager != null) _uiManager.HideHoverTooltip();
+            if (_uiManager != null)
+            {
+                _uiManager.HideHoverTooltip();
+                _uiManager.HideSpellTargetingHint();
+            }
             Debug.Log("[Spell targeting] Cancelled targeting.");
         }
 
@@ -1394,15 +1529,7 @@ namespace HommClone.Interaction
 
         private static Spells.Spell ResolveSpellByName(string spellName)
         {
-            if (string.IsNullOrEmpty(spellName)) return null;
-
-            var allSpells = new List<Spells.Spell>(Resources.LoadAll<Spells.Spell>(""));
-            if (allSpells.Count == 0)
-            {
-                allSpells.AddRange(Resources.FindObjectsOfTypeAll<Spells.Spell>());
-            }
-
-            return allSpells.Find(s => s != null && s.SpellName == spellName);
+            return Spells.SpellCatalog.ResolveByName(spellName);
         }
 
         private bool IsDestinationFootprintAvailable(CreatureStack movingStack, Vector2Int destination)
@@ -1562,11 +1689,19 @@ namespace HommClone.Interaction
                 case Network.NetBattleActionType.CastSpell:
                 {
                     if (_gridManager == null) return BattleActionRejectReason.InvalidActionState;
+                    Spells.Spell spell = ResolveSpellByName(action.spellName);
+                    if (spell == null)
+                    {
+                        return BattleActionRejectReason.InvalidActionState;
+                    }
+
                     int casterMana;
+                    bool knowsSpell;
                     if (activeUnit is Heroes.Hero heroCaster)
                     {
                         if (heroCaster.IsDead) return BattleActionRejectReason.InvalidActor;
                         casterMana = heroCaster.CurrentMana;
+                        knowsSpell = heroCaster.KnowsSpell(spell);
                     }
                     else if (activeUnit is CreatureStack stackCaster)
                     {
@@ -1575,20 +1710,30 @@ namespace HommClone.Interaction
                             return BattleActionRejectReason.InvalidActor;
                         }
                         casterMana = stackCaster.CurrentMana;
+                        knowsSpell = stackCaster.KnowsSpell(spell);
                     }
                     else
                     {
                         return BattleActionRejectReason.InvalidActor;
                     }
 
-                    Spells.Spell spell = ResolveSpellByName(action.spellName);
-                    if (spell == null || casterMana < spell.ManaCost)
+                    if (!knowsSpell || casterMana < spell.ManaCost)
                     {
                         return BattleActionRejectReason.InvalidActionState;
                     }
 
+                    // Free-placement AoE spells can target any valid grid tile (occupied or empty)
+                    if (spell.IsAreaOfEffect)
+                    {
+                        if (_gridManager.GetTileAt(action.targetPos) == null)
+                        {
+                            return BattleActionRejectReason.InvalidTarget;
+                        }
+                        return BattleActionRejectReason.None;
+                    }
+
                     CreatureStack target = _gridManager.GetCreatureAt(action.targetPos);
-                    if (target == null || target.IsDead)
+                    if (target == null || target.IsDead || target.IsHero)
                     {
                         return BattleActionRejectReason.InvalidTarget;
                     }
@@ -1685,21 +1830,41 @@ namespace HommClone.Interaction
                 case Network.NetBattleActionType.CastSpell:
                 {
                     Spells.Spell spell = ResolveSpellByName(action.spellName);
-                    CreatureStack target = _gridManager.GetCreatureAt(action.targetPos);
                     IsBusy = true;
-                    if (_turnManager.ActiveUnit is Heroes.Hero hero)
+                    if (spell != null && spell.IsAreaOfEffect)
                     {
-                        StartCoroutine(hero.CastSpellCoroutine(spell, target, () =>
+                        if (_turnManager.ActiveUnit is Heroes.Hero hero)
                         {
-                            EndTurn();
-                        }));
+                            StartCoroutine(hero.CastSpellAtTileCoroutine(spell, action.targetPos, () =>
+                            {
+                                EndTurn();
+                            }));
+                        }
+                        else if (_turnManager.ActiveUnit is CreatureStack stack)
+                        {
+                            StartCoroutine(stack.CastSpellAtTileCoroutine(spell, action.targetPos, () =>
+                            {
+                                EndTurn();
+                            }));
+                        }
                     }
-                    else if (_turnManager.ActiveUnit is CreatureStack stack)
+                    else
                     {
-                        StartCoroutine(stack.CastSpellCoroutine(spell, target, () =>
+                        CreatureStack target = _gridManager.GetCreatureAt(action.targetPos);
+                        if (_turnManager.ActiveUnit is Heroes.Hero hero)
                         {
-                            EndTurn();
-                        }));
+                            StartCoroutine(hero.CastSpellCoroutine(spell, target, () =>
+                            {
+                                EndTurn();
+                            }));
+                        }
+                        else if (_turnManager.ActiveUnit is CreatureStack stack)
+                        {
+                            StartCoroutine(stack.CastSpellCoroutine(spell, target, () =>
+                            {
+                                EndTurn();
+                            }));
+                        }
                     }
                     break;
                 }

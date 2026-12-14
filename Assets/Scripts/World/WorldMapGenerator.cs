@@ -387,9 +387,9 @@ namespace HommClone.World
                 }
                 var candidates = WorldZoneGraphGenerator.BuildCandidatesFromUnityAssets(allCreatures);
 
-                var allSpells = Resources.FindObjectsOfTypeAll<Spell>();
-                var spellNames = new List<string>(allSpells.Length);
-                for (int i = 0; i < allSpells.Length; i++)
+                var allSpells = SpellCatalog.GetAllSpells();
+                var spellNames = new List<string>(allSpells.Count);
+                for (int i = 0; i < allSpells.Count; i++)
                 {
                     if (allSpells[i] != null && !string.IsNullOrEmpty(allSpells[i].SpellName) && !spellNames.Contains(allSpells[i].SpellName))
                     {
@@ -495,7 +495,7 @@ namespace HommClone.World
                 }
             }
 
-            var allSpells = new List<Spell>(Resources.FindObjectsOfTypeAll<Spell>());
+            var allSpells = new List<Spell>(SpellCatalog.GetAllSpells());
             var spellByName = new Dictionary<string, Spell>(allSpells.Count);
             for (int i = 0; i < allSpells.Count; i++)
             {
@@ -898,7 +898,7 @@ namespace HommClone.World
             }
 
             // 6. Spell Shrine
-            var allSpells = new List<Spell>(Resources.FindObjectsOfTypeAll<Spell>());
+            var allSpells = SpellCatalog.GetAllSpells();
             if (allSpells.Count > 0 && allSpells[0] != null)
             {
                 Vector2Int shrinePos = new Vector2Int(center.x - 3, center.y);
@@ -1025,6 +1025,9 @@ namespace HommClone.World
 
         private static Spell ResolveSpell(string spellName, Dictionary<string, Spell> byName, List<Spell> all)
         {
+            Spell resolved = SpellCatalog.ResolveByName(spellName);
+            if (resolved != null) return resolved;
+
             if (!string.IsNullOrEmpty(spellName) && byName.TryGetValue(spellName, out Spell exact))
             {
                 return exact;

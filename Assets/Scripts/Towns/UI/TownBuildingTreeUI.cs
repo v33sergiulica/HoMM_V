@@ -893,6 +893,17 @@ namespace HommClone.Towns.UI
                 var townScreen = TownScreenUI.Instance;
                 if (townScreen != null) townScreen.RefreshScreen();
 
+                if (building.category == TownBuildingCategory.Magic)
+                {
+                    HeroData visitingHero = (townScreen != null && townScreen.ActiveTown == _currentTown)
+                        ? townScreen.VisitingHero
+                        : null;
+                    if (visitingHero != null)
+                    {
+                        TownScreenUI.NotifyAndTeachMageGuildSpells(_currentTown, visitingHero);
+                    }
+                }
+
                 var resUI = FindFirstObjectByType<ResourceBarUI>();
                 if (resUI != null) resUI.UpdateUI();
             }

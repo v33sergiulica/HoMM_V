@@ -78,9 +78,91 @@ namespace HommClone.Creatures
         public int PlayerIndex => playerIndex;
         public bool IsDead => count <= 0;
 
+        private static readonly List<Spell> EmptySpellList = new List<Spell>(0);
+        private readonly List<CreatureSpellEntry> _resolvedCasterEntries = new List<CreatureSpellEntry>();
+        private readonly List<Spell> _resolvedCasterSpells = new List<Spell>();
+        private CreatureData _cachedSpellSourceData;
+
         public int MaxMana => creatureData != null ? creatureData.MaxMana : 0;
 
-        public List<Spell> Spells => HasAbility<CasterAbility>() ? GetAbility<CasterAbility>().Spells : new List<Spell>();
+        public List<Spell> Spells
+        {
+            get
+            {
+                EnsureCasterSpellsResolved();
+                return _resolvedCasterSpells.Count > 0 ? _resolvedCasterSpells : EmptySpellList;
+            }
+        }
+
+        public bool IsSpellCaster => MaxMana > 0 && Spells.Count > 0;
+
+        public bool KnowsSpell(Spell spell)
+        {
+            return SpellCatalog.ContainsSameSpell(Spells, spell);
+        }
+
+        public SpellMastery GetMasteryForSpell(Spell spell)
+        {
+            if (spell == null) return SpellMastery.Basic;
+            EnsureCasterSpellsResolved();
+            for (int i = 0; i < _resolvedCasterEntries.Count; i++)
+            {
+                if (SpellCatalog.SameSpell(_resolvedCasterEntries[i].spell, spell))
+                {
+                    return _resolvedCasterEntries[i].mastery;
+                }
+            }
+
+            CasterAbility casterAbility = GetAbility<CasterAbility>();
+            return casterAbility != null ? casterAbility.Mastery : SpellMastery.Basic;
+        }
+
+        private void EnsureCasterSpellsResolved()
+        {
+            if (ReferenceEquals(_cachedSpellSourceData, creatureData) &&
+                (_resolvedCasterEntries.Count > 0 || creatureData == null || (creatureData.MaxMana <= 0 && !HasAbility<CasterAbility>())))
+            {
+                return;
+            }
+
+            _cachedSpellSourceData = creatureData;
+            _resolvedCasterEntries.Clear();
+            _resolvedCasterSpells.Clear();
+
+            if (creatureData == null) return;
+
+            bool hasInnate = false;
+            var innate = creatureData.InnateSpells;
+            if (innate != null && innate.Count > 0)
+            {
+                for (int i = 0; i < innate.Count; i++)
+                {
+                    Spell raw = innate[i].spell;
+                    if (raw == null) continue;
+                    Spell canonical = SpellCatalog.Canonicalize(raw);
+                    if (canonical != null && !SpellCatalog.ContainsSameSpell(_resolvedCasterSpells, canonical))
+                    {
+                        _resolvedCasterEntries.Add(new CreatureSpellEntry(canonical, innate[i].mastery));
+                        _resolvedCasterSpells.Add(canonical);
+                        hasInnate = true;
+                    }
+                }
+            }
+
+            if (!hasInnate && (creatureData.MaxMana > 0 || HasAbility<CasterAbility>()))
+            {
+                List<CreatureSpellEntry> fallbacks = SpellCatalog.GetFallbackCreatureCasterSpells(creatureData);
+                for (int i = 0; i < fallbacks.Count; i++)
+                {
+                    Spell canonical = SpellCatalog.Canonicalize(fallbacks[i].spell);
+                    if (canonical != null && !SpellCatalog.ContainsSameSpell(_resolvedCasterSpells, canonical))
+                    {
+                        _resolvedCasterEntries.Add(new CreatureSpellEntry(canonical, fallbacks[i].mastery));
+                        _resolvedCasterSpells.Add(canonical);
+                    }
+                }
+            }
+        }
 
         /// <summary>
         /// Initializer for instantiating or assigning stack parameters.
@@ -98,6 +180,9 @@ namespace HommClone.Creatures
                 currentAmmo = creatureData.MaxAmmo;
                 currentMana = creatureData.MaxMana;
             }
+            _cachedSpellSourceData = null;
+            _resolvedCasterEntries.Clear();
+            _resolvedCasterSpells.Clear();
 
             _attackBonus = 0;
             _defenseBonus = 0;
@@ -1189,7 +1274,24 @@ namespace HommClone.Creatures
         /// </summary>
         public System.Collections.IEnumerator CastSpellCoroutine(Spells.Spell spell, CreatureStack target, System.Action onComplete)
         {
-            if (spell == null || target == null || this.IsDead || currentMana < spell.ManaCost)
+            if (spell == null || this.IsDead || currentMana < spell.ManaCost)
+            {
+                onComplete?.Invoke();
+                yield break;
+            }
+
+            if (spell.IsAreaOfEffect)
+            {
+                if (target == null)
+                {
+                    onComplete?.Invoke();
+                    yield break;
+                }
+                yield return CastSpellAtTileCoroutine(spell, target.GridPosition, onComplete);
+                yield break;
+            }
+
+            if (target == null || target.IsDead)
             {
                 onComplete?.Invoke();
                 yield break;
@@ -1201,33 +1303,19 @@ namespace HommClone.Creatures
             {
                 // 1. Consume mana
                 ConsumeMana(spell.ManaCost);
-                Debug.Log($"[Spell Cast] {gameObject.name} casts {spell.SpellName}. Mana remaining: {currentMana}/{MaxMana}");
+                SpellMastery mastery = GetMasteryForSpell(spell);
+                Debug.Log($"[Spell Cast] {gameObject.name} casts {spell.SpellName} ({mastery}). Mana remaining: {currentMana}/{MaxMana}");
 
                 // 2. Face target
                 FaceTarget(target.transform.position);
 
-                // 3. Retrieve caster mastery
-                SpellMastery mastery = SpellMastery.Basic;
-                if (IsHero)
-                {
-                    mastery = SpellMastery.Expert; // Heroes are expert spellcasters!
-                }
-                else
-                {
-                    var casterAbility = GetAbility<CasterAbility>();
-                    if (casterAbility != null)
-                    {
-                        mastery = casterAbility.Mastery;
-                    }
-                }
-
-                // 4. Apply the spell effect
+                // 3. Apply the spell effect
                 spell.ApplyEffect(this, target, mastery);
 
-                // 5. Wait briefly for floating numbers to rise
+                // 4. Wait briefly for floating numbers to rise
                 yield return new WaitForSeconds(1.5f);
 
-                // 6. Restore default facing directions if they still exist
+                // 5. Restore default facing directions if they still exist
                 if (this != null)
                 {
                     FaceDefaultDirection();
@@ -1235,6 +1323,51 @@ namespace HommClone.Creatures
                 if (target != null && !target.IsDead)
                 {
                     target.FaceDefaultDirection();
+                }
+
+                EndAnimation();
+                animEnded = true;
+                onComplete?.Invoke();
+            }
+            finally
+            {
+                if (!animEnded) EndAnimation();
+            }
+        }
+
+        /// <summary>
+        /// Performs an area-of-effect spellcast centered on any valid battle grid tile (occupied or empty).
+        /// </summary>
+        public System.Collections.IEnumerator CastSpellAtTileCoroutine(Spells.Spell spell, Vector2Int targetTile, System.Action onComplete)
+        {
+            if (spell == null || this.IsDead || currentMana < spell.ManaCost)
+            {
+                onComplete?.Invoke();
+                yield break;
+            }
+
+            BeginAnimation();
+            bool animEnded = false;
+            try
+            {
+                ConsumeMana(spell.ManaCost);
+                SpellMastery mastery = GetMasteryForSpell(spell);
+                Debug.Log($"[Spell Cast] {gameObject.name} casts {spell.SpellName} ({mastery}) at ({targetTile.x}, {targetTile.y}). Mana remaining: {currentMana}/{MaxMana}");
+
+                var gridManager = FindFirstObjectByType<GridManager>();
+                Tile tileObj = gridManager != null ? gridManager.GetTileAt(targetTile) : null;
+                if (tileObj != null)
+                {
+                    FaceTarget(tileObj.transform.position);
+                }
+
+                spell.ApplyEffectAtTile(this, targetTile, mastery);
+
+                yield return new WaitForSeconds(1.5f);
+
+                if (this != null)
+                {
+                    FaceDefaultDirection();
                 }
 
                 EndAnimation();

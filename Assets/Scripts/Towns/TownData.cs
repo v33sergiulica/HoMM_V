@@ -243,5 +243,73 @@ namespace HommClone.Towns
                 }
             }
         }
+
+        public int GetMageGuildLevel()
+        {
+            if (builtBuildingIds == null || builtBuildingIds.Count == 0) return 0;
+
+            int maxLevel = 0;
+            for (int i = 0; i < builtBuildingIds.Count; i++)
+            {
+                var def = TownBuildingDatabase.GetBuildingById(builtBuildingIds[i]);
+                if (def == null) continue;
+
+                int lvl = 0;
+                switch (def.buildingType)
+                {
+                    case TownBuildingType.MageGuild1: lvl = 1; break;
+                    case TownBuildingType.MageGuild2: lvl = 2; break;
+                    case TownBuildingType.MageGuild3: lvl = 3; break;
+                    case TownBuildingType.MageGuild4: lvl = 4; break;
+                    case TownBuildingType.MageGuild5: lvl = 5; break;
+                }
+                if (lvl > maxLevel) maxLevel = lvl;
+            }
+            return maxLevel;
+        }
+
+        public List<HommClone.Spells.Spell> GetAvailableMageGuildSpells()
+        {
+            int guildLevel = GetMageGuildLevel();
+            if (guildLevel <= 0) return new List<HommClone.Spells.Spell>();
+            return HommClone.Spells.SpellCatalog.GetMageGuildSpellsForTown(faction, guildLevel, ComputeMageGuildSeed());
+        }
+
+        public List<HommClone.Spells.Spell> TeachMageGuildSpellsToHero(HeroData hero)
+        {
+            var newlyLearned = new List<HommClone.Spells.Spell>();
+            if (hero == null) return newlyLearned;
+
+            List<HommClone.Spells.Spell> guildSpells = GetAvailableMageGuildSpells();
+            for (int i = 0; i < guildSpells.Count; i++)
+            {
+                HommClone.Spells.Spell spell = guildSpells[i];
+                if (spell != null && hero.TeachSpell(spell))
+                {
+                    newlyLearned.Add(spell);
+                }
+            }
+            return newlyLearned;
+        }
+
+        private int ComputeMageGuildSeed()
+        {
+            int seed = 17;
+            var gdm = GameDataManager.Instance;
+            int worldSeed = gdm != null ? gdm.customSeed : 12345;
+            unchecked
+            {
+                seed = seed * 31 + worldSeed;
+                seed = seed * 31 + (int)faction;
+                if (!string.IsNullOrEmpty(townId))
+                {
+                    for (int i = 0; i < townId.Length; i++)
+                    {
+                        seed = seed * 31 + townId[i];
+                    }
+                }
+            }
+            return seed;
+        }
     }
 }

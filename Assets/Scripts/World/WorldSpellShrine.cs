@@ -79,6 +79,7 @@ namespace HommClone.World
             }
 
             bool learnedNew = hero.TeachSpell(spellToTeach);
+            Sprite resolvedIcon = SpellCatalog.ResolveSpellIcon(spellToTeach);
             Color schoolColor = (spellToTeach.School == MagicSchool.Light) ? new Color(1f, 0.85f, 0.3f) :
                                 (spellToTeach.School == MagicSchool.Dark) ? new Color(0.75f, 0.45f, 1f) : new Color(1f, 0.35f, 0.35f);
 
@@ -88,7 +89,7 @@ namespace HommClone.World
                 UI.WorldNotificationUI.ShowNotification(
                     "SPELL LEARNED!",
                     $"<b>{hero.heroName}</b> learned <b>{spellToTeach.SpellName}</b> [{spellToTeach.School}]!",
-                    icon: spellToTeach.Icon,
+                    icon: resolvedIcon,
                     accentColor: schoolColor
                 );
             }
@@ -98,7 +99,7 @@ namespace HommClone.World
                 UI.WorldNotificationUI.ShowNotification(
                     "SHRINE VISITED",
                     $"<b>{hero.heroName}</b> already masters <b>{spellToTeach.SpellName}</b>.",
-                    icon: spellToTeach.Icon,
+                    icon: resolvedIcon,
                     accentColor: schoolColor * 0.7f
                 );
             }

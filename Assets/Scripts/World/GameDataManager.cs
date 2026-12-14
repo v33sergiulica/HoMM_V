@@ -73,13 +73,20 @@ namespace HommClone.World
             return unlockedPerks != null && unlockedPerks.Contains(perkId);
         }
 
+        public bool KnowsSpell(HommClone.Spells.Spell spell)
+        {
+            return HommClone.Spells.SpellCatalog.ContainsSameSpell(knownSpells, spell);
+        }
+
         public bool TeachSpell(HommClone.Spells.Spell spell)
         {
             if (spell == null) return false;
             if (knownSpells == null) knownSpells = new List<HommClone.Spells.Spell>();
-            if (!knownSpells.Contains(spell))
+            HommClone.Spells.Spell canonical = HommClone.Spells.SpellCatalog.Canonicalize(spell);
+            if (canonical == null) canonical = spell;
+            if (!HommClone.Spells.SpellCatalog.ContainsSameSpell(knownSpells, canonical))
             {
-                knownSpells.Add(spell);
+                knownSpells.Add(canonical);
                 return true;
             }
             return false;
@@ -618,6 +625,18 @@ namespace HommClone.World
             EquipDefaultStarterArtifacts();
             PopulateStarterArmy(player1Hero, p1Faction);
             PopulateStarterArmy(player2Hero, p2Faction);
+            GrantDefaultStarterSpells(player1Hero);
+            GrantDefaultStarterSpells(player2Hero);
+        }
+
+        private static void GrantDefaultStarterSpells(HeroData hero)
+        {
+            if (hero == null) return;
+            HommClone.Spells.Spell starter = HommClone.Spells.SpellCatalog.ResolveByName("Ice Bolt");
+            if (starter != null)
+            {
+                hero.TeachSpell(starter);
+            }
         }
 
         private void EquipDefaultStarterArtifacts()
@@ -1116,6 +1135,8 @@ namespace HommClone.World
 
             if (player1Hero.knownSpells == null) player1Hero.knownSpells = new List<HommClone.Spells.Spell>();
             if (player2Hero.knownSpells == null) player2Hero.knownSpells = new List<HommClone.Spells.Spell>();
+            if (player1Hero.knownSpells.Count == 0) GrantDefaultStarterSpells(player1Hero);
+            if (player2Hero.knownSpells.Count == 0) GrantDefaultStarterSpells(player2Hero);
         }
 
         public void ProcessDaySkip()
