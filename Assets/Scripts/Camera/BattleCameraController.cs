@@ -26,13 +26,17 @@ namespace HommClone.CameraControl
 
         // Hard HoMM V safety bounds so camera never clips ground or reveals extended ground edges
         private const float SafeMinZoom = 7.0f;
-        private const float SafeMaxZoom = 17.5f;
+        private const float SafeMaxZoom = 18.5f;
         private const float SafeMinPitch = 32f;
         private const float SafeMaxPitch = 68f;
         private const float PanLimitX = 3.0f;
         private const float PanLimitZ = 3.0f;
         private const float DefaultPitch = 50f;
         private const float DefaultDistance = 13.5f;
+        private const float DeploymentDistance = 15.0f;
+        private const float CombatDistance = 14.8f;
+        private const float DeployBottomOffset = 1.15f;
+        private const float CombatBottomOffset = 1.05f;
         private const float MinCameraClearanceAboveGround = 1.2f;
         private const float OrbitDragThresholdPx = 4f;
 
@@ -128,10 +132,15 @@ namespace HommClone.CameraControl
         {
             EnsureArenaMetrics();
 
-            _positionTarget = _arenaCenter;
+            Vector3 framingOffset = _isVerticalLayout
+                ? new Vector3(0f, 0f, isPlayer2 ? DeployBottomOffset : -DeployBottomOffset)
+                : new Vector3(0f, 0f, -CombatBottomOffset);
+            float targetDistance = _isVerticalLayout ? DeploymentDistance : CombatDistance;
+
+            _positionTarget = _arenaCenter + framingOffset;
             _yawTarget = _isVerticalLayout ? (isPlayer2 ? 180f : 0f) : 0f;
             _pitchTarget = Mathf.Clamp(DefaultPitch, EffectiveMinPitch, EffectiveMaxPitch);
-            _distanceTarget = Mathf.Clamp(DefaultDistance, EffectiveMinZoom, EffectiveMaxZoom);
+            _distanceTarget = Mathf.Clamp(targetDistance, EffectiveMinZoom, EffectiveMaxZoom);
             _hasInitializedView = true;
 
             if (instant)
@@ -152,10 +161,14 @@ namespace HommClone.CameraControl
         {
             EnsureArenaMetrics();
 
-            _positionTarget = _arenaCenter;
+            Vector3 framingOffset = _isVerticalLayout
+                ? new Vector3(CombatBottomOffset, 0f, 0f)
+                : new Vector3(0f, 0f, -CombatBottomOffset);
+
+            _positionTarget = _arenaCenter + framingOffset;
             _yawTarget = _isVerticalLayout ? -90f : 0f;
             _pitchTarget = Mathf.Clamp(DefaultPitch, EffectiveMinPitch, EffectiveMaxPitch);
-            _distanceTarget = Mathf.Clamp(DefaultDistance, EffectiveMinZoom, EffectiveMaxZoom);
+            _distanceTarget = Mathf.Clamp(CombatDistance, EffectiveMinZoom, EffectiveMaxZoom);
             _hasInitializedView = true;
 
             if (instant)

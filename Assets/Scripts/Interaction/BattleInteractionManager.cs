@@ -627,6 +627,121 @@ namespace HommClone.Interaction
             }
         }
 
+        /// <summary>
+        /// Resolves the canonical 2x2 origin (minX, minY) so that hoveredTile acts as the
+        /// screen-space bottom-left corner of the 2x2 footprint for the current camera angle,
+        /// falling back to the remaining containing origins near grid or obstacle borders.
+        /// </summary>
+        public static bool TryResolveLargeFootprintOrigin(
+            Vector2Int hoveredTile,
+            Camera cam,
+            System.Func<Vector2Int, bool> isValidOrigin,
+            out Vector2Int resolvedOrigin)
+        {
+            Vector3 flatRight = (cam != null) ? Vector3.ProjectOnPlane(cam.transform.right, Vector3.up) : Vector3.right;
+            if (flatRight.sqrMagnitude < 0.0001f) flatRight = Vector3.right;
+            else flatRight.Normalize();
+
+            Vector3 flatForward = (cam != null) ? Vector3.ProjectOnPlane(cam.transform.forward, Vector3.up) : Vector3.forward;
+            if (flatForward.sqrMagnitude < 0.0001f) flatForward = Vector3.forward;
+            else flatForward.Normalize();
+
+            Vector2Int o0 = new Vector2Int(0, 0);
+            Vector2Int o1 = new Vector2Int(1, 0);
+            Vector2Int o2 = new Vector2Int(0, 1);
+            Vector2Int o3 = new Vector2Int(1, 1);
+
+            float s0 = ScoreCornerBottomLeft(o0, flatRight, flatForward);
+            float s1 = ScoreCornerBottomLeft(o1, flatRight, flatForward);
+            float s2 = ScoreCornerBottomLeft(o2, flatRight, flatForward);
+            float s3 = ScoreCornerBottomLeft(o3, flatRight, flatForward);
+
+            // 5-comparator sorting network: ascending by (dotRight + dotForward) so o0 is exact screen bottom-left
+            SortCornerPair(ref o0, ref s0, ref o1, ref s1);
+            SortCornerPair(ref o2, ref s2, ref o3, ref s3);
+            SortCornerPair(ref o0, ref s0, ref o2, ref s2);
+            SortCornerPair(ref o1, ref s1, ref o3, ref s3);
+            SortCornerPair(ref o1, ref s1, ref o2, ref s2);
+
+            Vector2Int c0 = hoveredTile - o0;
+            if (isValidOrigin == null || isValidOrigin(c0))
+            {
+                resolvedOrigin = c0;
+                return true;
+            }
+
+            Vector2Int c1 = hoveredTile - o1;
+            if (isValidOrigin(c1))
+            {
+                resolvedOrigin = c1;
+                return true;
+            }
+
+            Vector2Int c2 = hoveredTile - o2;
+            if (isValidOrigin(c2))
+            {
+                resolvedOrigin = c2;
+                return true;
+            }
+
+            Vector2Int c3 = hoveredTile - o3;
+            if (isValidOrigin(c3))
+            {
+                resolvedOrigin = c3;
+                return true;
+            }
+
+            resolvedOrigin = c0;
+            return false;
+        }
+
+        private static float ScoreCornerBottomLeft(Vector2Int cornerOffset, Vector3 flatRight, Vector3 flatForward)
+        {
+            Vector3 worldOffset = new Vector3(cornerOffset.x, 0f, cornerOffset.y);
+            return Vector3.Dot(worldOffset, flatRight) + Vector3.Dot(worldOffset, flatForward);
+        }
+
+        private static void SortCornerPair(ref Vector2Int a, ref float sa, ref Vector2Int b, ref float sb)
+        {
+            if (sb < sa)
+            {
+                Vector2Int tmpO = a;
+                a = b;
+                b = tmpO;
+
+                float tmpS = sa;
+                sa = sb;
+                sb = tmpS;
+            }
+        }
+
+        private Tile ResolveUnderlyingTile(Ray ray)
+        {
+            RaycastHit[] allHits = Physics.RaycastAll(ray, 100f);
+            float bestDist = float.PositiveInfinity;
+            Tile bestTile = null;
+            for (int i = 0; i < allHits.Length; i++)
+            {
+                Tile t = allHits[i].collider.GetComponentInParent<Tile>();
+                if (t != null && allHits[i].distance < bestDist)
+                {
+                    bestDist = allHits[i].distance;
+                    bestTile = t;
+                }
+            }
+
+            if (bestTile != null) return bestTile;
+
+            Plane groundPlane = new Plane(Vector3.up, new Vector3(0f, Tile.ArenaGroundSurfaceY, 0f));
+            if (groundPlane.Raycast(ray, out float enter) && enter > 0f && enter <= 100f && _gridManager != null)
+            {
+                Vector3 hitPt = ray.GetPoint(enter);
+                return _gridManager.GetTileAt(new Vector2Int(Mathf.RoundToInt(hitPt.x), Mathf.RoundToInt(hitPt.z)));
+            }
+
+            return null;
+        }
+
         private void HandleCreatureTurn(CreatureStack activeStack)
         {
             // Raycast into scene from mouse screen position
@@ -648,6 +763,13 @@ namespace HommClone.Interaction
             {
                 CreatureStack hitStack = hit.collider.GetComponentInParent<CreatureStack>();
                 Tile hitTile = hit.collider.GetComponentInParent<Tile>();
+
+                // When hovering or clicking a tile covered by the active stack's own collider
+                // (e.g. 1-tile self-overlapping move for a 2x2 unit), resolve the Tile underneath.
+                if (hitTile == null && hitStack == activeStack)
+                {
+                    hitTile = ResolveUnderlyingTile(ray);
+                }
 
                 // 1. Hovering an ENEMY Stack -> Overlay enemy range on Layer 2 + Ranged/Melee preview on Layer 3
                 if (hitStack != null && hitStack.PlayerIndex != activeStack.PlayerIndex && !hitStack.IsDead && !hitStack.IsHero)
@@ -888,14 +1010,39 @@ namespace HommClone.Interaction
                         }
                     }
                 }
-                // 2. Hovering an EMPTY Reachable Tile -> Movement Destination & Path Preview on Layer 3
-                else if (hitTile != null && _reachableTiles.ContainsKey(hitTile.GridPosition))
+                // 2. Hovering a Reachable Tile (including tiles under our own 2x2 unit for 1-tile shifts)
+                else if (hitTile != null)
                 {
-                    // Ensure destination is vacant or occupied only by self (for 2x2 shifting)
-                    var occupant = _gridManager.GetCreatureAt(hitTile.GridPosition);
-                    if (occupant == null || occupant == activeStack)
+                    bool canMoveHere = false;
+                    Vector2Int resolvedOrigin = hitTile.GridPosition;
+
+                    if (activeStack.IsLarge)
                     {
-                        List<Vector2Int> path = _reachableTiles[hitTile.GridPosition];
+                        TryResolveLargeFootprintOrigin(hitTile.GridPosition, Camera.main, null, out Vector2Int primaryOrigin);
+                        if (primaryOrigin != activeStack.GridPosition)
+                        {
+                            canMoveHere = TryResolveLargeFootprintOrigin(
+                                hitTile.GridPosition,
+                                Camera.main,
+                                origin => origin != activeStack.GridPosition
+                                    && _reachableTiles.ContainsKey(origin)
+                                    && _gridManager.IsAreaClearForLarge(origin, activeStack),
+                                out resolvedOrigin);
+                        }
+                    }
+                    else if (_reachableTiles.ContainsKey(hitTile.GridPosition) && hitTile.GridPosition != activeStack.GridPosition)
+                    {
+                        var occupant = _gridManager.GetCreatureAt(hitTile.GridPosition);
+                        if (occupant == null || occupant == activeStack)
+                        {
+                            canMoveHere = true;
+                            resolvedOrigin = hitTile.GridPosition;
+                        }
+                    }
+
+                    if (canMoveHere)
+                    {
+                        List<Vector2Int> path = _reachableTiles[resolvedOrigin];
 
                         HashSet<Vector2Int> destFootprint = new HashSet<Vector2Int>();
                         int footprintSpan = activeStack.IsLarge ? 1 : 0;
@@ -903,7 +1050,7 @@ namespace HommClone.Interaction
                         {
                             for (int dy = 0; dy <= footprintSpan; dy++)
                             {
-                                destFootprint.Add(new Vector2Int(hitTile.GridPosition.x + dx, hitTile.GridPosition.y + dy));
+                                destFootprint.Add(new Vector2Int(resolvedOrigin.x + dx, resolvedOrigin.y + dy));
                             }
                         }
 
@@ -949,7 +1096,7 @@ namespace HommClone.Interaction
                                 {
                                     actionType = Network.NetBattleActionType.Move,
                                     unitPos = activeStack.GridPosition,
-                                    targetPos = hitTile.GridPosition,
+                                    targetPos = resolvedOrigin,
                                     path = new List<Vector2Int>(path)
                                 });
                             }

@@ -11,34 +11,59 @@ using HommClone.Spells;
 namespace HommClone.UI
 {
     /// <summary>
-    /// Procedurally instantiates and manages the battle UI HUD (Timeline bar, active unit information, Wait and Defend action buttons)
-    /// and handles instantiation of floating combat text above creature stacks.
+    /// Procedurally instantiates and manages the HoMM V-inspired battle UI HUD
+    /// (Bottom-center ATB initiative bar with 3D headshot portraits, docked Hero summary pill,
+    /// Wait/Defend/Spells controls, top Turn/Round banner, clamped hover tooltips,
+    /// Spellbook/Unit/Hero modals, and floating combat text).
     /// </summary>
     public class BattleUIManager : MonoBehaviour
     {
         private TurnManager _turnManager;
-        
+
         [Header("UI Styling Colors")]
         [SerializeField] private Color player1Color = new Color(0.2f, 0.4f, 0.8f, 0.8f); // Soft Blue
         [SerializeField] private Color player2Color = new Color(0.8f, 0.2f, 0.2f, 0.8f); // Soft Red
         [SerializeField] private Color activeFrameColor = new Color(1.0f, 0.9f, 0.0f, 1.0f); // Gold highlight outline
-        
+
         private GameObject _canvasObj;
+        private Canvas _hudCanvas;
+        private GameObject _bottomCommandDock;
+        private GameObject _bottomRightActionDock;
+        private GameObject _topBannerObj;
+        private RectTransform _activeCardSlot;
+        private RectTransform _timelineFrameRect;
         private RectTransform _timelinePanel;
         private Button _waitButton;
         private Button _defendButton;
         private Button _spellsButton;
+        private TextMeshProUGUI _waitBtnLabel;
+        private TextMeshProUGUI _defendBtnLabel;
+        private TextMeshProUGUI _spellsBtnLabel;
         private GameObject _spellBookPanel;
         private GameObject _unitInfoPanel;
         private TextMeshProUGUI _activeUnitLabel;
-        
+        private TextMeshProUGUI _roundBadgeLabel;
+
+        // Docked Hero Summary Pill (left of ATB bar)
+        private GameObject _heroSummaryPillObj;
+        private Image _heroSummaryPortrait;
+        private TextMeshProUGUI _heroSummaryNameText;
+        private TextMeshProUGUI _heroSummaryStatsText;
+        private Heroes.Hero _displayedDockHero;
+
         private List<GameObject> _timelineCards = new List<GameObject>();
-        
+
         private RectTransform _tooltipPanel;
         private TextMeshProUGUI _tooltipText;
 
         private CreatureStack _inspectedStack;
         private CreatureStack _hoveredTimelineStack;
+
+        // Accurate HoMM V ATB cycle round tracking (10 ATB ticks = 1 standard Initiative-10 round)
+        private int _combatRound = 1;
+        private float _accumulatedAtbTicks = 0f;
+        private readonly Dictionary<ITimelineParticipant, float> _lastSeenAtb = new Dictionary<ITimelineParticipant, float>();
+        private bool _wasInCombatState = false;
 
         public CreatureStack InspectedStack
         {
@@ -87,53 +112,74 @@ namespace HommClone.UI
         }
 
         /// <summary>
-        /// Refreshes the active unit indicator, timeline initiative bar, and action button interactability.
+        /// Refreshes the active unit indicator, ATB timeline initiative bar, Hero summary pill, and action button interactability.
         /// </summary>
         public void RefreshUI()
         {
-            // Block and hide Combat HUD Canvas if Setup/Deployment is active
+            // Keep Combat HUD strictly hidden during Lobby / Deployment so it never overlaps Deployment HUD
             var setup = FindFirstObjectByType<HommClone.Turns.BattleSetupManager>();
-            if (setup != null && setup.CurrentState != HommClone.Turns.BattleSetupManager.SetupState.Combat)
+            bool inCombat = (setup == null || setup.CurrentState == HommClone.Turns.BattleSetupManager.SetupState.Combat);
+            if (!inCombat)
             {
+                _wasInCombatState = false;
+                ResetRoundTracking();
+                HoveredTimelineStack = null;
+                InspectedStack = null;
+                HideHoverTooltip();
+                HideSpellBook();
                 if (_canvasObj != null) _canvasObj.SetActive(false);
                 return;
             }
-            else
+
+            if (!_wasInCombatState)
             {
-                if (_canvasObj != null) _canvasObj.SetActive(true);
+                _wasInCombatState = true;
+                ResetRoundTracking();
             }
+
+            if (_canvasObj != null) _canvasObj.SetActive(true);
+            if (_bottomCommandDock != null) _bottomCommandDock.SetActive(true);
+            if (_bottomRightActionDock != null) _bottomRightActionDock.SetActive(true);
+            if (_topBannerObj != null) _topBannerObj.SetActive(true);
 
             if (_turnManager == null) return;
 
-            // 1. Update Active Participant Info and Action Controls
+            UpdateCombatRoundTracker();
+
+            if (_roundBadgeLabel != null)
+            {
+                _roundBadgeLabel.text = $"<color={MedievalUITheme.HexGold}><b>ROUND {_combatRound}</b></color>";
+            }
+
+            // 1. Update Active Participant Banner and Action Controls
             Turns.ITimelineParticipant active = _turnManager.ActiveUnit;
             if (_activeUnitLabel != null)
             {
                 if (active != null)
                 {
-                    string colorHex = (active.PlayerIndex == 1) ? "4488ff" : "ff4444";
-                    string activeText = $"Active: <color=#{colorHex}><b>{active.Name}</b></color> (Player {active.PlayerIndex})";
-                    
+                    string colorHex = (active.PlayerIndex == 1) ? "66B2FF" : "FF6666";
+                    string cleanName = MedievalUITheme.SanitizeAscii(active.Name);
+                    string activeText = $"<color=#{colorHex}><b>{cleanName}</b></color> <color={MedievalUITheme.HexMuted}>(P{active.PlayerIndex})</color>";
+
                     bool isCaster = false;
 
                     if (active is Heroes.Hero hero)
                     {
-                        activeText = $"Active: <color=#{colorHex}><b>{hero.Name} (Hero)</b></color>";
+                        activeText = $"<color=#{colorHex}><b>{cleanName}</b></color> <color={MedievalUITheme.HexGold}>[HERO]</color>";
                         isCaster = hero.Spells != null && hero.Spells.Count > 0 && hero.MaxMana > 0;
-                        activeText += $" | Mana: {hero.CurrentMana}/{hero.MaxMana}";
+                        activeText += $"  |  <color={MedievalUITheme.HexAzure}>MP {hero.CurrentMana}/{hero.MaxMana}</color>";
                     }
                     else if (active is CreatureStack stack)
                     {
-                        // Display ammo and blocked warnings for shooter stacks
                         if (stack.Data != null && stack.Data.IsRanged)
                         {
-                            activeText += $" | Ammo: {stack.CurrentAmmo}/{stack.Data.MaxAmmo}";
+                            activeText += $"  |  <color={MedievalUITheme.HexIvory}>Ammo {stack.CurrentAmmo}/{stack.Data.MaxAmmo}</color>";
                             if (stack.IsBlocked())
                             {
-                                activeText += " <color=red><b>(BLOCKED)</b></color>";
+                                activeText += $" <color={MedievalUITheme.HexCrimson}><b>(BLOCKED)</b></color>";
                             }
                         }
-                        
+
                         if (stack.HasAbility<CasterAbility>())
                         {
                             var casterAbility = stack.GetAbility<CasterAbility>();
@@ -142,187 +188,513 @@ namespace HommClone.UI
 
                         if (isCaster)
                         {
-                            activeText += $" | Mana: {stack.CurrentMana}/{stack.MaxMana}";
+                            activeText += $"  |  <color={MedievalUITheme.HexAzure}>MP {stack.CurrentMana}/{stack.MaxMana}</color>";
                         }
                     }
 
-                    _activeUnitLabel.text = activeText;
-                    
                     var gdm = HommClone.World.GameDataManager.GetOrCreateInstance();
                     var net = Network.GameNetManager.Instance;
                     bool isHumanControlled = false;
 
                     if (net != null && net.IsConnected)
                     {
-                        isHumanControlled = (active != null && active.PlayerIndex == net.LocalPlayerIndex);
+                        isHumanControlled = (active.PlayerIndex == net.LocalPlayerIndex);
                         if (!isHumanControlled)
                         {
-                            _activeUnitLabel.text += " <color=#FF8800>(Opponent's Turn...)</color>";
+                            activeText += $"  <color={MedievalUITheme.HexBronze}>(Opponent's Turn...)</color>";
                         }
                     }
                     else
                     {
                         bool isPvP = gdm != null && gdm.isPvPBattle;
-                        isHumanControlled = isPvP || (active != null && active.PlayerIndex == 1);
+                        isHumanControlled = isPvP || (active.PlayerIndex == 1);
+                        if (!isHumanControlled)
+                        {
+                            activeText += $"  <color={MedievalUITheme.HexBronze}>(Enemy Turn...)</color>";
+                        }
                     }
 
-                    _waitButton.interactable = isHumanControlled;
-                    _defendButton.interactable = isHumanControlled;
-                    if (_spellsButton != null)
+                    _activeUnitLabel.text = activeText;
+
+                    SetActionButtonInteractable(_waitButton, _waitBtnLabel, isHumanControlled);
+                    SetActionButtonInteractable(_defendButton, _defendBtnLabel, isHumanControlled);
+                    SetActionButtonInteractable(_spellsButton, _spellsBtnLabel, isHumanControlled && isCaster);
+                    if (!isHumanControlled || !isCaster)
                     {
-                        _spellsButton.interactable = isHumanControlled && isCaster;
+                        HideSpellBook();
                     }
                 }
                 else
                 {
-                    _activeUnitLabel.text = "Waiting for round initialization...";
-                    _waitButton.interactable = false;
-                    _defendButton.interactable = false;
-                    if (_spellsButton != null)
-                    {
-                        _spellsButton.interactable = false;
-                    }
+                    _activeUnitLabel.text = $"<color={MedievalUITheme.HexMuted}>Preparing battlefield initiative...</color>";
+                    SetActionButtonInteractable(_waitButton, _waitBtnLabel, false);
+                    SetActionButtonInteractable(_defendButton, _defendBtnLabel, false);
+                    SetActionButtonInteractable(_spellsButton, _spellsBtnLabel, false);
                     HideSpellBook();
                 }
             }
 
-            // 2. Rebuild Timeline Cards Panel (clear hovered reference before destroying cards)
+            // 2. Align Bottom-Left group (Hero summary pill omitted for clean HoMM V ATB strip)
+            RefreshHeroSummaryPill(active);
+            LayoutBottomLeftDock();
+
+            // 3. Rebuild Active Portrait (Index 0 -> 148x148) + 10-Card ATB Timeline Strip (Indices 1..10 -> 92x92)
             HoveredTimelineStack = null;
             if (_inspectedStack == null || _inspectedStack.IsDead)
             {
                 InspectedStack = null;
             }
-            foreach (GameObject card in _timelineCards)
+            for (int i = 0; i < _timelineCards.Count; i++)
             {
-                if (card != null) Destroy(card);
+                if (_timelineCards[i] != null) Destroy(_timelineCards[i]);
             }
             _timelineCards.Clear();
 
-            // Predict the next 6 turns from the initiative bar engine
-            var nextTurns = _turnManager.PredictFutureTimeline(6);
+            var nextTurns = _turnManager.PredictFutureTimeline(11);
             for (int i = 0; i < nextTurns.Count; i++)
             {
                 Turns.ITimelineParticipant participant = nextTurns[i];
                 if (participant == null) continue;
 
-                // Card base layout GameObject
-                GameObject cardObj = new GameObject($"Card_{i}");
-                cardObj.transform.SetParent(_timelinePanel, false);
-                
-                Image bg = cardObj.AddComponent<Image>();
-                // Player team backdrop color (Player 1 = Left side, Player 2 = Right side)
-                bg.color = (participant.PlayerIndex == 1) ? player1Color : player2Color;
+                bool isActiveCard = (i == 0);
+                float cardSize = isActiveCard ? 148f : 92f;
+                Transform cardParent = (isActiveCard && _activeCardSlot != null) ? (Transform)_activeCardSlot : (Transform)_timelinePanel;
+                if (cardParent == null) continue;
 
-                // Highlight the active stack slot (index 0) with an outline
-                if (i == 0)
-                {
-                    Outline outline = cardObj.AddComponent<Outline>();
-                    outline.effectColor = activeFrameColor;
-                    outline.effectDistance = new Vector2(3f, 3f);
-                }
-
-                // Control scale and layout elements (square cards look better for portraits)
-                LayoutElement le = cardObj.AddComponent<LayoutElement>();
-                le.minWidth = 65f;
-                le.minHeight = 65f;
-
-                // Add icon if it exists
-                if (participant.Icon != null)
-                {
-                    GameObject iconObj = new GameObject("Icon");
-                    iconObj.transform.SetParent(cardObj.transform, false);
-                    
-                    Image iconImg = iconObj.AddComponent<Image>();
-                    iconImg.sprite = participant.Icon;
-                    iconImg.preserveAspect = true;
-
-                    RectTransform iconRect = iconObj.GetComponent<RectTransform>();
-                    iconRect.anchorMin = Vector2.zero;
-                    iconRect.anchorMax = Vector2.one;
-                    iconRect.offsetMin = new Vector2(3f, 3f);
-                    iconRect.offsetMax = new Vector2(-3f, -3f);
-
-                    // Add count and ammo details if it is a CreatureStack
-                    if (participant is CreatureStack stack)
-                    {
-                        GameObject countObj = new GameObject("Count");
-                        countObj.transform.SetParent(cardObj.transform, false);
-                        
-                        TextMeshProUGUI countTxt = countObj.AddComponent<TextMeshProUGUI>();
-                        countTxt.alignment = TextAlignmentOptions.BottomRight;
-                        countTxt.fontSize = 11;
-                        countTxt.fontStyle = FontStyles.Bold;
-                        countTxt.color = Color.white;
-
-                        var countOutline = countTxt.gameObject.AddComponent<Outline>();
-                        countOutline.effectColor = Color.black;
-                        countOutline.effectDistance = new Vector2(1.2f, 1.2f);
-                        countTxt.text = stack.Count.ToString();
-
-                        RectTransform countRect = countObj.GetComponent<RectTransform>();
-                        countRect.anchorMin = Vector2.zero;
-                        countRect.anchorMax = Vector2.one;
-                        countRect.offsetMin = new Vector2(5f, 3f);
-                        countRect.offsetMax = new Vector2(-5f, -3f);
-
-                        // Add Ammo count in bottom-left corner if ranged
-                        if (stack.Data != null && stack.Data.IsRanged)
-                        {
-                            GameObject ammoObj = new GameObject("Ammo");
-                            ammoObj.transform.SetParent(cardObj.transform, false);
-                            
-                            TextMeshProUGUI ammoTxt = ammoObj.AddComponent<TextMeshProUGUI>();
-                            ammoTxt.alignment = TextAlignmentOptions.BottomLeft;
-                            ammoTxt.fontSize = 9;
-                            ammoTxt.fontStyle = FontStyles.Bold;
-                            ammoTxt.color = new Color(0.9f, 0.9f, 0.9f);
-
-                            var ammoOutline = ammoTxt.gameObject.AddComponent<Outline>();
-                            ammoOutline.effectColor = Color.black;
-                            ammoOutline.effectDistance = new Vector2(1f, 1f);
-                            ammoTxt.text = $"A:{stack.CurrentAmmo}";
-
-                            RectTransform ammoRect = ammoObj.GetComponent<RectTransform>();
-                            ammoRect.anchorMin = Vector2.zero;
-                            ammoRect.anchorMax = Vector2.one;
-                            ammoRect.offsetMin = new Vector2(5f, 3f);
-                            ammoRect.offsetMax = new Vector2(-5f, -3f);
-                        }
-                    }
-                }
-                else
-                {
-                    // Fallback to text overlay if icon is missing
-                    GameObject textObj = new GameObject("Text");
-                    textObj.transform.SetParent(cardObj.transform, false);
-                    
-                    TextMeshProUGUI txt = textObj.AddComponent<TextMeshProUGUI>();
-                    txt.alignment = TextAlignmentOptions.Center;
-                    txt.fontSize = 11;
-                    txt.color = Color.white;
-                    
-                    string cardText = participant is CreatureStack stack 
-                        ? $"<b>{participant.Name}</b>\n({stack.Count})"
-                        : $"<b>{participant.Name}</b>\n<size=80%>(Hero)</size>";
-                    
-                    txt.text = cardText;
-
-                    RectTransform textRect = textObj.GetComponent<RectTransform>();
-                    textRect.anchorMin = Vector2.zero;
-                    textRect.anchorMax = Vector2.one;
-                    textRect.sizeDelta = Vector2.zero;
-                }
-
-                if (participant is CreatureStack timelineStack)
-                {
-                    AttachTimelineCardInteraction(cardObj, timelineStack);
-                }
-
+                GameObject cardObj = BuildATBPortraitCard(participant, i, cardSize, isActiveCard, cardParent);
                 _timelineCards.Add(cardObj);
             }
         }
 
-        private void AttachTimelineCardInteraction(GameObject cardObj, CreatureStack timelineStack)
+        private void ResetRoundTracking()
+        {
+            _combatRound = 1;
+            _accumulatedAtbTicks = 0f;
+            _lastSeenAtb.Clear();
+        }
+
+        private void UpdateCombatRoundTracker()
+        {
+            if (_turnManager == null || _turnManager.ActiveParticipants == null) return;
+
+            var participants = _turnManager.ActiveParticipants;
+            if (_lastSeenAtb.Count == 0)
+            {
+                for (int i = 0; i < participants.Count; i++)
+                {
+                    var p = participants[i];
+                    if (p != null && !p.IsDead) _lastSeenAtb[p] = p.ATB;
+                }
+                _combatRound = 1;
+                return;
+            }
+
+            // Estimate elapsed ATB ticks from any surviving non-reset participant whose ATB increased
+            float estimatedTicks = 0f;
+            bool foundSample = false;
+            for (int i = 0; i < participants.Count; i++)
+            {
+                var p = participants[i];
+                if (p == null || p.IsDead) continue;
+                if (_lastSeenAtb.TryGetValue(p, out float prevAtb))
+                {
+                    float deltaAtb = p.ATB - prevAtb;
+                    if (deltaAtb > 0.05f && p.Initiative > 0.01f)
+                    {
+                        float ticks = deltaAtb / p.Initiative;
+                        if (!foundSample || ticks < estimatedTicks)
+                        {
+                            estimatedTicks = ticks;
+                            foundSample = true;
+                        }
+                    }
+                }
+            }
+
+            if (foundSample && estimatedTicks > 0f && estimatedTicks < 50f)
+            {
+                _accumulatedAtbTicks += estimatedTicks;
+                _combatRound = 1 + Mathf.FloorToInt(_accumulatedAtbTicks / 10f);
+            }
+
+            _lastSeenAtb.Clear();
+            for (int i = 0; i < participants.Count; i++)
+            {
+                var p = participants[i];
+                if (p != null && !p.IsDead) _lastSeenAtb[p] = p.ATB;
+            }
+        }
+
+        private void RefreshHeroSummaryPill(ITimelineParticipant active)
+        {
+            if (_heroSummaryPillObj == null) return;
+
+            Heroes.Hero targetHero = ResolveDockHero(active);
+            _displayedDockHero = targetHero;
+
+            if (targetHero == null)
+            {
+                _heroSummaryPillObj.SetActive(false);
+                return;
+            }
+
+            _heroSummaryPillObj.SetActive(true);
+
+            var heroData = ResolveHeroData(targetHero.PlayerIndex);
+            Sprite heroSprite = ResolveHeroPortrait(targetHero, heroData);
+            if (_heroSummaryPortrait != null)
+            {
+                _heroSummaryPortrait.sprite = heroSprite;
+                _heroSummaryPortrait.color = heroSprite != null ? Color.white : new Color(0.25f, 0.25f, 0.28f, 1f);
+                _heroSummaryPortrait.gameObject.SetActive(heroSprite != null);
+            }
+
+            string cleanName = MedievalUITheme.SanitizeAscii(targetHero.Name);
+            string teamHex = targetHero.PlayerIndex == 1 ? MedievalUITheme.HexAzure : MedievalUITheme.HexCrimson;
+            if (_heroSummaryNameText != null)
+            {
+                _heroSummaryNameText.text = $"<color={teamHex}><b>{cleanName}</b></color>";
+            }
+
+            if (_heroSummaryStatsText != null)
+            {
+                _heroSummaryStatsText.text =
+                    $"<color={MedievalUITheme.HexAzure}><b>MP: {targetHero.CurrentMana}/{targetHero.MaxMana}</b></color>\n" +
+                    $"<color={MedievalUITheme.HexIvory}>A:{targetHero.Attack} D:{targetHero.Defense} SP:{targetHero.SpellPower}</color>";
+            }
+        }
+
+        private Heroes.Hero ResolveDockHero(ITimelineParticipant active)
+        {
+            int preferredPlayer = 1;
+            var net = Network.GameNetManager.Instance;
+            var gdm = HommClone.World.GameDataManager.Instance;
+            if (net != null && net.IsConnected)
+            {
+                preferredPlayer = net.LocalPlayerIndex;
+            }
+            else if (gdm != null && gdm.isPvPBattle && active != null)
+            {
+                preferredPlayer = active.PlayerIndex;
+            }
+
+            Heroes.Hero fallbackHero = null;
+            if (_turnManager != null && _turnManager.ActiveParticipants != null)
+            {
+                for (int i = 0; i < _turnManager.ActiveParticipants.Count; i++)
+                {
+                    if (_turnManager.ActiveParticipants[i] is Heroes.Hero h && h != null)
+                    {
+                        if (h.PlayerIndex == preferredPlayer) return h;
+                        if (fallbackHero == null) fallbackHero = h;
+                    }
+                }
+            }
+
+            var sceneHeroes = FindObjectsByType<Heroes.Hero>(FindObjectsSortMode.None);
+            for (int i = 0; i < sceneHeroes.Length; i++)
+            {
+                var h = sceneHeroes[i];
+                if (h == null) continue;
+                if (h.PlayerIndex == preferredPlayer) return h;
+                if (fallbackHero == null) fallbackHero = h;
+            }
+            return fallbackHero;
+        }
+
+        private void LayoutBottomLeftDock()
+        {
+            float cursorX = 0f;
+
+            if (_activeCardSlot != null)
+            {
+                _activeCardSlot.anchoredPosition = new Vector2(cursorX, 0f);
+                _activeCardSlot.sizeDelta = new Vector2(148f, 148f);
+                cursorX += 148f + 12f;
+            }
+
+            if (_timelineFrameRect != null)
+            {
+                _timelineFrameRect.anchoredPosition = new Vector2(cursorX, 0f);
+                _timelineFrameRect.sizeDelta = new Vector2(1044f, 122f);
+                cursorX += 1044f;
+            }
+
+            if (_bottomCommandDock != null)
+            {
+                RectTransform dockRect = _bottomCommandDock.GetComponent<RectTransform>();
+                if (dockRect != null)
+                {
+                    dockRect.sizeDelta = new Vector2(cursorX, 148f);
+                }
+            }
+        }
+
+        private GameObject BuildATBPortraitCard(ITimelineParticipant participant, int index, float cardSize, bool isActiveCard, Transform parent)
+        {
+            Color teamTint = (participant.PlayerIndex == 1) ? player1Color : player2Color;
+            Color teamSolid = new Color(teamTint.r, teamTint.g, teamTint.b, 1f);
+            Color baseBorderColor = isActiveCard ? activeFrameColor : teamSolid;
+
+            GameObject cardObj = new GameObject($"Card_{index}", typeof(RectTransform), typeof(Image), typeof(LayoutElement));
+            cardObj.transform.SetParent(parent, false);
+
+            RectTransform cardRect = cardObj.GetComponent<RectTransform>();
+            if (isActiveCard)
+            {
+                cardRect.anchorMin = new Vector2(0.5f, 0.5f);
+                cardRect.anchorMax = new Vector2(0.5f, 0.5f);
+                cardRect.pivot = new Vector2(0.5f, 0.5f);
+                cardRect.anchoredPosition = Vector2.zero;
+            }
+            cardRect.sizeDelta = new Vector2(cardSize, cardSize);
+
+            LayoutElement le = cardObj.GetComponent<LayoutElement>();
+            le.minWidth = cardSize;
+            le.preferredWidth = cardSize;
+            le.minHeight = cardSize;
+            le.preferredHeight = cardSize;
+
+            // Outer Frame Image (Gold for Active Unit, Team Color for Upcoming Cards)
+            Image frameImg = cardObj.GetComponent<Image>();
+            frameImg.color = baseBorderColor;
+
+            Outline outerGlow = cardObj.AddComponent<Outline>();
+            outerGlow.effectColor = isActiveCard
+                ? new Color(activeFrameColor.r, activeFrameColor.g, activeFrameColor.b, 0.95f)
+                : new Color(0f, 0f, 0f, 0.85f);
+            outerGlow.effectDistance = isActiveCard ? new Vector2(2.8f, -2.8f) : new Vector2(1.5f, -1.5f);
+
+            // Inner Team Rim + Dark Portrait Well
+            float framePad = isActiveCard ? 4f : 2.5f;
+            GameObject wellObj = new GameObject("PortraitWell", typeof(RectTransform), typeof(Image));
+            wellObj.transform.SetParent(cardObj.transform, false);
+            RectTransform wellRect = wellObj.GetComponent<RectTransform>();
+            wellRect.anchorMin = Vector2.zero;
+            wellRect.anchorMax = Vector2.one;
+            wellRect.offsetMin = new Vector2(framePad, framePad);
+            wellRect.offsetMax = new Vector2(-framePad, -framePad);
+
+            Image wellImg = wellObj.GetComponent<Image>();
+            wellImg.color = new Color(0.08f, 0.07f, 0.06f, 1f);
+            wellImg.raycastTarget = false;
+
+            if (isActiveCard)
+            {
+                Outline innerTeamRim = wellObj.AddComponent<Outline>();
+                innerTeamRim.effectColor = teamSolid;
+                innerTeamRim.effectDistance = new Vector2(2f, -2f);
+            }
+
+            Sprite portrait = ResolveParticipantPortrait(participant);
+            if (portrait != null)
+            {
+                GameObject iconObj = new GameObject("Icon", typeof(RectTransform), typeof(Image));
+                iconObj.transform.SetParent(wellObj.transform, false);
+                RectTransform iconRect = iconObj.GetComponent<RectTransform>();
+                iconRect.anchorMin = Vector2.zero;
+                iconRect.anchorMax = Vector2.one;
+                iconRect.offsetMin = new Vector2(1.5f, 1.5f);
+                iconRect.offsetMax = new Vector2(-1.5f, -1.5f);
+
+                Image iconImg = iconObj.GetComponent<Image>();
+                iconImg.sprite = portrait;
+                iconImg.preserveAspect = true;
+                iconImg.color = Color.white;
+                iconImg.raycastTarget = false;
+            }
+            else
+            {
+                GameObject textObj = new GameObject("FallbackText", typeof(RectTransform), typeof(TextMeshProUGUI));
+                textObj.transform.SetParent(wellObj.transform, false);
+                StretchFull(textObj.GetComponent<RectTransform>());
+                TextMeshProUGUI txt = textObj.GetComponent<TextMeshProUGUI>();
+                txt.alignment = TextAlignmentOptions.Center;
+                txt.fontSize = isActiveCard ? 16f : 13f;
+                txt.color = MedievalUITheme.IvoryLight;
+                txt.raycastTarget = false;
+                string shortName = MedievalUITheme.SanitizeAscii(participant.Name);
+                if (shortName.Length > 10) shortName = shortName.Substring(0, 9) + ".";
+                txt.text = $"<b>{shortName}</b>";
+            }
+
+            if (participant is CreatureStack stack)
+            {
+                // Bottom-Right Stack Count Pill
+                CreateCardBadgePill(
+                    cardObj.transform,
+                    "CountPill",
+                    stack.Count.ToString(),
+                    anchorMin: new Vector2(1f, 0f),
+                    anchorMax: new Vector2(1f, 0f),
+                    pivot: new Vector2(1f, 0f),
+                    anchoredPos: isActiveCard ? new Vector2(-5f, 5f) : new Vector2(-4f, 4f),
+                    size: isActiveCard ? new Vector2(62f, 30f) : new Vector2(48f, 25f),
+                    bgColor: new Color(0.05f, 0.05f, 0.06f, 0.92f),
+                    textColor: Color.white,
+                    fontSize: isActiveCard ? 20f : 17f,
+                    alignment: TextAlignmentOptions.MidlineRight);
+
+                // Bottom-Left Ammo Pill for ranged shooters
+                if (stack.Data != null && stack.Data.IsRanged)
+                {
+                    CreateCardBadgePill(
+                        cardObj.transform,
+                        "AmmoPill",
+                        $"A:{stack.CurrentAmmo}",
+                        anchorMin: new Vector2(0f, 0f),
+                        anchorMax: new Vector2(0f, 0f),
+                        pivot: new Vector2(0f, 0f),
+                        anchoredPos: isActiveCard ? new Vector2(5f, 5f) : new Vector2(4f, 4f),
+                        size: isActiveCard ? new Vector2(48f, 24f) : new Vector2(38f, 20f),
+                        bgColor: new Color(0.10f, 0.14f, 0.18f, 0.88f),
+                        textColor: MedievalUITheme.IvoryLight,
+                        fontSize: isActiveCard ? 14f : 12f,
+                        alignment: TextAlignmentOptions.Center);
+                }
+
+                // Top-Left Defend / Wait status indicator pip
+                bool isDefending = (stack.LastAction == CreatureStack.StackLastActionType.Defend);
+                bool isWaiting = (!isActiveCard && stack.ATB >= 49.5f && stack.ATB <= 52.5f && stack.LastAction != CreatureStack.StackLastActionType.Defend);
+                if (isDefending)
+                {
+                    CreateCardBadgePill(
+                        cardObj.transform,
+                        "DefendPip",
+                        "DEF",
+                        anchorMin: new Vector2(0f, 1f),
+                        anchorMax: new Vector2(0f, 1f),
+                        pivot: new Vector2(0f, 1f),
+                        anchoredPos: isActiveCard ? new Vector2(5f, -5f) : new Vector2(4f, -4f),
+                        size: isActiveCard ? new Vector2(46f, 22f) : new Vector2(38f, 18f),
+                        bgColor: new Color(0.10f, 0.30f, 0.58f, 0.94f),
+                        textColor: MedievalUITheme.IvoryLight,
+                        fontSize: isActiveCard ? 12f : 11f,
+                        alignment: TextAlignmentOptions.Center);
+                }
+                else if (isWaiting)
+                {
+                    CreateCardBadgePill(
+                        cardObj.transform,
+                        "WaitPip",
+                        "WAIT",
+                        anchorMin: new Vector2(0f, 1f),
+                        anchorMax: new Vector2(0f, 1f),
+                        pivot: new Vector2(0f, 1f),
+                        anchoredPos: isActiveCard ? new Vector2(5f, -5f) : new Vector2(4f, -4f),
+                        size: isActiveCard ? new Vector2(54f, 22f) : new Vector2(44f, 18f),
+                        bgColor: new Color(0.46f, 0.32f, 0.08f, 0.94f),
+                        textColor: MedievalUITheme.GoldHighlight,
+                        fontSize: isActiveCard ? 12f : 11f,
+                        alignment: TextAlignmentOptions.Center);
+                }
+
+                AttachTimelineCardInteraction(cardObj, stack, frameImg, baseBorderColor);
+            }
+            else if (participant is Heroes.Hero hero)
+            {
+                // Gold HERO Crest Pill along bottom
+                CreateCardBadgePill(
+                    cardObj.transform,
+                    "HeroPill",
+                    "HERO",
+                    anchorMin: new Vector2(0.5f, 0f),
+                    anchorMax: new Vector2(0.5f, 0f),
+                    pivot: new Vector2(0.5f, 0f),
+                    anchoredPos: isActiveCard ? new Vector2(0f, 5f) : new Vector2(0f, 4f),
+                    size: isActiveCard ? new Vector2(132f, 28f) : new Vector2(80f, 22f),
+                    bgColor: new Color(0.38f, 0.24f, 0.06f, 0.94f),
+                    textColor: MedievalUITheme.GoldHighlight,
+                    fontSize: isActiveCard ? 16f : 13f,
+                    alignment: TextAlignmentOptions.Center);
+
+                AttachHeroTimelineCardInteraction(cardObj, hero, frameImg, baseBorderColor);
+            }
+
+            return cardObj;
+        }
+
+        private static void CreateCardBadgePill(
+            Transform parent,
+            string objName,
+            string text,
+            Vector2 anchorMin,
+            Vector2 anchorMax,
+            Vector2 pivot,
+            Vector2 anchoredPos,
+            Vector2 size,
+            Color bgColor,
+            Color textColor,
+            float fontSize,
+            TextAlignmentOptions alignment)
+        {
+            GameObject pillObj = new GameObject(objName, typeof(RectTransform), typeof(Image));
+            pillObj.transform.SetParent(parent, false);
+            RectTransform rt = pillObj.GetComponent<RectTransform>();
+            rt.anchorMin = anchorMin;
+            rt.anchorMax = anchorMax;
+            rt.pivot = pivot;
+            rt.anchoredPosition = anchoredPos;
+            rt.sizeDelta = size;
+
+            Image bg = pillObj.GetComponent<Image>();
+            bg.color = bgColor;
+            bg.raycastTarget = false;
+
+            GameObject txtObj = new GameObject("Txt", typeof(RectTransform), typeof(TextMeshProUGUI));
+            txtObj.transform.SetParent(pillObj.transform, false);
+            StretchFull(txtObj.GetComponent<RectTransform>());
+            TextMeshProUGUI tmp = txtObj.GetComponent<TextMeshProUGUI>();
+            tmp.text = $"<b>{text}</b>";
+            tmp.fontSize = fontSize;
+            tmp.color = textColor;
+            tmp.alignment = alignment;
+            tmp.margin = new Vector4(2f, 0f, 3f, 0f);
+            tmp.raycastTarget = false;
+        }
+
+        private Sprite ResolveParticipantPortrait(ITimelineParticipant participant)
+        {
+            if (participant is CreatureStack stack)
+            {
+                if (stack.Data != null)
+                {
+                    Sprite portrait = MedievalUITheme.LoadRealCreaturePortrait(stack.Data);
+                    if (portrait != null) return portrait;
+                }
+                return stack.Icon;
+            }
+            if (participant is Heroes.Hero hero)
+            {
+                var heroData = ResolveHeroData(hero.PlayerIndex);
+                return ResolveHeroPortrait(hero, heroData);
+            }
+            return participant != null ? participant.Icon : null;
+        }
+
+        private static World.HeroData ResolveHeroData(int playerIndex)
+        {
+            var gameData = HommClone.World.GameDataManager.GetOrCreateInstance();
+            if (gameData == null) return null;
+            if (gameData.isPvPBattle)
+            {
+                return (playerIndex == 1) ? gameData.player1Hero : gameData.player2Hero;
+            }
+            return (playerIndex == 1) ? gameData.GetActiveHero() : gameData.player2Hero;
+        }
+
+        private static Sprite ResolveHeroPortrait(Heroes.Hero hero, World.HeroData heroData)
+        {
+            if (heroData != null)
+            {
+                Sprite fromData = MedievalUITheme.GetHeroPortraitOrDefault(heroData);
+                if (fromData != null) return fromData;
+            }
+            if (hero != null && hero.Icon != null) return hero.Icon;
+            return MedievalUITheme.GetHeroPortraitOrDefault((Sprite)null, Faction.Haven);
+        }
+
+        private void AttachTimelineCardInteraction(GameObject cardObj, CreatureStack timelineStack, Image frameImg, Color defaultBorderColor)
         {
             if (cardObj == null || timelineStack == null) return;
 
@@ -334,6 +706,7 @@ namespace HommClone.UI
                 if (timelineStack != null && !timelineStack.IsDead)
                 {
                     HoveredTimelineStack = timelineStack;
+                    if (frameImg != null) frameImg.color = MedievalUITheme.GoldHighlight;
                 }
             });
             trigger.triggers.Add(enterEntry);
@@ -345,6 +718,7 @@ namespace HommClone.UI
                 {
                     HoveredTimelineStack = null;
                 }
+                if (frameImg != null) frameImg.color = defaultBorderColor;
             });
             trigger.triggers.Add(exitEntry);
 
@@ -361,76 +735,312 @@ namespace HommClone.UI
             trigger.triggers.Add(clickEntry);
         }
 
+        private void AttachHeroTimelineCardInteraction(GameObject cardObj, Heroes.Hero hero, Image frameImg, Color defaultBorderColor)
+        {
+            if (cardObj == null || hero == null) return;
+
+            EventTrigger trigger = cardObj.AddComponent<EventTrigger>();
+
+            EventTrigger.Entry enterEntry = new EventTrigger.Entry { eventID = EventTriggerType.PointerEnter };
+            enterEntry.callback.AddListener(_ =>
+            {
+                if (frameImg != null) frameImg.color = MedievalUITheme.GoldHighlight;
+            });
+            trigger.triggers.Add(enterEntry);
+
+            EventTrigger.Entry exitEntry = new EventTrigger.Entry { eventID = EventTriggerType.PointerExit };
+            exitEntry.callback.AddListener(_ =>
+            {
+                if (frameImg != null) frameImg.color = defaultBorderColor;
+            });
+            trigger.triggers.Add(exitEntry);
+
+            EventTrigger.Entry clickEntry = new EventTrigger.Entry { eventID = EventTriggerType.PointerClick };
+            clickEntry.callback.AddListener(baseData =>
+            {
+                if (baseData is PointerEventData ped && ped.button == PointerEventData.InputButton.Right && hero != null)
+                {
+                    ShowHeroInfoPanel(hero);
+                }
+            });
+            trigger.triggers.Add(clickEntry);
+        }
+
         /// <summary>
-        /// Procedurally instantiates Canvas overlay hierarchy, Panels, and Buttons at startup.
+        /// Procedurally instantiates the HoMM V Canvas overlay hierarchy, Bottom Command Dock,
+        /// Top Turn/Round Banner, and Clamped Hover Tooltip at startup.
         /// </summary>
         private void CreateHUD()
         {
-            // Create root Canvas GameObject
+            // Create root Canvas with responsive 1920x1080 CanvasScaler
             _canvasObj = new GameObject("BattleCanvas");
-            Canvas canvas = _canvasObj.AddComponent<Canvas>();
-            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-            _canvasObj.AddComponent<CanvasScaler>();
+            _hudCanvas = _canvasObj.AddComponent<Canvas>();
+            _hudCanvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            _hudCanvas.sortingOrder = 20;
+            CanvasScaler scaler = _canvasObj.AddComponent<CanvasScaler>();
+            MedievalUITheme.ConfigureCanvasScaler(scaler);
             _canvasObj.AddComponent<GraphicRaycaster>();
 
-            // Create Timeline Card Panel
-            GameObject timelineObj = new GameObject("TimelinePanel");
-            timelineObj.transform.SetParent(_canvasObj.transform, false);
-            _timelinePanel = timelineObj.AddComponent<RectTransform>();
-            _timelinePanel.anchorMin = new Vector2(0.5f, 1f);
-            _timelinePanel.anchorMax = new Vector2(0.5f, 1f);
-            _timelinePanel.pivot = new Vector2(0.5f, 1f);
-            _timelinePanel.anchoredPosition = new Vector2(0f, -20f);
-            _timelinePanel.sizeDelta = new Vector2(620f, 65f);
+            // 1. Compact Top-Center Turn & Round Banner (620x44, parented directly to BattleCanvas root)
+            _topBannerObj = new GameObject("TopTurnBanner", typeof(RectTransform), typeof(Image), typeof(Shadow));
+            _topBannerObj.transform.SetParent(_canvasObj.transform, false);
+            RectTransform topRect = _topBannerObj.GetComponent<RectTransform>();
+            topRect.anchorMin = new Vector2(0.5f, 1f);
+            topRect.anchorMax = new Vector2(0.5f, 1f);
+            topRect.pivot = new Vector2(0.5f, 1f);
+            topRect.anchoredPosition = new Vector2(0f, -12f);
+            topRect.sizeDelta = new Vector2(620f, 44f);
 
-            Image tlBg = timelineObj.AddComponent<Image>();
-            tlBg.color = new Color(0f, 0f, 0f, 0.65f); // Translucent charcoal backdrop
+            Image topBg = _topBannerObj.GetComponent<Image>();
+            MedievalUITheme.ApplyIronPanel(topBg);
+            topBg.raycastTarget = false;
 
-            HorizontalLayoutGroup hlg = timelineObj.AddComponent<HorizontalLayoutGroup>();
-            hlg.padding = new RectOffset(8, 8, 4, 4);
-            hlg.spacing = 8f;
-            hlg.childControlHeight = true;
-            hlg.childControlWidth = true;
-            hlg.childForceExpandHeight = true;
-            hlg.childForceExpandWidth = true;
+            Shadow topShadow = _topBannerObj.GetComponent<Shadow>();
+            topShadow.effectColor = new Color(0f, 0f, 0f, 0.72f);
+            topShadow.effectDistance = new Vector2(0f, -4f);
 
-            // Create Active Turn Status Label
-            GameObject labelObj = new GameObject("ActiveUnitLabel");
-            labelObj.transform.SetParent(_canvasObj.transform, false);
-            RectTransform labelRect = labelObj.AddComponent<RectTransform>();
-            labelRect.anchorMin = new Vector2(0.5f, 1f);
-            labelRect.anchorMax = new Vector2(0.5f, 1f);
-            labelRect.pivot = new Vector2(0.5f, 1f);
-            labelRect.anchoredPosition = new Vector2(0f, -95f);
-            labelRect.sizeDelta = new Vector2(400f, 30f);
+            // Round Pill (Left of Top Banner)
+            GameObject roundPill = new GameObject("RoundBadge", typeof(RectTransform), typeof(Image));
+            roundPill.transform.SetParent(_topBannerObj.transform, false);
+            RectTransform rpRect = roundPill.GetComponent<RectTransform>();
+            rpRect.anchorMin = new Vector2(0f, 0.5f);
+            rpRect.anchorMax = new Vector2(0f, 0.5f);
+            rpRect.pivot = new Vector2(0f, 0.5f);
+            rpRect.anchoredPosition = new Vector2(10f, 0f);
+            rpRect.sizeDelta = new Vector2(108f, 32f);
+            Image rpBg = roundPill.GetComponent<Image>();
+            MedievalUITheme.ApplyInnerWell(rpBg);
+            rpBg.raycastTarget = false;
 
-            _activeUnitLabel = labelObj.AddComponent<TextMeshProUGUI>();
-            _activeUnitLabel.alignment = TextAlignmentOptions.Center;
-            _activeUnitLabel.fontSize = 15;
-            _activeUnitLabel.color = Color.white;
-            _activeUnitLabel.text = "Setting up battle logs...";
+            GameObject roundTxtObj = new GameObject("RoundText", typeof(RectTransform), typeof(TextMeshProUGUI));
+            roundTxtObj.transform.SetParent(roundPill.transform, false);
+            StretchFull(roundTxtObj.GetComponent<RectTransform>());
+            _roundBadgeLabel = roundTxtObj.GetComponent<TextMeshProUGUI>();
+            _roundBadgeLabel.alignment = TextAlignmentOptions.Center;
+            _roundBadgeLabel.fontSize = 14f;
+            _roundBadgeLabel.color = MedievalUITheme.GoldHighlight;
+            _roundBadgeLabel.raycastTarget = false;
+            _roundBadgeLabel.text = $"<color={MedievalUITheme.HexGold}><b>ROUND 1</b></color>";
 
-            // Create Buttons Horizontal Panel
-            GameObject actionPanelObj = new GameObject("ActionPanel");
-            actionPanelObj.transform.SetParent(_canvasObj.transform, false);
-            RectTransform actionPanelRect = actionPanelObj.AddComponent<RectTransform>();
-            actionPanelRect.anchorMin = new Vector2(1f, 0f);
-            actionPanelRect.anchorMax = new Vector2(1f, 0f);
-            actionPanelRect.pivot = new Vector2(1f, 0f);
-            actionPanelRect.anchoredPosition = new Vector2(-20f, 20f);
-            actionPanelRect.sizeDelta = new Vector2(350f, 50f);
+            // Active Unit Status Label (Right of Round Pill)
+            GameObject labelObj = new GameObject("ActiveUnitLabel", typeof(RectTransform), typeof(TextMeshProUGUI));
+            labelObj.transform.SetParent(_topBannerObj.transform, false);
+            RectTransform labelRect = labelObj.GetComponent<RectTransform>();
+            labelRect.anchorMin = Vector2.zero;
+            labelRect.anchorMax = Vector2.one;
+            labelRect.offsetMin = new Vector2(128f, 2f);
+            labelRect.offsetMax = new Vector2(-14f, -2f);
 
-            HorizontalLayoutGroup actionHlg = actionPanelObj.AddComponent<HorizontalLayoutGroup>();
-            actionHlg.spacing = 12f;
-            actionHlg.childControlWidth = true;
-            actionHlg.childControlHeight = true;
+            _activeUnitLabel = labelObj.GetComponent<TextMeshProUGUI>();
+            _activeUnitLabel.alignment = TextAlignmentOptions.MidlineLeft;
+            _activeUnitLabel.fontSize = 16f;
+            _activeUnitLabel.color = MedievalUITheme.IvoryLight;
+            _activeUnitLabel.textWrappingMode = TextWrappingModes.NoWrap;
+            _activeUnitLabel.overflowMode = TextOverflowModes.Ellipsis;
+            _activeUnitLabel.raycastTarget = false;
+            _activeUnitLabel.text = "Preparing battlefield...";
 
-            // Instantiate Action Buttons
+            // 2. Bottom-Left HoMM V Group (Active Unit 148x148 + 12px gap + 10-Card 92x92 ATB Strip = 1204x148)
+            _bottomCommandDock = new GameObject("BottomCommandDock", typeof(RectTransform));
+            _bottomCommandDock.transform.SetParent(_canvasObj.transform, false);
+            RectTransform dockRect = _bottomCommandDock.GetComponent<RectTransform>();
+            dockRect.anchorMin = new Vector2(0f, 0f);
+            dockRect.anchorMax = new Vector2(0f, 0f);
+            dockRect.pivot = new Vector2(0f, 0f);
+            dockRect.anchoredPosition = new Vector2(24f, 16f);
+            dockRect.sizeDelta = new Vector2(1204f, 148f);
+
+            // 2A. Prominent Active Unit Portrait Slot (148x148 explicit sizeDelta on far bottom-left)
+            GameObject activeSlotObj = new GameObject("ActiveUnitSlot", typeof(RectTransform), typeof(Shadow));
+            activeSlotObj.transform.SetParent(_bottomCommandDock.transform, false);
+            _activeCardSlot = activeSlotObj.GetComponent<RectTransform>();
+            _activeCardSlot.anchorMin = new Vector2(0f, 0f);
+            _activeCardSlot.anchorMax = new Vector2(0f, 0f);
+            _activeCardSlot.pivot = new Vector2(0f, 0f);
+            _activeCardSlot.anchoredPosition = Vector2.zero;
+            _activeCardSlot.sizeDelta = new Vector2(148f, 148f);
+
+            Shadow activeShadow = activeSlotObj.GetComponent<Shadow>();
+            activeShadow.effectColor = new Color(0f, 0f, 0f, 0.84f);
+            activeShadow.effectDistance = new Vector2(0f, -6f);
+
+            // 2B. Spaced 10-Card Upcoming ATB Strip (10 x 92x92 cards, 10px spacing, padding 12/12/10/10 -> inner 1034x112, outer 1044x122)
+            GameObject timelineFrameObj = new GameObject("TimelinePanel", typeof(RectTransform), typeof(Image), typeof(Shadow));
+            timelineFrameObj.transform.SetParent(_bottomCommandDock.transform, false);
+            _timelineFrameRect = timelineFrameObj.GetComponent<RectTransform>();
+            _timelineFrameRect.anchorMin = new Vector2(0f, 0f);
+            _timelineFrameRect.anchorMax = new Vector2(0f, 0f);
+            _timelineFrameRect.pivot = new Vector2(0f, 0f);
+            _timelineFrameRect.anchoredPosition = new Vector2(160f, 0f);
+            _timelineFrameRect.sizeDelta = new Vector2(1044f, 122f);
+
+            Image tlBg = timelineFrameObj.GetComponent<Image>();
+            MedievalUITheme.ApplyIronPanel(tlBg);
+
+            Shadow tlShadow = timelineFrameObj.GetComponent<Shadow>();
+            tlShadow.effectColor = new Color(0f, 0f, 0f, 0.80f);
+            tlShadow.effectDistance = new Vector2(0f, -5f);
+
+            GameObject innerWellObj = new GameObject("TimelineInnerWell", typeof(RectTransform), typeof(Image));
+            innerWellObj.transform.SetParent(timelineFrameObj.transform, false);
+            RectTransform iwRect = innerWellObj.GetComponent<RectTransform>();
+            iwRect.anchorMin = Vector2.zero;
+            iwRect.anchorMax = Vector2.one;
+            iwRect.offsetMin = new Vector2(5f, 5f);
+            iwRect.offsetMax = new Vector2(-5f, -5f);
+            MedievalUITheme.ApplyInnerWell(innerWellObj.GetComponent<Image>());
+
+            _timelinePanel = innerWellObj.GetComponent<RectTransform>();
+            HorizontalLayoutGroup hlg = innerWellObj.AddComponent<HorizontalLayoutGroup>();
+            hlg.padding = new RectOffset(12, 12, 10, 10);
+            hlg.spacing = 10f;
+            hlg.childAlignment = TextAnchor.MiddleLeft;
+            hlg.childControlHeight = false;
+            hlg.childControlWidth = false;
+            hlg.childForceExpandHeight = false;
+            hlg.childForceExpandWidth = false;
+
+            // 3. Bottom-Right Standalone Action Cluster (310x122, parented directly to BattleCanvas root)
+            BuildRightActionCluster(_canvasObj.transform);
+
+            // 4. Dark-Medieval Clamped Hover Tooltip Panel
+            BuildHoverTooltip();
+        }
+
+        private void BuildHeroSummaryPill(Transform parent)
+        {
+            _heroSummaryPillObj = new GameObject("HeroSummaryPill", typeof(RectTransform), typeof(Image), typeof(Button), typeof(Shadow));
+            _heroSummaryPillObj.transform.SetParent(parent, false);
+
+            RectTransform pillRect = _heroSummaryPillObj.GetComponent<RectTransform>();
+            pillRect.anchorMin = new Vector2(0f, 0f);
+            pillRect.anchorMax = new Vector2(0f, 0f);
+            pillRect.pivot = new Vector2(0f, 0f);
+            pillRect.anchoredPosition = Vector2.zero;
+            pillRect.sizeDelta = new Vector2(174f, 86f);
+
+            MedievalUITheme.ApplyIronPanel(_heroSummaryPillObj.GetComponent<Image>());
+
+            Shadow sh = _heroSummaryPillObj.GetComponent<Shadow>();
+            sh.effectColor = new Color(0f, 0f, 0f, 0.78f);
+            sh.effectDistance = new Vector2(0f, -4f);
+
+            Button heroBtn = _heroSummaryPillObj.GetComponent<Button>();
+            heroBtn.transition = Selectable.Transition.None;
+            heroBtn.onClick.AddListener(() =>
+            {
+                if (_displayedDockHero != null) ShowHeroInfoPanel(_displayedDockHero);
+            });
+
+            EventTrigger trig = _heroSummaryPillObj.AddComponent<EventTrigger>();
+            EventTrigger.Entry rClick = new EventTrigger.Entry { eventID = EventTriggerType.PointerClick };
+            rClick.callback.AddListener(data =>
+            {
+                if (data is PointerEventData ped && ped.button == PointerEventData.InputButton.Right && _displayedDockHero != null)
+                {
+                    ShowHeroInfoPanel(_displayedDockHero);
+                }
+            });
+            trig.triggers.Add(rClick);
+
+            // Left Portrait Well (64x64 at x = 10)
+            GameObject portWell = new GameObject("HeroPortraitWell", typeof(RectTransform), typeof(Image));
+            portWell.transform.SetParent(_heroSummaryPillObj.transform, false);
+            RectTransform pwRect = portWell.GetComponent<RectTransform>();
+            pwRect.anchorMin = new Vector2(0f, 0.5f);
+            pwRect.anchorMax = new Vector2(0f, 0.5f);
+            pwRect.pivot = new Vector2(0f, 0.5f);
+            pwRect.anchoredPosition = new Vector2(10f, 0f);
+            pwRect.sizeDelta = new Vector2(64f, 64f);
+            MedievalUITheme.ApplyInnerWell(portWell.GetComponent<Image>());
+
+            GameObject portObj = new GameObject("Portrait", typeof(RectTransform), typeof(Image));
+            portObj.transform.SetParent(portWell.transform, false);
+            RectTransform pRect = portObj.GetComponent<RectTransform>();
+            pRect.anchorMin = Vector2.zero;
+            pRect.anchorMax = Vector2.one;
+            pRect.offsetMin = new Vector2(3f, 3f);
+            pRect.offsetMax = new Vector2(-3f, -3f);
+            _heroSummaryPortrait = portObj.GetComponent<Image>();
+            _heroSummaryPortrait.preserveAspect = true;
+            _heroSummaryPortrait.raycastTarget = false;
+
+            // Right Text Column (88px wide: offsetMin.x = 80, offsetMax.x = -6 inside 174px pill)
+            GameObject nameObj = new GameObject("HeroName", typeof(RectTransform), typeof(TextMeshProUGUI));
+            nameObj.transform.SetParent(_heroSummaryPillObj.transform, false);
+            RectTransform nRect = nameObj.GetComponent<RectTransform>();
+            nRect.anchorMin = new Vector2(0f, 0.58f);
+            nRect.anchorMax = new Vector2(1f, 0.92f);
+            nRect.offsetMin = new Vector2(80f, 0f);
+            nRect.offsetMax = new Vector2(-6f, 0f);
+            _heroSummaryNameText = nameObj.GetComponent<TextMeshProUGUI>();
+            _heroSummaryNameText.fontSize = 12f;
+            _heroSummaryNameText.color = MedievalUITheme.GoldHighlight;
+            _heroSummaryNameText.alignment = TextAlignmentOptions.MidlineLeft;
+            _heroSummaryNameText.textWrappingMode = TextWrappingModes.NoWrap;
+            _heroSummaryNameText.overflowMode = TextOverflowModes.Ellipsis;
+            _heroSummaryNameText.raycastTarget = false;
+
+            GameObject statsObj = new GameObject("HeroStats", typeof(RectTransform), typeof(TextMeshProUGUI));
+            statsObj.transform.SetParent(_heroSummaryPillObj.transform, false);
+            RectTransform sRect = statsObj.GetComponent<RectTransform>();
+            sRect.anchorMin = new Vector2(0f, 0.10f);
+            sRect.anchorMax = new Vector2(1f, 0.58f);
+            sRect.offsetMin = new Vector2(80f, 0f);
+            sRect.offsetMax = new Vector2(-6f, 0f);
+            _heroSummaryStatsText = statsObj.GetComponent<TextMeshProUGUI>();
+            _heroSummaryStatsText.fontSize = 10f;
+            _heroSummaryStatsText.lineSpacing = 2f;
+            _heroSummaryStatsText.color = MedievalUITheme.IvoryLight;
+            _heroSummaryStatsText.alignment = TextAlignmentOptions.MidlineLeft;
+            _heroSummaryStatsText.textWrappingMode = TextWrappingModes.NoWrap;
+            _heroSummaryStatsText.overflowMode = TextOverflowModes.Ellipsis;
+            _heroSummaryStatsText.raycastTarget = false;
+        }
+
+        private void BuildRightActionCluster(Transform parent)
+        {
+            GameObject actionPanelObj = new GameObject("ActionPanel", typeof(RectTransform), typeof(Image), typeof(Shadow));
+            actionPanelObj.transform.SetParent(parent, false);
+            _bottomRightActionDock = actionPanelObj;
+
+            RectTransform apRect = actionPanelObj.GetComponent<RectTransform>();
+            apRect.anchorMin = new Vector2(1f, 0f);
+            apRect.anchorMax = new Vector2(1f, 0f);
+            apRect.pivot = new Vector2(1f, 0f);
+            apRect.anchoredPosition = new Vector2(-24f, 16f);
+            apRect.sizeDelta = new Vector2(310f, 122f);
+
+            MedievalUITheme.ApplyIronPanel(actionPanelObj.GetComponent<Image>());
+
+            Shadow sh = actionPanelObj.GetComponent<Shadow>();
+            sh.effectColor = new Color(0f, 0f, 0f, 0.80f);
+            sh.effectDistance = new Vector2(0f, -5f);
+
+            // Top Row: SPELLS (286x50, fontSize 18)
             _spellsButton = CreateActionButton(actionPanelObj.transform, "SpellsButton", "SPELLS", () =>
             {
                 ToggleSpellBook();
             });
+            RectTransform spRect = _spellsButton.GetComponent<RectTransform>();
+            spRect.anchorMin = new Vector2(0.5f, 1f);
+            spRect.anchorMax = new Vector2(0.5f, 1f);
+            spRect.pivot = new Vector2(0.5f, 1f);
+            spRect.anchoredPosition = new Vector2(0f, -8f);
+            spRect.sizeDelta = new Vector2(286f, 50f);
+            _spellsBtnLabel = _spellsButton.GetComponentInChildren<TextMeshProUGUI>(true);
+            if (_spellsBtnLabel != null)
+            {
+                _spellsBtnLabel.fontSize = 18f;
+                _spellsBtnLabel.textWrappingMode = TextWrappingModes.NoWrap;
+                RectTransform spLblRect = _spellsBtnLabel.GetComponent<RectTransform>();
+                spLblRect.offsetMin = new Vector2(36f, 0f);
+                spLblRect.offsetMax = new Vector2(-10f, 0f);
+            }
+            MedievalUITheme.ApplyIronButton(_spellsButton, _spellsBtnLabel, primaryAccent: true);
+            MedievalUITheme.AttachButtonLeftIcon(_spellsButton, MedievalUITheme.IconStatSpellPower, 22f, 14f);
 
+            // Bottom-Left: WAIT (138x48, fontSize 17)
             _waitButton = CreateActionButton(actionPanelObj.transform, "WaitButton", "WAIT", () =>
             {
                 if (_turnManager != null)
@@ -443,7 +1053,25 @@ namespace HommClone.UI
                     _turnManager.ExecuteWait();
                 }
             });
+            RectTransform wtRect = _waitButton.GetComponent<RectTransform>();
+            wtRect.anchorMin = new Vector2(0f, 0f);
+            wtRect.anchorMax = new Vector2(0f, 0f);
+            wtRect.pivot = new Vector2(0f, 0f);
+            wtRect.anchoredPosition = new Vector2(12f, 8f);
+            wtRect.sizeDelta = new Vector2(138f, 48f);
+            _waitBtnLabel = _waitButton.GetComponentInChildren<TextMeshProUGUI>(true);
+            if (_waitBtnLabel != null)
+            {
+                _waitBtnLabel.fontSize = 17f;
+                _waitBtnLabel.textWrappingMode = TextWrappingModes.NoWrap;
+                RectTransform wtLblRect = _waitBtnLabel.GetComponent<RectTransform>();
+                wtLblRect.offsetMin = new Vector2(32f, 0f);
+                wtLblRect.offsetMax = new Vector2(-6f, 0f);
+            }
+            MedievalUITheme.ApplyIronButton(_waitButton, _waitBtnLabel, primaryAccent: false);
+            MedievalUITheme.AttachButtonLeftIcon(_waitButton, MedievalUITheme.IconCalendar, 20f, 10f);
 
+            // Bottom-Right: DEFEND (138x48, fontSize 17)
             _defendButton = CreateActionButton(actionPanelObj.transform, "DefendButton", "DEFEND", () =>
             {
                 if (_turnManager != null)
@@ -456,70 +1084,93 @@ namespace HommClone.UI
                     _turnManager.ExecuteDefend();
                 }
             });
+            RectTransform dfRect = _defendButton.GetComponent<RectTransform>();
+            dfRect.anchorMin = new Vector2(1f, 0f);
+            dfRect.anchorMax = new Vector2(1f, 0f);
+            dfRect.pivot = new Vector2(1f, 0f);
+            dfRect.anchoredPosition = new Vector2(-12f, 8f);
+            dfRect.sizeDelta = new Vector2(138f, 48f);
+            _defendBtnLabel = _defendButton.GetComponentInChildren<TextMeshProUGUI>(true);
+            if (_defendBtnLabel != null)
+            {
+                _defendBtnLabel.fontSize = 17f;
+                _defendBtnLabel.textWrappingMode = TextWrappingModes.NoWrap;
+                RectTransform dfLblRect = _defendBtnLabel.GetComponent<RectTransform>();
+                dfLblRect.offsetMin = new Vector2(32f, 0f);
+                dfLblRect.offsetMax = new Vector2(-6f, 0f);
+            }
+            MedievalUITheme.ApplyIronButton(_defendButton, _defendBtnLabel, primaryAccent: false);
+            MedievalUITheme.AttachButtonLeftIcon(_defendButton, MedievalUITheme.IconStatDefense, 20f, 10f);
+        }
 
-            // Create Tooltip Panel (Procedural Overlay)
-            GameObject tooltipObj = new GameObject("HoverTooltipPanel");
+        private void SetActionButtonInteractable(Button btn, TextMeshProUGUI label, bool interactable)
+        {
+            if (btn != null) btn.interactable = interactable;
+            if (label != null)
+            {
+                label.color = interactable ? MedievalUITheme.IvoryLight : new Color(0.55f, 0.50f, 0.44f, 0.65f);
+            }
+        }
+
+        private void BuildHoverTooltip()
+        {
+            GameObject tooltipObj = new GameObject("HoverTooltipPanel", typeof(RectTransform), typeof(Image), typeof(Shadow));
             tooltipObj.transform.SetParent(_canvasObj.transform, false);
-            _tooltipPanel = tooltipObj.AddComponent<RectTransform>();
+            _tooltipPanel = tooltipObj.GetComponent<RectTransform>();
             _tooltipPanel.anchorMin = Vector2.zero;
             _tooltipPanel.anchorMax = Vector2.zero;
-            _tooltipPanel.pivot = new Vector2(0f, 1f); // pivot top-left so it stays below-right of the cursor
-            _tooltipPanel.sizeDelta = new Vector2(175f, 52f);
+            _tooltipPanel.pivot = new Vector2(0f, 1f);
+            _tooltipPanel.sizeDelta = new Vector2(210f, 66f);
 
-            Image tooltipBg = tooltipObj.AddComponent<Image>();
-            tooltipBg.color = new Color(0.08f, 0.08f, 0.08f, 0.9f); // Charcoal dark glass backdrop
-            
-            Outline tooltipBorder = tooltipObj.AddComponent<Outline>();
-            tooltipBorder.effectColor = new Color(0.5f, 0.5f, 0.5f, 0.5f);
-            tooltipBorder.effectDistance = new Vector2(1f, 1f);
+            Image tooltipBg = tooltipObj.GetComponent<Image>();
+            MedievalUITheme.ApplyIronPanel(tooltipBg);
+            tooltipBg.raycastTarget = false;
 
-            GameObject tooltipTxtObj = new GameObject("Text");
+            Shadow tShadow = tooltipObj.GetComponent<Shadow>();
+            tShadow.effectColor = new Color(0f, 0f, 0f, 0.85f);
+            tShadow.effectDistance = new Vector2(3f, -4f);
+
+            GameObject tooltipTxtObj = new GameObject("Text", typeof(RectTransform), typeof(TextMeshProUGUI));
             tooltipTxtObj.transform.SetParent(tooltipObj.transform, false);
-            _tooltipText = tooltipTxtObj.AddComponent<TextMeshProUGUI>();
+            _tooltipText = tooltipTxtObj.GetComponent<TextMeshProUGUI>();
             _tooltipText.alignment = TextAlignmentOptions.TopLeft;
-            _tooltipText.fontSize = 11;
-            _tooltipText.color = Color.white;
+            _tooltipText.fontSize = 12.5f;
+            _tooltipText.lineSpacing = 2.5f;
+            _tooltipText.color = MedievalUITheme.IvoryLight;
+            _tooltipText.raycastTarget = false;
             _tooltipText.text = "";
 
             RectTransform txtRect = tooltipTxtObj.GetComponent<RectTransform>();
             txtRect.anchorMin = Vector2.zero;
             txtRect.anchorMax = Vector2.one;
-            txtRect.offsetMin = new Vector2(8f, 6f);  // padding left/bottom
-            txtRect.offsetMax = new Vector2(-8f, -6f); // padding right/top
+            txtRect.offsetMin = new Vector2(10f, 8f);
+            txtRect.offsetMax = new Vector2(-10f, -8f);
 
             tooltipObj.SetActive(false);
         }
 
         private Button CreateActionButton(Transform parent, string name, string label, System.Action onClick)
         {
-            GameObject btnObj = new GameObject(name);
+            GameObject btnObj = new GameObject(name, typeof(RectTransform), typeof(Image), typeof(Button));
             btnObj.transform.SetParent(parent, false);
 
-            Image img = btnObj.AddComponent<Image>();
-            img.color = new Color(0.12f, 0.12f, 0.12f, 0.95f);
-
-            Button btn = btnObj.AddComponent<Button>();
+            Button btn = btnObj.GetComponent<Button>();
             btn.onClick.AddListener(() => onClick?.Invoke());
 
-            ColorBlock cb = btn.colors;
-            cb.normalColor = new Color(0.18f, 0.18f, 0.18f, 0.95f);
-            cb.highlightedColor = new Color(0.35f, 0.35f, 0.35f, 0.95f);
-            cb.pressedColor = new Color(0.08f, 0.08f, 0.08f, 0.95f);
-            cb.disabledColor = new Color(0.05f, 0.05f, 0.05f, 0.4f);
-            btn.colors = cb;
-
-            GameObject txtObj = new GameObject("Label");
+            GameObject txtObj = new GameObject("Label", typeof(RectTransform), typeof(TextMeshProUGUI));
             txtObj.transform.SetParent(btnObj.transform, false);
-            TextMeshProUGUI txt = txtObj.AddComponent<TextMeshProUGUI>();
+            TextMeshProUGUI txt = txtObj.GetComponent<TextMeshProUGUI>();
             txt.alignment = TextAlignmentOptions.Center;
-            txt.fontSize = 13;
-            txt.color = Color.white;
+            txt.fontSize = 12.5f;
+            txt.color = MedievalUITheme.IvoryLight;
+            txt.raycastTarget = false;
             txt.text = $"<b>{label}</b>";
 
             RectTransform txtRect = txtObj.GetComponent<RectTransform>();
             txtRect.anchorMin = Vector2.zero;
             txtRect.anchorMax = Vector2.one;
-            txtRect.sizeDelta = Vector2.zero;
+            txtRect.offsetMin = new Vector2(22f, 0f);
+            txtRect.offsetMax = new Vector2(-6f, 0f);
 
             return btn;
         }
@@ -529,14 +1180,12 @@ namespace HommClone.UI
         /// </summary>
         public void SpawnDamageText(Vector3 worldPos, string text, Color color)
         {
-            // Add a small horizontal offset to prevent subsequent damage/retaliation numbers from overlapping
             Vector3 randomOffset = new Vector3(Random.Range(-0.35f, 0.35f), Random.Range(-0.05f, 0.05f), Random.Range(-0.35f, 0.35f));
             Vector3 spawnPos = worldPos + randomOffset;
 
             GameObject textObj = new GameObject("FloatingDamageText");
             textObj.transform.position = spawnPos;
-            
-            // Set initial billboard facing rotation
+
             if (Camera.main != null)
             {
                 textObj.transform.rotation = Camera.main.transform.rotation;
@@ -546,7 +1195,7 @@ namespace HommClone.UI
             tm.text = text;
             tm.color = color;
             tm.alignment = TextAlignmentOptions.Center;
-            tm.fontSize = 5.2f; // Slightly larger for better readability
+            tm.fontSize = 5.2f;
             tm.fontStyle = FontStyles.Bold;
 
             StartCoroutine(FloatAndFadeCoroutine(textObj, tm));
@@ -554,7 +1203,7 @@ namespace HommClone.UI
 
         private IEnumerator FloatAndFadeCoroutine(GameObject obj, TextMeshPro textMesh)
         {
-            float duration = 1.8f; // Lasts longer for readability
+            float duration = 1.8f;
             float elapsed = 0f;
             Vector3 startPos = obj.transform.position;
             Color startColor = textMesh.color;
@@ -564,14 +1213,10 @@ namespace HommClone.UI
                 elapsed += Time.deltaTime;
                 float t = elapsed / duration;
 
-                // Sinusoidal float ease-out: starts fast, then floats slowly at the top
                 float floatOffset = Mathf.Sin(t * Mathf.PI * 0.5f) * 1.3f;
                 obj.transform.position = startPos + Vector3.up * floatOffset;
-                
-                // Fade color out
                 textMesh.color = new Color(startColor.r, startColor.g, startColor.b, 1f - t);
-                
-                // Maintain camera billboard alignment dynamically
+
                 if (Camera.main != null)
                 {
                     obj.transform.rotation = Camera.main.transform.rotation;
@@ -584,17 +1229,44 @@ namespace HommClone.UI
         }
 
         /// <summary>
-        /// Shows the estimated damage and kills tooltip near the mouse cursor position.
+        /// Shows the estimated damage and kills tooltip near the mouse cursor, clamped safely inside screen bounds.
         /// </summary>
         public void ShowHoverTooltip(Vector2 mousePosition, string content)
         {
             if (_tooltipPanel == null || _tooltipText == null) return;
 
-            _tooltipText.text = content;
-            
-            // Position the tooltip panel slightly offset to the bottom-right of the mouse cursor
+            _tooltipText.text = MedievalUITheme.SanitizeAscii(content);
             _tooltipPanel.gameObject.SetActive(true);
-            _tooltipPanel.position = mousePosition + new Vector2(18f, -15f);
+            _tooltipPanel.SetAsLastSibling();
+
+            // Resize cleanly to fit content
+            _tooltipText.ForceMeshUpdate();
+            Vector2 pref = _tooltipText.GetPreferredValues(260f, 160f);
+            float w = Mathf.Clamp(pref.x + 24f, 185f, 280f);
+            float h = Mathf.Clamp(pref.y + 18f, 54f, 150f);
+            _tooltipPanel.sizeDelta = new Vector2(w, h);
+
+            float scale = (_hudCanvas != null && _hudCanvas.scaleFactor > 0.01f) ? _hudCanvas.scaleFactor : 1f;
+            float pixelW = w * scale;
+            float pixelH = h * scale;
+            float margin = 12f * scale;
+
+            float targetX = mousePosition.x + 18f * scale;
+            float targetY = mousePosition.y - 16f * scale;
+
+            if (targetX + pixelW > Screen.width - margin)
+            {
+                targetX = mousePosition.x - pixelW - 14f * scale;
+            }
+            if (targetY - pixelH < margin)
+            {
+                targetY = mousePosition.y + pixelH + 14f * scale;
+            }
+
+            targetX = Mathf.Clamp(targetX, margin, Mathf.Max(margin, Screen.width - pixelW - margin));
+            targetY = Mathf.Clamp(targetY, pixelH + margin, Mathf.Max(pixelH + margin, Screen.height - margin));
+
+            _tooltipPanel.position = new Vector3(targetX, targetY, 0f);
         }
 
         /// <summary>
@@ -609,70 +1281,90 @@ namespace HommClone.UI
         }
 
         /// <summary>
-        /// Instantiates a large Victory message overlay in the center of the Canvas.
+        /// Instantiates a dark-medieval gold-framed Victory message overlay in the center of the Canvas.
         /// </summary>
         public void ShowVictoryMessage(string winner)
         {
             if (_canvasObj == null) return;
-
-            // Prevent duplicate victory screens
             if (_canvasObj.transform.Find("VictoryPanel") != null) return;
 
-            GameObject victoryObj = new GameObject("VictoryPanel");
+            HideHoverTooltip();
+            HideSpellBook();
+            HideUnitInfoPanel();
+
+            GameObject victoryObj = new GameObject("VictoryPanel", typeof(RectTransform), typeof(Image));
             victoryObj.transform.SetParent(_canvasObj.transform, false);
-            RectTransform rect = victoryObj.AddComponent<RectTransform>();
-            rect.anchorMin = Vector2.zero;
-            rect.anchorMax = Vector2.one;
-            rect.offsetMin = Vector2.zero;
-            rect.offsetMax = Vector2.zero;
+            StretchFull(victoryObj.GetComponent<RectTransform>());
+            Image scrim = victoryObj.GetComponent<Image>();
+            scrim.color = new Color(0.03f, 0.025f, 0.02f, 0.78f);
 
-            Image bg = victoryObj.AddComponent<Image>();
-            bg.color = new Color(0f, 0f, 0f, 0.75f); // Fade out the screen back to dark translucent
+            // Centered Medieval Plaque (520x260)
+            GameObject plaqueObj = new GameObject("VictoryPlaque", typeof(RectTransform), typeof(Image), typeof(Shadow));
+            plaqueObj.transform.SetParent(victoryObj.transform, false);
+            RectTransform pRect = plaqueObj.GetComponent<RectTransform>();
+            pRect.anchorMin = new Vector2(0.5f, 0.5f);
+            pRect.anchorMax = new Vector2(0.5f, 0.5f);
+            pRect.pivot = new Vector2(0.5f, 0.5f);
+            pRect.sizeDelta = new Vector2(520f, 260f);
+            MedievalUITheme.ApplyIronPanel(plaqueObj.GetComponent<Image>());
+            Shadow sh = plaqueObj.GetComponent<Shadow>();
+            sh.effectColor = new Color(0f, 0f, 0f, 0.88f);
+            sh.effectDistance = new Vector2(0f, -8f);
 
-            GameObject txtObj = new GameObject("Text");
-            txtObj.transform.SetParent(victoryObj.transform, false);
-            TextMeshProUGUI txt = txtObj.AddComponent<TextMeshProUGUI>();
-            txt.alignment = TextAlignmentOptions.Center;
-            txt.fontSize = 32;
-            txt.color = Color.yellow;
-            txt.text = $"<b>VICTORY!</b>\n<size=80%>{winner} wins the battle</size>";
-
+            GameObject txtObj = new GameObject("Text", typeof(RectTransform), typeof(TextMeshProUGUI));
+            txtObj.transform.SetParent(plaqueObj.transform, false);
             RectTransform txtRect = txtObj.GetComponent<RectTransform>();
-            txtRect.anchorMin = new Vector2(0f, 0.4f);
-            txtRect.anchorMax = new Vector2(1f, 1f);
-            txtRect.sizeDelta = Vector2.zero;
+            txtRect.anchorMin = new Vector2(0f, 0.36f);
+            txtRect.anchorMax = new Vector2(1f, 0.94f);
+            txtRect.offsetMin = new Vector2(20f, 0f);
+            txtRect.offsetMax = new Vector2(-20f, 0f);
+
+            TextMeshProUGUI txt = txtObj.GetComponent<TextMeshProUGUI>();
+            txt.alignment = TextAlignmentOptions.Center;
+            txt.fontSize = 30f;
+            txt.color = MedievalUITheme.GoldHighlight;
+            string safeWinner = MedievalUITheme.SanitizeAscii(winner);
+            txt.text = $"<b>VICTORY!</b>\n<size=62%><color={MedievalUITheme.HexIvory}>{safeWinner} wins the battle</color></size>";
+
+            // Ornate Divider
+            GameObject divObj = new GameObject("Divider", typeof(RectTransform), typeof(Image));
+            divObj.transform.SetParent(plaqueObj.transform, false);
+            RectTransform dRect = divObj.GetComponent<RectTransform>();
+            dRect.anchorMin = new Vector2(0.5f, 0.38f);
+            dRect.anchorMax = new Vector2(0.5f, 0.38f);
+            dRect.sizeDelta = new Vector2(340f, 8f);
+            Image divImg = divObj.GetComponent<Image>();
+            divImg.sprite = MedievalUITheme.OrnateDividerSprite;
+            divImg.raycastTarget = false;
 
             // Return to World Map Button
-            GameObject returnBtnObj = new GameObject("ReturnButton");
-            returnBtnObj.transform.SetParent(victoryObj.transform, false);
-            RectTransform retRect = returnBtnObj.AddComponent<RectTransform>();
-            retRect.anchorMin = new Vector2(0.5f, 0.25f);
-            retRect.anchorMax = new Vector2(0.5f, 0.25f);
+            GameObject returnBtnObj = new GameObject("ReturnButton", typeof(RectTransform), typeof(Image), typeof(Button));
+            returnBtnObj.transform.SetParent(plaqueObj.transform, false);
+            RectTransform retRect = returnBtnObj.GetComponent<RectTransform>();
+            retRect.anchorMin = new Vector2(0.5f, 0.14f);
+            retRect.anchorMax = new Vector2(0.5f, 0.14f);
             retRect.pivot = new Vector2(0.5f, 0.5f);
-            retRect.sizeDelta = new Vector2(230f, 50f);
+            retRect.sizeDelta = new Vector2(260f, 48f);
 
-            Image retImg = returnBtnObj.AddComponent<Image>();
-            retImg.color = new Color(0.15f, 0.45f, 0.15f, 1f);
-
-            Button retBtn = returnBtnObj.AddComponent<Button>();
+            Button retBtn = returnBtnObj.GetComponent<Button>();
             retBtn.onClick.AddListener(ReturnToWorldMap);
 
-            GameObject retLblObj = new GameObject("Label");
+            GameObject retLblObj = new GameObject("Label", typeof(RectTransform), typeof(TextMeshProUGUI));
             retLblObj.transform.SetParent(returnBtnObj.transform, false);
-            TextMeshProUGUI retLbl = retLblObj.AddComponent<TextMeshProUGUI>();
+            StretchFull(retLblObj.GetComponent<RectTransform>());
+            TextMeshProUGUI retLbl = retLblObj.GetComponent<TextMeshProUGUI>();
             retLbl.text = "<b>RETURN TO WORLD MAP</b>";
-            retLbl.fontSize = 13;
-            retLbl.color = Color.white;
+            retLbl.fontSize = 14f;
+            retLbl.color = MedievalUITheme.IvoryLight;
             retLbl.alignment = TextAlignmentOptions.Center;
-            RectTransform retLblRect = retLblObj.GetComponent<RectTransform>();
-            retLblRect.anchorMin = Vector2.zero;
-            retLblRect.anchorMax = Vector2.one;
-            retLblRect.sizeDelta = Vector2.zero;
+            retLbl.raycastTarget = false;
+
+            MedievalUITheme.ApplyIronButton(retBtn, retLbl, primaryAccent: true);
 
             // Disable actions
-            if (_waitButton != null) _waitButton.interactable = false;
-            if (_defendButton != null) _defendButton.interactable = false;
-            if (_spellsButton != null) _spellsButton.interactable = false;
+            SetActionButtonInteractable(_waitButton, _waitBtnLabel, false);
+            SetActionButtonInteractable(_defendButton, _defendBtnLabel, false);
+            SetActionButtonInteractable(_spellsButton, _spellsBtnLabel, false);
 
             SyncSurvivingArmyToGameData();
         }
@@ -703,7 +1395,6 @@ namespace HommClone.UI
             int sceneCount = UnityEngine.SceneManagement.SceneManager.sceneCountInBuildSettings;
             if (sceneCount > 1)
             {
-                // Load World Map Scene (usually index 0 or named WorldMapScene)
                 try
                 {
                     UnityEngine.SceneManagement.SceneManager.LoadScene("WorldMapScene");
@@ -715,7 +1406,6 @@ namespace HommClone.UI
             }
             else
             {
-                // Single Scene architecture: Clean up victory panel and update World Map UI
                 if (_canvasObj != null)
                 {
                     var victoryPanel = _canvasObj.transform.Find("VictoryPanel");
@@ -739,8 +1429,6 @@ namespace HommClone.UI
 
         /// <summary>
         /// Saves surviving army units back to the hero in GameDataManager.
-        /// If all units in a stack perished, the casualty is permanently saved.
-        /// If all stacks perished, the hero is left with 0 troops.
         /// </summary>
         public void SyncSurvivingArmyToGameData()
         {
@@ -827,7 +1515,7 @@ namespace HommClone.UI
         {
             if (_turnManager == null || _turnManager.ActiveUnit == null) return;
             Turns.ITimelineParticipant active = _turnManager.ActiveUnit;
-            
+
             List<Spell> spells = null;
             int currentMana = 0;
             int maxMana = 0;
@@ -838,9 +1526,7 @@ namespace HommClone.UI
                 spells = hero.Spells;
                 currentMana = hero.CurrentMana;
                 maxMana = hero.MaxMana;
-
-                var gdm = HommClone.World.GameDataManager.Instance;
-                if (gdm != null) heroData = (hero.PlayerIndex == 1) ? gdm.player1Hero : gdm.player2Hero;
+                heroData = ResolveHeroData(hero.PlayerIndex);
             }
             else if (active is CreatureStack stack)
             {
@@ -851,125 +1537,136 @@ namespace HommClone.UI
 
             if (spells == null || spells.Count == 0 || maxMana == 0) return;
 
-            // Create or update panel
             if (_spellBookPanel == null)
             {
-                _spellBookPanel = new GameObject("SpellBookPanel");
+                _spellBookPanel = new GameObject("SpellBookPanel", typeof(RectTransform), typeof(Image), typeof(Shadow));
                 _spellBookPanel.transform.SetParent(_canvasObj.transform, false);
-                RectTransform rect = _spellBookPanel.AddComponent<RectTransform>();
+                RectTransform rect = _spellBookPanel.GetComponent<RectTransform>();
                 rect.anchorMin = new Vector2(0.5f, 0.5f);
                 rect.anchorMax = new Vector2(0.5f, 0.5f);
                 rect.pivot = new Vector2(0.5f, 0.5f);
-                rect.sizeDelta = new Vector2(520f, 420f);
+                rect.sizeDelta = new Vector2(560f, 450f);
 
-                Image bg = _spellBookPanel.AddComponent<Image>();
-                bg.color = new Color(0.08f, 0.08f, 0.12f, 0.96f); // Rich dark metallic obsidian
-
-                Outline border = _spellBookPanel.AddComponent<Outline>();
-                border.effectColor = new Color(0.85f, 0.7f, 0.25f, 0.9f); // Bright Gold border
-                border.effectDistance = new Vector2(2.5f, 2.5f);
+                MedievalUITheme.ApplyIronPanel(_spellBookPanel.GetComponent<Image>());
+                Shadow sh = _spellBookPanel.GetComponent<Shadow>();
+                sh.effectColor = new Color(0f, 0f, 0f, 0.88f);
+                sh.effectDistance = new Vector2(0f, -8f);
             }
 
             _spellBookPanel.SetActive(true);
+            _spellBookPanel.transform.SetAsLastSibling();
 
-            // Destroy old content
             foreach (Transform child in _spellBookPanel.transform)
             {
                 Destroy(child.gameObject);
             }
 
-            // 1. Header Title & Mana
-            GameObject headerObj = new GameObject("Header");
+            // 1. Header Title & Mana + Wax Seal Close
+            GameObject headerObj = new GameObject("Header", typeof(RectTransform), typeof(TextMeshProUGUI));
             headerObj.transform.SetParent(_spellBookPanel.transform, false);
-            RectTransform headerRect = headerObj.AddComponent<RectTransform>();
+            RectTransform headerRect = headerObj.GetComponent<RectTransform>();
             headerRect.anchorMin = new Vector2(0f, 1f);
             headerRect.anchorMax = new Vector2(1f, 1f);
             headerRect.pivot = new Vector2(0.5f, 1f);
-            headerRect.anchoredPosition = new Vector2(0f, -10f);
-            headerRect.sizeDelta = new Vector2(0f, 45f);
+            headerRect.anchoredPosition = new Vector2(0f, -12f);
+            headerRect.sizeDelta = new Vector2(-80f, 38f);
 
-            TextMeshProUGUI headerTxt = headerObj.AddComponent<TextMeshProUGUI>();
+            TextMeshProUGUI headerTxt = headerObj.GetComponent<TextMeshProUGUI>();
             headerTxt.alignment = TextAlignmentOptions.Center;
-            headerTxt.fontSize = 17;
-            headerTxt.color = new Color(1f, 0.9f, 0.5f, 1f);
-            headerTxt.text = $"<b>GRIMOIRE & SPELLBOOK</b>   <size=75%>(<color=#55CCFF>Mana: {currentMana} / {maxMana}</color>)</size>";
+            headerTxt.fontSize = 18f;
+            headerTxt.color = MedievalUITheme.GoldHighlight;
+            headerTxt.text = $"<b>GRIMOIRE & SPELLBOOK</b>   <size=75%>(<color={MedievalUITheme.HexAzure}>MP: {currentMana} / {maxMana}</color>)</size>";
+
+            GameObject xBtnObj = new GameObject("CloseWaxSeal", typeof(RectTransform), typeof(Image), typeof(Button));
+            xBtnObj.transform.SetParent(_spellBookPanel.transform, false);
+            RectTransform xr = xBtnObj.GetComponent<RectTransform>();
+            xr.anchorMin = new Vector2(1f, 1f);
+            xr.anchorMax = new Vector2(1f, 1f);
+            xr.pivot = new Vector2(1f, 1f);
+            xr.anchoredPosition = new Vector2(-12f, -12f);
+            xr.sizeDelta = new Vector2(32f, 32f);
+            Button xBtn = xBtnObj.GetComponent<Button>();
+            MedievalUITheme.ApplyCloseButton(xBtn);
+            xBtn.onClick.AddListener(HideSpellBook);
 
             // 2. Magic School Tabs Container
-            GameObject tabsObj = new GameObject("TabsContainer");
+            GameObject tabsObj = new GameObject("TabsContainer", typeof(RectTransform), typeof(HorizontalLayoutGroup));
             tabsObj.transform.SetParent(_spellBookPanel.transform, false);
-            RectTransform tabsRect = tabsObj.AddComponent<RectTransform>();
+            RectTransform tabsRect = tabsObj.GetComponent<RectTransform>();
             tabsRect.anchorMin = new Vector2(0f, 1f);
             tabsRect.anchorMax = new Vector2(1f, 1f);
             tabsRect.pivot = new Vector2(0.5f, 1f);
-            tabsRect.anchoredPosition = new Vector2(0f, -55f);
-            tabsRect.sizeDelta = new Vector2(0f, 32f);
+            tabsRect.anchoredPosition = new Vector2(0f, -56f);
+            tabsRect.sizeDelta = new Vector2(-28f, 32f);
 
-            HorizontalLayoutGroup tabsLayout = tabsObj.AddComponent<HorizontalLayoutGroup>();
+            HorizontalLayoutGroup tabsLayout = tabsObj.GetComponent<HorizontalLayoutGroup>();
             tabsLayout.spacing = 8f;
             tabsLayout.childAlignment = TextAnchor.MiddleCenter;
             tabsLayout.childControlWidth = true;
             tabsLayout.childControlHeight = true;
 
             string[] tabNames = new string[] { "ALL SPELLS", "LIGHT", "DARK", "DESTRUCTIVE" };
-            Color[] tabColors = new Color[] {
-                new Color(0.8f, 0.8f, 0.8f),
-                new Color(1f, 0.9f, 0.4f),
-                new Color(0.8f, 0.5f, 1f),
-                new Color(1f, 0.35f, 0.35f)
+            Color[] tabColors = new Color[]
+            {
+                MedievalUITheme.IvoryLight,
+                MedievalUITheme.GoldHighlight,
+                new Color(0.80f, 0.52f, 1f),
+                new Color(1f, 0.42f, 0.38f)
             };
 
             for (int t = 0; t < tabNames.Length; t++)
             {
                 int tabIdx = t;
-                GameObject tBtnObj = new GameObject($"Tab_{tabNames[t]}");
+                GameObject tBtnObj = new GameObject($"Tab_{tabNames[t]}", typeof(RectTransform), typeof(Image), typeof(Button));
                 tBtnObj.transform.SetParent(tabsObj.transform, false);
 
-                Image tImg = tBtnObj.AddComponent<Image>();
                 bool isSelected = (_selectedSpellTab == tabIdx);
-                tImg.color = isSelected ? tabColors[t] * 0.4f + new Color(0.2f, 0.2f, 0.2f, 0.8f) : new Color(0.12f, 0.12f, 0.15f, 0.9f);
+                Button tBtn = tBtnObj.GetComponent<Button>();
 
-                Outline tBorder = tBtnObj.AddComponent<Outline>();
-                tBorder.effectColor = isSelected ? tabColors[t] : new Color(0.3f, 0.3f, 0.3f, 0.5f);
-                tBorder.effectDistance = new Vector2(1.5f, 1.5f);
+                GameObject tLblObj = new GameObject("Label", typeof(RectTransform), typeof(TextMeshProUGUI));
+                tLblObj.transform.SetParent(tBtnObj.transform, false);
+                StretchFull(tLblObj.GetComponent<RectTransform>());
+                TextMeshProUGUI tLbl = tLblObj.GetComponent<TextMeshProUGUI>();
+                tLbl.alignment = TextAlignmentOptions.Center;
+                tLbl.fontSize = 11.5f;
+                tLbl.text = $"<b>{tabNames[t]}</b>";
+                tLbl.raycastTarget = false;
 
-                Button tBtn = tBtnObj.AddComponent<Button>();
+                MedievalUITheme.ApplyIronButton(tBtn, tLbl, primaryAccent: isSelected);
+                tLbl.color = isSelected ? tabColors[t] : MedievalUITheme.IvoryMuted;
+
                 tBtn.onClick.AddListener(() =>
                 {
                     _selectedSpellTab = tabIdx;
                     ShowSpellBook();
                 });
-
-                GameObject tLblObj = new GameObject("Label");
-                tLblObj.transform.SetParent(tBtnObj.transform, false);
-                TextMeshProUGUI tLbl = tLblObj.AddComponent<TextMeshProUGUI>();
-                tLbl.alignment = TextAlignmentOptions.Center;
-                tLbl.fontSize = 11;
-                tLbl.color = isSelected ? tabColors[t] : new Color(0.7f, 0.7f, 0.7f);
-                tLbl.text = $"<b>{tabNames[t]}</b>";
-
-                RectTransform tLblRect = tLblObj.GetComponent<RectTransform>();
-                tLblRect.anchorMin = Vector2.zero;
-                tLblRect.anchorMax = Vector2.one;
-                tLblRect.sizeDelta = Vector2.zero;
             }
 
-            // 3. Spells Grid Container
-            GameObject gridObj = new GameObject("SpellsGrid");
-            gridObj.transform.SetParent(_spellBookPanel.transform, false);
-            RectTransform gridRect = gridObj.AddComponent<RectTransform>();
-            gridRect.anchorMin = new Vector2(0f, 0f);
-            gridRect.anchorMax = new Vector2(1f, 1f);
-            gridRect.offsetMin = new Vector2(15f, 45f);
-            gridRect.offsetMax = new Vector2(-15f, -95f);
+            // 3. Recessed Spells Grid Well
+            GameObject wellObj = new GameObject("SpellsWell", typeof(RectTransform), typeof(Image));
+            wellObj.transform.SetParent(_spellBookPanel.transform, false);
+            RectTransform wellRect = wellObj.GetComponent<RectTransform>();
+            wellRect.anchorMin = Vector2.zero;
+            wellRect.anchorMax = Vector2.one;
+            wellRect.offsetMin = new Vector2(14f, 54f);
+            wellRect.offsetMax = new Vector2(-14f, -96f);
+            MedievalUITheme.ApplyInnerWell(wellObj.GetComponent<Image>());
 
-            GridLayoutGroup grid = gridObj.AddComponent<GridLayoutGroup>();
-            grid.cellSize = new Vector2(235f, 65f);
+            GameObject gridObj = new GameObject("SpellsGrid", typeof(RectTransform), typeof(GridLayoutGroup));
+            gridObj.transform.SetParent(wellObj.transform, false);
+            RectTransform gridRect = gridObj.GetComponent<RectTransform>();
+            gridRect.anchorMin = Vector2.zero;
+            gridRect.anchorMax = Vector2.one;
+            gridRect.offsetMin = new Vector2(10f, 10f);
+            gridRect.offsetMax = new Vector2(-10f, -10f);
+
+            GridLayoutGroup grid = gridObj.GetComponent<GridLayoutGroup>();
+            grid.cellSize = new Vector2(248f, 68f);
             grid.spacing = new Vector2(12f, 10f);
             grid.startAxis = GridLayoutGroup.Axis.Horizontal;
             grid.constraint = GridLayoutGroup.Constraint.FixedColumnCount;
             grid.constraintCount = 2;
 
-            // Filter Spells by selected tab
             List<Spell> filteredSpells = new List<Spell>();
             foreach (var s in spells)
             {
@@ -982,108 +1679,94 @@ namespace HommClone.UI
 
             foreach (var spell in filteredSpells)
             {
-                GameObject btnObj = new GameObject($"Spell_{spell.SpellName}");
+                GameObject btnObj = new GameObject($"Spell_{spell.SpellName}", typeof(RectTransform), typeof(Image), typeof(Button));
                 btnObj.transform.SetParent(gridObj.transform, false);
 
-                Image img = btnObj.AddComponent<Image>();
-                img.color = new Color(0.12f, 0.12f, 0.16f, 0.95f);
+                Color schoolColor = (spell.School == MagicSchool.Light) ? MedievalUITheme.GoldHighlight :
+                                    (spell.School == MagicSchool.Dark) ? new Color(0.76f, 0.48f, 1f) :
+                                                                         new Color(1f, 0.40f, 0.36f);
 
-                Color schoolColor = (spell.School == MagicSchool.Light) ? new Color(1f, 0.85f, 0.3f) :
-                                   (spell.School == MagicSchool.Dark) ? new Color(0.75f, 0.45f, 1f) :
-                                                                         new Color(1f, 0.35f, 0.35f);
+                Button btn = btnObj.GetComponent<Button>();
+                MedievalUITheme.ApplyIronButton(btn);
 
-                Outline sOutline = btnObj.AddComponent<Outline>();
-                sOutline.effectColor = schoolColor * 0.7f;
-                sOutline.effectDistance = new Vector2(1.5f, 1.5f);
-
-                Button btn = btnObj.AddComponent<Button>();
-                ColorBlock cb = btn.colors;
-                cb.normalColor = new Color(0.14f, 0.14f, 0.18f, 1f);
-                cb.highlightedColor = new Color(0.24f, 0.24f, 0.32f, 1f);
-                cb.pressedColor = new Color(0.09f, 0.09f, 0.12f, 1f);
-                cb.disabledColor = new Color(0.08f, 0.08f, 0.08f, 0.5f);
-                btn.colors = cb;
-
-                // 1. Icon Container Frame (Left 50x50 px)
-                GameObject iconFrameObj = new GameObject("IconFrame");
+                // Icon Frame (Left 50x50 px)
+                GameObject iconFrameObj = new GameObject("IconFrame", typeof(RectTransform), typeof(Image));
                 iconFrameObj.transform.SetParent(btnObj.transform, false);
-                RectTransform iconFrameRect = iconFrameObj.AddComponent<RectTransform>();
+                RectTransform iconFrameRect = iconFrameObj.GetComponent<RectTransform>();
                 iconFrameRect.anchorMin = new Vector2(0f, 0.5f);
                 iconFrameRect.anchorMax = new Vector2(0f, 0.5f);
                 iconFrameRect.pivot = new Vector2(0f, 0.5f);
-                iconFrameRect.anchoredPosition = new Vector2(7f, 0f);
+                iconFrameRect.anchoredPosition = new Vector2(8f, 0f);
                 iconFrameRect.sizeDelta = new Vector2(50f, 50f);
-
-                Image iconFrameBg = iconFrameObj.AddComponent<Image>();
-                iconFrameBg.color = new Color(0.06f, 0.06f, 0.09f, 1f);
+                MedievalUITheme.ApplyInnerWell(iconFrameObj.GetComponent<Image>());
 
                 Outline iconBorder = iconFrameObj.AddComponent<Outline>();
                 iconBorder.effectColor = schoolColor;
-                iconBorder.effectDistance = new Vector2(1f, 1f);
+                iconBorder.effectDistance = new Vector2(1.2f, -1.2f);
 
-                // Spell Icon Image
-                GameObject iconImgObj = new GameObject("SpellIcon");
+                GameObject iconImgObj = new GameObject("SpellIcon", typeof(RectTransform), typeof(Image));
                 iconImgObj.transform.SetParent(iconFrameObj.transform, false);
-                RectTransform iconImgRect = iconImgObj.AddComponent<RectTransform>();
+                RectTransform iconImgRect = iconImgObj.GetComponent<RectTransform>();
                 iconImgRect.anchorMin = Vector2.zero;
                 iconImgRect.anchorMax = Vector2.one;
-                iconImgRect.sizeDelta = Vector2.zero;
+                iconImgRect.offsetMin = new Vector2(2f, 2f);
+                iconImgRect.offsetMax = new Vector2(-2f, -2f);
 
-                Image iconImg = iconImgObj.AddComponent<Image>();
+                Image iconImg = iconImgObj.GetComponent<Image>();
+                iconImg.raycastTarget = false;
                 if (spell.Icon != null)
                 {
                     iconImg.sprite = spell.Icon;
+                    iconImg.preserveAspect = true;
                     iconImg.color = Color.white;
                 }
                 else
                 {
-                    // Fallback visual badge with school color tint & spell initials
-                    iconImg.color = schoolColor * 0.4f + new Color(0.2f, 0.2f, 0.2f, 0.8f);
-
-                    GameObject initObj = new GameObject("Initials");
+                    iconImg.color = schoolColor * 0.32f + new Color(0.14f, 0.14f, 0.16f, 0.9f);
+                    GameObject initObj = new GameObject("Initials", typeof(RectTransform), typeof(TextMeshProUGUI));
                     initObj.transform.SetParent(iconImgObj.transform, false);
-                    TextMeshProUGUI initTxt = initObj.AddComponent<TextMeshProUGUI>();
+                    StretchFull(initObj.GetComponent<RectTransform>());
+                    TextMeshProUGUI initTxt = initObj.GetComponent<TextMeshProUGUI>();
                     initTxt.alignment = TextAlignmentOptions.Center;
-                    initTxt.fontSize = 16;
+                    initTxt.fontSize = 15f;
                     initTxt.color = schoolColor;
+                    initTxt.raycastTarget = false;
                     string initials = spell.SpellName.Length >= 2 ? spell.SpellName.Substring(0, 2).ToUpper() : "SP";
                     initTxt.text = $"<b>{initials}</b>";
-
-                    RectTransform initRect = initObj.GetComponent<RectTransform>();
-                    initRect.anchorMin = Vector2.zero;
-                    initRect.anchorMax = Vector2.one;
-                    initRect.sizeDelta = Vector2.zero;
                 }
 
-                // 2. Spell Info Label (Right side)
+                // Pure-ASCII Spell Info Label
                 SpellMastery mastery = heroData != null ? heroData.GetSchoolMastery(spell.School) : SpellMastery.Basic;
                 string schoolHex = ColorUtility.ToHtmlStringRGB(schoolColor);
-                string schoolIcon = spell.School switch
+                string schoolTag = spell.School switch
                 {
-                    Spells.MagicSchool.Destructive => "🔥",
-                    Spells.MagicSchool.Dark => "💀",
-                    Spells.MagicSchool.Light => "☀️",
-                    _ => "🔮"
+                    Spells.MagicSchool.Destructive => "DESTRUCTIVE",
+                    Spells.MagicSchool.Dark => "DARK",
+                    Spells.MagicSchool.Light => "LIGHT",
+                    _ => "ARCANE"
                 };
 
-                GameObject lblObj = new GameObject("Label");
+                GameObject lblObj = new GameObject("Label", typeof(RectTransform), typeof(TextMeshProUGUI));
                 lblObj.transform.SetParent(btnObj.transform, false);
-                TextMeshProUGUI lbl = lblObj.AddComponent<TextMeshProUGUI>();
-                lbl.alignment = TextAlignmentOptions.Left;
-                lbl.fontSize = 11;
-                lbl.color = Color.white;
-                lbl.text = $"<b>{spell.SpellName}</b> <color=#{schoolHex}><size=80%>[{schoolIcon} {spell.School}]</size></color>\n<size=85%>💧 Cost: <color=#55CCFF><b>{spell.ManaCost} MP</b></color> | ⭐ Rank: <color=#FFCC00>{mastery}</color></size>";
-
                 RectTransform lblRect = lblObj.GetComponent<RectTransform>();
                 lblRect.anchorMin = Vector2.zero;
                 lblRect.anchorMax = Vector2.one;
-                lblRect.offsetMin = new Vector2(64f, 4f); // Shifted right past the 50px icon frame
-                lblRect.offsetMax = new Vector2(-6f, -4f);
+                lblRect.offsetMin = new Vector2(66f, 5f);
+                lblRect.offsetMax = new Vector2(-6f, -5f);
+
+                TextMeshProUGUI lbl = lblObj.GetComponent<TextMeshProUGUI>();
+                lbl.alignment = TextAlignmentOptions.MidlineLeft;
+                lbl.fontSize = 11.5f;
+                lbl.color = MedievalUITheme.IvoryLight;
+                lbl.raycastTarget = false;
+                lbl.text =
+                    $"<b>{MedievalUITheme.SanitizeAscii(spell.SpellName)}</b> <color=#{schoolHex}><size=78%>[{schoolTag}]</size></color>\n" +
+                    $"<size=85%>Cost: <color={MedievalUITheme.HexAzure}><b>{spell.ManaCost} MP</b></color> | Rank: <color={MedievalUITheme.HexGold}>{mastery}</color></size>";
 
                 if (currentMana < spell.ManaCost)
                 {
                     btn.interactable = false;
-                    lbl.color = new Color(1f, 1f, 1f, 0.4f);
+                    lbl.color = new Color(0.75f, 0.72f, 0.68f, 0.45f);
                     if (iconImg != null) iconImg.color = new Color(iconImg.color.r, iconImg.color.g, iconImg.color.b, 0.4f);
                 }
                 else
@@ -1100,38 +1783,30 @@ namespace HommClone.UI
                 }
             }
 
-            // 4. Close Button
-            GameObject closeObj = new GameObject("CloseButton");
+            // 4. Footer Close Button
+            GameObject closeObj = new GameObject("CloseButton", typeof(RectTransform), typeof(Image), typeof(Button));
             closeObj.transform.SetParent(_spellBookPanel.transform, false);
-            RectTransform closeRect = closeObj.AddComponent<RectTransform>();
+            RectTransform closeRect = closeObj.GetComponent<RectTransform>();
             closeRect.anchorMin = new Vector2(0.5f, 0f);
             closeRect.anchorMax = new Vector2(0.5f, 0f);
             closeRect.pivot = new Vector2(0.5f, 0f);
-            closeRect.anchoredPosition = new Vector2(0f, 10f);
-            closeRect.sizeDelta = new Vector2(130f, 30f);
+            closeRect.anchoredPosition = new Vector2(0f, 12f);
+            closeRect.sizeDelta = new Vector2(156f, 34f);
 
-            Image closeImg = closeObj.AddComponent<Image>();
-            closeImg.color = new Color(0.35f, 0.12f, 0.12f, 0.95f);
+            Button closeBtn = closeObj.GetComponent<Button>();
+            closeBtn.onClick.AddListener(HideSpellBook);
 
-            Outline closeBorder = closeObj.AddComponent<Outline>();
-            closeBorder.effectColor = new Color(0.8f, 0.3f, 0.3f, 0.8f);
-            closeBorder.effectDistance = new Vector2(1.5f, 1.5f);
-
-            Button closeBtn = closeObj.AddComponent<Button>();
-            closeBtn.onClick.AddListener(() => HideSpellBook());
-
-            GameObject closeLblObj = new GameObject("Label");
+            GameObject closeLblObj = new GameObject("Label", typeof(RectTransform), typeof(TextMeshProUGUI));
             closeLblObj.transform.SetParent(closeObj.transform, false);
-            TextMeshProUGUI closeLbl = closeLblObj.AddComponent<TextMeshProUGUI>();
+            StretchFull(closeLblObj.GetComponent<RectTransform>());
+            TextMeshProUGUI closeLbl = closeLblObj.GetComponent<TextMeshProUGUI>();
             closeLbl.alignment = TextAlignmentOptions.Center;
-            closeLbl.fontSize = 12;
-            closeLbl.color = Color.white;
+            closeLbl.fontSize = 12f;
+            closeLbl.color = MedievalUITheme.IvoryLight;
+            closeLbl.raycastTarget = false;
             closeLbl.text = "<b>CLOSE SPELLBOOK</b>";
 
-            RectTransform closeLblRect = closeLblObj.GetComponent<RectTransform>();
-            closeLblRect.anchorMin = Vector2.zero;
-            closeLblRect.anchorMax = Vector2.one;
-            closeLblRect.sizeDelta = Vector2.zero;
+            MedievalUITheme.ApplyIronButton(closeBtn, closeLbl, destructiveAccent: true);
         }
 
         public void HideUnitInfoPanel()
@@ -1148,8 +1823,6 @@ namespace HommClone.UI
             if (stack == null || stack.Data == null) return;
 
             InspectedStack = stack;
-
-            // Close spellbook first
             HideSpellBook();
 
             if (_unitInfoPanel != null && _unitInfoPanel.transform.Find("InnerPanel") == null)
@@ -1164,15 +1837,17 @@ namespace HommClone.UI
             }
 
             _unitInfoPanel.SetActive(true);
+            _unitInfoPanel.transform.SetAsLastSibling();
 
-            // Populate Creature Icon
+            // Resolve portrait via Phase 5A MedievalUITheme + RuntimePortraitStudio
             var iconImg = _unitInfoPanel.transform.Find("InnerPanel/IconFrame/CreatureIcon")?.GetComponent<Image>();
             if (iconImg != null)
             {
-                if (stack.Data.Icon != null)
+                Sprite portrait = MedievalUITheme.LoadRealCreaturePortrait(stack.Data) ?? stack.Data.Icon;
+                if (portrait != null)
                 {
                     iconImg.gameObject.SetActive(true);
-                    iconImg.sprite = stack.Data.Icon;
+                    iconImg.sprite = portrait;
                     iconImg.color = Color.white;
                 }
                 else
@@ -1181,20 +1856,23 @@ namespace HommClone.UI
                 }
             }
 
-            // Populate Info text content
             var title = _unitInfoPanel.transform.Find("InnerPanel/TitleText")?.GetComponent<TextMeshProUGUI>();
-            if (title != null) title.text = $"<b>{stack.Name}</b> <size=80%>(Player {stack.PlayerIndex})</size>";
+            if (title != null)
+            {
+                string teamHex = stack.PlayerIndex == 1 ? MedievalUITheme.HexAzure : MedievalUITheme.HexCrimson;
+                title.text = $"<b>{MedievalUITheme.SanitizeAscii(stack.Name)}</b> <size=75%><color={teamHex}>(Player {stack.PlayerIndex})</color></size>";
+            }
 
             var stats = _unitInfoPanel.transform.Find("InnerPanel/DetailsCard/StatsText")?.GetComponent<TextMeshProUGUI>();
+            if (stats == null) return;
 
-            // Compile active status effects text description
-            string effectsList = "";
+            string effectsList;
             if (stack.ActiveEffects != null && stack.ActiveEffects.Count > 0)
             {
                 List<string> effectNames = new List<string>();
                 foreach (var fx in stack.ActiveEffects)
                 {
-                    effectNames.Add($"{fx.effectName} ({fx.duration} rounds)");
+                    effectNames.Add($"{MedievalUITheme.SanitizeAscii(fx.effectName)} ({fx.duration} rounds)");
                 }
                 effectsList = string.Join(", ", effectNames);
             }
@@ -1203,7 +1881,6 @@ namespace HommClone.UI
                 effectsList = "<color=#888888>None</color>";
             }
 
-            // Highlight positive/negative Morale & Luck color
             string moraleColor = stack.Morale > 0 ? "#44FF44" : (stack.Morale < 0 ? "#FF4444" : "#FFFFFF");
             string luckColor = stack.Luck > 0 ? "#44FF44" : (stack.Luck < 0 ? "#FF4444" : "#FFFFFF");
 
@@ -1215,32 +1892,36 @@ namespace HommClone.UI
                 ? $"{stack.MinDamage}-{stack.MaxDamage} <size=80%>(Base: {stack.Data.MinDamage}-{stack.Data.MaxDamage})</size>"
                 : $"{stack.MinDamage}-{stack.MaxDamage}";
 
-            // Piece together details VERTICALLY (each attribute with distinct professional colors)
             string infoString = "";
-            infoString += $"<color=#FFD700><b>Count:</b></color> <color=#FFF0A0><b>{stack.Count}</b></color>\n";
+            infoString += $"<color={MedievalUITheme.HexGold}><b>Count:</b></color> <color=#FFF0A0><b>{stack.Count}</b></color>\n";
             infoString += $"<color=#55FF66><b>HP (Top Unit):</b></color> <color=#AAFFAA>{stack.CurrentHealth}/{stack.Data.MaxHealth}</color>\n";
-            infoString += $"<color=#FF55FF><b>Damage:</b></color> <color=#FF88FF><b>{dmgStr}</b></color>\n";
-            infoString += $"<color=#FF5555><b>Attack:</b></color> <color=#FF9999>{atkStr}</color>\n";
-            infoString += $"<color=#44AAFF><b>Defense:</b></color> <color=#99CCFF>{defStr}</color>\n";
-            infoString += $"<color=#FF8844><b>Speed:</b></color> <color=#FFBB99>{speedStr}</color>\n";
-            infoString += $"<color=#FFCC00><b>Initiative:</b></color> <color=#FFE680>{stack.Initiative:F1}</color>\n";
-            infoString += $"<color=#66FFBB><b>Morale:</b></color> <color={moraleColor}>+{stack.Morale}</color>\n";
-            infoString += $"<color=#FFFF55><b>Luck:</b></color> <color={luckColor}>+{stack.Luck}</color>\n";
-            
-            string rangeType = stack.Data.IsRanged ? $"Ranged (Ammo: {stack.CurrentAmmo}/{stack.Data.MaxAmmo})" : "Melee";
-            infoString += $"<color=#E066FF><b>Attack Type:</b></color> <color=#F0B3FF>{rangeType}</color>\n";
-            infoString += $"<color=#FF44AA><b>Total Power:</b></color> <color=#FF99DD>{stack.TroopPower}</color>\n";
+            infoString += $"<color=#FF77FF><b>Damage:</b></color> <color=#FFAAFF><b>{dmgStr}</b></color>\n";
+            infoString += $"<color=#FF6666><b>Attack:</b></color> <color=#FFAAAA>{atkStr}</color>\n";
+            infoString += $"<color=#55BBFF><b>Defense:</b></color> <color=#AAD8FF>{defStr}</color>\n";
+            infoString += $"<color=#FF9955><b>Speed:</b></color> <color=#FFCC99>{speedStr}</color>\n";
+            infoString += $"<color={MedievalUITheme.HexGold}><b>Initiative:</b></color> <color=#FFE680>{stack.Initiative:F1}</color>\n";
+            infoString += $"<color=#66FFBB><b>Morale:</b></color> <color={moraleColor}>{(stack.Morale >= 0 ? "+" : "")}{stack.Morale}</color>\n";
+            infoString += $"<color=#FFFF66><b>Luck:</b></color> <color={luckColor}>{(stack.Luck >= 0 ? "+" : "")}{stack.Luck}</color>\n";
 
-            // Add abilities if they exist
-            string abilitiesList = "";
+            string rangeType = stack.Data.IsRanged ? $"Ranged (Ammo: {stack.CurrentAmmo}/{stack.Data.MaxAmmo})" : "Melee";
+            infoString += $"<color=#E088FF><b>Attack Type:</b></color> <color=#F0CCFF>{rangeType}</color>\n";
+            infoString += $"<color=#FF66AA><b>Total Power:</b></color> <color=#FFAADD>{stack.TroopPower}</color>\n";
+
+            string abilitiesList;
             if (stack.Data.Abilities != null && stack.Data.Abilities.Count > 0)
             {
                 List<string> abNames = new List<string>();
                 foreach (var ab in stack.Data.Abilities)
                 {
-                    abNames.Add(ab.GetType().Name.Replace("Ability", ""));
+                    if (ab != null)
+                    {
+                        string abLabel = !string.IsNullOrEmpty(ab.AbilityName)
+                            ? ab.AbilityName
+                            : ab.GetType().Name.Replace("Ability", "");
+                        abNames.Add(MedievalUITheme.SanitizeAscii(abLabel));
+                    }
                 }
-                abilitiesList = string.Join(", ", abNames);
+                abilitiesList = abNames.Count > 0 ? string.Join(", ", abNames) : "<color=#888888>None</color>";
             }
             else
             {
@@ -1248,166 +1929,138 @@ namespace HommClone.UI
             }
 
             infoString += $"<color=#FFFF88><b>Special Abilities:</b></color> <color=#FFFFDD>{abilitiesList}</color>\n";
-            infoString += $"<color=#88CCFF><b>Active Effects:</b></color> <color=#CCEEFF>{effectsList}</color>";
+            infoString += $"<color={MedievalUITheme.HexAzure}><b>Active Effects:</b></color> <color=#CCEEFF>{effectsList}</color>";
 
             stats.text = infoString;
         }
 
         private void CreateUnitInfoPanelUI()
         {
-            // Create root panel with Gold Frame & Dark Slate Background (Taller: 540x510)
-            _unitInfoPanel = new GameObject("UnitInfoPanel");
+            _unitInfoPanel = new GameObject("UnitInfoPanel", typeof(RectTransform), typeof(Image), typeof(Shadow));
             _unitInfoPanel.transform.SetParent(_canvasObj.transform, false);
 
-            RectTransform rect = _unitInfoPanel.AddComponent<RectTransform>();
+            RectTransform rect = _unitInfoPanel.GetComponent<RectTransform>();
             rect.anchorMin = new Vector2(0.5f, 0.5f);
             rect.anchorMax = new Vector2(0.5f, 0.5f);
             rect.pivot = new Vector2(0.5f, 0.5f);
             rect.anchoredPosition = Vector2.zero;
-            rect.sizeDelta = new Vector2(540f, 510f);
+            rect.sizeDelta = new Vector2(560f, 510f);
 
-            Image borderImg = _unitInfoPanel.AddComponent<Image>();
-            borderImg.color = new Color(0.82f, 0.68f, 0.32f, 1f); // Rich Warm Gold Frame
+            MedievalUITheme.ApplyIronPanel(_unitInfoPanel.GetComponent<Image>());
+            Shadow sh = _unitInfoPanel.GetComponent<Shadow>();
+            sh.effectColor = new Color(0f, 0f, 0f, 0.88f);
+            sh.effectDistance = new Vector2(0f, -8f);
 
-            GameObject innerPanel = new GameObject("InnerPanel");
+            GameObject innerPanel = new GameObject("InnerPanel", typeof(RectTransform));
             innerPanel.transform.SetParent(_unitInfoPanel.transform, false);
-            RectTransform inRect = innerPanel.AddComponent<RectTransform>();
+            RectTransform inRect = innerPanel.GetComponent<RectTransform>();
             inRect.anchorMin = Vector2.zero;
             inRect.anchorMax = Vector2.one;
-            inRect.offsetMin = new Vector2(5f, 5f);
-            inRect.offsetMax = new Vector2(-5f, -5f);
-            Image bg = innerPanel.AddComponent<Image>();
-            bg.color = new Color(0.11f, 0.13f, 0.17f, 0.98f); // Deep Dark Slate Background
+            inRect.offsetMin = new Vector2(8f, 8f);
+            inRect.offsetMax = new Vector2(-8f, -8f);
 
-            // 1. TOP HEADER: Title Text (Upper Left)
-            GameObject titleObj = new GameObject("TitleText");
+            // 1. TOP HEADER: Title Text
+            GameObject titleObj = new GameObject("TitleText", typeof(RectTransform), typeof(TextMeshProUGUI));
             titleObj.transform.SetParent(innerPanel.transform, false);
-            TextMeshProUGUI titleText = titleObj.AddComponent<TextMeshProUGUI>();
+            TextMeshProUGUI titleText = titleObj.GetComponent<TextMeshProUGUI>();
             titleText.alignment = TextAlignmentOptions.MidlineLeft;
-            titleText.fontSize = 20;
+            titleText.fontSize = 20f;
             titleText.fontStyle = FontStyles.Bold;
-            titleText.color = new Color(1f, 0.84f, 0f); // Bright Gold
-            
+            titleText.color = MedievalUITheme.GoldHighlight;
+
             RectTransform titleRect = titleObj.GetComponent<RectTransform>();
-            titleRect.anchorMin = new Vector2(0.04f, 0.91f);
-            titleRect.anchorMax = new Vector2(0.85f, 0.97f);
+            titleRect.anchorMin = new Vector2(0.03f, 0.90f);
+            titleRect.anchorMax = new Vector2(0.86f, 0.98f);
             titleRect.offsetMin = Vector2.zero;
             titleRect.offsetMax = Vector2.zero;
 
-            // 2. CLOSE BUTTON [X] (Upper Right)
-            GameObject closeXObj = new GameObject("CloseXBtn");
+            // 2. CLOSE BUTTON (Wax Seal)
+            GameObject closeXObj = new GameObject("CloseXBtn", typeof(RectTransform), typeof(Image), typeof(Button));
             closeXObj.transform.SetParent(innerPanel.transform, false);
-            RectTransform xBtnRect = closeXObj.AddComponent<RectTransform>();
-            xBtnRect.anchorMin = new Vector2(0.88f, 0.91f);
-            xBtnRect.anchorMax = new Vector2(0.96f, 0.97f);
-            xBtnRect.offsetMin = Vector2.zero;
-            xBtnRect.offsetMax = Vector2.zero;
-            Image xImg = closeXObj.AddComponent<Image>();
-            xImg.color = new Color(0.6f, 0.15f, 0.15f, 1f);
-            Outline xOutline = closeXObj.AddComponent<Outline>();
-            xOutline.effectColor = new Color(0.9f, 0.3f, 0.3f, 1f);
-            xOutline.effectDistance = new Vector2(1.5f, 1.5f);
-            Button xBtn = closeXObj.AddComponent<Button>();
-            xBtn.onClick.AddListener(() => HideUnitInfoPanel());
+            RectTransform xBtnRect = closeXObj.GetComponent<RectTransform>();
+            xBtnRect.anchorMin = new Vector2(1f, 1f);
+            xBtnRect.anchorMax = new Vector2(1f, 1f);
+            xBtnRect.pivot = new Vector2(1f, 1f);
+            xBtnRect.anchoredPosition = new Vector2(-6f, -6f);
+            xBtnRect.sizeDelta = new Vector2(32f, 32f);
+            Button xBtn = closeXObj.GetComponent<Button>();
+            MedievalUITheme.ApplyCloseButton(xBtn);
+            xBtn.onClick.AddListener(HideUnitInfoPanel);
 
-            GameObject xTxtObj = new GameObject("XText");
-            xTxtObj.transform.SetParent(closeXObj.transform, false);
-            TextMeshProUGUI xTxt = xTxtObj.AddComponent<TextMeshProUGUI>();
-            xTxt.alignment = TextAlignmentOptions.Center;
-            xTxt.fontSize = 14;
-            xTxt.fontStyle = FontStyles.Bold;
-            xTxt.color = Color.white;
-            xTxt.text = "<b>X</b>";
-            RectTransform xTxtRect = xTxtObj.GetComponent<RectTransform>();
-            xTxtRect.anchorMin = Vector2.zero;
-            xTxtRect.anchorMax = Vector2.one;
-            xTxtRect.offsetMin = Vector2.zero;
-            xTxtRect.offsetMax = Vector2.zero;
-
-            // 3. ICON PORTRAIT FRAME (Left Side - Tall Portrait Card)
-            GameObject iconFrameObj = new GameObject("IconFrame");
+            // 3. PORTRAIT FRAME (Left Side)
+            GameObject iconFrameObj = new GameObject("IconFrame", typeof(RectTransform), typeof(Image));
             iconFrameObj.transform.SetParent(innerPanel.transform, false);
-            RectTransform iconFrameRect = iconFrameObj.AddComponent<RectTransform>();
-            iconFrameRect.anchorMin = new Vector2(0.04f, 0.10f);
-            iconFrameRect.anchorMax = new Vector2(0.34f, 0.88f);
+            RectTransform iconFrameRect = iconFrameObj.GetComponent<RectTransform>();
+            iconFrameRect.anchorMin = new Vector2(0.03f, 0.12f);
+            iconFrameRect.anchorMax = new Vector2(0.36f, 0.88f);
             iconFrameRect.offsetMin = Vector2.zero;
             iconFrameRect.offsetMax = Vector2.zero;
-            Image iconFrameBg = iconFrameObj.AddComponent<Image>();
-            iconFrameBg.color = new Color(0.07f, 0.08f, 0.11f, 1f);
+            MedievalUITheme.ApplyInnerWell(iconFrameObj.GetComponent<Image>());
             Outline iconOutline = iconFrameObj.AddComponent<Outline>();
-            iconOutline.effectColor = new Color(0.75f, 0.62f, 0.3f, 1f);
-            iconOutline.effectDistance = new Vector2(2f, 2f);
+            iconOutline.effectColor = MedievalUITheme.BronzeMid;
+            iconOutline.effectDistance = new Vector2(1.8f, -1.8f);
 
-            GameObject iconObj = new GameObject("CreatureIcon");
+            GameObject iconObj = new GameObject("CreatureIcon", typeof(RectTransform), typeof(Image));
             iconObj.transform.SetParent(iconFrameObj.transform, false);
-            Image iconImg = iconObj.AddComponent<Image>();
+            Image iconImg = iconObj.GetComponent<Image>();
             iconImg.preserveAspect = true;
+            iconImg.raycastTarget = false;
             RectTransform iconRect = iconObj.GetComponent<RectTransform>();
             iconRect.anchorMin = Vector2.zero;
             iconRect.anchorMax = Vector2.one;
-            iconRect.offsetMin = new Vector2(4f, 4f);
-            iconRect.offsetMax = new Vector2(-4f, -4f);
+            iconRect.offsetMin = new Vector2(6f, 6f);
+            iconRect.offsetMax = new Vector2(-6f, -6f);
 
-            // 4. DETAILS CARD BLOCK (Right Side - Vertical Stats List)
-            GameObject cardObj = new GameObject("DetailsCard");
+            // 4. DETAILS CARD WELL (Right Side)
+            GameObject cardObj = new GameObject("DetailsCard", typeof(RectTransform), typeof(Image));
             cardObj.transform.SetParent(innerPanel.transform, false);
-            RectTransform cardRect = cardObj.AddComponent<RectTransform>();
-            cardRect.anchorMin = new Vector2(0.36f, 0.10f);
-            cardRect.anchorMax = new Vector2(0.96f, 0.88f);
+            RectTransform cardRect = cardObj.GetComponent<RectTransform>();
+            cardRect.anchorMin = new Vector2(0.38f, 0.12f);
+            cardRect.anchorMax = new Vector2(0.97f, 0.88f);
             cardRect.offsetMin = Vector2.zero;
             cardRect.offsetMax = Vector2.zero;
-            Image cardBg = cardObj.AddComponent<Image>();
-            cardBg.color = new Color(0.08f, 0.10f, 0.13f, 0.9f);
-            Outline cardOutline = cardObj.AddComponent<Outline>();
-            cardOutline.effectColor = new Color(0.3f, 0.35f, 0.45f, 0.8f);
-            cardOutline.effectDistance = new Vector2(1f, 1f);
+            MedievalUITheme.ApplyInnerWell(cardObj.GetComponent<Image>());
 
-            GameObject statsObj = new GameObject("StatsText");
+            GameObject statsObj = new GameObject("StatsText", typeof(RectTransform), typeof(TextMeshProUGUI));
             statsObj.transform.SetParent(cardObj.transform, false);
-            TextMeshProUGUI statsText = statsObj.AddComponent<TextMeshProUGUI>();
+            TextMeshProUGUI statsText = statsObj.GetComponent<TextMeshProUGUI>();
             statsText.alignment = TextAlignmentOptions.TopLeft;
-            statsText.fontSize = 13;
-            statsText.color = Color.white;
+            statsText.fontSize = 13f;
+            statsText.color = MedievalUITheme.IvoryLight;
             statsText.lineSpacing = 4f;
+            statsText.raycastTarget = false;
 
             RectTransform statsRect = statsObj.GetComponent<RectTransform>();
             statsRect.anchorMin = Vector2.zero;
             statsRect.anchorMax = Vector2.one;
-            statsRect.offsetMin = new Vector2(12f, 8f);
-            statsRect.offsetMax = new Vector2(-12f, -8f);
+            statsRect.offsetMin = new Vector2(12f, 10f);
+            statsRect.offsetMax = new Vector2(-12f, -10f);
 
             // 5. BOTTOM CLOSE BUTTON
-            GameObject closeObj = new GameObject("CloseButton");
+            GameObject closeObj = new GameObject("CloseButton", typeof(RectTransform), typeof(Image), typeof(Button));
             closeObj.transform.SetParent(innerPanel.transform, false);
-            RectTransform closeRect = closeObj.AddComponent<RectTransform>();
-            closeRect.anchorMin = new Vector2(0.38f, 0.02f);
-            closeRect.anchorMax = new Vector2(0.62f, 0.09f);
-            closeRect.offsetMin = Vector2.zero;
-            closeRect.offsetMax = Vector2.zero;
+            RectTransform closeRect = closeObj.GetComponent<RectTransform>();
+            closeRect.anchorMin = new Vector2(0.5f, 0f);
+            closeRect.anchorMax = new Vector2(0.5f, 0f);
+            closeRect.pivot = new Vector2(0.5f, 0f);
+            closeRect.anchoredPosition = new Vector2(0f, 6f);
+            closeRect.sizeDelta = new Vector2(144f, 36f);
 
-            Image closeImg = closeObj.AddComponent<Image>();
-            closeImg.color = new Color(0.45f, 0.15f, 0.15f, 1f);
-            Outline closeOutline = closeObj.AddComponent<Outline>();
-            closeOutline.effectColor = new Color(0.75f, 0.3f, 0.3f, 1f);
-            closeOutline.effectDistance = new Vector2(1.5f, 1.5f);
+            Button closeBtn = closeObj.GetComponent<Button>();
+            closeBtn.onClick.AddListener(HideUnitInfoPanel);
 
-            Button closeBtn = closeObj.AddComponent<Button>();
-            closeBtn.onClick.AddListener(() => HideUnitInfoPanel());
-
-            GameObject closeLblObj = new GameObject("Label");
+            GameObject closeLblObj = new GameObject("Label", typeof(RectTransform), typeof(TextMeshProUGUI));
             closeLblObj.transform.SetParent(closeObj.transform, false);
-            TextMeshProUGUI closeLbl = closeLblObj.AddComponent<TextMeshProUGUI>();
+            StretchFull(closeLblObj.GetComponent<RectTransform>());
+            TextMeshProUGUI closeLbl = closeLblObj.GetComponent<TextMeshProUGUI>();
             closeLbl.alignment = TextAlignmentOptions.Center;
-            closeLbl.fontSize = 12;
+            closeLbl.fontSize = 12.5f;
             closeLbl.fontStyle = FontStyles.Bold;
-            closeLbl.color = Color.white;
+            closeLbl.color = MedievalUITheme.IvoryLight;
+            closeLbl.raycastTarget = false;
             closeLbl.text = "<b>CLOSE</b>";
 
-            RectTransform closeLblRect = closeLblObj.GetComponent<RectTransform>();
-            closeLblRect.anchorMin = Vector2.zero;
-            closeLblRect.anchorMax = Vector2.one;
-            closeLblRect.offsetMin = Vector2.zero;
-            closeLblRect.offsetMax = Vector2.zero;
+            MedievalUITheme.ApplyIronButton(closeBtn, closeLbl, destructiveAccent: true);
         }
 
         public void ShowHeroInfoPanel(Heroes.Hero hero)
@@ -1428,25 +2081,13 @@ namespace HommClone.UI
             }
 
             _unitInfoPanel.SetActive(true);
+            _unitInfoPanel.transform.SetAsLastSibling();
 
-            // Get hero data from GameDataManager to format artifact bonuses & portrait
-            var gameData = HommClone.World.GameDataManager.GetOrCreateInstance();
-            HommClone.World.HeroData heroData = null;
-            if (gameData != null)
-            {
-                if (gameData.isPvPBattle)
-                {
-                    heroData = (hero.PlayerIndex == 1) ? gameData.player1Hero : gameData.player2Hero;
-                }
-                else
-                {
-                    heroData = (hero.PlayerIndex == 1) ? gameData.GetActiveHero() : null;
-                }
-            }
+            HommClone.World.HeroData heroData = ResolveHeroData(hero.PlayerIndex);
 
-            // Populate Hero Icon
+            // Populate Hero Portrait via Phase 5A resolver
             var iconImg = _unitInfoPanel.transform.Find("InnerPanel/IconFrame/CreatureIcon")?.GetComponent<Image>();
-            Sprite heroSprite = (heroData != null && heroData.heroPortrait != null) ? heroData.heroPortrait : hero.Icon;
+            Sprite heroSprite = ResolveHeroPortrait(hero, heroData);
             if (iconImg != null)
             {
                 if (heroSprite != null)
@@ -1462,47 +2103,51 @@ namespace HommClone.UI
             }
 
             var title = _unitInfoPanel.transform.Find("InnerPanel/TitleText")?.GetComponent<TextMeshProUGUI>();
-            if (title != null) title.text = $"<color=#FFD700><b>[HERO] {hero.Name}</b></color> <size=80%>(Player {hero.PlayerIndex})</size>";
+            if (title != null)
+            {
+                string teamHex = hero.PlayerIndex == 1 ? MedievalUITheme.HexAzure : MedievalUITheme.HexCrimson;
+                title.text = $"<color={MedievalUITheme.HexGold}><b>[HERO] {MedievalUITheme.SanitizeAscii(hero.Name)}</b></color> <size=75%><color={teamHex}>(Player {hero.PlayerIndex})</color></size>";
+            }
 
             var stats = _unitInfoPanel.transform.Find("InnerPanel/DetailsCard/StatsText")?.GetComponent<TextMeshProUGUI>();
+            if (stats == null) return;
 
-            // Format Hero stats VERTICALLY with distinct professional colors
             string infoString = "";
-            infoString += $"<color=#FF5555><b>Attack:</b></color> <color=#FF9999>{hero.Attack}</color>";
+            infoString += $"<color=#FF6666><b>Attack:</b></color> <color=#FFAAAA>{hero.Attack}</color>";
             if (heroData != null) infoString += $" <size=80%>(Base: {heroData.attack})</size>";
             infoString += "\n";
 
-            infoString += $"<color=#44AAFF><b>Defense:</b></color> <color=#99CCFF>{hero.Defense}</color>";
+            infoString += $"<color=#55BBFF><b>Defense:</b></color> <color=#AAD8FF>{hero.Defense}</color>";
             if (heroData != null) infoString += $" <size=80%>(Base: {heroData.defense})</size>";
             infoString += "\n";
 
-            infoString += $"<color=#CC66FF><b>Spell Power:</b></color> <color=#E6B3FF>{hero.SpellPower}</color>";
+            infoString += $"<color=#CC88FF><b>Spell Power:</b></color> <color=#E6CCFF>{hero.SpellPower}</color>";
             if (heroData != null) infoString += $" <size=80%>(Base: {heroData.spellPower})</size>";
             infoString += "\n";
 
-            infoString += $"<color=#FFCC00><b>Knowledge:</b></color> <color=#FFE680>{hero.Knowledge}</color>";
+            infoString += $"<color={MedievalUITheme.HexGold}><b>Knowledge:</b></color> <color=#FFE680>{hero.Knowledge}</color>";
             if (heroData != null) infoString += $" <size=80%>(Base: {heroData.knowledge})</size>";
             infoString += "\n";
 
-            infoString += $"<color=#33CCFF><b>Mana Pool:</b></color> <color=#99E6FF>{hero.CurrentMana} / {hero.MaxMana}</color>\n";
-            infoString += $"<color=#FF8844><b>Initiative:</b></color> <color=#FFBB99>{hero.Initiative:F1}</color>\n";
+            infoString += $"<color={MedievalUITheme.HexAzure}><b>Mana Pool:</b></color> <color=#99E6FF>{hero.CurrentMana} / {hero.MaxMana}</color>\n";
+            infoString += $"<color=#FF9955><b>Initiative:</b></color> <color=#FFCC99>{hero.Initiative:F1}</color>\n";
 
             int morale = heroData != null ? heroData.GetTotalMorale() : hero.Morale;
             int luck = heroData != null ? heroData.GetTotalLuck() : hero.Luck;
             string moraleColor = morale > 0 ? "#44FF44" : (morale < 0 ? "#FF4444" : "#FFFFFF");
             string luckColor = luck > 0 ? "#FFFF44" : (luck < 0 ? "#FF4444" : "#FFFFFF");
-            infoString += $"<color=#66FFBB><b>Morale Boost:</b></color> <color={moraleColor}>+{morale}</color>\n";
-            infoString += $"<color=#FFFF55><b>Luck Boost:</b></color> <color={luckColor}>+{luck}</color>\n\n";
+            infoString += $"<color=#66FFBB><b>Morale Boost:</b></color> <color={moraleColor}>{(morale >= 0 ? "+" : "")}{morale}</color>\n";
+            infoString += $"<color=#FFFF66><b>Luck Boost:</b></color> <color={luckColor}>{(luck >= 0 ? "+" : "")}{luck}</color>\n\n";
 
-            string artifactsFormatted = "";
+            string artifactsFormatted;
             if (heroData != null && heroData.equippedArtifacts != null && heroData.equippedArtifacts.Count > 0)
             {
                 List<string> artNames = new List<string>();
                 foreach (var art in heroData.equippedArtifacts)
                 {
-                    if (art != null) artNames.Add(art.name);
+                    if (art != null) artNames.Add(MedievalUITheme.SanitizeAscii(art.name));
                 }
-                artifactsFormatted = string.Join(", ", artNames);
+                artifactsFormatted = artNames.Count > 0 ? string.Join(", ", artNames) : "<color=#888888>None</color>";
             }
             else
             {
@@ -1510,8 +2155,16 @@ namespace HommClone.UI
             }
 
             infoString += $"<color=#FFFF88><b>Equipped Artifacts:</b></color> <color=#FFFFDD>{artifactsFormatted}</color>";
-
             stats.text = infoString;
+        }
+
+        private static void StretchFull(RectTransform rect)
+        {
+            if (rect == null) return;
+            rect.anchorMin = Vector2.zero;
+            rect.anchorMax = Vector2.one;
+            rect.offsetMin = Vector2.zero;
+            rect.offsetMax = Vector2.zero;
         }
     }
 }

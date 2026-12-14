@@ -39,7 +39,13 @@ namespace HommClone.Creatures
         private const int IgnoreRaycastLayer = 2;
         private static Material _sharedTeamRingMatP1;
         private static Material _sharedTeamRingMatP2;
+        private static Material _sharedBadgeBgMatP1;
+        private static Material _sharedBadgeBgMatP2;
+        private static Texture2D _sharedBadgePillTexP1;
+        private static Texture2D _sharedBadgePillTexP2;
 
+        private Transform _stackBadgeBgTransform;
+        private float _badgeGroundLocalY = -0.50f;
         private Transform _visualModelTransform;
         private Vector3 _visualBaseLocalPos = Vector3.zero;
         private Renderer[] _cachedVisualRenderers;
@@ -152,6 +158,7 @@ namespace HommClone.Creatures
 
             float expectedRootY = GetExpectedStackWorldY();
             float localGroundY = Tile.ArenaGroundSurfaceY - expectedRootY;
+            _badgeGroundLocalY = localGroundY;
 
             // Remove old player base if it exists
             Transform oldBase = transform.Find("PlayerBase");
@@ -382,13 +389,165 @@ namespace HommClone.Creatures
                 boxCol.center = new Vector3(0f, localGroundY + colliderH * 0.5f, 0f);
             }
 
-            // Position stackSizeText cleanly above the unit's visual top so tall units never clip the badge
+            // Position and style stackSizeText cleanly at the unit's low-left (P1) or low-right (P2) foot corner
             if (stackSizeText != null)
             {
-                stackSizeText.color = Color.black;
+                stackSizeText.color = new Color(0.98f, 0.96f, 0.90f, 1f);
                 stackSizeText.fontStyle = FontStyles.Bold;
-                stackSizeText.transform.localPosition = new Vector3(0f, localGroundY + visualHeight + 0.18f, 0f);
+                stackSizeText.fontSize = 2.75f;
+                stackSizeText.alignment = TextAlignmentOptions.Center;
+                stackSizeText.textWrappingMode = TextWrappingModes.NoWrap;
+                stackSizeText.overflowMode = TextOverflowModes.Overflow;
+                stackSizeText.transform.localPosition = new Vector3(0f, _badgeGroundLocalY + 0.14f, 0f);
+                stackSizeText.gameObject.SetActive(!IsDead);
+
+                EnsureStackBadgeBackground();
+                UpdateVisualLabels();
+
+                Camera cam = Camera.main;
+                if (cam != null)
+                {
+                    UpdateStackBadgeBillboard(cam);
+                }
             }
+        }
+
+        private void EnsureStackBadgeBackground()
+        {
+            if (stackSizeText == null) return;
+
+            Transform existingBg = stackSizeText.transform.Find("StackBadgeBg");
+            GameObject bgObj;
+            MeshRenderer bgRenderer;
+
+            if (existingBg == null)
+            {
+                bgObj = GameObject.CreatePrimitive(PrimitiveType.Quad);
+                bgObj.name = "StackBadgeBg";
+                bgObj.layer = IgnoreRaycastLayer;
+                bgObj.transform.SetParent(stackSizeText.transform, false);
+
+                Collider col = bgObj.GetComponent<Collider>();
+                if (col != null)
+                {
+                    col.enabled = false;
+                    if (Application.isPlaying) Destroy(col);
+                    else DestroyImmediate(col);
+                }
+
+                bgRenderer = bgObj.GetComponent<MeshRenderer>();
+            }
+            else
+            {
+                bgObj = existingBg.gameObject;
+                bgObj.layer = IgnoreRaycastLayer;
+                bgRenderer = bgObj.GetComponent<MeshRenderer>();
+            }
+
+            // Offset +0.02m along local +Z (strictly behind TMP glyphs toward away-from-camera direction)
+            bgObj.transform.localPosition = new Vector3(0f, 0f, 0.02f);
+            bgObj.transform.localRotation = Quaternion.identity;
+            _stackBadgeBgTransform = bgObj.transform;
+
+            if (bgRenderer != null)
+            {
+                bgRenderer.sharedMaterial = GetSharedBadgeBgMaterial(playerIndex);
+                bgRenderer.shadowCastingMode = ShadowCastingMode.Off;
+                bgRenderer.receiveShadows = false;
+            }
+        }
+
+        private void ResizeStackBadgeBackground()
+        {
+            if (_stackBadgeBgTransform == null && stackSizeText != null)
+            {
+                _stackBadgeBgTransform = stackSizeText.transform.Find("StackBadgeBg");
+            }
+            if (_stackBadgeBgTransform == null) return;
+
+            int digits = (count > 0) ? Mathf.Max(1, count.ToString().Length) : 4;
+            float pillWidth = 0.25f + digits * 0.14f;
+            _stackBadgeBgTransform.localScale = new Vector3(pillWidth, 0.29f, 1f);
+        }
+
+        private static Material GetSharedBadgeBgMaterial(int pIndex)
+        {
+            if (pIndex == 2)
+            {
+                if (_sharedBadgeBgMatP2 == null)
+                {
+                    if (_sharedBadgePillTexP2 == null)
+                    {
+                        _sharedBadgePillTexP2 = BuildBadgePillTexture(
+                            "Tex_StackBadgePill_P2",
+                            fillColor: new Color(0.20f, 0.05f, 0.06f, 0.90f),
+                            borderColor: new Color(0.96f, 0.28f, 0.24f, 0.98f));
+                    }
+                    _sharedBadgeBgMatP2 = MaterialUtils.CreateURPTransparentUnlitMaterial(
+                        "Mat_StackBadgeBg_P2",
+                        Color.white,
+                        mainTex: _sharedBadgePillTexP2,
+                        renderQueue: 3075);
+                }
+                return _sharedBadgeBgMatP2;
+            }
+
+            if (_sharedBadgeBgMatP1 == null)
+            {
+                if (_sharedBadgePillTexP1 == null)
+                {
+                    _sharedBadgePillTexP1 = BuildBadgePillTexture(
+                        "Tex_StackBadgePill_P1",
+                        fillColor: new Color(0.05f, 0.10f, 0.23f, 0.90f),
+                        borderColor: new Color(0.26f, 0.62f, 1.00f, 0.98f));
+                }
+                _sharedBadgeBgMatP1 = MaterialUtils.CreateURPTransparentUnlitMaterial(
+                    "Mat_StackBadgeBg_P1",
+                    Color.white,
+                    mainTex: _sharedBadgePillTexP1,
+                    renderQueue: 3075);
+            }
+            return _sharedBadgeBgMatP1;
+        }
+
+        private static Texture2D BuildBadgePillTexture(string texName, Color fillColor, Color borderColor)
+        {
+            const int w = 64;
+            const int h = 32;
+            Texture2D tex = new Texture2D(w, h, TextureFormat.RGBA32, false, false);
+            tex.name = texName;
+            tex.wrapMode = TextureWrapMode.Clamp;
+            tex.filterMode = FilterMode.Bilinear;
+
+            Color[] pixels = new Color[w * h];
+            float cornerR = 9f;
+            float borderW = 3.2f;
+
+            for (int y = 0; y < h; y++)
+            {
+                float dy = Mathf.Max(0f, Mathf.Abs((y + 0.5f) - h * 0.5f) - (h * 0.5f - cornerR));
+                for (int x = 0; x < w; x++)
+                {
+                    float dx = Mathf.Max(0f, Mathf.Abs((x + 0.5f) - w * 0.5f) - (w * 0.5f - cornerR));
+                    float dist = Mathf.Sqrt(dx * dx + dy * dy);
+                    if (dist > cornerR)
+                    {
+                        pixels[y * w + x] = Color.clear;
+                    }
+                    else if (dist > cornerR - borderW)
+                    {
+                        pixels[y * w + x] = borderColor;
+                    }
+                    else
+                    {
+                        pixels[y * w + x] = fillColor;
+                    }
+                }
+            }
+
+            tex.SetPixels(pixels);
+            tex.Apply(false, true);
+            return tex;
         }
 
         private float GetExpectedStackWorldY()
@@ -1242,13 +1401,13 @@ namespace HommClone.Creatures
             {
                 if (count > 0)
                 {
-                    string cName = (creatureData != null) ? creatureData.CreatureName : "Creature";
-                    stackSizeText.text = $"{count}\n<size=65%>{cName}</size>";
+                    stackSizeText.text = count.ToString();
                 }
                 else
                 {
                     stackSizeText.text = "Dead";
                 }
+                ResizeStackBadgeBackground();
             }
         }
 
@@ -1834,6 +1993,33 @@ namespace HommClone.Creatures
 
             SnapToGridPosition();
             FaceDefaultDirection();
+        }
+
+        private void LateUpdate()
+        {
+            if (stackSizeText == null || !stackSizeText.gameObject.activeInHierarchy) return;
+            Camera cam = Camera.main;
+            if (cam != null)
+            {
+                UpdateStackBadgeBillboard(cam);
+            }
+        }
+
+        private void UpdateStackBadgeBillboard(Camera cam)
+        {
+            Vector3 flatRight = Vector3.ProjectOnPlane(cam.transform.right, Vector3.up);
+            flatRight = flatRight.sqrMagnitude > 0.0001f ? flatRight.normalized : Vector3.right;
+
+            Vector3 flatForward = Vector3.ProjectOnPlane(cam.transform.forward, Vector3.up);
+            flatForward = flatForward.sqrMagnitude > 0.0001f ? flatForward.normalized : Vector3.forward;
+
+            Vector3 groundAnchor = transform.position + Vector3.up * (_badgeGroundLocalY + 0.15f);
+            float lateralOffset = IsLarge ? 0.62f : 0.34f;
+            float forwardPull = IsLarge ? 0.56f : 0.32f;
+            float sideSign = (PlayerIndex == 2) ? 1f : -1f;
+
+            stackSizeText.transform.position = groundAnchor + flatRight * (sideSign * lateralOffset) - flatForward * forwardPull;
+            stackSizeText.transform.rotation = cam.transform.rotation;
         }
     }
 

@@ -48,9 +48,14 @@ namespace HommClone.Turns
         private GameObject _deploymentHUD;
         private TextMeshProUGUI _deploymentTitleText;
         private Transform _reserveTrayContainer;
+        private Image _deployHeroPortraitImage;
+        private Image _deployHeroFrameImage;
+        private TextMeshProUGUI _deployHeroNameText;
         private List<GameObject> _reserveButtons = new List<GameObject>();
         private Button _readyButton;
         private TextMeshProUGUI _readyButtonLabel;
+        private Grid.Tile[] _cachedDeployTiles;
+        private const int FixedDeploymentSlotCount = 7;
         private bool _p1IsAtLowIndex = true;
         private bool _isVerticalLayout = false;
         private Heroes.Hero _sidelineHeroP1;
@@ -849,6 +854,14 @@ namespace HommClone.Turns
                 if (btn != null) Destroy(btn);
             }
             _reserveButtons.Clear();
+
+            UpdateDeploymentHeroPortrait();
+
+            if (_reserveTrayContainer == null) return;
+            for (int slot = 0; slot < FixedDeploymentSlotCount; slot++)
+            {
+                BuildEmptyDeploymentSlot(slot);
+            }
         }
 
         private void CreateDeploymentHUD()
@@ -856,131 +869,403 @@ namespace HommClone.Turns
             _deploymentHUD = new GameObject("DeploymentHUDCanvas");
             Canvas canvas = _deploymentHUD.AddComponent<Canvas>();
             canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-            _deploymentHUD.AddComponent<CanvasScaler>();
+            canvas.sortingOrder = 25;
+            CanvasScaler scaler = _deploymentHUD.AddComponent<CanvasScaler>();
+            UI.MedievalUITheme.ConfigureCanvasScaler(scaler);
             _deploymentHUD.AddComponent<GraphicRaycaster>();
 
-            // Title Banner
-            GameObject bannerObj = new GameObject("Banner");
+            // Top-Center Dark-Medieval Deployment Banner
+            GameObject bannerObj = new GameObject("Banner", typeof(RectTransform), typeof(Image), typeof(Shadow));
             bannerObj.transform.SetParent(_deploymentHUD.transform, false);
-            Image bannerImg = bannerObj.AddComponent<Image>();
-            bannerImg.color = new Color(0.1f, 0.1f, 0.12f, 0.9f);
-            
+            Image bannerImg = bannerObj.GetComponent<Image>();
+            UI.MedievalUITheme.ApplyIronPanel(bannerImg);
+            bannerImg.raycastTarget = false;
+
+            Shadow bannerShadow = bannerObj.GetComponent<Shadow>();
+            bannerShadow.effectColor = new Color(0f, 0f, 0f, 0.78f);
+            bannerShadow.effectDistance = new Vector2(0f, -4f);
+
             RectTransform bannerRect = bannerObj.GetComponent<RectTransform>();
             bannerRect.anchorMin = new Vector2(0.5f, 1f);
             bannerRect.anchorMax = new Vector2(0.5f, 1f);
             bannerRect.pivot = new Vector2(0.5f, 1f);
-            bannerRect.anchoredPosition = new Vector2(0f, -10f);
-            bannerRect.sizeDelta = new Vector2(450f, 40f);
+            bannerRect.anchoredPosition = new Vector2(0f, -12f);
+            bannerRect.sizeDelta = new Vector2(600f, 46f);
 
-            GameObject titleObj = new GameObject("Text");
+            GameObject titleObj = new GameObject("Text", typeof(RectTransform), typeof(TextMeshProUGUI));
             titleObj.transform.SetParent(bannerObj.transform, false);
-            _deploymentTitleText = titleObj.AddComponent<TextMeshProUGUI>();
-            _deploymentTitleText.fontSize = 14;
-            _deploymentTitleText.color = Color.white;
+            _deploymentTitleText = titleObj.GetComponent<TextMeshProUGUI>();
+            _deploymentTitleText.fontSize = 17.5f;
+            _deploymentTitleText.color = UI.MedievalUITheme.GoldHighlight;
             _deploymentTitleText.alignment = TextAlignmentOptions.Center;
+            _deploymentTitleText.raycastTarget = false;
             _deploymentTitleText.text = "<b>PLAYER 1 DEPLOYMENT PHASE</b>";
 
             RectTransform titleRect = titleObj.GetComponent<RectTransform>();
             titleRect.anchorMin = Vector2.zero;
             titleRect.anchorMax = Vector2.one;
-            titleRect.sizeDelta = Vector2.zero;
+            titleRect.offsetMin = new Vector2(16f, 2f);
+            titleRect.offsetMax = new Vector2(-16f, -2f);
 
-            // Reserve Units Tray (Bottom container)
-            GameObject trayObj = new GameObject("ReserveTray");
-            trayObj.transform.SetParent(_deploymentHUD.transform, false);
-            Image trayImg = trayObj.AddComponent<Image>();
-            trayImg.color = new Color(0.1f, 0.1f, 0.12f, 0.9f);
+            // Bottom-Left HoMM V Deployment Dock: Big Hero Portrait (156x156) + 12px gap + Fixed 7-Slot 92x92 Tray (738x122)
+            GameObject leftDockObj = new GameObject("BottomLeftDeployDock", typeof(RectTransform));
+            leftDockObj.transform.SetParent(_deploymentHUD.transform, false);
+            RectTransform leftDockRect = leftDockObj.GetComponent<RectTransform>();
+            leftDockRect.anchorMin = new Vector2(0f, 0f);
+            leftDockRect.anchorMax = new Vector2(0f, 0f);
+            leftDockRect.pivot = new Vector2(0f, 0f);
+            leftDockRect.anchoredPosition = new Vector2(24f, 16f);
+            leftDockRect.sizeDelta = new Vector2(906f, 156f);
 
+            // 1. Large Framed Hero Portrait (156x156) on far left
+            GameObject heroFrameObj = new GameObject("HeroPortraitFrame", typeof(RectTransform), typeof(Image), typeof(Shadow));
+            heroFrameObj.transform.SetParent(leftDockObj.transform, false);
+            RectTransform heroFrameRect = heroFrameObj.GetComponent<RectTransform>();
+            heroFrameRect.anchorMin = new Vector2(0f, 0f);
+            heroFrameRect.anchorMax = new Vector2(0f, 0f);
+            heroFrameRect.pivot = new Vector2(0f, 0f);
+            heroFrameRect.anchoredPosition = Vector2.zero;
+            heroFrameRect.sizeDelta = new Vector2(156f, 156f);
+            UI.MedievalUITheme.ApplyIronPanel(heroFrameObj.GetComponent<Image>());
+
+            Shadow heroShadow = heroFrameObj.GetComponent<Shadow>();
+            heroShadow.effectColor = new Color(0f, 0f, 0f, 0.84f);
+            heroShadow.effectDistance = new Vector2(0f, -6f);
+
+            GameObject heroRimObj = new GameObject("TeamRim", typeof(RectTransform), typeof(Image));
+            heroRimObj.transform.SetParent(heroFrameObj.transform, false);
+            RectTransform heroRimRect = heroRimObj.GetComponent<RectTransform>();
+            heroRimRect.anchorMin = Vector2.zero;
+            heroRimRect.anchorMax = Vector2.one;
+            heroRimRect.offsetMin = new Vector2(5f, 5f);
+            heroRimRect.offsetMax = new Vector2(-5f, -5f);
+            _deployHeroFrameImage = heroRimObj.GetComponent<Image>();
+            _deployHeroFrameImage.color = new Color(0.24f, 0.52f, 0.92f, 1f);
+            _deployHeroFrameImage.raycastTarget = false;
+
+            GameObject heroWellObj = new GameObject("HeroWell", typeof(RectTransform), typeof(Image));
+            heroWellObj.transform.SetParent(heroRimObj.transform, false);
+            RectTransform heroWellRect = heroWellObj.GetComponent<RectTransform>();
+            heroWellRect.anchorMin = Vector2.zero;
+            heroWellRect.anchorMax = Vector2.one;
+            heroWellRect.offsetMin = new Vector2(3f, 3f);
+            heroWellRect.offsetMax = new Vector2(-3f, -3f);
+            Image heroWellImg = heroWellObj.GetComponent<Image>();
+            heroWellImg.color = new Color(0.07f, 0.06f, 0.06f, 1f);
+            heroWellImg.raycastTarget = false;
+
+            GameObject heroPortObj = new GameObject("HeroPortrait", typeof(RectTransform), typeof(Image));
+            heroPortObj.transform.SetParent(heroWellObj.transform, false);
+            RectTransform heroPortRect = heroPortObj.GetComponent<RectTransform>();
+            heroPortRect.anchorMin = Vector2.zero;
+            heroPortRect.anchorMax = Vector2.one;
+            heroPortRect.offsetMin = new Vector2(2f, 26f);
+            heroPortRect.offsetMax = new Vector2(-2f, -2f);
+            _deployHeroPortraitImage = heroPortObj.GetComponent<Image>();
+            _deployHeroPortraitImage.preserveAspect = true;
+            _deployHeroPortraitImage.color = Color.white;
+            _deployHeroPortraitImage.raycastTarget = false;
+
+            GameObject heroRibbonObj = new GameObject("HeroNameRibbon", typeof(RectTransform), typeof(Image));
+            heroRibbonObj.transform.SetParent(heroWellObj.transform, false);
+            RectTransform heroRibbonRect = heroRibbonObj.GetComponent<RectTransform>();
+            heroRibbonRect.anchorMin = new Vector2(0f, 0f);
+            heroRibbonRect.anchorMax = new Vector2(1f, 0f);
+            heroRibbonRect.pivot = new Vector2(0.5f, 0f);
+            heroRibbonRect.sizeDelta = new Vector2(0f, 26f);
+            Image heroRibbonImg = heroRibbonObj.GetComponent<Image>();
+            heroRibbonImg.color = new Color(0.04f, 0.04f, 0.06f, 0.92f);
+            heroRibbonImg.raycastTarget = false;
+
+            GameObject heroNameObj = new GameObject("HeroName", typeof(RectTransform), typeof(TextMeshProUGUI));
+            heroNameObj.transform.SetParent(heroRibbonObj.transform, false);
+            RectTransform heroNameRect = heroNameObj.GetComponent<RectTransform>();
+            heroNameRect.anchorMin = Vector2.zero;
+            heroNameRect.anchorMax = Vector2.one;
+            heroNameRect.offsetMin = new Vector2(5f, 0f);
+            heroNameRect.offsetMax = new Vector2(-5f, 0f);
+            _deployHeroNameText = heroNameObj.GetComponent<TextMeshProUGUI>();
+            _deployHeroNameText.fontSize = 15f;
+            _deployHeroNameText.color = UI.MedievalUITheme.GoldHighlight;
+            _deployHeroNameText.alignment = TextAlignmentOptions.Center;
+            _deployHeroNameText.textWrappingMode = TextWrappingModes.NoWrap;
+            _deployHeroNameText.overflowMode = TextOverflowModes.Ellipsis;
+            _deployHeroNameText.raycastTarget = false;
+            _deployHeroNameText.text = "<b>Hero</b>";
+
+            // 2. Fixed 7-Slot Army Tray immediately right of Hero Portrait (+12px gap)
+            GameObject trayObj = new GameObject("ReserveTray", typeof(RectTransform), typeof(Image), typeof(Shadow));
+            trayObj.transform.SetParent(leftDockObj.transform, false);
+            Image trayImg = trayObj.GetComponent<Image>();
+            UI.MedievalUITheme.ApplyIronPanel(trayImg);
+
+            Shadow trayShadow = trayObj.GetComponent<Shadow>();
+            trayShadow.effectColor = new Color(0f, 0f, 0f, 0.80f);
+            trayShadow.effectDistance = new Vector2(0f, -5f);
+
+            // Inner well = 728x112: padding(12,12,10,10) + 7x92 slots + 6x10 spacing = 728w x 112h; outer = 738x122
             RectTransform trayRect = trayObj.GetComponent<RectTransform>();
-            trayRect.anchorMin = new Vector2(0.5f, 0f);
-            trayRect.anchorMax = new Vector2(0.5f, 0f);
-            trayRect.pivot = new Vector2(0.5f, 0f);
-            trayRect.anchoredPosition = new Vector2(0f, 10f);
-            trayRect.sizeDelta = new Vector2(700f, 80f);
+            trayRect.anchorMin = new Vector2(0f, 0f);
+            trayRect.anchorMax = new Vector2(0f, 0f);
+            trayRect.pivot = new Vector2(0f, 0f);
+            trayRect.anchoredPosition = new Vector2(168f, 0f);
+            trayRect.sizeDelta = new Vector2(738f, 122f);
 
-            _reserveTrayContainer = trayObj.transform;
+            GameObject trayWellObj = new GameObject("ReserveInnerWell", typeof(RectTransform), typeof(Image), typeof(HorizontalLayoutGroup));
+            trayWellObj.transform.SetParent(trayObj.transform, false);
+            RectTransform wellRect = trayWellObj.GetComponent<RectTransform>();
+            wellRect.anchorMin = Vector2.zero;
+            wellRect.anchorMax = Vector2.one;
+            wellRect.offsetMin = new Vector2(5f, 5f);
+            wellRect.offsetMax = new Vector2(-5f, -5f);
+            UI.MedievalUITheme.ApplyInnerWell(trayWellObj.GetComponent<Image>());
 
-            // Ready/Next Button
-            GameObject readyBtnObj = new GameObject("ReadyButton");
+            HorizontalLayoutGroup trayHlg = trayWellObj.GetComponent<HorizontalLayoutGroup>();
+            trayHlg.padding = new RectOffset(12, 12, 10, 10);
+            trayHlg.spacing = 10f;
+            trayHlg.childAlignment = TextAnchor.MiddleLeft;
+            trayHlg.childControlWidth = false;
+            trayHlg.childControlHeight = false;
+            trayHlg.childForceExpandWidth = false;
+            trayHlg.childForceExpandHeight = false;
+
+            _reserveTrayContainer = trayWellObj.transform;
+
+            // Bottom-Right Standalone Ready / Confirm Placement Button (parented directly to DeploymentHUDCanvas root)
+            GameObject readyBtnObj = new GameObject("ReadyButton", typeof(RectTransform), typeof(Image), typeof(Button), typeof(Shadow));
             readyBtnObj.transform.SetParent(_deploymentHUD.transform, false);
-            RectTransform readyRect = readyBtnObj.AddComponent<RectTransform>();
+            RectTransform readyRect = readyBtnObj.GetComponent<RectTransform>();
             readyRect.anchorMin = new Vector2(1f, 0f);
             readyRect.anchorMax = new Vector2(1f, 0f);
             readyRect.pivot = new Vector2(1f, 0f);
-            readyRect.anchoredPosition = new Vector2(-20f, 20f);
-            readyRect.sizeDelta = new Vector2(150f, 45f);
+            readyRect.anchoredPosition = new Vector2(-24f, 24f);
+            readyRect.sizeDelta = new Vector2(290f, 68f);
 
-            Image readyImg = readyBtnObj.AddComponent<Image>();
-            readyImg.color = new Color(0.12f, 0.35f, 0.12f, 1f);
+            Shadow rShadow = readyBtnObj.GetComponent<Shadow>();
+            rShadow.effectColor = new Color(0f, 0f, 0f, 0.82f);
+            rShadow.effectDistance = new Vector2(0f, -5f);
 
-            _readyButton = readyBtnObj.AddComponent<Button>();
-            _readyButton.onClick.AddListener(() => {
+            _readyButton = readyBtnObj.GetComponent<Button>();
+            _readyButton.onClick.AddListener(() =>
+            {
                 OnPlayerReady();
             });
 
-            GameObject readyLblObj = new GameObject("Label");
+            GameObject readyLblObj = new GameObject("Label", typeof(RectTransform), typeof(TextMeshProUGUI));
             readyLblObj.transform.SetParent(readyBtnObj.transform, false);
-            _readyButtonLabel = readyLblObj.AddComponent<TextMeshProUGUI>();
+            _readyButtonLabel = readyLblObj.GetComponent<TextMeshProUGUI>();
             _readyButtonLabel.text = "<b>CONFIRM PLACEMENT</b>";
-            _readyButtonLabel.fontSize = 10;
-            _readyButtonLabel.color = Color.white;
+            _readyButtonLabel.fontSize = 20f;
+            _readyButtonLabel.enableAutoSizing = true;
+            _readyButtonLabel.fontSizeMin = 16f;
+            _readyButtonLabel.fontSizeMax = 20f;
+            _readyButtonLabel.textWrappingMode = TextWrappingModes.NoWrap;
+            _readyButtonLabel.color = UI.MedievalUITheme.IvoryLight;
             _readyButtonLabel.alignment = TextAlignmentOptions.Center;
+            _readyButtonLabel.raycastTarget = false;
 
             RectTransform readyLblRect = readyLblObj.GetComponent<RectTransform>();
             readyLblRect.anchorMin = Vector2.zero;
             readyLblRect.anchorMax = Vector2.one;
-            readyLblRect.sizeDelta = Vector2.zero;
+            readyLblRect.offsetMin = new Vector2(44f, 0f);
+            readyLblRect.offsetMax = new Vector2(-10f, 0f);
+
+            UI.MedievalUITheme.ApplyIronButton(_readyButton, _readyButtonLabel, primaryAccent: true);
+            UI.MedievalUITheme.AttachButtonLeftIcon(_readyButton, UI.MedievalUITheme.IconCheck, 26f, 14f);
+
+            UpdateDeploymentHeroPortrait();
+        }
+
+        private void UpdateDeploymentHeroPortrait()
+        {
+            if (_deployHeroPortraitImage == null) return;
+
+            var net = Network.GameNetManager.Instance;
+            bool isP2 = (_currentState == SetupState.Player2Deployment);
+            if (net != null && net.IsConnected)
+            {
+                isP2 = (net.LocalPlayerIndex == 2);
+            }
+
+            var gameData = GameDataManager.Instance;
+            HeroData heroData = null;
+            if (gameData != null)
+            {
+                heroData = isP2
+                    ? gameData.player2Hero
+                    : (gameData.player1Hero ?? gameData.GetActiveHero());
+            }
+
+            Sprite heroSprite = UI.MedievalUITheme.GetHeroPortraitOrDefault(heroData);
+            _deployHeroPortraitImage.sprite = heroSprite;
+            _deployHeroPortraitImage.enabled = (heroSprite != null);
+
+            if (_deployHeroFrameImage != null)
+            {
+                _deployHeroFrameImage.color = isP2
+                    ? new Color(0.84f, 0.24f, 0.22f, 1f)
+                    : new Color(0.24f, 0.52f, 0.92f, 1f);
+            }
+
+            if (_deployHeroNameText != null)
+            {
+                string displayName = (heroData != null && !string.IsNullOrEmpty(heroData.heroName))
+                    ? UI.MedievalUITheme.SanitizeAscii(heroData.heroName)
+                    : (isP2 ? "Player 2 Hero" : "Player 1 Hero");
+                _deployHeroNameText.text = $"<b>{displayName}</b>";
+            }
+        }
+
+        private void BuildEmptyDeploymentSlot(int slotIndex)
+        {
+            GameObject slotObj = new GameObject($"ReserveSlotEmpty_{slotIndex}", typeof(RectTransform), typeof(Image), typeof(LayoutElement));
+            slotObj.transform.SetParent(_reserveTrayContainer, false);
+            _reserveButtons.Add(slotObj);
+
+            RectTransform slotRect = slotObj.GetComponent<RectTransform>();
+            slotRect.sizeDelta = new Vector2(92f, 92f);
+
+            LayoutElement le = slotObj.GetComponent<LayoutElement>();
+            le.minWidth = 92f;
+            le.preferredWidth = 92f;
+            le.minHeight = 92f;
+            le.preferredHeight = 92f;
+
+            Image outerImg = slotObj.GetComponent<Image>();
+            outerImg.color = new Color(0.22f, 0.21f, 0.20f, 0.95f);
+            outerImg.raycastTarget = false;
+
+            GameObject innerObj = new GameObject("EmptyWell", typeof(RectTransform), typeof(Image));
+            innerObj.transform.SetParent(slotObj.transform, false);
+            RectTransform innerRect = innerObj.GetComponent<RectTransform>();
+            innerRect.anchorMin = Vector2.zero;
+            innerRect.anchorMax = Vector2.one;
+            innerRect.offsetMin = new Vector2(3f, 3f);
+            innerRect.offsetMax = new Vector2(-3f, -3f);
+
+            Image innerImg = innerObj.GetComponent<Image>();
+            UI.MedievalUITheme.ApplyInnerWell(innerImg);
+            innerImg.color = new Color(0.14f, 0.14f, 0.16f, 0.96f);
+            innerImg.raycastTarget = false;
         }
 
         private void RefreshDeploymentTray()
         {
-            // Clear old buttons
             foreach (var btn in _reserveButtons)
             {
-                Destroy(btn);
+                if (btn != null) Destroy(btn);
             }
             _reserveButtons.Clear();
+
+            UpdateDeploymentHeroPortrait();
+
+            if (_reserveTrayContainer == null) return;
 
             List<CreatureData> types = (_currentState == SetupState.Player1Deployment) ? _p1DraftedTypes : _p2DraftedTypes;
             List<int> counts = (_currentState == SetupState.Player1Deployment) ? _p1DraftedCounts : _p2DraftedCounts;
 
-            for (int i = 0; i < types.Count; i++)
-            {
-                if (counts[i] <= 0) continue;
+            bool isP2 = (_currentState == SetupState.Player2Deployment);
+            Color teamFrameColor = isP2
+                ? new Color(0.84f, 0.24f, 0.22f, 1f)
+                : new Color(0.24f, 0.52f, 0.92f, 1f);
 
-                int index = i;
-                GameObject btnObj = new GameObject($"ReserveItem_{i}");
+            for (int slot = 0; slot < FixedDeploymentSlotCount; slot++)
+            {
+                bool hasReserve = slot < types.Count && slot < counts.Count && types[slot] != null && counts[slot] > 0;
+                if (!hasReserve)
+                {
+                    BuildEmptyDeploymentSlot(slot);
+                    continue;
+                }
+
+                int index = slot;
+                bool isSelected = (_selectedReserveIndex == index);
+
+                GameObject btnObj = new GameObject($"ReserveItem_{slot}", typeof(RectTransform), typeof(Image), typeof(Button), typeof(LayoutElement));
                 btnObj.transform.SetParent(_reserveTrayContainer, false);
                 _reserveButtons.Add(btnObj);
 
-                RectTransform rect = btnObj.AddComponent<RectTransform>();
-                rect.anchorMin = new Vector2(0f, 0.5f);
-                rect.anchorMax = new Vector2(0f, 0.5f);
-                rect.pivot = new Vector2(0f, 0.5f);
-                rect.anchoredPosition = new Vector2(15f + i * 115f, 0f);
-                rect.sizeDelta = new Vector2(105f, 55f);
+                RectTransform btnRect = btnObj.GetComponent<RectTransform>();
+                btnRect.sizeDelta = new Vector2(92f, 92f);
 
-                Image img = btnObj.AddComponent<Image>();
-                img.color = (_selectedReserveIndex == index) ? new Color(0.35f, 0.35f, 0.15f, 1f) : new Color(0.2f, 0.2f, 0.22f, 1f);
+                LayoutElement le = btnObj.GetComponent<LayoutElement>();
+                le.minWidth = 92f;
+                le.preferredWidth = 92f;
+                le.minHeight = 92f;
+                le.preferredHeight = 92f;
 
-                Button btn = btnObj.AddComponent<Button>();
-                btn.onClick.AddListener(() => {
+                Image frameImg = btnObj.GetComponent<Image>();
+                frameImg.color = isSelected ? UI.MedievalUITheme.GoldHighlight : teamFrameColor;
+
+                Outline border = btnObj.AddComponent<Outline>();
+                border.effectColor = isSelected ? UI.MedievalUITheme.GoldHighlight : new Color(0f, 0f, 0f, 0.85f);
+                border.effectDistance = isSelected ? new Vector2(3f, -3f) : new Vector2(1.8f, -1.8f);
+
+                Button btn = btnObj.GetComponent<Button>();
+                btn.transition = Selectable.Transition.None;
+                btn.onClick.AddListener(() =>
+                {
                     _selectedReserveIndex = index;
                     RefreshDeploymentTray();
                 });
 
-                GameObject lblObj = new GameObject("Label");
-                lblObj.transform.SetParent(btnObj.transform, false);
-                TextMeshProUGUI lbl = lblObj.AddComponent<TextMeshProUGUI>();
-                lbl.fontSize = 8;
-                lbl.color = Color.white;
-                lbl.alignment = TextAlignmentOptions.Center;
-                lbl.text = $"<b>{types[i].CreatureName}</b>\nSize: {counts[i]}";
+                // Inner dark well holding Phase 5A portrait
+                GameObject wellObj = new GameObject("PortraitWell", typeof(RectTransform), typeof(Image));
+                wellObj.transform.SetParent(btnObj.transform, false);
+                RectTransform wellRect = wellObj.GetComponent<RectTransform>();
+                wellRect.anchorMin = Vector2.zero;
+                wellRect.anchorMax = Vector2.one;
+                wellRect.offsetMin = new Vector2(3f, 3f);
+                wellRect.offsetMax = new Vector2(-3f, -3f);
+                Image wellImg = wellObj.GetComponent<Image>();
+                wellImg.color = new Color(0.08f, 0.07f, 0.06f, 1f);
+                wellImg.raycastTarget = false;
 
-                RectTransform lblRect = lblObj.GetComponent<RectTransform>();
-                lblRect.anchorMin = Vector2.zero;
-                lblRect.anchorMax = Vector2.one;
-                lblRect.sizeDelta = Vector2.zero;
+                Sprite portrait = UI.MedievalUITheme.LoadRealCreaturePortrait(types[slot]) ?? types[slot].Icon;
+                if (portrait != null)
+                {
+                    GameObject iconObj = new GameObject("Portrait", typeof(RectTransform), typeof(Image));
+                    iconObj.transform.SetParent(wellObj.transform, false);
+                    RectTransform icRect = iconObj.GetComponent<RectTransform>();
+                    icRect.anchorMin = Vector2.zero;
+                    icRect.anchorMax = Vector2.one;
+                    icRect.offsetMin = new Vector2(1f, 1f);
+                    icRect.offsetMax = new Vector2(-1f, -1f);
+                    Image icImg = iconObj.GetComponent<Image>();
+                    icImg.sprite = portrait;
+                    icImg.preserveAspect = true;
+                    icImg.color = Color.white;
+                    icImg.raycastTarget = false;
+                }
+
+                // Bottom-Right Stack Count Pill
+                GameObject cntBgObj = new GameObject("CountPill", typeof(RectTransform), typeof(Image));
+                cntBgObj.transform.SetParent(wellObj.transform, false);
+                RectTransform cbRect = cntBgObj.GetComponent<RectTransform>();
+                cbRect.anchorMin = new Vector2(1f, 0f);
+                cbRect.anchorMax = new Vector2(1f, 0f);
+                cbRect.pivot = new Vector2(1f, 0f);
+                cbRect.anchoredPosition = new Vector2(-3f, 3f);
+                cbRect.sizeDelta = new Vector2(48f, 25f);
+                Image cbImg = cntBgObj.GetComponent<Image>();
+                cbImg.color = new Color(0.04f, 0.04f, 0.06f, 0.92f);
+                cbImg.raycastTarget = false;
+
+                GameObject cntTxtObj = new GameObject("CountTxt", typeof(RectTransform), typeof(TextMeshProUGUI));
+                cntTxtObj.transform.SetParent(cntBgObj.transform, false);
+                RectTransform ctRect = cntTxtObj.GetComponent<RectTransform>();
+                ctRect.anchorMin = Vector2.zero;
+                ctRect.anchorMax = Vector2.one;
+                ctRect.offsetMin = Vector2.zero;
+                ctRect.offsetMax = Vector2.zero;
+
+                TextMeshProUGUI cntTxt = cntTxtObj.GetComponent<TextMeshProUGUI>();
+                cntTxt.fontSize = 17f;
+                cntTxt.color = isSelected ? UI.MedievalUITheme.GoldHighlight : Color.white;
+                cntTxt.alignment = TextAlignmentOptions.Center;
+                cntTxt.textWrappingMode = TextWrappingModes.NoWrap;
+                cntTxt.raycastTarget = false;
+                cntTxt.text = $"<b>{counts[slot]}</b>";
             }
         }
 
@@ -1354,9 +1639,9 @@ namespace HommClone.Turns
                 return;
 
             var net = Network.GameNetManager.Instance;
+            int activePlayer = (_currentState == SetupState.Player1Deployment) ? 1 : 2;
             if (net != null && net.IsConnected)
             {
-                int activePlayer = (_currentState == SetupState.Player1Deployment) ? 1 : 2;
                 if (net.LocalPlayerIndex != activePlayer)
                 {
                     // Block placement/interaction during opponent's deployment in Multiplayer
@@ -1364,69 +1649,113 @@ namespace HommClone.Turns
                 }
             }
 
-            // Highlight valid starting columns in light blue
+            // Highlight valid starting zone on Layer 1 (and clear stale Layer 3 focus)
             HighlightValidStartingColumns();
 
-            // Right-click picks up an already placed unit of the current player to return it to reserve
-            if (UnityEngine.InputSystem.Mouse.current.rightButton.wasPressedThisFrame)
+            if (UnityEngine.EventSystems.EventSystem.current != null
+                && UnityEngine.EventSystems.EventSystem.current.IsPointerOverGameObject())
             {
-                Ray ray = Camera.main.ScreenPointToRay(UnityEngine.InputSystem.Mouse.current.position.ReadValue());
-                if (Physics.Raycast(ray, out RaycastHit hit, 100f))
+                return;
+            }
+
+            Ray ray = Camera.main.ScreenPointToRay(UnityEngine.InputSystem.Mouse.current.position.ReadValue());
+            bool hitSomething = Physics.Raycast(ray, out RaycastHit hit, 100f);
+
+            // Right-click picks up an already placed unit of the current player to return it to reserve
+            if (UnityEngine.InputSystem.Mouse.current.rightButton.wasPressedThisFrame && hitSomething)
+            {
+                CreatureStack clickedStack = hit.collider.GetComponentInParent<CreatureStack>();
+                if (clickedStack != null && clickedStack.PlayerIndex == activePlayer)
                 {
-                    CreatureStack clickedStack = hit.collider.GetComponentInParent<CreatureStack>();
-                    if (clickedStack != null)
-                    {
-                        int activePlayer = (_currentState == SetupState.Player1Deployment) ? 1 : 2;
-                        if (clickedStack.PlayerIndex == activePlayer)
-                        {
-                            ReturnStackToReserve(clickedStack);
-                        }
-                    }
+                    ReturnStackToReserve(clickedStack);
+                    return;
                 }
             }
 
-            // Left-click places selected reserve stack on a valid starting column tile
-            if (_selectedReserveIndex >= 0 && UnityEngine.InputSystem.Mouse.current.leftButton.wasPressedThisFrame)
+            // Live Layer-3 hover preview + left-click placement for selected reserve stack
+            if (_selectedReserveIndex >= 0 && hitSomething)
             {
-                Ray ray = Camera.main.ScreenPointToRay(UnityEngine.InputSystem.Mouse.current.position.ReadValue());
-                if (Physics.Raycast(ray, out RaycastHit hit, 100f))
+                Grid.Tile tile = hit.collider.GetComponentInParent<Grid.Tile>();
+                if (tile != null)
                 {
-                    Grid.Tile tile = hit.collider.GetComponentInParent<Grid.Tile>();
-                    if (tile != null)
-                    {
-                        int activePlayer = (_currentState == SetupState.Player1Deployment) ? 1 : 2;
-                        List<CreatureData> types = (activePlayer == 1) ? _p1DraftedTypes : _p2DraftedTypes;
-                        List<int> counts = (activePlayer == 1) ? _p1DraftedCounts : _p2DraftedCounts;
+                    List<CreatureData> types = (activePlayer == 1) ? _p1DraftedTypes : _p2DraftedTypes;
+                    List<int> counts = (activePlayer == 1) ? _p1DraftedCounts : _p2DraftedCounts;
 
+                    if (_selectedReserveIndex < types.Count && _selectedReserveIndex < counts.Count)
+                    {
                         CreatureData selectedData = types[_selectedReserveIndex];
                         int selectedCount = counts[_selectedReserveIndex];
 
-                        if (selectedCount > 0)
+                        if (selectedData != null && selectedCount > 0)
                         {
-                            List<Vector2Int> targetFootprint = new List<Vector2Int> { tile.GridPosition };
-                            if (selectedData.IsLarge)
-                            {
-                                targetFootprint.Add(new Vector2Int(tile.GridPosition.x + 1, tile.GridPosition.y));
-                                targetFootprint.Add(new Vector2Int(tile.GridPosition.x, tile.GridPosition.y + 1));
-                                targetFootprint.Add(new Vector2Int(tile.GridPosition.x + 1, tile.GridPosition.y + 1));
-                            }
+                            bool isLarge = selectedData.IsLarge;
+                            bool canPlace;
+                            Vector2Int resolvedAnchor;
 
-                            bool canPlace = true;
-                            foreach (Vector2Int pos in targetFootprint)
+                            if (isLarge)
                             {
-                                if (_gridManager.GetTileAt(pos) == null || !IsValidStartingTile(pos, activePlayer) || IsTileOccupiedDuringSetup(pos))
-                                {
-                                    canPlace = false;
-                                    break;
-                                }
+                                canPlace = Interaction.BattleInteractionManager.TryResolveLargeFootprintOrigin(
+                                    tile.GridPosition,
+                                    Camera.main,
+                                    origin => CanPlaceDuringSetup(origin, activePlayer, isLarge: true),
+                                    out resolvedAnchor);
+                            }
+                            else
+                            {
+                                resolvedAnchor = tile.GridPosition;
+                                canPlace = CanPlaceDuringSetup(resolvedAnchor, activePlayer, isLarge: false);
                             }
 
                             if (canPlace)
                             {
-                                SpawnStackAt(selectedData, selectedCount, activePlayer, tile.GridPosition);
-                                counts[_selectedReserveIndex] = 0; // placed
-                                SelectFirstAvailableReserveIndex();
-                                RefreshDeploymentTray();
+                                Color previewValidColor = new Color(1.0f, 0.84f, 0.24f, 0.96f);
+                                int span = isLarge ? 1 : 0;
+                                for (int dx = 0; dx <= span; dx++)
+                                {
+                                    for (int dy = 0; dy <= span; dy++)
+                                    {
+                                        Grid.Tile pTile = _gridManager.GetTileAt(new Vector2Int(resolvedAnchor.x + dx, resolvedAnchor.y + dy));
+                                        if (pTile != null)
+                                        {
+                                            pTile.SetFocusHighlight(previewValidColor, isPathStep: false);
+                                        }
+                                    }
+                                }
+
+                                if (UnityEngine.InputSystem.Mouse.current.leftButton.wasPressedThisFrame)
+                                {
+                                    SpawnStackAt(selectedData, selectedCount, activePlayer, resolvedAnchor);
+                                    counts[_selectedReserveIndex] = 0; // placed
+                                    SelectFirstAvailableReserveIndex();
+                                    RefreshDeploymentTray();
+                                }
+                            }
+                            else if (IsValidStartingTile(tile.GridPosition, activePlayer))
+                            {
+                                // Show crisp red invalid footprint preview when hovered spot inside deploy zone is blocked
+                                Vector2Int invalidAnchor = resolvedAnchor;
+                                if (isLarge)
+                                {
+                                    Interaction.BattleInteractionManager.TryResolveLargeFootprintOrigin(
+                                        tile.GridPosition,
+                                        Camera.main,
+                                        null,
+                                        out invalidAnchor);
+                                }
+
+                                Color previewInvalidColor = new Color(0.95f, 0.24f, 0.20f, 0.85f);
+                                int span = isLarge ? 1 : 0;
+                                for (int dx = 0; dx <= span; dx++)
+                                {
+                                    for (int dy = 0; dy <= span; dy++)
+                                    {
+                                        Grid.Tile pTile = _gridManager.GetTileAt(new Vector2Int(invalidAnchor.x + dx, invalidAnchor.y + dy));
+                                        if (pTile != null && !pTile.IsObstacle)
+                                        {
+                                            pTile.SetFocusHighlight(previewInvalidColor, isPathStep: false);
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -1496,11 +1825,17 @@ namespace HommClone.Turns
             int width = _gridManager.Width;
             int height = _gridManager.Height;
 
-            // Clear all grid colors first
-            Grid.Tile[] allTiles = FindObjectsByType<Grid.Tile>(FindObjectsSortMode.None);
-            foreach (var tile in allTiles)
+            // Clear all grid colors first (cached tiles avoid per-frame scene scans)
+            if (_cachedDeployTiles == null || _cachedDeployTiles.Length == 0)
             {
-                tile.ResetColor();
+                _cachedDeployTiles = FindObjectsByType<Grid.Tile>(FindObjectsSortMode.None);
+            }
+            for (int i = 0; i < _cachedDeployTiles.Length; i++)
+            {
+                if (_cachedDeployTiles[i] != null)
+                {
+                    _cachedDeployTiles[i].ResetColor();
+                }
             }
 
             Color deploymentHighlightColor = new Color(0.2f, 0.6f, 1f, 0.4f);
