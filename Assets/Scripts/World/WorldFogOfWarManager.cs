@@ -616,6 +616,13 @@ namespace HommClone.World
                 if (a != null) SetObjectRenderersEnabledCached(a.gameObject, IsPosExploredFlat(a.GridPosition, exploredFlat), forceAll);
             }
 
+            var landmarks = reg.Landmarks;
+            for (int i = 0; i < landmarks.Count; i++)
+            {
+                var lm = landmarks[i];
+                if (lm != null) SetObjectRenderersEnabledCached(lm.gameObject, IsPosExploredFlat(lm.GridPosition, exploredFlat), forceAll);
+            }
+
             var dwellings = reg.Dwellings;
             for (int i = 0; i < dwellings.Count; i++)
             {
@@ -703,6 +710,7 @@ namespace HommClone.World
             for (int i = 0; i < reg.Pickables.Count; i++) if (reg.Pickables[i] != null) SetObjectRenderersEnabledCached(reg.Pickables[i].gameObject, true, force: true);
             for (int i = 0; i < reg.Chests.Count; i++) if (reg.Chests[i] != null) SetObjectRenderersEnabledCached(reg.Chests[i].gameObject, true, force: true);
             for (int i = 0; i < reg.Artifacts.Count; i++) if (reg.Artifacts[i] != null) SetObjectRenderersEnabledCached(reg.Artifacts[i].gameObject, true, force: true);
+            for (int i = 0; i < reg.Landmarks.Count; i++) if (reg.Landmarks[i] != null) SetObjectRenderersEnabledCached(reg.Landmarks[i].gameObject, true, force: true);
             for (int i = 0; i < reg.Dwellings.Count; i++) if (reg.Dwellings[i] != null) SetObjectRenderersEnabledCached(reg.Dwellings[i].gameObject, true, force: true);
             for (int i = 0; i < reg.Shrines.Count; i++) if (reg.Shrines[i] != null) SetObjectRenderersEnabledCached(reg.Shrines[i].gameObject, true, force: true);
             for (int i = 0; i < reg.Mines.Count; i++) if (reg.Mines[i] != null) SetObjectRenderersEnabledCached(reg.Mines[i].gameObject, true, force: true);

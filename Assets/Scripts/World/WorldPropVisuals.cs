@@ -598,6 +598,148 @@ namespace HommClone.World
             return root;
         }
 
+        // =====================================================================
+        // 8. ADVENTURE LANDMARKS (Campfire, Stat Boosters, Learning Stone, Stables)
+        // =====================================================================
+        public static GameObject BuildLandmarkVisual(Transform parent, WorldLandmarkType type, float groundLocalY = WalkableGroundY)
+        {
+            GameObject overrideInst = TrySpawnOverridePrefab($"Props/Landmark_{type}", parent, groundLocalY);
+            if (overrideInst != null)
+            {
+                overrideInst.name = "LandmarkVisualRoot";
+                return overrideInst;
+            }
+
+            GameObject root = new GameObject("LandmarkVisualRoot");
+            root.transform.SetParent(parent, false);
+            root.transform.localPosition = new Vector3(0f, groundLocalY, 0f);
+
+            GameObject animatedPart = null;
+
+            Material stoneBase = GetMaterial("Landmark_StoneBase", new Color(0.42f, 0.43f, 0.46f, 1f), 0.16f, 0.02f);
+            Material stoneLight = GetMaterial("Landmark_StoneLight", new Color(0.66f, 0.64f, 0.58f, 1f), 0.18f, 0.02f);
+            Material timberMat = GetMaterial("Wood_Timber", new Color(0.40f, 0.25f, 0.13f, 1f), 0.12f, 0f);
+            Material plankMat = GetMaterial("Wood_Plank", new Color(0.52f, 0.35f, 0.19f, 1f), 0.14f, 0f);
+            Material ironMat = GetMaterial("Iron_Steel", new Color(0.52f, 0.55f, 0.60f, 1f), 0.50f, 0.65f);
+            Material goldMat = GetMaterial("Haven_Gold", new Color(0.90f, 0.74f, 0.24f, 1f), 0.62f, 0.62f);
+
+            switch (type)
+            {
+                case WorldLandmarkType.Campfire:
+                {
+                    Material ashMat = GetMaterial("Camp_Ash", new Color(0.18f, 0.16f, 0.15f, 1f), 0.08f, 0f);
+                    Material flameMat = GetMaterial("Camp_Flame", new Color(1.00f, 0.52f, 0.12f, 1f), 0.65f, 0f, emission: new Color(1.25f, 0.55f, 0.10f));
+
+                    AddPart(root.transform, "AshBed", GetCylinder8Mesh(), ashMat, new Vector3(0f, 0f, 0f), new Vector3(0.68f, 0.04f, 0.68f));
+                    for (int i = 0; i < 6; i++)
+                    {
+                        float a = i * 60f * Mathf.Deg2Rad;
+                        AddPart(root.transform, $"FireStone_{i}", GetFacetedRockMesh(23 + i * 11), stoneBase,
+                            new Vector3(Mathf.Cos(a) * 0.30f, 0.02f, Mathf.Sin(a) * 0.30f), new Vector3(0.14f, 0.10f, 0.14f));
+                    }
+                    AddPart(root.transform, "LogA", GetCylinder8Mesh(), timberMat, new Vector3(0f, 0.08f, 0f), new Vector3(0.10f, 0.52f, 0.10f), Quaternion.Euler(78f, 25f, 0f));
+                    AddPart(root.transform, "LogB", GetCylinder8Mesh(), timberMat, new Vector3(0f, 0.08f, 0f), new Vector3(0.10f, 0.52f, 0.10f), Quaternion.Euler(78f, 115f, 0f));
+                    AddPart(root.transform, "LogC", GetCylinder8Mesh(), timberMat, new Vector3(0f, 0.09f, 0f), new Vector3(0.09f, 0.46f, 0.09f), Quaternion.Euler(72f, 205f, 0f));
+
+                    animatedPart = AddPart(root.transform, "CampEmber", GetOctaCrystalMesh(), flameMat, new Vector3(0f, 0.34f, 0f), new Vector3(0.20f, 0.34f, 0.20f));
+                    animatedPart.AddComponent<ShrineCrystalAnimator>();
+                    break;
+                }
+
+                case WorldLandmarkType.MercenaryCamp:
+                {
+                    Material tentMat = GetMaterial("Merc_Canvas", new Color(0.68f, 0.22f, 0.18f, 1f), 0.14f, 0f);
+                    AddPart(root.transform, "CampPad", GetCylinder8Mesh(), stoneBase, new Vector3(0f, 0f, 0f), new Vector3(1.04f, 0.06f, 1.04f));
+                    AddPart(root.transform, "TentBody", GetUnitBoxMesh(), tentMat, new Vector3(-0.14f, 0.06f, 0.08f), new Vector3(0.56f, 0.36f, 0.52f));
+                    AddPart(root.transform, "TentRoof", GetGableRoofMesh(), tentMat, new Vector3(-0.14f, 0.42f, 0.08f), new Vector3(0.62f, 0.30f, 0.56f));
+                    AddPart(root.transform, "RackPostL", GetUnitBoxMesh(), timberMat, new Vector3(0.24f, 0.06f, -0.18f), new Vector3(0.07f, 0.48f, 0.07f));
+                    AddPart(root.transform, "RackPostR", GetUnitBoxMesh(), timberMat, new Vector3(0.46f, 0.06f, -0.18f), new Vector3(0.07f, 0.48f, 0.07f));
+                    AddPart(root.transform, "SwordA", GetUnitBoxMesh(), ironMat, new Vector3(0.35f, 0.30f, -0.22f), new Vector3(0.06f, 0.52f, 0.03f), Quaternion.Euler(0f, 0f, 32f));
+                    AddPart(root.transform, "SwordB", GetUnitBoxMesh(), ironMat, new Vector3(0.35f, 0.30f, -0.22f), new Vector3(0.06f, 0.52f, 0.03f), Quaternion.Euler(0f, 0f, -32f));
+                    AddPart(root.transform, "BannerPole", GetCylinder8Mesh(), ironMat, new Vector3(-0.42f, 0.06f, -0.28f), new Vector3(0.04f, 1.04f, 0.04f));
+                    AddPart(root.transform, "BannerCloth", GetSwallowtailFlagMesh(), tentMat, new Vector3(-0.42f, 0.88f, -0.28f), new Vector3(0.42f, 0.22f, 0.035f));
+                    break;
+                }
+
+                case WorldLandmarkType.MarlettoTower:
+                {
+                    Material roofMat = GetMaterial("Tower_BlueSlate", new Color(0.22f, 0.36f, 0.54f, 1f), 0.22f, 0.12f);
+                    AddPart(root.transform, "TowerPlinth", GetCylinder8Mesh(), stoneBase, new Vector3(0f, 0f, 0f), new Vector3(0.96f, 0.12f, 0.96f));
+                    AddPart(root.transform, "TowerShaft", GetCylinder8Mesh(), stoneLight, new Vector3(0f, 0.12f, 0f), new Vector3(0.68f, 0.88f, 0.68f));
+                    AddPart(root.transform, "TowerParapet", GetCylinder8Mesh(), stoneBase, new Vector3(0f, 0.96f, 0f), new Vector3(0.80f, 0.14f, 0.80f));
+                    AddPart(root.transform, "TowerCap", GetCone8Mesh(), roofMat, new Vector3(0f, 1.10f, 0f), new Vector3(0.64f, 0.42f, 0.64f));
+                    AddPart(root.transform, "ShieldCrest", GetUnitBoxMesh(), ironMat, new Vector3(0f, 0.52f, -0.36f), new Vector3(0.22f, 0.28f, 0.06f));
+                    AddPart(root.transform, "ShieldBoss", GetUnitBoxMesh(), goldMat, new Vector3(0f, 0.62f, -0.39f), new Vector3(0.10f, 0.10f, 0.04f));
+                    break;
+                }
+
+                case WorldLandmarkType.StarAxis:
+                {
+                    Material darkMarble = GetMaterial("Star_DarkMarble", new Color(0.18f, 0.19f, 0.26f, 1f), 0.38f, 0.15f);
+                    Material starGlow = GetMaterial("Star_GoldGlow", new Color(1.00f, 0.84f, 0.26f, 1f), 0.85f, 0.35f, emission: new Color(1.10f, 0.82f, 0.20f));
+                    AddPart(root.transform, "AxisDais", GetCylinder8Mesh(), stoneBase, new Vector3(0f, 0f, 0f), new Vector3(1.02f, 0.10f, 1.02f));
+                    AddPart(root.transform, "AxisRing", GetCylinder8Mesh(), goldMat, new Vector3(0f, 0.10f, 0f), new Vector3(0.76f, 0.04f, 0.76f));
+                    AddPart(root.transform, "ObeliskShaft", GetUnitBoxMesh(), darkMarble, new Vector3(0f, 0.14f, 0f), new Vector3(0.28f, 0.72f, 0.28f));
+                    AddPart(root.transform, "ObeliskCollar", GetUnitBoxMesh(), goldMat, new Vector3(0f, 0.82f, 0f), new Vector3(0.36f, 0.06f, 0.36f));
+
+                    animatedPart = AddPart(root.transform, "StarOrb", GetOctaCrystalMesh(), starGlow, new Vector3(0f, 1.12f, 0f), new Vector3(0.28f, 0.42f, 0.28f));
+                    animatedPart.AddComponent<ShrineCrystalAnimator>();
+                    break;
+                }
+
+                case WorldLandmarkType.GardenOfRevelation:
+                {
+                    Material mossMat = GetMaterial("Garden_Moss", new Color(0.22f, 0.46f, 0.26f, 1f), 0.16f, 0f);
+                    Material bloomGlow = GetMaterial("Garden_TealBloom", new Color(0.32f, 0.94f, 0.78f, 1f), 0.80f, 0.12f, emission: new Color(0.24f, 0.95f, 0.75f));
+                    AddPart(root.transform, "GardenLawn", GetCylinder8Mesh(), mossMat, new Vector3(0f, 0f, 0f), new Vector3(1.10f, 0.08f, 1.10f));
+                    AddPart(root.transform, "BasinRim", GetCylinder8Mesh(), stoneLight, new Vector3(0f, 0.08f, 0f), new Vector3(0.54f, 0.16f, 0.54f));
+                    for (int i = 0; i < 4; i++)
+                    {
+                        float a = (i * 90f + 45f) * Mathf.Deg2Rad;
+                        Vector3 p = new Vector3(Mathf.Cos(a) * 0.40f, 0.08f, Mathf.Sin(a) * 0.40f);
+                        AddPart(root.transform, $"GardenPillar_{i}", GetCylinder8Mesh(), stoneLight, p, new Vector3(0.11f, 0.66f, 0.11f));
+                        AddPart(root.transform, $"GardenCap_{i}", GetUnitBoxMesh(), goldMat, p + new Vector3(0f, 0.66f, 0f), new Vector3(0.15f, 0.05f, 0.15f));
+                    }
+                    animatedPart = AddPart(root.transform, "ArcaneBloom", GetOctaCrystalMesh(), bloomGlow, new Vector3(0f, 0.72f, 0f), new Vector3(0.24f, 0.34f, 0.24f));
+                    animatedPart.AddComponent<ShrineCrystalAnimator>();
+                    break;
+                }
+
+                case WorldLandmarkType.LearningStone:
+                {
+                    Material runeGlow = GetMaterial("Learning_RuneBlue", new Color(0.36f, 0.76f, 1.00f, 1f), 0.75f, 0.15f, emission: new Color(0.30f, 0.72f, 1.15f));
+                    AddPart(root.transform, "StoneStep1", GetCylinder8Mesh(), stoneBase, new Vector3(0f, 0f, 0f), new Vector3(1.00f, 0.10f, 1.00f));
+                    AddPart(root.transform, "StoneStep2", GetCylinder8Mesh(), stoneLight, new Vector3(0f, 0.10f, 0f), new Vector3(0.72f, 0.08f, 0.72f));
+                    AddPart(root.transform, "MonolithSlab", GetUnitBoxMesh(), stoneBase, new Vector3(0f, 0.18f, 0f), new Vector3(0.46f, 0.96f, 0.22f));
+                    AddPart(root.transform, "MonolithPeak", GetGableRoofMesh(), stoneLight, new Vector3(0f, 1.14f, 0f), new Vector3(0.48f, 0.22f, 0.24f));
+                    AddPart(root.transform, "RuneBand1", GetUnitBoxMesh(), runeGlow, new Vector3(0f, 0.48f, 0f), new Vector3(0.48f, 0.06f, 0.24f));
+                    AddPart(root.transform, "RuneBand2", GetUnitBoxMesh(), runeGlow, new Vector3(0f, 0.76f, 0f), new Vector3(0.48f, 0.06f, 0.24f));
+                    AddPart(root.transform, "RuneCore", GetUnitBoxMesh(), runeGlow, new Vector3(0f, 0.96f, -0.12f), new Vector3(0.14f, 0.16f, 0.04f));
+                    break;
+                }
+
+                case WorldLandmarkType.Stables:
+                default:
+                {
+                    Material barnRoof = GetMaterial("Stables_Roof", new Color(0.58f, 0.26f, 0.14f, 1f), 0.16f, 0f);
+                    Material hayMat = GetMaterial("Stables_Hay", new Color(0.84f, 0.70f, 0.28f, 1f), 0.10f, 0f);
+                    AddPart(root.transform, "StablePad", GetUnitBoxMesh(), plankMat, new Vector3(0f, 0f, 0f), new Vector3(1.12f, 0.06f, 0.96f));
+                    AddPart(root.transform, "StableBack", GetUnitBoxMesh(), timberMat, new Vector3(0f, 0.06f, 0.34f), new Vector3(0.92f, 0.56f, 0.10f));
+                    AddPart(root.transform, "StableWallL", GetUnitBoxMesh(), timberMat, new Vector3(-0.42f, 0.06f, 0.02f), new Vector3(0.10f, 0.56f, 0.68f));
+                    AddPart(root.transform, "StableWallR", GetUnitBoxMesh(), timberMat, new Vector3(0.42f, 0.06f, 0.02f), new Vector3(0.10f, 0.56f, 0.68f));
+                    AddPart(root.transform, "StableRoof", GetGableRoofMesh(), barnRoof, new Vector3(0f, 0.60f, 0.04f), new Vector3(1.06f, 0.38f, 0.84f));
+                    AddPart(root.transform, "HayBale", GetUnitBoxMesh(), hayMat, new Vector3(-0.20f, 0.06f, 0.10f), new Vector3(0.28f, 0.20f, 0.24f));
+                    AddPart(root.transform, "FenceL", GetUnitBoxMesh(), plankMat, new Vector3(-0.44f, 0.06f, -0.36f), new Vector3(0.06f, 0.28f, 0.06f));
+                    AddPart(root.transform, "FenceR", GetUnitBoxMesh(), plankMat, new Vector3(0.44f, 0.06f, -0.36f), new Vector3(0.06f, 0.28f, 0.06f));
+                    AddPart(root.transform, "CrestSign", GetUnitBoxMesh(), goldMat, new Vector3(0f, 0.72f, -0.39f), new Vector3(0.24f, 0.14f, 0.04f));
+                    break;
+                }
+            }
+
+            CombineStaticParts(root.transform, $"Landmark_{type}", excludeObj: animatedPart);
+            return root;
+        }
+
         /// <summary>
         /// Combines all static child MeshFilters under root (skipping excludeObj and animated children)
         /// into a single shared multi-submesh MeshRenderer, cutting world landmark draw calls by ~85%.

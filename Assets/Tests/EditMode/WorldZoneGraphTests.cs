@@ -33,6 +33,11 @@ namespace HommClone.Tests.EditMode
         private const int KindAdventureDwelling = 5;
         private const int KindMonsterStack = 6;
         private const int KindArtifactPickable = 7;
+        private const int KindAdventureLandmark = 9;
+
+        private const int LandmarkCampfire = 0;
+        private const int LandmarkLearningStone = 5;
+        private const int LandmarkStables = 6;
 
         private const int ResGold = 0;
         private const int ResWood = 1;
@@ -55,6 +60,7 @@ namespace HommClone.Tests.EditMode
             public string TownName;
             public string Label;
             public int ClusterId;
+            public int LandmarkType;
         }
 
         private sealed class BlueprintSnapshot
@@ -272,7 +278,8 @@ namespace HommClone.Tests.EditMode
                             Faction = Convert.ToInt32(et.GetField("faction").GetValue(e)),
                             TownName = (string)et.GetField("townName").GetValue(e) ?? "",
                             Label = (string)et.GetField("label").GetValue(e) ?? "",
-                            ClusterId = (int)et.GetField("clusterId").GetValue(e)
+                            ClusterId = (int)et.GetField("clusterId").GetValue(e),
+                            LandmarkType = et.GetField("landmarkType") != null ? Convert.ToInt32(et.GetField("landmarkType").GetValue(e)) : 0
                         });
                     }
                 }
@@ -454,7 +461,7 @@ namespace HommClone.Tests.EditMode
             float townDist = Vector2.Distance(new Vector2(p1Town.X, p1Town.Y), new Vector2(p2Town.X, p2Town.Y));
             Assert.GreaterOrEqual(townDist, sizeTier * 0.65f, "Town separation distance is too small.");
 
-            // Verify BOTH P1 Homeland (zoneId == 1) and P2 Homeland (zoneId == 2) independently have starter Sawmill + Ore Pit + symmetric economy
+            // Verify BOTH P1 Homeland (zoneId == 1) and P2 Homeland (zoneId == 2) independently have ALL 4 mines + symmetric economy & landmarks
             int w = bp.Width;
             byte p1ZoneId = bp.Zones[p1Town.Y * w + p1Town.X];
             byte p2ZoneId = bp.Zones[p2Town.Y * w + p2Town.X];
@@ -462,24 +469,32 @@ namespace HommClone.Tests.EditMode
             Assert.AreEqual(2, p2ZoneId, "P2 Town must reside in Zone 2.");
 
             float starterMaxDist = Mathf.Max(18f, sizeTier * 0.25f);
-            bool p1Wood = false, p1Ore = false, p2Wood = false, p2Ore = false;
-            bool hasGemsMine = false, hasGoldMine = false;
+            bool p1Wood = false, p1Ore = false, p1Gems = false, p1Gold = false;
+            bool p2Wood = false, p2Ore = false, p2Gems = false, p2Gold = false;
             int p1Chests = 0, p2Chests = 0, p1Dwellings = 0, p2Dwellings = 0, p1Shrines = 0, p2Shrines = 0;
+            int p1Learn = 0, p2Learn = 0, p1Stables = 0, p2Stables = 0, p1Boosters = 0, p2Boosters = 0, p1Camps = 0, p2Camps = 0;
 
             for (int i = 0; i < mines.Count; i++)
             {
                 EntitySnapshot m = mines[i];
-                if (m.ResourceType == ResGems) hasGemsMine = true;
-                if (m.ResourceType == ResGold) hasGoldMine = true;
-
                 byte mZone = bp.Zones[m.Y * w + m.X];
                 float d1 = Vector2.Distance(new Vector2(m.X, m.Y), new Vector2(bp.P1SpawnX, bp.P1SpawnY));
                 float d2 = Vector2.Distance(new Vector2(m.X, m.Y), new Vector2(bp.P2SpawnX, bp.P2SpawnY));
 
-                if (m.ResourceType == ResWood && mZone == p1ZoneId && d1 <= starterMaxDist) p1Wood = true;
-                if (m.ResourceType == ResOre && mZone == p1ZoneId && d1 <= starterMaxDist) p1Ore = true;
-                if (m.ResourceType == ResWood && mZone == p2ZoneId && d2 <= starterMaxDist) p2Wood = true;
-                if (m.ResourceType == ResOre && mZone == p2ZoneId && d2 <= starterMaxDist) p2Ore = true;
+                if (mZone == p1ZoneId)
+                {
+                    if (m.ResourceType == ResWood && d1 <= starterMaxDist) p1Wood = true;
+                    if (m.ResourceType == ResOre && d1 <= starterMaxDist) p1Ore = true;
+                    if (m.ResourceType == ResGems) p1Gems = true;
+                    if (m.ResourceType == ResGold) p1Gold = true;
+                }
+                else if (mZone == p2ZoneId)
+                {
+                    if (m.ResourceType == ResWood && d2 <= starterMaxDist) p2Wood = true;
+                    if (m.ResourceType == ResOre && d2 <= starterMaxDist) p2Ore = true;
+                    if (m.ResourceType == ResGems) p2Gems = true;
+                    if (m.ResourceType == ResGold) p2Gold = true;
+                }
             }
 
             for (int i = 0; i < bp.Entities.Count; i++)
@@ -501,20 +516,37 @@ namespace HommClone.Tests.EditMode
                     if (ez == p1ZoneId) p1Shrines++;
                     else if (ez == p2ZoneId) p2Shrines++;
                 }
+                else if (e.Kind == KindAdventureLandmark)
+                {
+                    if (e.LandmarkType == LandmarkLearningStone) { if (ez == p1ZoneId) p1Learn++; else if (ez == p2ZoneId) p2Learn++; }
+                    else if (e.LandmarkType == LandmarkStables) { if (ez == p1ZoneId) p1Stables++; else if (ez == p2ZoneId) p2Stables++; }
+                    else if (e.LandmarkType == LandmarkCampfire) { if (ez == p1ZoneId) p1Camps++; else if (ez == p2ZoneId) p2Camps++; }
+                    else { if (ez == p1ZoneId) p1Boosters++; else if (ez == p2ZoneId) p2Boosters++; }
+                }
             }
 
             Assert.IsTrue(p1Wood, "Player 1 Homeland missing starter Sawmill within homeland distance.");
             Assert.IsTrue(p1Ore, "Player 1 Homeland missing starter Ore Pit within homeland distance.");
+            Assert.IsTrue(p1Gems, "Player 1 Homeland missing Gems Mine.");
+            Assert.IsTrue(p1Gold, "Player 1 Homeland missing Gold Mine.");
             Assert.IsTrue(p2Wood, "Player 2 Homeland missing starter Sawmill within homeland distance.");
             Assert.IsTrue(p2Ore, "Player 2 Homeland missing starter Ore Pit within homeland distance.");
+            Assert.IsTrue(p2Gems, "Player 2 Homeland missing Gems Mine.");
+            Assert.IsTrue(p2Gold, "Player 2 Homeland missing Gold Mine.");
             Assert.GreaterOrEqual(p1Chests, 2, "Player 1 Homeland missing starter treasure alcoves.");
             Assert.AreEqual(p1Chests, p2Chests, "P1 and P2 Homelands must have equal starter treasure chest counts.");
             Assert.GreaterOrEqual(p1Dwellings, 1, "Player 1 Homeland missing Tier 1-2 Dwelling.");
             Assert.AreEqual(p1Dwellings, p2Dwellings, "P1 and P2 Homelands must have equal Dwelling counts.");
             Assert.GreaterOrEqual(p1Shrines, 1, "Player 1 Homeland missing Spell Shrine.");
             Assert.AreEqual(p1Shrines, p2Shrines, "P1 and P2 Homelands must have equal Shrine counts.");
-            Assert.IsTrue(hasGemsMine, "Map missing rare Gems mine.");
-            Assert.IsTrue(hasGoldMine, "Map missing Gold mine.");
+            Assert.GreaterOrEqual(p1Learn, 1, "Player 1 Homeland missing Learning Stone.");
+            Assert.AreEqual(p1Learn, p2Learn, "P1 and P2 Homelands must have equal Learning Stone counts.");
+            Assert.GreaterOrEqual(p1Stables, 1, "Player 1 Homeland missing Stables.");
+            Assert.AreEqual(p1Stables, p2Stables, "P1 and P2 Homelands must have equal Stables counts.");
+            Assert.GreaterOrEqual(p1Boosters, 2, "Player 1 Homeland missing Stat Boosters.");
+            Assert.AreEqual(p1Boosters, p2Boosters, "P1 and P2 Homelands must have equal Stat Booster counts.");
+            Assert.GreaterOrEqual(p1Camps, 2, "Player 1 Homeland missing Campfires.");
+            Assert.AreEqual(p1Camps, p2Camps, "P1 and P2 Homelands must have equal Campfire counts.");
 
             int mountainTiles = 0;
             for (int i = 0; i < bp.Terrain.Length; i++)
@@ -553,7 +585,8 @@ namespace HommClone.Tests.EditMode
                     || e.Kind == KindTreasureChest
                     || e.Kind == KindArtifactPickable
                     || e.Kind == KindSpellShrine
-                    || e.Kind == KindAdventureDwelling)
+                    || e.Kind == KindAdventureDwelling
+                    || e.Kind == KindAdventureLandmark)
                 {
                     rewards.Add(e);
                 }
@@ -682,7 +715,8 @@ namespace HommClone.Tests.EditMode
                     || e.Kind == KindTreasureChest
                     || e.Kind == KindArtifactPickable
                     || e.Kind == KindSpellShrine
-                    || e.Kind == KindAdventureDwelling)
+                    || e.Kind == KindAdventureDwelling
+                    || (e.Kind == KindAdventureLandmark && e.ClusterId > 0))
                 {
                     Assert.IsFalse(visited[e.Y * w + e.X],
                         "Guarded reward kind=" + e.Kind + " at (" + e.X + "," + e.Y + ") was bypassed without defeating its guard.");

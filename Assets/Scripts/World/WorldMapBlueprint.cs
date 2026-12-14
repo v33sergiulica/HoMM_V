@@ -32,7 +32,8 @@ namespace HommClone.World
         AdventureDwelling = 5,
         MonsterStack = 6,
         ArtifactPickable = 7,
-        HeroSpawn = 8
+        HeroSpawn = 8,
+        AdventureLandmark = 9
     }
 
     /// <summary>
@@ -59,6 +60,7 @@ namespace HommClone.World
         public string townName = "";
         public string label = "";
         public int clusterId = -1;
+        public WorldLandmarkType landmarkType = WorldLandmarkType.Campfire;
 
         public Vector2Int GridPosition => new Vector2Int(x, y);
     }

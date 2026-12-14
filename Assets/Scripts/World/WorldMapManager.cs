@@ -646,6 +646,11 @@ namespace HommClone.World
                             targetPos = targetShrine.GridPosition;
                             clickedEntityPos = targetShrine.GridPosition;
                         }
+                        else if (hitCol.GetComponentInParent<WorldAdventureLandmark>() is WorldAdventureLandmark targetLandmark)
+                        {
+                            targetPos = targetLandmark.GridPosition;
+                            clickedEntityPos = targetLandmark.GridPosition;
+                        }
                         else if (hitCol.GetComponentInParent<WorldTile>() is WorldTile tile)
                         {
                             targetPos = tile.GridPosition;
@@ -1186,6 +1191,21 @@ namespace HommClone.World
                 }
             }
 
+            // 5b. Adventure Landmarks (guarded encounter + diagonal blocker)
+            var landmarks = reg.Landmarks;
+            for (int i = 0; i < landmarks.Count; i++)
+            {
+                WorldAdventureLandmark lm = landmarks[i];
+                if (lm == null) continue;
+                Vector2Int lp = lm.GridPosition;
+                if (lp.x >= 0 && lp.x < width && lp.y >= 0 && lp.y < height)
+                {
+                    int idx = lp.y * width + lp.x;
+                    _diagonalBlockerStamp[idx] = stamp;
+                    if (_guardedZoneStamp[idx] == stamp) _encounterStamp[idx] = stamp;
+                }
+            }
+
             // 6. Adventure Dwellings (guarded encounter + diagonal blocker)
             var dwellings = reg.Dwellings;
             for (int i = 0; i < dwellings.Count; i++)
@@ -1333,6 +1353,16 @@ namespace HommClone.World
                 if (shrine != null)
                 {
                     Vector2Int p = shrine.GridPosition;
+                    if (p.x >= 0 && p.x < width && p.y >= 0 && p.y < height) _stopMovementStamp[p.y * width + p.x] = stamp;
+                }
+            }
+            var landmarks = reg.Landmarks;
+            for (int i = 0; i < landmarks.Count; i++)
+            {
+                var lm = landmarks[i];
+                if (lm != null)
+                {
+                    Vector2Int p = lm.GridPosition;
                     if (p.x >= 0 && p.x < width && p.y >= 0 && p.y < height) _stopMovementStamp[p.y * width + p.x] = stamp;
                 }
             }
@@ -1649,6 +1679,29 @@ namespace HommClone.World
                         HeroData heroData = _activeHero != null ? _activeHero.Data : GameDataManager.GetOrCreateInstance().player1Hero;
                         shrine.Interact(heroData);
                         return true; // Shrine visited -> stop movement at this tile!
+                    }
+                }
+            }
+
+            // 5b. Check Adventure Landmarks (Campfire, Stat Boosters, Learning Stone, Stables)
+            var landmarks = reg.Landmarks;
+            for (int i = 0; i < landmarks.Count; i++)
+            {
+                var lm = landmarks[i];
+                if (lm != null && lm.GridPosition == heroPos)
+                {
+                    if (CheckGuardedInteraction(lm.GridPosition, out var guardMonster))
+                    {
+                        Debug.Log($"[WorldMapManager] Landmark '{lm.LandmarkType}' at {lm.GridPosition} is guarded by monster at {guardMonster.GridPosition}! Triggering battle!");
+                        TriggerBattleEncounter(guardMonster);
+                        return true;
+                    }
+                    else
+                    {
+                        int activePlayer = manager != null ? manager.activePlayerIndex : 1;
+                        HeroData heroData = _activeHero != null ? _activeHero.Data : (manager != null ? manager.GetActiveHero() : null);
+                        lm.Interact(heroData, activePlayer);
+                        return true;
                     }
                 }
             }

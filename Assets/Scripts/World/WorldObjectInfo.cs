@@ -97,6 +97,43 @@ namespace HommClone.World
                 return;
             }
 
+            WorldAdventureLandmark landmark = obj.GetComponentInParent<WorldAdventureLandmark>();
+            if (landmark == null) landmark = obj.GetComponent<WorldAdventureLandmark>();
+            if (landmark != null)
+            {
+                var gdm = GameDataManager.Instance;
+                int activePlayer = gdm != null ? gdm.activePlayerIndex : 1;
+                bool visited = landmark.IsVisitedByPlayer(activePlayer, gdm);
+
+                outTitle = WorldAdventureLandmark.GetDisplayName(landmark.LandmarkType);
+                outHeaderColor = WorldAdventureLandmark.GetAccentColor(landmark.LandmarkType);
+
+                string bonusDesc = landmark.LandmarkType == WorldLandmarkType.Campfire
+                    ? $"Contains +{landmark.CampfireGoldAmount:N0} Gold and +{landmark.CampfireResourceAmount} {landmark.CampfireResourceType} (one-time pickup)."
+                    : WorldAdventureLandmark.GetBonusDescription(landmark.LandmarkType);
+
+                string statusLine;
+                if (landmark.LandmarkType == WorldLandmarkType.Campfire)
+                {
+                    statusLine = "Status: <color=#88FF88>Unclaimed</color>";
+                }
+                else if (landmark.LandmarkType == WorldLandmarkType.Stables)
+                {
+                    statusLine = visited
+                        ? "Status: <color=#BBBBBB>Visited (this week)</color>"
+                        : "Status: <color=#88FF88>Not Visited</color>";
+                }
+                else
+                {
+                    statusLine = visited
+                        ? "Status: <color=#BBBBBB>Visited</color>"
+                        : "Status: <color=#88FF88>Not Visited</color>";
+                }
+
+                outDesc = $"{bonusDesc}\n\n{statusLine}";
+                return;
+            }
+
             WorldSpellShrine shrine = obj.GetComponentInParent<WorldSpellShrine>() ?? obj.GetComponent<WorldSpellShrine>();
             if (shrine != null)
             {

@@ -568,6 +568,7 @@ namespace HommClone.World
             collectedChests.Clear();
             collectedPickables.Clear();
             collectedArtifacts.Clear();
+            visitedLandmarks.Clear();
             defeatedMonsters.Clear();
             cachedMapBlueprint = null;
             pendingCustomBlueprint = null;
@@ -700,12 +701,14 @@ namespace HommClone.World
         public List<Vector2Int> collectedChests = new List<Vector2Int>();
         public List<Vector2Int> collectedPickables = new List<Vector2Int>();
         public List<Vector2Int> collectedArtifacts = new List<Vector2Int>();
+        public List<string> visitedLandmarks = new List<string>();
         public List<Vector2Int> defeatedMonsters = new List<Vector2Int>();
 
         // O(1) runtime lookup caches synchronized with the serialized Lists above
         [System.NonSerialized] private HashSet<Vector2Int> _collectedChestsSet;
         [System.NonSerialized] private HashSet<Vector2Int> _collectedPickablesSet;
         [System.NonSerialized] private HashSet<Vector2Int> _collectedArtifactsSet;
+        [System.NonSerialized] private HashSet<string> _visitedLandmarksSet;
         [System.NonSerialized] private HashSet<Vector2Int> _defeatedMonstersSet;
         [System.NonSerialized] private Dictionary<Vector2Int, int> _savedMineOwnersMap;
         [System.NonSerialized] private Dictionary<Vector2Int, int> _savedDwellingCountsMap;
@@ -715,9 +718,35 @@ namespace HommClone.World
             _collectedChestsSet = null;
             _collectedPickablesSet = null;
             _collectedArtifactsSet = null;
+            _visitedLandmarksSet = null;
             _defeatedMonstersSet = null;
             _savedMineOwnersMap = null;
             _savedDwellingCountsMap = null;
+        }
+
+        private HashSet<string> EnsureLandmarksSet()
+        {
+            if (visitedLandmarks == null) visitedLandmarks = new List<string>();
+            if (_visitedLandmarksSet == null || _visitedLandmarksSet.Count != visitedLandmarks.Count)
+            {
+                _visitedLandmarksSet = new HashSet<string>(visitedLandmarks);
+            }
+            return _visitedLandmarksSet;
+        }
+
+        public void MarkLandmarkVisited(string key)
+        {
+            if (string.IsNullOrEmpty(key)) return;
+            if (EnsureLandmarksSet().Add(key))
+            {
+                visitedLandmarks.Add(key);
+            }
+        }
+
+        public bool IsLandmarkVisited(string key)
+        {
+            if (string.IsNullOrEmpty(key)) return false;
+            return EnsureLandmarksSet().Contains(key);
         }
 
         private HashSet<Vector2Int> EnsureArtifactsSet()

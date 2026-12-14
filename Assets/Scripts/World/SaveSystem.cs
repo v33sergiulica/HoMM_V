@@ -106,6 +106,7 @@ namespace HommClone.World
         public List<Vector2Int> collectedChests = new List<Vector2Int>();
         public List<Vector2Int> collectedPickables = new List<Vector2Int>();
         public List<Vector2Int> collectedArtifacts = new List<Vector2Int>();
+        public List<string> visitedLandmarks = new List<string>();
         public List<Vector2Int> defeatedMonsters = new List<Vector2Int>();
         public List<TileSaveData> tileDataList = new List<TileSaveData>();
         public string p1ExploredFog = "";
@@ -206,6 +207,7 @@ namespace HommClone.World
                 collectedChests = new List<Vector2Int>(gdm.collectedChests ?? new List<Vector2Int>()),
                 collectedPickables = new List<Vector2Int>(gdm.collectedPickables ?? new List<Vector2Int>()),
                 collectedArtifacts = new List<Vector2Int>(gdm.collectedArtifacts ?? new List<Vector2Int>()),
+                visitedLandmarks = new List<string>(gdm.visitedLandmarks ?? new List<string>()),
                 defeatedMonsters = new List<Vector2Int>(gdm.defeatedMonsters ?? new List<Vector2Int>())
             };
 
@@ -349,6 +351,7 @@ namespace HommClone.World
                 gdm.collectedChests = new List<Vector2Int>(data.collectedChests ?? new List<Vector2Int>());
                 gdm.collectedPickables = new List<Vector2Int>(data.collectedPickables ?? new List<Vector2Int>());
                 gdm.collectedArtifacts = new List<Vector2Int>(data.collectedArtifacts ?? new List<Vector2Int>());
+                gdm.visitedLandmarks = new List<string>(data.visitedLandmarks ?? new List<string>());
                 gdm.defeatedMonsters = new List<Vector2Int>(data.defeatedMonsters ?? new List<Vector2Int>());
                 gdm.InvalidateDeltaCaches();
 
@@ -486,6 +489,7 @@ namespace HommClone.World
                 gdm.collectedChests = new List<Vector2Int>(data.collectedChests ?? new List<Vector2Int>());
                 gdm.collectedPickables = new List<Vector2Int>(data.collectedPickables ?? new List<Vector2Int>());
                 gdm.collectedArtifacts = new List<Vector2Int>(data.collectedArtifacts ?? new List<Vector2Int>());
+                gdm.visitedLandmarks = new List<string>(data.visitedLandmarks ?? new List<string>());
                 gdm.defeatedMonsters = new List<Vector2Int>(data.defeatedMonsters ?? new List<Vector2Int>());
                 gdm.InvalidateDeltaCaches();
 
@@ -609,6 +613,7 @@ namespace HommClone.World
                 gdm.collectedChests = new List<Vector2Int>(data.collectedChests ?? new List<Vector2Int>());
                 gdm.collectedPickables = new List<Vector2Int>(data.collectedPickables ?? new List<Vector2Int>());
                 gdm.collectedArtifacts = new List<Vector2Int>(data.collectedArtifacts ?? new List<Vector2Int>());
+                gdm.visitedLandmarks = new List<string>(data.visitedLandmarks ?? new List<string>());
                 gdm.defeatedMonsters = new List<Vector2Int>(data.defeatedMonsters ?? new List<Vector2Int>());
                 gdm.InvalidateDeltaCaches();
 
@@ -724,6 +729,14 @@ namespace HommClone.World
                 foreach (var pos in data.collectedArtifacts)
                 {
                     gdm.MarkArtifactCollected(pos);
+                }
+            }
+
+            if (data.visitedLandmarks != null)
+            {
+                foreach (var key in data.visitedLandmarks)
+                {
+                    gdm.MarkLandmarkVisited(key);
                 }
             }
 
@@ -876,6 +889,20 @@ namespace HommClone.World
                 }
             }
 
+            if (gdm.visitedLandmarks != null && gdm.visitedLandmarks.Count > 0)
+            {
+                WorldAdventureLandmark[] allLandmarks = UnityEngine.Object.FindObjectsByType<WorldAdventureLandmark>(FindObjectsSortMode.None);
+                foreach (var lm in allLandmarks)
+                {
+                    if (lm != null && lm.LandmarkType == WorldLandmarkType.Campfire &&
+                        gdm.IsLandmarkVisited(WorldAdventureLandmark.GetVisitKey(WorldLandmarkType.Campfire, lm.GridPosition, 0, gdm.currentWeek)))
+                    {
+                        lm.gameObject.SetActive(false);
+                        UnityEngine.Object.Destroy(lm.gameObject);
+                    }
+                }
+            }
+
             if (gdm.defeatedMonsters != null && gdm.defeatedMonsters.Count > 0)
             {
                 WorldMonsterStack[] allMonsters = UnityEngine.Object.FindObjectsByType<WorldMonsterStack>(FindObjectsSortMode.None);
@@ -1006,6 +1033,21 @@ namespace HommClone.World
                     if (art != null && data.collectedArtifacts.Contains(art.GridPosition))
                     {
                         UnityEngine.Object.Destroy(art.gameObject);
+                    }
+                }
+            }
+
+            if (data.visitedLandmarks != null && data.visitedLandmarks.Count > 0)
+            {
+                HashSet<string> visitedSet = new HashSet<string>(data.visitedLandmarks);
+                WorldAdventureLandmark[] allLandmarks = UnityEngine.Object.FindObjectsByType<WorldAdventureLandmark>(FindObjectsSortMode.None);
+                foreach (var lm in allLandmarks)
+                {
+                    if (lm != null && lm.LandmarkType == WorldLandmarkType.Campfire &&
+                        visitedSet.Contains(WorldAdventureLandmark.GetVisitKey(WorldLandmarkType.Campfire, lm.GridPosition, 0, data.currentWeek)))
+                    {
+                        lm.gameObject.SetActive(false);
+                        UnityEngine.Object.Destroy(lm.gameObject);
                     }
                 }
             }

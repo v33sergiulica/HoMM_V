@@ -22,6 +22,7 @@ namespace HommClone.World
         private readonly List<WorldAdventureDwelling> _dwellings = new List<WorldAdventureDwelling>(32);
         private readonly List<WorldMonsterStack> _monsters = new List<WorldMonsterStack>(128);
         private readonly List<WorldArtifactPickable> _artifacts = new List<WorldArtifactPickable>(32);
+        private readonly List<WorldAdventureLandmark> _landmarks = new List<WorldAdventureLandmark>(64);
 
         private bool _hasBootstrappedScene = false;
         private int _version = 0;
@@ -35,6 +36,7 @@ namespace HommClone.World
         public IReadOnlyList<WorldAdventureDwelling> Dwellings => _dwellings;
         public IReadOnlyList<WorldMonsterStack> Monsters => _monsters;
         public IReadOnlyList<WorldArtifactPickable> Artifacts => _artifacts;
+        public IReadOnlyList<WorldAdventureLandmark> Landmarks => _landmarks;
         public int Version => _version;
 
         public static WorldEntityRegistry GetOrCreateInstance()
@@ -84,6 +86,7 @@ namespace HommClone.World
             _dwellings.Clear();
             _monsters.Clear();
             _artifacts.Clear();
+            _landmarks.Clear();
             _hasBootstrappedScene = false;
             _version++;
         }
@@ -106,6 +109,7 @@ namespace HommClone.World
             foreach (var d in FindObjectsByType<WorldAdventureDwelling>(FindObjectsSortMode.None)) RegisterDwelling(d);
             foreach (var ms in FindObjectsByType<WorldMonsterStack>(FindObjectsSortMode.None)) RegisterMonster(ms);
             foreach (var a in FindObjectsByType<WorldArtifactPickable>(FindObjectsSortMode.None)) RegisterArtifact(a);
+            foreach (var lm in FindObjectsByType<WorldAdventureLandmark>(FindObjectsSortMode.None)) RegisterLandmark(lm);
         }
 
         public void MarkBootstrapped()
@@ -140,6 +144,9 @@ namespace HommClone.World
         public void RegisterArtifact(WorldArtifactPickable artifact) => RegisterItem(_artifacts, artifact);
         public void UnregisterArtifact(WorldArtifactPickable artifact) => UnregisterItem(_artifacts, artifact);
 
+        public void RegisterLandmark(WorldAdventureLandmark landmark) => RegisterItem(_landmarks, landmark);
+        public void UnregisterLandmark(WorldAdventureLandmark landmark) => UnregisterItem(_landmarks, landmark);
+
         public void PruneDestroyed()
         {
             PruneList(_heroes);
@@ -151,6 +158,7 @@ namespace HommClone.World
             PruneList(_dwellings);
             PruneList(_monsters);
             PruneList(_artifacts);
+            PruneList(_landmarks);
         }
 
         public WorldHero FindHeroByPlayer(int playerIndex)

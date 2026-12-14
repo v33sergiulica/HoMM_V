@@ -290,7 +290,8 @@ namespace HommClone.World
             BucketArtifacts(commonArts, majorArts, relicArts);
 
             int rareMineCursor = 0;
-            bool includeHomelandRareMine = (sizeTier == WorldMapSizeTier.Tiny);
+            WorldLandmarkType homeMartialBooster = (rng.Next(2) == 0) ? WorldLandmarkType.MercenaryCamp : WorldLandmarkType.MarlettoTower;
+            WorldLandmarkType homeMagicBooster = (rng.Next(2) == 0) ? WorldLandmarkType.StarAxis : WorldLandmarkType.GardenOfRevelation;
 
             for (int i = 0; i < zones.Count; i++)
             {
@@ -300,7 +301,8 @@ namespace HommClone.World
                     sizeTier,
                     seed,
                     z,
-                    includeHomelandRareMine,
+                    homeMartialBooster,
+                    homeMagicBooster,
                     terrain,
                     zoneIds,
                     flags,
@@ -984,7 +986,8 @@ namespace HommClone.World
             WorldMapSizeTier sizeTier,
             int seed,
             ZoneSpec zone,
-            bool includeHomelandRareMine,
+            WorldLandmarkType homeMartialBooster,
+            WorldLandmarkType homeMagicBooster,
             WorldTileType[] terrain,
             byte[] zoneIds,
             byte[] flags,
@@ -1008,7 +1011,7 @@ namespace HommClone.World
 
             if (zone.Role == ZoneRole.Player1Home || zone.Role == ZoneRole.Player2Home)
             {
-                // 1. GUARANTEED Starter Sawmill (Wood) + 2 Wood piles within 5..14 tiles of Home Town + road spur
+                // 1. GUARANTEED Inner-Homeland Sawmill (Wood) + 2 Wood piles (Tier 1-2 guard, road spur)
                 TryPlaceMineCluster(
                     size, seed, zone, ResourceType.Wood, dailyIncome: 2, loosePileQty: 5,
                     minDist: 5, maxDist: 14, connectRoadSpur: true,
@@ -1016,7 +1019,7 @@ namespace HommClone.World
                     blueprint, roster, ref nextClusterId, rng, forceFallback: true
                 );
 
-                // 2. GUARANTEED Starter Ore Pit (Ore) + 2 Ore piles within 5..14 tiles of Home Town + road spur
+                // 2. GUARANTEED Inner-Homeland Ore Pit (Ore) + 2 Ore piles (Tier 1-2 guard, road spur)
                 TryPlaceMineCluster(
                     size, seed, zone, ResourceType.Ore, dailyIncome: 2, loosePileQty: 5,
                     minDist: 5, maxDist: 14, connectRoadSpur: true,
@@ -1024,7 +1027,24 @@ namespace HommClone.World
                     blueprint, roster, ref nextClusterId, rng, forceFallback: true
                 );
 
-                // 3. GUARANTEED Symmetric Starter Gold/Chest & Common Artifact Alcoves (2 on T/S, 3 on M/L)
+                // 3. GUARANTEED Mid/Outer-Homeland Gems Mine + 2 Gems piles (Tier 2-3 guard)
+                ResourceType homeRareRes = RareResourcePool[rareMineCursor++ % RareResourcePool.Length];
+                TryPlaceMineCluster(
+                    size, seed, zone, homeRareRes, dailyIncome: 1, loosePileQty: 3,
+                    minDist: 8, maxDist: 22, connectRoadSpur: false,
+                    terrain, zoneIds, flags, flagProtected, flagRoad, flagPassWall, flagOccupied,
+                    blueprint, roster, ref nextClusterId, rng, forceFallback: true
+                );
+
+                // 4. GUARANTEED Mid/Outer-Homeland Gold Mine + 2 Gold piles (Tier 2-3 guard)
+                TryPlaceMineCluster(
+                    size, seed, zone, ResourceType.Gold, dailyIncome: 1000, loosePileQty: 700,
+                    minDist: 8, maxDist: 24, connectRoadSpur: false,
+                    terrain, zoneIds, flags, flagProtected, flagRoad, flagPassWall, flagOccupied,
+                    blueprint, roster, ref nextClusterId, rng, forceFallback: true
+                );
+
+                // 5. GUARANTEED Symmetric Starter Gold/Chest & Common Artifact Alcoves (2 on T/S, 3 on M/L)
                 TryPlaceTreasureArtifactCluster(
                     size, zone, includeArtifact: false, artifactPool: commonArts,
                     chestGold: 1500, chestXp: 1000, extraRes: ResourceType.Gold, extraResQty: 600,
@@ -1047,32 +1067,52 @@ namespace HommClone.World
                     );
                 }
 
-                // 4. GUARANTEED Homeland Tier 1-2 Faction Dwelling Alcove
+                // 6. GUARANTEED Homeland Tier 1-2 Faction Dwelling + Level-1 Spell Shrine
                 TryPlaceDwellingCluster(
                     size, zone, preferredFaction: zone.BiomeFaction, minTier: 1, maxTier: 2,
                     minDist: 6, maxDist: 22, terrain, zoneIds, flags, flagProtected, flagPassWall, flagOccupied,
                     blueprint, roster, ref nextClusterId, rng, forceFallback: true
                 );
-
-                // 5. GUARANTEED Homeland Level-1 Spell Shrine Alcove
                 TryPlaceShrineCluster(
                     size, zone, minDist: 6, maxDist: 22, terrain, zoneIds, flags, flagProtected, flagPassWall, flagOccupied,
                     blueprint, roster, spells, ref nextClusterId, rng, forceFallback: true
                 );
 
-                // 6. On Tiny maps (no separate InnerExpansion zone), guarantee an outer-homeland Rare Mine too
-                if (includeHomelandRareMine)
+                // 7. GUARANTEED Symmetric Homeland Adventure Landmarks
+                // 7a. Learning Stone (guarded) + 2 Symmetric Stat Boosters (guarded)
+                TryPlaceGuardedLandmarkCluster(
+                    size, zone, WorldLandmarkType.LearningStone, minDist: 6, maxDist: 22,
+                    terrain, zoneIds, flags, flagProtected, flagPassWall, flagOccupied,
+                    blueprint, roster, ref nextClusterId, rng, forceFallback: true
+                );
+                TryPlaceGuardedLandmarkCluster(
+                    size, zone, homeMartialBooster, minDist: 6, maxDist: 24,
+                    terrain, zoneIds, flags, flagProtected, flagPassWall, flagOccupied,
+                    blueprint, roster, ref nextClusterId, rng, forceFallback: true
+                );
+                TryPlaceGuardedLandmarkCluster(
+                    size, zone, homeMagicBooster, minDist: 7, maxDist: 24,
+                    terrain, zoneIds, flags, flagProtected, flagPassWall, flagOccupied,
+                    blueprint, roster, ref nextClusterId, rng, forceFallback: true
+                );
+
+                // 7b. Stables (open roadside nook near starter road/exit) + 2-3 Campfires in light side clearings
+                TryPlaceOpenLandmark(
+                    size, zone, WorldLandmarkType.Stables, minDist: 4, maxDist: 12,
+                    terrain, zoneIds, flags, flagProtected, flagRoad, flagPassWall, flagOccupied,
+                    blueprint, rng, preferNearRoad: true, forceFallback: true
+                );
+                int homeCampfires = tierRank >= 2 ? 3 : 2;
+                for (int cf = 0; cf < homeCampfires; cf++)
                 {
-                    ResourceType rareRes = RareResourcePool[rareMineCursor++ % RareResourcePool.Length];
-                    TryPlaceMineCluster(
-                        size, seed, zone, rareRes, dailyIncome: 1, loosePileQty: 3,
-                        minDist: 9, maxDist: 24, connectRoadSpur: false,
+                    TryPlaceOpenLandmark(
+                        size, zone, WorldLandmarkType.Campfire, minDist: 5, maxDist: 22 + tierRank * 3,
                         terrain, zoneIds, flags, flagProtected, flagRoad, flagPassWall, flagOccupied,
-                        blueprint, roster, ref nextClusterId, rng, forceFallback: true
+                        blueprint, rng, preferNearRoad: false, forceFallback: true
                     );
                 }
 
-                // 7. Extra Guarded Resource Pockets inside Homeland (scaled by tier, zero random monsters)
+                // 8. Extra Guarded Resource Pockets inside Homeland (scaled by tier, zero random monsters)
                 int homePockets = 2 + tierRank; // T:2, S:3, M:4, L:5
                 ResourceType[] homePocketRes = { ResourceType.Gold, ResourceType.Wood, ResourceType.Ore, ResourceType.Gems, ResourceType.Gold };
                 for (int p = 0; p < homePockets; p++)
@@ -1088,7 +1128,7 @@ namespace HommClone.World
             }
             else if (zone.Role == ZoneRole.InnerExpansionP1 || zone.Role == ZoneRole.InnerExpansionP2)
             {
-                // Guaranteed Rare Resource Mine (Gems) + Gold Mine + Dwellings + Shrines + Artifacts + Resource Pockets
+                // Guaranteed Rare Resource Mine (Gems) + Gold Mine + Dwellings + Shrines + Artifacts + Landmarks + Pockets
                 ResourceType rareRes = RareResourcePool[rareMineCursor++ % RareResourcePool.Length];
                 TryPlaceMineCluster(
                     size, seed, zone, rareRes, dailyIncome: 1, loosePileQty: 3,
@@ -1130,6 +1170,36 @@ namespace HommClone.World
                     TryPlaceShrineCluster(
                         size, zone, minDist: 4, maxDist: 24 + tierRank * 3, terrain, zoneIds, flags, flagProtected, flagPassWall, flagOccupied,
                         blueprint, roster, spells, ref nextClusterId, rng, forceFallback: s == 0
+                    );
+                }
+
+                // Expansion Adventure Landmarks
+                TryPlaceGuardedLandmarkCluster(
+                    size, zone, WorldLandmarkType.LearningStone, minDist: 4, maxDist: 24 + tierRank * 3,
+                    terrain, zoneIds, flags, flagProtected, flagPassWall, flagOccupied,
+                    blueprint, roster, ref nextClusterId, rng, forceFallback: false
+                );
+                int expBoosters = tierRank >= 2 ? 2 : 1;
+                for (int b = 0; b < expBoosters; b++)
+                {
+                    WorldLandmarkType booster = PickStatBoosterLandmark(zone.Id + b, rng);
+                    TryPlaceGuardedLandmarkCluster(
+                        size, zone, booster, minDist: 4, maxDist: 24 + tierRank * 3,
+                        terrain, zoneIds, flags, flagProtected, flagPassWall, flagOccupied,
+                        blueprint, roster, ref nextClusterId, rng, forceFallback: false
+                    );
+                }
+                TryPlaceOpenLandmark(
+                    size, zone, WorldLandmarkType.Stables, minDist: 4, maxDist: 16,
+                    terrain, zoneIds, flags, flagProtected, flagRoad, flagPassWall, flagOccupied,
+                    blueprint, rng, preferNearRoad: true, forceFallback: false
+                );
+                for (int cf = 0; cf < 2; cf++)
+                {
+                    TryPlaceOpenLandmark(
+                        size, zone, WorldLandmarkType.Campfire, minDist: 4, maxDist: 24 + tierRank * 3,
+                        terrain, zoneIds, flags, flagProtected, flagRoad, flagPassWall, flagOccupied,
+                        blueprint, rng, preferNearRoad: false, forceFallback: false
                     );
                 }
 
@@ -1201,6 +1271,39 @@ namespace HommClone.World
                     );
                 }
 
+                // Flank / Contested Landmarks
+                TryPlaceGuardedLandmarkCluster(
+                    size, zone, WorldLandmarkType.LearningStone, minDist: 4, maxDist: 26 + tierRank * 3,
+                    terrain, zoneIds, flags, flagProtected, flagPassWall, flagOccupied,
+                    blueprint, roster, ref nextClusterId, rng, forceFallback: false
+                );
+                for (int b = 0; b < 2; b++)
+                {
+                    WorldLandmarkType booster = PickStatBoosterLandmark(zone.Id * 2 + b, rng);
+                    TryPlaceGuardedLandmarkCluster(
+                        size, zone, booster, minDist: 4, maxDist: 26 + tierRank * 3,
+                        terrain, zoneIds, flags, flagProtected, flagPassWall, flagOccupied,
+                        blueprint, roster, ref nextClusterId, rng, forceFallback: false
+                    );
+                }
+                if (tierRank >= 2 || zone.HasTown)
+                {
+                    TryPlaceOpenLandmark(
+                        size, zone, WorldLandmarkType.Stables, minDist: 4, maxDist: 16,
+                        terrain, zoneIds, flags, flagProtected, flagRoad, flagPassWall, flagOccupied,
+                        blueprint, rng, preferNearRoad: true, forceFallback: false
+                    );
+                }
+                int flankCampfires = tierRank >= 2 ? 3 : 2;
+                for (int cf = 0; cf < flankCampfires; cf++)
+                {
+                    TryPlaceOpenLandmark(
+                        size, zone, WorldLandmarkType.Campfire, minDist: 4, maxDist: 26 + tierRank * 3,
+                        terrain, zoneIds, flags, flagProtected, flagRoad, flagPassWall, flagOccupied,
+                        blueprint, rng, preferNearRoad: false, forceFallback: false
+                    );
+                }
+
                 int flankPockets = 2 + tierRank;
                 for (int p = 0; p < flankPockets; p++)
                 {
@@ -1262,6 +1365,31 @@ namespace HommClone.World
                         blueprint, roster, spells, ref nextClusterId, rng, forceFallback: s == 0
                     );
                 }
+
+                // Central Landmarks
+                TryPlaceGuardedLandmarkCluster(
+                    size, zone, WorldLandmarkType.LearningStone, minDist: 4, maxDist: 24 + tierRank * 3,
+                    terrain, zoneIds, flags, flagProtected, flagPassWall, flagOccupied,
+                    blueprint, roster, ref nextClusterId, rng, forceFallback: false
+                );
+                for (int b = 0; b < 2; b++)
+                {
+                    WorldLandmarkType booster = PickStatBoosterLandmark(b + 1, rng);
+                    TryPlaceGuardedLandmarkCluster(
+                        size, zone, booster, minDist: 4, maxDist: 24 + tierRank * 3,
+                        terrain, zoneIds, flags, flagProtected, flagPassWall, flagOccupied,
+                        blueprint, roster, ref nextClusterId, rng, forceFallback: false
+                    );
+                }
+                for (int cf = 0; cf < 2; cf++)
+                {
+                    TryPlaceOpenLandmark(
+                        size, zone, WorldLandmarkType.Campfire, minDist: 4, maxDist: 24 + tierRank * 3,
+                        terrain, zoneIds, flags, flagProtected, flagRoad, flagPassWall, flagOccupied,
+                        blueprint, rng, preferNearRoad: false, forceFallback: false
+                    );
+                }
+
                 int centralPockets = 2 + (tierRank >= 2 ? 1 : 0);
                 for (int p = 0; p < centralPockets; p++)
                 {
@@ -2235,6 +2363,14 @@ namespace HommClone.World
 
         private static int ComputeMineClusterValue(ResourceType type, int totalLooseQty, int wealthTier)
         {
+            // Keep Homeland (wealthTier == 1) Gems & Gold mines firmly in Tier 2-3 guard band (1800..3199)
+            // while Wood/Ore stay Tier 1-2 (<1800) and Expansion/Flank/Central mines scale up to Tier 3-6.
+            if (wealthTier <= 1)
+            {
+                if (type == ResourceType.Gems) return 2350;
+                if (type == ResourceType.Gold) return 2900;
+            }
+
             int baseMineValue;
             switch (type)
             {
@@ -2254,6 +2390,218 @@ namespace HommClone.World
             }
             int pilesValue = EstimateResourcePileValue(type, totalLooseQty);
             return Mathf.RoundToInt((baseMineValue + pilesValue) * (0.85f + wealthTier * 0.15f));
+        }
+
+        private static WorldLandmarkType PickStatBoosterLandmark(int indexSeed, System.Random rng)
+        {
+            int idx = (indexSeed + rng.Next(4)) & 3;
+            switch (idx)
+            {
+                case 0: return WorldLandmarkType.MercenaryCamp;
+                case 1: return WorldLandmarkType.MarlettoTower;
+                case 2: return WorldLandmarkType.StarAxis;
+                default: return WorldLandmarkType.GardenOfRevelation;
+            }
+        }
+
+        private static bool TryPlaceGuardedLandmarkCluster(
+            int size,
+            ZoneSpec zone,
+            WorldLandmarkType landmarkType,
+            int minDist,
+            int maxDist,
+            WorldTileType[] terrain,
+            byte[] zoneIds,
+            byte[] flags,
+            byte flagProtected,
+            byte flagPassWall,
+            byte flagOccupied,
+            WorldMapBlueprint blueprint,
+            IReadOnlyList<CreatureGuardCandidate> roster,
+            ref int nextClusterId,
+            System.Random rng,
+            bool forceFallback)
+        {
+            if (!TryCarveCompactAlcove(size, zone, minDist, maxDist, terrain, zoneIds, flags, flagProtected, flagPassWall, flagOccupied, rng,
+                out Vector2Int rewardPos, out Vector2Int guardPos, forceFallback))
+            {
+                return false;
+            }
+
+            int clusterId = nextClusterId++;
+            blueprint.entities.Add(new BlueprintEntity
+            {
+                kind = BlueprintEntityKind.AdventureLandmark,
+                landmarkType = landmarkType,
+                x = rewardPos.x,
+                y = rewardPos.y,
+                label = WorldAdventureLandmark.GetDisplayName(landmarkType),
+                clusterId = clusterId
+            });
+
+            int baseVal = landmarkType == WorldLandmarkType.LearningStone ? 1500 : 1850;
+            int rewardValue = Mathf.RoundToInt((baseVal + zone.WealthTier * 550) * (0.85f + zone.WealthTier * 0.15f));
+            PickGuardStack(rewardValue, roster, rng, out string guardName, out int guardCount);
+
+            blueprint.entities.Add(new BlueprintEntity
+            {
+                kind = BlueprintEntityKind.MonsterStack,
+                x = guardPos.x,
+                y = guardPos.y,
+                creatureId = guardName,
+                count = guardCount,
+                label = $"Guard_{landmarkType}",
+                clusterId = clusterId
+            });
+            return true;
+        }
+
+        private static bool TryPlaceOpenLandmark(
+            int size,
+            ZoneSpec zone,
+            WorldLandmarkType landmarkType,
+            int minDist,
+            int maxDist,
+            WorldTileType[] terrain,
+            byte[] zoneIds,
+            byte[] flags,
+            byte flagProtected,
+            byte flagRoad,
+            byte flagPassWall,
+            byte flagOccupied,
+            WorldMapBlueprint blueprint,
+            System.Random rng,
+            bool preferNearRoad,
+            bool forceFallback)
+        {
+            byte strictForbid = (byte)(flagProtected | flagRoad | flagPassWall | flagOccupied);
+            WorldTileType floorType = zone.BiomeFaction == Faction.Necropolis ? WorldTileType.Dirt : WorldTileType.Grass;
+
+            bool IsAdjacentToRoad(int x, int y)
+            {
+                for (int dx = -2; dx <= 2; dx++)
+                {
+                    for (int dy = -2; dy <= 2; dy++)
+                    {
+                        int nx = x + dx, ny = y + dy;
+                        if (nx <= 1 || ny <= 1 || nx >= size - 2 || ny >= size - 2) continue;
+                        if ((flags[ny * size + nx] & flagRoad) != 0) return true;
+                    }
+                }
+                return false;
+            }
+
+            bool HasPassableNeighbor(int x, int y)
+            {
+                for (int d = 0; d < 4; d++)
+                {
+                    int nx = x + CardDx[d], ny = y + CardDy[d];
+                    if (nx <= 1 || ny <= 1 || nx >= size - 2 || ny >= size - 2) continue;
+                    int nIdx = ny * size + nx;
+                    if (terrain[nIdx] != WorldTileType.Mountain && (flags[nIdx] & flagOccupied) == 0) return true;
+                }
+                return false;
+            }
+
+            bool IsClearOfEntities(int x, int y)
+            {
+                for (int dx = -2; dx <= 2; dx++)
+                {
+                    for (int dy = -2; dy <= 2; dy++)
+                    {
+                        int nx = x + dx, ny = y + dy;
+                        if (nx <= 0 || ny <= 0 || nx >= size - 1 || ny >= size - 1) continue;
+                        if ((flags[ny * size + nx] & flagOccupied) != 0) return false;
+                    }
+                }
+                return true;
+            }
+
+            bool IsValidOpenTile(int x, int y, byte forbidMask, bool requireNearRoad)
+            {
+                if (x < 3 || y < 3 || x > size - 4 || y > size - 4) return false;
+                int idx = y * size + x;
+                if (zoneIds[idx] != zone.Id) return false;
+                if ((flags[idx] & forbidMask) != 0) return false;
+                if (terrain[idx] == WorldTileType.Mountain) return false;
+                if (IsNearZoneTownOrAnchor(zone, new Vector2Int(x, y), 3)) return false;
+                if (!IsClearOfEntities(x, y)) return false;
+                if (!HasPassableNeighbor(x, y)) return false;
+                if (requireNearRoad && !IsAdjacentToRoad(x, y)) return false;
+                return true;
+            }
+
+            Vector2Int chosen = new Vector2Int(-1, -1);
+
+            for (int a = 0; a < 180; a++)
+            {
+                float radius = minDist + (float)rng.NextDouble() * Mathf.Max(2, maxDist - minDist);
+                float angle = (float)(rng.NextDouble() * Math.PI * 2.0);
+                int cx = zone.Anchor.x + Mathf.RoundToInt(Mathf.Cos(angle) * radius);
+                int cy = zone.Anchor.y + Mathf.RoundToInt(Mathf.Sin(angle) * radius);
+                bool reqRoad = preferNearRoad && a < 100;
+                if (IsValidOpenTile(cx, cy, strictForbid, reqRoad))
+                {
+                    chosen = new Vector2Int(cx, cy);
+                    break;
+                }
+            }
+
+            if (chosen.x < 0 && forceFallback)
+            {
+                int maxRing = Mathf.Max(maxDist, size / 2);
+                for (int pass = 0; pass < 2 && chosen.x < 0; pass++)
+                {
+                    byte forbid = pass == 0 ? strictForbid : (byte)(flagRoad | flagPassWall | flagOccupied);
+                    for (int r = Mathf.Max(3, minDist); r <= maxRing && chosen.x < 0; r++)
+                    {
+                        for (int dx = -r; dx <= r && chosen.x < 0; dx++)
+                        {
+                            for (int dy = -r; dy <= r && chosen.x < 0; dy++)
+                            {
+                                if (Mathf.Abs(dx) != r && Mathf.Abs(dy) != r) continue;
+                                int cx = zone.Anchor.x + dx;
+                                int cy = zone.Anchor.y + dy;
+                                if (IsValidOpenTile(cx, cy, forbid, requireNearRoad: false))
+                                {
+                                    chosen = new Vector2Int(cx, cy);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (chosen.x < 0) return false;
+
+            int cIdx = chosen.y * size + chosen.x;
+            if (terrain[cIdx] == WorldTileType.Mountain) terrain[cIdx] = floorType;
+            flags[cIdx] |= (byte)(flagProtected | flagOccupied);
+
+            int campGold = 0;
+            ResourceType campRes = ResourceType.Wood;
+            int campResAmt = 0;
+            if (landmarkType == WorldLandmarkType.Campfire)
+            {
+                campGold = 400 + rng.Next(7) * 50; // 400..700 in steps of 50
+                int resRoll = rng.Next(3);
+                campRes = resRoll == 0 ? ResourceType.Wood : (resRoll == 1 ? ResourceType.Ore : ResourceType.Gems);
+                campResAmt = 2 + rng.Next(3); // 2..4
+            }
+
+            blueprint.entities.Add(new BlueprintEntity
+            {
+                kind = BlueprintEntityKind.AdventureLandmark,
+                landmarkType = landmarkType,
+                x = chosen.x,
+                y = chosen.y,
+                amount = campGold,
+                resourceType = campRes,
+                secondaryAmount = campResAmt,
+                label = WorldAdventureLandmark.GetDisplayName(landmarkType),
+                clusterId = -1 // Intentionally unguarded open-nook landmark
+            });
+            return true;
         }
 
         private static int EstimateResourcePileValue(ResourceType type, int qty)

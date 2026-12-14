@@ -119,6 +119,20 @@ namespace HommClone.World
                 }
             }
 
+            if (gdm.visitedLandmarks != null && gdm.visitedLandmarks.Count > 0)
+            {
+                for (int i = reg.Landmarks.Count - 1; i >= 0; i--)
+                {
+                    var lm = reg.Landmarks[i];
+                    if (lm != null && lm.LandmarkType == WorldLandmarkType.Campfire &&
+                        gdm.IsLandmarkVisited(WorldAdventureLandmark.GetVisitKey(WorldLandmarkType.Campfire, lm.GridPosition, 0, gdm.currentWeek)))
+                    {
+                        lm.gameObject.SetActive(false);
+                        Destroy(lm.gameObject);
+                    }
+                }
+            }
+
             if (gdm.defeatedMonsters != null && gdm.defeatedMonsters.Count > 0)
             {
                 for (int i = reg.Monsters.Count - 1; i >= 0; i--)
@@ -284,6 +298,7 @@ namespace HommClone.World
                 gdm.collectedChests.Clear();
                 gdm.collectedPickables.Clear();
                 gdm.collectedArtifacts.Clear();
+                gdm.visitedLandmarks.Clear();
                 gdm.defeatedMonsters.Clear();
                 gdm.cachedMapBlueprint = null;
                 gdm.pendingCustomBlueprint = null;
@@ -651,6 +666,22 @@ namespace HommClone.World
                         var art = artObj.AddComponent<WorldArtifactPickable>();
                         art.Initialize(e.artifactId, pos);
                         reg.RegisterArtifact(art);
+                        break;
+                    }
+
+                    case BlueprintEntityKind.AdventureLandmark:
+                    {
+                        if (preserveExistingState && gdm != null && e.landmarkType == WorldLandmarkType.Campfire &&
+                            gdm.IsLandmarkVisited(WorldAdventureLandmark.GetVisitKey(WorldLandmarkType.Campfire, pos, 0, gdm.currentWeek)))
+                        {
+                            break;
+                        }
+                        Transform targetCat = e.landmarkType == WorldLandmarkType.Campfire ? chestCat : dwCat;
+                        GameObject lmObj = new GameObject($"Landmark_{e.landmarkType} [X:{pos.x}, Y:{pos.y}]");
+                        lmObj.transform.SetParent(targetCat, false);
+                        var lm = lmObj.AddComponent<WorldAdventureLandmark>();
+                        lm.Initialize(e.landmarkType, pos, e.amount, e.resourceType, e.secondaryAmount);
+                        reg.RegisterLandmark(lm);
                         break;
                     }
                 }
@@ -1231,6 +1262,9 @@ namespace HommClone.World
 
             foreach (var art in FindObjectsByType<WorldArtifactPickable>(FindObjectsSortMode.None))
                 if (art.transform.parent == null || !art.transform.IsChildOf(transform)) { art.gameObject.SetActive(false); if (Application.isPlaying) Destroy(art.gameObject); else DestroyImmediate(art.gameObject); }
+
+            foreach (var lm in FindObjectsByType<WorldAdventureLandmark>(FindObjectsSortMode.None))
+                if (lm.transform.parent == null || !lm.transform.IsChildOf(transform)) { lm.gameObject.SetActive(false); if (Application.isPlaying) Destroy(lm.gameObject); else DestroyImmediate(lm.gameObject); }
 
             foreach (var mon in FindObjectsByType<WorldMonsterStack>(FindObjectsSortMode.None))
                 if (mon.transform.parent == null || !mon.transform.IsChildOf(transform)) { mon.gameObject.SetActive(false); if (Application.isPlaying) Destroy(mon.gameObject); else DestroyImmediate(mon.gameObject); }
