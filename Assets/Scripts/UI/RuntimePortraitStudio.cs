@@ -601,6 +601,10 @@ namespace HommClone.UI
                             n.IndexOf("Tube", StringComparison.OrdinalIgnoreCase) >= 0 ||
                             n.IndexOf("Crossbow", StringComparison.OrdinalIgnoreCase) >= 0 ||
                             n.IndexOf("Dagger", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            n.IndexOf("Hammer", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            n.IndexOf("Harpoon", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            n.IndexOf("ScorpTail", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            n.IndexOf("Venom", StringComparison.OrdinalIgnoreCase) >= 0 ||
                             n.IndexOf("Dais", StringComparison.OrdinalIgnoreCase) >= 0)
                         {
                             continue;

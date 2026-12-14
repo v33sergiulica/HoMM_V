@@ -200,44 +200,57 @@ namespace HommClone.Creatures
             Material accentMat = (rank == 0) ? MatAcadSkyBlue : (rank == 1 ? MatAcadCobaltBlue : MatAcadMidnightBlue);
             Material glowMat = (rank == 0) ? MatAcadElectricBlue : (rank == 1 ? MatAcadElectricBlue : MatAcadCyanGlow);
 
-            // Heavy blocky articulated mechanical legs grounded at Y = 0
-            AddPart(p, "FootL", GetBox(), new Vector3(-0.17f, 0.07f, 0.03f), Vector3.zero, new Vector3(0.18f, 0.14f, 0.24f), bodyMat);
-            AddPart(p, "FootR", GetBox(), new Vector3(0.17f, 0.07f, 0.03f), Vector3.zero, new Vector3(0.18f, 0.14f, 0.24f), bodyMat);
-            AddPart(p, "LegL", GetBox(), new Vector3(-0.17f, 0.34f, 0f), Vector3.zero, new Vector3(0.16f, 0.42f, 0.18f), bodyMat);
-            AddPart(p, "LegR", GetBox(), new Vector3(0.17f, 0.34f, 0f), Vector3.zero, new Vector3(0.16f, 0.42f, 0.18f), bodyMat);
-            AddPart(p, "WaistJoint", GetCyl6(), new Vector3(0f, 0.56f, 0f), Vector3.zero, new Vector3(0.36f, 0.16f, 0.30f), jointMat);
-            AddPart(p, "WaistTabard", GetBox(), new Vector3(0f, 0.46f, 0.16f), Vector3.zero, new Vector3(0.22f, 0.26f, 0.05f), accentMat);
+            // Sleek, human-proportioned metallic automaton legs grounded at Y = 0
+            AddPart(p, "FootL", GetWedge(), new Vector3(-0.14f, 0.055f, 0.04f), new Vector3(0f, 180f, 0f), new Vector3(0.14f, 0.11f, 0.22f), jointMat);
+            AddPart(p, "FootR", GetWedge(), new Vector3(0.14f, 0.055f, 0.04f), new Vector3(0f, 180f, 0f), new Vector3(0.14f, 0.11f, 0.22f), jointMat);
+            AddPart(p, "CalfL", GetCyl8(), new Vector3(-0.14f, 0.24f, 0f), new Vector3(-4f, 0f, 0f), new Vector3(0.125f, 0.30f, 0.135f), bodyMat);
+            AddPart(p, "CalfR", GetCyl8(), new Vector3(0.14f, 0.24f, 0f), new Vector3(-4f, 0f, 0f), new Vector3(0.125f, 0.30f, 0.135f), bodyMat);
+            AddPart(p, "KneeL", GetLowSphere(), new Vector3(-0.14f, 0.40f, 0.02f), Vector3.zero, new Vector3(0.135f, 0.12f, 0.14f), jointMat);
+            AddPart(p, "KneeR", GetLowSphere(), new Vector3(0.14f, 0.40f, 0.02f), Vector3.zero, new Vector3(0.135f, 0.12f, 0.14f), jointMat);
+            AddPart(p, "ThighL", GetCyl8(), new Vector3(-0.135f, 0.54f, 0f), new Vector3(4f, 0f, -2f), new Vector3(0.145f, 0.28f, 0.155f), bodyMat);
+            AddPart(p, "ThighR", GetCyl8(), new Vector3(0.135f, 0.54f, 0f), new Vector3(4f, 0f, 2f), new Vector3(0.145f, 0.28f, 0.155f), bodyMat);
 
-            // Broad riveted automaton torso & thick mechanical arms/fists
-            AddPart(p, "Torso", GetBox(), new Vector3(0f, 0.88f, 0f), Vector3.zero, new Vector3(0.58f, 0.50f, 0.38f), bodyMat);
-            AddPart(p, "ChestBand", GetBox(), new Vector3(0f, 0.88f, 0.19f), Vector3.zero, new Vector3(0.46f, 0.12f, 0.05f), jointMat);
-            AddPart(p, "PauldronL", GetBox(), new Vector3(-0.38f, 1.06f, 0f), new Vector3(0f, 0f, 14f), new Vector3(0.24f, 0.22f, 0.32f), bodyMat);
-            AddPart(p, "PauldronR", GetBox(), new Vector3(0.38f, 1.06f, 0f), new Vector3(0f, 0f, -14f), new Vector3(0.24f, 0.22f, 0.32f), bodyMat);
-            AddPart(p, "ArmL", GetBox(), new Vector3(-0.40f, 0.78f, 0.06f), new Vector3(14f, 0f, 8f), new Vector3(0.17f, 0.42f, 0.18f), bodyMat);
-            AddPart(p, "ArmR", GetBox(), new Vector3(0.40f, 0.78f, 0.06f), new Vector3(14f, 0f, -8f), new Vector3(0.17f, 0.42f, 0.18f), bodyMat);
-            AddPart(p, "FistL", GetBox(), new Vector3(-0.43f, 0.54f, 0.12f), Vector3.zero, new Vector3(0.20f, 0.18f, 0.20f), jointMat);
-            AddPart(p, "FistR", GetBox(), new Vector3(0.43f, 0.54f, 0.12f), Vector3.zero, new Vector3(0.20f, 0.18f, 0.20f), jointMat);
+            // Tapered athletic pelvis, waist & V-tapered metallic torso
+            AddPart(p, "Pelvis", GetCyl8(), new Vector3(0f, 0.67f, 0f), Vector3.zero, new Vector3(0.32f, 0.14f, 0.24f), jointMat);
+            AddPart(p, "WaistTabard", GetWedge(), new Vector3(0f, 0.54f, 0.13f), new Vector3(180f, 0f, 0f), new Vector3(0.18f, 0.26f, 0.05f), accentMat);
+            AddPart(p, "Abdomen", GetCyl8(), new Vector3(0f, 0.79f, 0f), Vector3.zero, new Vector3(0.30f, 0.20f, 0.23f), bodyMat);
+            AddPart(p, "Torso", GetFrustum6(), new Vector3(0f, 1.12f, 0.01f), new Vector3(180f, 0f, 0f), new Vector3(0.48f, 0.36f, 0.32f), bodyMat);
+            AddPart(p, "ChestSculpt", GetLowSphere(), new Vector3(0f, 0.99f, 0.06f), Vector3.zero, new Vector3(0.42f, 0.26f, 0.24f), bodyMat);
+            AddPart(p, "CollarRim", GetRing(), new Vector3(0f, 1.13f, 0.01f), Vector3.zero, new Vector3(0.28f, 0.28f, 0.28f), jointMat);
 
-            // Domed/crested metal automaton Head + glowing visor eyes
-            Vector3 headPos = new Vector3(0f, 1.24f, 0.02f);
-            AddPart(p, "Head", GetCyl8(), headPos, Vector3.zero, new Vector3(0.26f, 0.24f, 0.26f), bodyMat);
-            AddPart(p, "HeadDome", GetLowSphere(), headPos + new Vector3(0f, 0.11f, 0f), Vector3.zero, new Vector3(0.25f, 0.14f, 0.25f), jointMat);
-            AddPart(p, "EyeL", GetBox(), headPos + new Vector3(-0.055f, 0.02f, 0.13f), Vector3.zero, new Vector3(0.065f, 0.036f, 0.03f), glowMat);
-            AddPart(p, "EyeR", GetBox(), headPos + new Vector3(0.055f, 0.02f, 0.13f), Vector3.zero, new Vector3(0.065f, 0.036f, 0.03f), glowMat);
+            // Rounded sculpted deltoids, upper arms, forearms & clenched fists
+            AddPart(p, "PauldronL", GetLowSphere(), new Vector3(-0.30f, 1.07f, 0.01f), Vector3.zero, new Vector3(0.20f, 0.19f, 0.22f), bodyMat);
+            AddPart(p, "PauldronR", GetLowSphere(), new Vector3(0.30f, 1.07f, 0.01f), Vector3.zero, new Vector3(0.20f, 0.19f, 0.22f), bodyMat);
+            AddPart(p, "UpperArmL", GetCyl8(), new Vector3(-0.32f, 0.91f, 0.02f), new Vector3(8f, 0f, 10f), new Vector3(0.12f, 0.24f, 0.125f), bodyMat);
+            AddPart(p, "UpperArmR", GetCyl8(), new Vector3(0.32f, 0.91f, 0.02f), new Vector3(8f, 0f, -10f), new Vector3(0.12f, 0.24f, 0.125f), bodyMat);
+            AddPart(p, "ElbowL", GetLowSphere(), new Vector3(-0.34f, 0.79f, 0.04f), Vector3.zero, new Vector3(0.115f, 0.11f, 0.115f), jointMat);
+            AddPart(p, "ElbowR", GetLowSphere(), new Vector3(0.34f, 0.79f, 0.04f), Vector3.zero, new Vector3(0.115f, 0.11f, 0.115f), jointMat);
+            AddPart(p, "ForearmL", GetCyl8(), new Vector3(-0.35f, 0.67f, 0.10f), new Vector3(26f, 0f, 4f), new Vector3(0.115f, 0.24f, 0.12f), bodyMat);
+            AddPart(p, "ForearmR", GetCyl8(), new Vector3(0.35f, 0.67f, 0.10f), new Vector3(26f, 0f, -4f), new Vector3(0.115f, 0.24f, 0.12f), bodyMat);
+            AddPart(p, "FistL", GetLowSphere(), new Vector3(-0.36f, 0.56f, 0.16f), Vector3.zero, new Vector3(0.135f, 0.13f, 0.145f), jointMat);
+            AddPart(p, "FistR", GetLowSphere(), new Vector3(0.36f, 0.56f, 0.16f), Vector3.zero, new Vector3(0.135f, 0.13f, 0.145f), jointMat);
 
-            if (rank == 1) // Steel Golem: crested gold helmet fin & polished gold shoulder bands
+            // Proportional humanoid sculpted metal Head + brow visor + glowing eyes
+            Vector3 headPos = new Vector3(0f, 1.27f, 0.02f);
+            AddPart(p, "Head", GetLowSphere(), headPos, Vector3.zero, new Vector3(0.21f, 0.25f, 0.22f), bodyMat);
+            AddPart(p, "JawPlate", GetWedge(), headPos + new Vector3(0f, -0.07f, 0.05f), new Vector3(180f, 0f, 0f), new Vector3(0.14f, 0.10f, 0.14f), jointMat);
+            AddPart(p, "BrowPlate", GetBox(), headPos + new Vector3(0f, 0.06f, 0.06f), new Vector3(12f, 0f, 0f), new Vector3(0.19f, 0.055f, 0.12f), jointMat);
+            AddPart(p, "EyeL", GetOcta(), headPos + new Vector3(-0.048f, 0.015f, 0.105f), Vector3.zero, new Vector3(0.044f, 0.032f, 0.030f), glowMat);
+            AddPart(p, "EyeR", GetOcta(), headPos + new Vector3(0.048f, 0.015f, 0.105f), Vector3.zero, new Vector3(0.044f, 0.032f, 0.030f), glowMat);
+
+            if (rank == 1) // Steel Golem: crested gold helmet fin & polished gold deltoid bands
             {
-                AddPart(p, "SteelCrest", GetWedge(), headPos + new Vector3(0f, 0.20f, 0f), Vector3.zero, new Vector3(0.06f, 0.16f, 0.24f), MatGold);
-                AddPart(p, "PauldronTrimL", GetBox(), new Vector3(-0.38f, 1.16f, 0f), new Vector3(0f, 0f, 14f), new Vector3(0.26f, 0.05f, 0.34f), MatGold);
-                AddPart(p, "PauldronTrimR", GetBox(), new Vector3(0.38f, 1.16f, 0f), new Vector3(0f, 0f, -14f), new Vector3(0.26f, 0.05f, 0.34f), MatGold);
+                AddPart(p, "SteelCrest", GetWedge(), headPos + new Vector3(0f, 0.16f, -0.01f), new Vector3(-8f, 0f, 0f), new Vector3(0.055f, 0.15f, 0.22f), MatGold);
+                AddPart(p, "PauldronTrimL", GetRing(), new Vector3(-0.30f, 1.07f, 0.01f), new Vector3(0f, 0f, 24f), new Vector3(0.22f, 0.22f, 0.22f), MatGold);
+                AddPart(p, "PauldronTrimR", GetRing(), new Vector3(0.30f, 1.07f, 0.01f), new Vector3(0f, 0f, -24f), new Vector3(0.22f, 0.22f, 0.22f), MatGold);
                 return 1.50f;
             }
             if (rank == 2) // Magnetic Golem: glowing cyan magnetic chest core + floating magnetic shoulder rings/arcs
             {
-                AddPart(p, "MagCore", GetOcta(), new Vector3(0f, 0.88f, 0.22f), Vector3.zero, new Vector3(0.20f, 0.24f, 0.12f), MatAcadCyanGlow);
-                AddPart(p, "MagCoreRing", GetRing(), new Vector3(0f, 0.88f, 0.21f), new Vector3(90f, 0f, 0f), new Vector3(0.28f, 0.28f, 0.28f), MatAcadMidnightBlue);
-                AddPart(p, "MagArcL", GetRing(), new Vector3(-0.42f, 1.24f, 0f), new Vector3(24f, 0f, 34f), new Vector3(0.28f, 0.28f, 0.28f), MatAcadCyanGlow);
-                AddPart(p, "MagArcR", GetRing(), new Vector3(0.42f, 1.24f, 0f), new Vector3(24f, 0f, -34f), new Vector3(0.28f, 0.28f, 0.28f), MatAcadCyanGlow);
+                AddPart(p, "MagCore", GetOcta(), new Vector3(0f, 0.99f, 0.18f), Vector3.zero, new Vector3(0.17f, 0.21f, 0.10f), MatAcadCyanGlow);
+                AddPart(p, "MagCoreRing", GetRing(), new Vector3(0f, 0.99f, 0.17f), new Vector3(90f, 0f, 0f), new Vector3(0.24f, 0.24f, 0.24f), MatAcadMidnightBlue);
+                AddPart(p, "MagArcL", GetRing(), new Vector3(-0.34f, 1.21f, 0.01f), new Vector3(24f, 0f, 32f), new Vector3(0.25f, 0.25f, 0.25f), MatAcadCyanGlow);
+                AddPart(p, "MagArcR", GetRing(), new Vector3(0.34f, 1.21f, 0.01f), new Vector3(24f, 0f, -32f), new Vector3(0.25f, 0.25f, 0.25f), MatAcadCyanGlow);
                 return 1.52f;
             }
 
@@ -471,19 +484,21 @@ namespace HommClone.Creatures
             AddPart(p, "EyeL", GetOcta(), headPos + new Vector3(-0.07f, 0.02f, 0.14f), Vector3.zero, new Vector3(0.055f, 0.044f, 0.044f), glowMat);
             AddPart(p, "EyeR", GetOcta(), headPos + new Vector3(0.07f, 0.02f, 0.14f), Vector3.zero, new Vector3(0.055f, 0.044f, 0.044f), glowMat);
 
-            if (rank == 0) // Colossus: heavy crushing melee gauntlets
+            // Powerful clenched gauntlets/fists on all 3 variants (bare-handed, zero held weapons)
+            AddPart(p, "GauntletL", GetLowSphere(), new Vector3(-0.58f, 0.84f, 0.18f), Vector3.zero, new Vector3(0.24f, 0.22f, 0.24f), trimMat);
+            AddPart(p, "GauntletR", GetLowSphere(), new Vector3(0.58f, 0.88f, 0.26f), Vector3.zero, new Vector3(0.24f, 0.22f, 0.24f), trimMat);
+
+            if (rank == 0) // Colossus: heavy crushing bare melee gauntlets
             {
-                AddPart(p, "GauntletL", GetBox(), new Vector3(-0.58f, 0.84f, 0.18f), Vector3.zero, new Vector3(0.26f, 0.24f, 0.26f), trimMat);
-                AddPart(p, "GauntletR", GetBox(), new Vector3(0.58f, 0.88f, 0.26f), Vector3.zero, new Vector3(0.26f, 0.24f, 0.26f), trimMat);
                 return 2.08f;
             }
 
-            // Titan (B) & Storm Titan (C): crackling jagged lightning spear/bolt held aloft in right hand
-            Material boltMat = (rank == 2) ? MatAcadCyanGlow : MatAcadElectricBlue;
-            AddPart(p, "LightningBolt1", GetBox(), new Vector3(0.60f, 1.06f, 0.34f), new Vector3(14f, 0f, -18f), new Vector3(0.08f, 0.56f, 0.08f), boltMat);
-            AddPart(p, "LightningBolt2", GetBox(), new Vector3(0.54f, 1.46f, 0.42f), new Vector3(10f, 0f, 22f), new Vector3(0.08f, 0.44f, 0.08f), boltMat);
-            AddPart(p, "LightningBolt3", GetCone6(), new Vector3(0.62f, 1.76f, 0.48f), new Vector3(12f, 0f, -14f), new Vector3(0.11f, 0.46f, 0.11f), boltMat);
-            AddPart(p, "LightningCore", GetOcta(), new Vector3(0.58f, 1.02f, 0.32f), Vector3.zero, new Vector3(0.18f, 0.18f, 0.18f), boltMat);
+            // Titan (B) & Storm Titan (C): bare-handed with glowing forearm energy rings and charged palm cores
+            Material energyMat = (rank == 2) ? MatAcadCyanGlow : MatAcadElectricBlue;
+            AddPart(p, "ForearmEnergyRingL", GetRing(), new Vector3(-0.56f, 0.96f, 0.14f), new Vector3(20f, 0f, 14f), new Vector3(0.30f, 0.30f, 0.30f), energyMat);
+            AddPart(p, "ForearmEnergyRingR", GetRing(), new Vector3(0.56f, 1.00f, 0.22f), new Vector3(34f, 0f, -14f), new Vector3(0.30f, 0.30f, 0.30f), energyMat);
+            AddPart(p, "PalmChargeL", GetOcta(), new Vector3(-0.58f, 0.84f, 0.30f), Vector3.zero, new Vector3(0.13f, 0.13f, 0.13f), energyMat);
+            AddPart(p, "PalmChargeR", GetOcta(), new Vector3(0.58f, 0.88f, 0.38f), Vector3.zero, new Vector3(0.15f, 0.15f, 0.15f), energyMat);
 
             if (rank == 2) // Storm Titan: electric-cyan shoulder storm arcs + glowing storm chest sigil
             {
@@ -492,7 +507,7 @@ namespace HommClone.Creatures
                 AddPart(p, "StormChestSigil", GetOcta(), new Vector3(0f, 1.26f, 0.26f), Vector3.zero, new Vector3(0.18f, 0.24f, 0.08f), MatAcadCyanGlow);
             }
 
-            return 2.16f;
+            return 2.12f;
         }
     }
 }

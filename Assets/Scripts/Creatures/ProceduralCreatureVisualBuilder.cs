@@ -124,6 +124,13 @@ namespace HommClone.Creatures
                 case Faction.Academy:
                     visualHeight = BuildAcademyCreature(parent, tier, rank);
                     return true;
+
+                case Faction.Fortress:
+                    visualHeight = BuildFortressCreature(parent, tier, rank);
+                    return true;
+
+                case Faction.Neutrals:
+                    return TryBuildNeutralCreature(data, parent, out visualHeight);
             }
 
             return false;
@@ -1278,6 +1285,57 @@ namespace HommClone.Creatures
                     AddPart(p, $"{prefix}BladeB", GetWedge(), headPos + rot * new Vector3(0f, 0f, -0.16f * headScale), eulerRot + new Vector3(-90f, 0f, 0f), new Vector3(0.06f * headScale, 0.26f * headScale, 0.30f * headScale), bladeMat);
                 }
                 AddPart(p, $"{prefix}TopSpike", GetCone6(), headPos + rot * new Vector3(0f, 0.12f * headScale, 0f), eulerRot, new Vector3(0.08f * headScale, 0.20f * headScale, 0.08f * headScale), trimMat);
+            }
+        }
+
+        /// <summary>
+        /// Builds a medieval round shield (flat 8-sided disc + metallic outer rim + raised center boss)
+        /// facing along the local +Z axis of eulerRot.
+        /// </summary>
+        private static void AddRoundShield(
+            Transform p,
+            string prefix,
+            Vector3 pos,
+            Vector3 eulerRot,
+            float diameter,
+            Material faceMat,
+            Material rimMat,
+            Material bossMat)
+        {
+            Quaternion rot = Quaternion.Euler(eulerRot);
+            Vector3 discEuler = (rot * Quaternion.Euler(90f, 0f, 0f)).eulerAngles;
+
+            AddPart(p, $"{prefix}Disc", GetCyl8(), pos, discEuler, new Vector3(diameter, 0.045f, diameter), faceMat);
+            if (rimMat != null)
+            {
+                AddPart(p, $"{prefix}Rim", GetRing(), pos + rot * new Vector3(0f, 0f, 0.012f), discEuler, new Vector3(diameter * 1.02f, diameter * 1.02f, diameter * 1.02f), rimMat);
+            }
+            if (bossMat != null)
+            {
+                AddPart(p, $"{prefix}Boss", GetLowSphere(), pos + rot * new Vector3(0f, 0f, 0.036f), eulerRot, new Vector3(diameter * 0.30f, diameter * 0.30f, 0.09f), bossMat);
+            }
+        }
+
+        /// <summary>
+        /// Builds a rich multi-layered sculpted dwarven beard (mustache/cheeks, full braided cascade, and optional clasp)
+        /// anchored cleanly below headPos.
+        /// </summary>
+        private static void AddDwarfBeard(
+            Transform p,
+            Vector3 headPos,
+            float width,
+            float length,
+            Material beardMat,
+            Material claspMat = null)
+        {
+            AddPart(p, "BeardMustache", GetBox(), headPos + new Vector3(0f, -0.055f, 0.095f), new Vector3(8f, 0f, 0f), new Vector3(width * 1.05f, 0.065f, 0.08f), beardMat);
+            AddPart(p, "BeardMain", GetWedge(), headPos + new Vector3(0f, -0.07f - length * 0.45f, 0.085f), new Vector3(172f, 0f, 0f), new Vector3(width, length, 0.11f), beardMat);
+            AddPart(p, "BeardSideL", GetCone6(), headPos + new Vector3(-width * 0.32f, -0.06f, 0.065f), new Vector3(168f, 0f, 12f), new Vector3(width * 0.36f, length * 0.72f, 0.08f), beardMat);
+            AddPart(p, "BeardSideR", GetCone6(), headPos + new Vector3(width * 0.32f, -0.06f, 0.065f), new Vector3(168f, 0f, -12f), new Vector3(width * 0.36f, length * 0.72f, 0.08f), beardMat);
+
+            if (claspMat != null)
+            {
+                AddPart(p, "BeardClasp", GetBox(), headPos + new Vector3(0f, -0.07f - length * 0.56f, 0.115f), new Vector3(10f, 0f, 0f), new Vector3(width * 0.48f, 0.048f, 0.065f), claspMat);
             }
         }
 
