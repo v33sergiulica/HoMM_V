@@ -111,6 +111,39 @@ namespace HommClone.UI
             private set => _hoveredTimelineStack = value;
         }
 
+        // Phase 6D: Open Parchment Grimoire Spellbook State & Static Procedural Sprites
+        private int _spellBookPageIndex = 0;
+        private string _hoveredSpellTooltipContent = null;
+        private static Sprite _grimoireCoverSprite;
+        private static Sprite _grimoireSpineSprite;
+        private static Sprite _grimoireLeftPageSprite;
+        private static Sprite _grimoireRightPageSprite;
+        private static Sprite _grimoireManaBookmarkSprite;
+        private static Sprite _grimoireCloseBtnSprite;
+        private static readonly Dictionary<string, Sprite> _grimoireRibbonCache = new Dictionary<string, Sprite>();
+        private static readonly Dictionary<string, Sprite> _proceduralSpellIconCache = new Dictionary<string, Sprite>();
+
+        public bool IsSpellBookOpen => _spellBookPanel != null && _spellBookPanel.activeSelf;
+
+        private void Update()
+        {
+            if (IsSpellBookOpen)
+            {
+                if (UnityEngine.InputSystem.Keyboard.current != null &&
+                    UnityEngine.InputSystem.Keyboard.current.escapeKey.wasPressedThisFrame)
+                {
+                    HideSpellBook();
+                    return;
+                }
+
+                if (!string.IsNullOrEmpty(_hoveredSpellTooltipContent) &&
+                    UnityEngine.InputSystem.Mouse.current != null)
+                {
+                    ShowHoverTooltip(UnityEngine.InputSystem.Mouse.current.position.ReadValue(), _hoveredSpellTooltipContent);
+                }
+            }
+        }
+
         private void Awake()
         {
             _activeInstance = this;
@@ -276,10 +309,11 @@ namespace HommClone.UI
             }
 
             if (_canvasObj != null) _canvasObj.SetActive(true);
-            if (_bottomCommandDock != null) _bottomCommandDock.SetActive(true);
-            if (_bottomRightActionDock != null) _bottomRightActionDock.SetActive(true);
-            if (_combatLogBar != null) _combatLogBar.SetActive(true);
-            if (_topBannerObj != null) _topBannerObj.SetActive(true);
+            bool spellBookOpen = IsSpellBookOpen;
+            if (_bottomCommandDock != null) _bottomCommandDock.SetActive(!spellBookOpen);
+            if (_bottomRightActionDock != null) _bottomRightActionDock.SetActive(!spellBookOpen);
+            if (_combatLogBar != null) _combatLogBar.SetActive(!spellBookOpen);
+            if (_topBannerObj != null) _topBannerObj.SetActive(!spellBookOpen);
 
             if (_turnManager == null) return;
 
@@ -1492,7 +1526,7 @@ namespace HommClone.UI
             if (_autoCombatDock == null) return;
 
             var aiManager = FindFirstObjectByType<AI.BattleAIManager>();
-            bool showAuto = !isBattleOver && aiManager != null && aiManager.IsAutoCombatAllowed();
+            bool showAuto = !isBattleOver && !IsSpellBookOpen && aiManager != null && aiManager.IsAutoCombatAllowed();
             _autoCombatDock.SetActive(showAuto);
 
             if (!showAuto) return;
@@ -2321,23 +2355,44 @@ namespace HommClone.UI
             }
             else
             {
+                _spellBookPageIndex = 0;
                 ShowSpellBook();
             }
         }
 
         public void HideSpellBook()
         {
+            bool wasOpen = _spellBookPanel != null && _spellBookPanel.activeSelf;
+            _hoveredSpellTooltipContent = null;
             if (_spellBookPanel != null)
             {
                 _spellBookPanel.SetActive(false);
             }
+            HideHoverTooltip();
+            if (wasOpen)
+            {
+                RefreshUI();
+            }
         }
 
-        private int _selectedSpellTab = 0; // 0 = ALL, 1 = LIGHT, 2 = DARK, 3 = DESTRUCTIVE
+        private void SuppressCombatHudForSpellBook()
+        {
+            _hoveredSpellTooltipContent = null;
+            HideHoverTooltip();
+            HideUnitInfoPanel();
+            SetCombatLogExpanded(false);
+            if (_bottomCommandDock != null) _bottomCommandDock.SetActive(false);
+            if (_bottomRightActionDock != null) _bottomRightActionDock.SetActive(false);
+            if (_combatLogBar != null) _combatLogBar.SetActive(false);
+            if (_autoCombatDock != null) _autoCombatDock.SetActive(false);
+            if (_topBannerObj != null) _topBannerObj.SetActive(false);
+        }
+
+        private int _selectedSpellTab = 0; // 0 = All, 1+ = school index from BuildOrderedSpellSchools()
 
         public void ShowSpellBook()
         {
-            if (_turnManager == null || _turnManager.ActiveUnit == null) return;
+            if (_turnManager == null || _turnManager.ActiveUnit == null || _canvasObj == null) return;
             Turns.ITimelineParticipant active = _turnManager.ActiveUnit;
 
             List<Spell> spells = null;
@@ -2361,31 +2416,30 @@ namespace HommClone.UI
 
             if (spells == null || spells.Count == 0 || maxMana == 0) return;
 
+            // 1. Create or reuse full-screen dimmed raycast-blocking backdrop above all HUD layers
             if (_spellBookPanel == null)
             {
-                _spellBookPanel = new GameObject("SpellBookPanel", typeof(RectTransform), typeof(Image), typeof(Shadow));
+                _spellBookPanel = new GameObject("SpellBookPanel", typeof(RectTransform), typeof(Image));
                 _spellBookPanel.transform.SetParent(_canvasObj.transform, false);
-                RectTransform rect = _spellBookPanel.GetComponent<RectTransform>();
-                rect.anchorMin = new Vector2(0.5f, 0.5f);
-                rect.anchorMax = new Vector2(0.5f, 0.5f);
-                rect.pivot = new Vector2(0.5f, 0.5f);
-                rect.anchoredPosition = Vector2.zero;
-                rect.localScale = Vector3.one;
-                rect.sizeDelta = new Vector2(640f, 500f);
-
-                MedievalUITheme.ApplyIronPanel(_spellBookPanel.GetComponent<Image>());
-                Shadow sh = _spellBookPanel.GetComponent<Shadow>();
-                sh.effectColor = new Color(0f, 0f, 0f, 0.90f);
-                sh.effectDistance = new Vector2(0f, -10f);
             }
             else
             {
-                RectTransform rect = _spellBookPanel.GetComponent<RectTransform>();
-                rect.sizeDelta = new Vector2(640f, 500f);
-                rect.localScale = Vector3.one;
+                Shadow legacyShadow = _spellBookPanel.GetComponent<Shadow>();
+                if (legacyShadow != null) Destroy(legacyShadow);
             }
 
+            RectTransform backdropRect = _spellBookPanel.GetComponent<RectTransform>();
+            StretchFull(backdropRect);
+            backdropRect.localScale = Vector3.one;
+
+            Image backdropImg = _spellBookPanel.GetComponent<Image>();
+            backdropImg.sprite = null;
+            backdropImg.type = Image.Type.Simple;
+            backdropImg.color = new Color(0f, 0f, 0f, 0.52f);
+            backdropImg.raycastTarget = true;
+
             _spellBookPanel.SetActive(true);
+            SuppressCombatHudForSpellBook();
             _spellBookPanel.transform.SetAsLastSibling();
 
             foreach (Transform child in _spellBookPanel.transform)
@@ -2393,372 +2447,1257 @@ namespace HommClone.UI
                 Destroy(child.gameObject);
             }
 
-            // 1. Crisp Header Bar: Left "Spellbook", Center-Right Mana Pill, Top-Right Wax Seal Close
-            GameObject headerObj = new GameObject("Header", typeof(RectTransform), typeof(TextMeshProUGUI));
-            headerObj.transform.SetParent(_spellBookPanel.transform, false);
-            RectTransform headerRect = headerObj.GetComponent<RectTransform>();
-            headerRect.anchorMin = new Vector2(0f, 1f);
-            headerRect.anchorMax = new Vector2(0f, 1f);
-            headerRect.pivot = new Vector2(0f, 1f);
-            headerRect.anchoredPosition = new Vector2(20f, -12f);
-            headerRect.sizeDelta = new Vector2(300f, 34f);
-
-            TextMeshProUGUI headerTxt = headerObj.GetComponent<TextMeshProUGUI>();
-            headerTxt.alignment = TextAlignmentOptions.MidlineLeft;
-            headerTxt.fontSize = 24f;
-            headerTxt.fontStyle = FontStyles.Bold;
-            headerTxt.color = MedievalUITheme.GoldHighlight;
-            headerTxt.raycastTarget = false;
-            headerTxt.text = "Spellbook";
-
-            GameObject manaPillObj = new GameObject("ManaPill", typeof(RectTransform), typeof(Image));
-            manaPillObj.transform.SetParent(_spellBookPanel.transform, false);
-            RectTransform mpRect = manaPillObj.GetComponent<RectTransform>();
-            mpRect.anchorMin = new Vector2(1f, 1f);
-            mpRect.anchorMax = new Vector2(1f, 1f);
-            mpRect.pivot = new Vector2(1f, 1f);
-            mpRect.anchoredPosition = new Vector2(-60f, -14f);
-            mpRect.sizeDelta = new Vector2(166f, 30f);
-            MedievalUITheme.ApplyInnerWell(manaPillObj.GetComponent<Image>());
-
-            GameObject mpTxtObj = new GameObject("ManaText", typeof(RectTransform), typeof(TextMeshProUGUI));
-            mpTxtObj.transform.SetParent(manaPillObj.transform, false);
-            StretchFull(mpTxtObj.GetComponent<RectTransform>());
-            TextMeshProUGUI mpTxt = mpTxtObj.GetComponent<TextMeshProUGUI>();
-            mpTxt.alignment = TextAlignmentOptions.Center;
-            mpTxt.fontSize = 15f;
-            mpTxt.color = MedievalUITheme.IvoryLight;
-            mpTxt.raycastTarget = false;
-            mpTxt.text = $"<color={MedievalUITheme.HexAzure}><b>MP: {currentMana} / {maxMana}</b></color>";
-
-            GameObject xBtnObj = new GameObject("CloseWaxSeal", typeof(RectTransform), typeof(Image), typeof(Button));
-            xBtnObj.transform.SetParent(_spellBookPanel.transform, false);
-            RectTransform xr = xBtnObj.GetComponent<RectTransform>();
-            xr.anchorMin = new Vector2(1f, 1f);
-            xr.anchorMax = new Vector2(1f, 1f);
-            xr.pivot = new Vector2(1f, 1f);
-            xr.anchoredPosition = new Vector2(-14f, -13f);
-            xr.sizeDelta = new Vector2(32f, 32f);
-            Button xBtn = xBtnObj.GetComponent<Button>();
-            MedievalUITheme.ApplyCloseButton(xBtn);
-            xBtn.onClick.AddListener(HideSpellBook);
-
-            // 2. Magic School Filter Tabs (600x32, four explicit 142x32 buttons, 10px spacing)
-            GameObject tabsObj = new GameObject("TabsContainer", typeof(RectTransform), typeof(HorizontalLayoutGroup));
-            tabsObj.transform.SetParent(_spellBookPanel.transform, false);
-            RectTransform tabsRect = tabsObj.GetComponent<RectTransform>();
-            tabsRect.anchorMin = new Vector2(0.5f, 1f);
-            tabsRect.anchorMax = new Vector2(0.5f, 1f);
-            tabsRect.pivot = new Vector2(0.5f, 1f);
-            tabsRect.anchoredPosition = new Vector2(0f, -56f);
-            tabsRect.sizeDelta = new Vector2(600f, 32f);
-
-            HorizontalLayoutGroup tabsLayout = tabsObj.GetComponent<HorizontalLayoutGroup>();
-            tabsLayout.spacing = 10f;
-            tabsLayout.childAlignment = TextAnchor.MiddleCenter;
-            tabsLayout.childControlWidth = false;
-            tabsLayout.childControlHeight = false;
-            tabsLayout.childForceExpandWidth = false;
-            tabsLayout.childForceExpandHeight = false;
-
-            string[] tabNames = new string[] { "ALL SPELLS", "LIGHT", "DARK", "DESTRUCTIVE" };
-            Color[] tabColors = new Color[]
+            // Build ordered school tabs: 0 = All, followed by every MagicSchool enum value
+            List<MagicSchool> orderedSchools = BuildOrderedSpellSchools();
+            int totalTabs = 1 + orderedSchools.Count;
+            if (_selectedSpellTab < 0 || _selectedSpellTab >= totalTabs)
             {
-                MedievalUITheme.IvoryLight,
-                MedievalUITheme.GoldHighlight,
-                new Color(0.80f, 0.56f, 1f),
-                new Color(1f, 0.46f, 0.40f)
-            };
-
-            for (int t = 0; t < tabNames.Length; t++)
-            {
-                int tabIdx = t;
-                GameObject tBtnObj = new GameObject($"Tab_{tabNames[t]}", typeof(RectTransform), typeof(Image), typeof(Button), typeof(LayoutElement));
-                tBtnObj.transform.SetParent(tabsObj.transform, false);
-                RectTransform tbRect = tBtnObj.GetComponent<RectTransform>();
-                tbRect.sizeDelta = new Vector2(142f, 32f);
-                LayoutElement tbLe = tBtnObj.GetComponent<LayoutElement>();
-                tbLe.minWidth = 142f;
-                tbLe.preferredWidth = 142f;
-                tbLe.minHeight = 32f;
-                tbLe.preferredHeight = 32f;
-
-                bool isSelected = (_selectedSpellTab == tabIdx);
-                Button tBtn = tBtnObj.GetComponent<Button>();
-
-                GameObject tLblObj = new GameObject("Label", typeof(RectTransform), typeof(TextMeshProUGUI));
-                tLblObj.transform.SetParent(tBtnObj.transform, false);
-                StretchFull(tLblObj.GetComponent<RectTransform>());
-                TextMeshProUGUI tLbl = tLblObj.GetComponent<TextMeshProUGUI>();
-                tLbl.alignment = TextAlignmentOptions.Center;
-                tLbl.fontSize = 13f;
-                tLbl.text = $"<b>{tabNames[t]}</b>";
-                tLbl.raycastTarget = false;
-
-                MedievalUITheme.ApplyIronButton(tBtn, tLbl, primaryAccent: isSelected);
-                tLbl.color = isSelected ? tabColors[t] : MedievalUITheme.IvoryMuted;
-
-                tBtn.onClick.AddListener(() =>
-                {
-                    _selectedSpellTab = tabIdx;
-                    ShowSpellBook();
-                });
+                _selectedSpellTab = 0;
             }
 
-            // 3. Recessed Spells Grid Well (600x344, scrollable 2-column grid of crisp 280x96 cards)
-            GameObject wellObj = new GameObject("SpellsWell", typeof(RectTransform), typeof(Image), typeof(ScrollRect));
-            wellObj.transform.SetParent(_spellBookPanel.transform, false);
-            RectTransform wellRect = wellObj.GetComponent<RectTransform>();
-            wellRect.anchorMin = new Vector2(0.5f, 1f);
-            wellRect.anchorMax = new Vector2(0.5f, 1f);
-            wellRect.pivot = new Vector2(0.5f, 1f);
-            wellRect.anchoredPosition = new Vector2(0f, -96f);
-            wellRect.sizeDelta = new Vector2(600f, 344f);
-            MedievalUITheme.ApplyInnerWell(wellObj.GetComponent<Image>());
-
-            GameObject viewportObj = new GameObject("Viewport", typeof(RectTransform), typeof(RectMask2D));
-            viewportObj.transform.SetParent(wellObj.transform, false);
-            RectTransform vpRect = viewportObj.GetComponent<RectTransform>();
-            vpRect.anchorMin = Vector2.zero;
-            vpRect.anchorMax = Vector2.one;
-            vpRect.offsetMin = new Vector2(4f, 4f);
-            vpRect.offsetMax = new Vector2(-4f, -4f);
-
-            GameObject gridObj = new GameObject("SpellsGrid", typeof(RectTransform), typeof(GridLayoutGroup), typeof(ContentSizeFitter));
-            gridObj.transform.SetParent(viewportObj.transform, false);
-            RectTransform gridRect = gridObj.GetComponent<RectTransform>();
-            gridRect.anchorMin = new Vector2(0f, 1f);
-            gridRect.anchorMax = new Vector2(1f, 1f);
-            gridRect.pivot = new Vector2(0.5f, 1f);
-            gridRect.anchoredPosition = Vector2.zero;
-            gridRect.sizeDelta = new Vector2(0f, 336f);
-
-            GridLayoutGroup grid = gridObj.GetComponent<GridLayoutGroup>();
-            grid.padding = new RectOffset(10, 10, 10, 10);
-            grid.cellSize = new Vector2(280f, 96f);
-            grid.spacing = new Vector2(12f, 12f);
-            grid.startAxis = GridLayoutGroup.Axis.Horizontal;
-            grid.constraint = GridLayoutGroup.Constraint.FixedColumnCount;
-            grid.constraintCount = 2;
-
-            ContentSizeFitter gridFitter = gridObj.GetComponent<ContentSizeFitter>();
-            gridFitter.horizontalFit = ContentSizeFitter.FitMode.Unconstrained;
-            gridFitter.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
-
-            ScrollRect spellScroll = wellObj.GetComponent<ScrollRect>();
-            spellScroll.viewport = vpRect;
-            spellScroll.content = gridRect;
-            spellScroll.horizontal = false;
-            spellScroll.vertical = true;
-            spellScroll.movementType = ScrollRect.MovementType.Clamped;
-            spellScroll.scrollSensitivity = 24f;
-
+            // Filter spells by selected school tab
             List<Spell> filteredSpells = new List<Spell>();
-            foreach (var s in spells)
+            for (int i = 0; i < spells.Count; i++)
             {
+                Spell s = spells[i];
                 if (s == null) continue;
-                if (_selectedSpellTab == 0) filteredSpells.Add(s);
-                else if (_selectedSpellTab == 1 && s.School == MagicSchool.Light) filteredSpells.Add(s);
-                else if (_selectedSpellTab == 2 && s.School == MagicSchool.Dark) filteredSpells.Add(s);
-                else if (_selectedSpellTab == 3 && s.School == MagicSchool.Destructive) filteredSpells.Add(s);
+                if (_selectedSpellTab == 0 || s.School == orderedSchools[_selectedSpellTab - 1])
+                {
+                    filteredSpells.Add(s);
+                }
             }
+
+            const int spellsPerSpread = 6;
+            int totalPages = Mathf.Max(1, Mathf.CeilToInt(filteredSpells.Count / (float)spellsPerSpread));
+            _spellBookPageIndex = Mathf.Clamp(_spellBookPageIndex, 0, totalPages - 1);
+
+            // 2. Centered Spacious Open-Book Container (1260 x 760 at (0, 26))
+            GameObject bookRoot = new GameObject("GrimoireBook", typeof(RectTransform));
+            bookRoot.transform.SetParent(_spellBookPanel.transform, false);
+            RectTransform bookRect = bookRoot.GetComponent<RectTransform>();
+            bookRect.anchorMin = new Vector2(0.5f, 0.5f);
+            bookRect.anchorMax = new Vector2(0.5f, 0.5f);
+            bookRect.pivot = new Vector2(0.5f, 0.5f);
+            bookRect.anchoredPosition = new Vector2(0f, 26f);
+            bookRect.localScale = Vector3.one;
+            bookRect.sizeDelta = new Vector2(1260f, 760f);
+
+            // 3. Hanging Mana Bookmark tucked underneath the book (154 x 96, slightly left of center spine)
+            BuildGrimoireManaBookmark(bookRoot.transform, currentMana, maxMana);
+
+            // 4. Right-Edge Protruding School Ribbon Bookmark Tabs (placed behind cover rim so left edge tucks cleanly)
+            BuildGrimoireRightRibbonTabs(bookRoot.transform, orderedSchools);
+
+            // 5. Leather-Bound Book Cover Frame with Iron Corner Brackets (1260 x 760)
+            GameObject coverObj = new GameObject("BookCover", typeof(RectTransform), typeof(Image), typeof(Shadow));
+            coverObj.transform.SetParent(bookRoot.transform, false);
+            RectTransform coverRect = coverObj.GetComponent<RectTransform>();
+            coverRect.anchorMin = new Vector2(0.5f, 0.5f);
+            coverRect.anchorMax = new Vector2(0.5f, 0.5f);
+            coverRect.pivot = new Vector2(0.5f, 0.5f);
+            coverRect.anchoredPosition = Vector2.zero;
+            coverRect.localScale = Vector3.one;
+            coverRect.sizeDelta = new Vector2(1260f, 760f);
+
+            Image coverImg = coverObj.GetComponent<Image>();
+            coverImg.sprite = GetGrimoireCoverSprite();
+            coverImg.color = Color.white;
+            coverImg.raycastTarget = true;
+
+            Shadow coverShadow = coverObj.GetComponent<Shadow>();
+            coverShadow.effectColor = new Color(0f, 0f, 0f, 0.86f);
+            coverShadow.effectDistance = new Vector2(0f, -14f);
+
+            // Layered Page-Stack Thickness Edge Strips directly beneath left & right pages
+            BuildGrimoirePageEdgeStack(bookRoot.transform, "LeftPageEdge", new Vector2(-304f, -352f), 576f);
+            BuildGrimoirePageEdgeStack(bookRoot.transform, "RightPageEdge", new Vector2(304f, -352f), 576f);
+
+            // 6. Open Parchment Pages: LeftPage & RightPage (each 576 x 696)
+            GameObject leftPageObj = BuildGrimoirePage(bookRoot.transform, "LeftPage", new Vector2(-304f, 0f), isLeftPage: true);
+            GameObject rightPageObj = BuildGrimoirePage(bookRoot.transform, "RightPage", new Vector2(304f, 0f), isLeftPage: false);
+
+            // 7. Recessed Center Leather Spine overlapping inner gutter (44 x 724)
+            GameObject spineObj = new GameObject("CenterSpine", typeof(RectTransform), typeof(Image));
+            spineObj.transform.SetParent(bookRoot.transform, false);
+            RectTransform spineRect = spineObj.GetComponent<RectTransform>();
+            spineRect.anchorMin = new Vector2(0.5f, 0.5f);
+            spineRect.anchorMax = new Vector2(0.5f, 0.5f);
+            spineRect.pivot = new Vector2(0.5f, 0.5f);
+            spineRect.anchoredPosition = Vector2.zero;
+            spineRect.localScale = Vector3.one;
+            spineRect.sizeDelta = new Vector2(44f, 724f);
+            Image spineImg = spineObj.GetComponent<Image>();
+            spineImg.sprite = GetGrimoireSpineSprite();
+            spineImg.color = Color.white;
+            spineImg.raycastTarget = false;
+
+            // 8. Populate 3 Spacious Spells Per Page (Slots 0..2 Left, Slots 3..5 Right)
+            int startIndex = _spellBookPageIndex * spellsPerSpread;
+            Transform leftCol = CreateGrimoireSpellColumn(leftPageObj.transform, "LeftSpellColumn");
+            Transform rightCol = CreateGrimoireSpellColumn(rightPageObj.transform, "RightSpellColumn");
 
             if (filteredSpells.Count == 0)
             {
-                GameObject emptyObj = new GameObject("EmptySpells", typeof(RectTransform), typeof(TextMeshProUGUI));
-                emptyObj.transform.SetParent(wellObj.transform, false);
-                RectTransform eRect = emptyObj.GetComponent<RectTransform>();
-                eRect.anchorMin = new Vector2(0.5f, 0.5f);
-                eRect.anchorMax = new Vector2(0.5f, 0.5f);
-                eRect.pivot = new Vector2(0.5f, 0.5f);
-                eRect.sizeDelta = new Vector2(360f, 28f);
-                TextMeshProUGUI eTxt = emptyObj.GetComponent<TextMeshProUGUI>();
-                eTxt.alignment = TextAlignmentOptions.Center;
-                eTxt.fontSize = 15f;
-                eTxt.fontStyle = FontStyles.Italic;
-                eTxt.color = MedievalUITheme.IvoryMuted;
-                eTxt.raycastTarget = false;
-                eTxt.text = "No spells available in this school.";
+                GameObject emptyObj = new GameObject("EmptySchoolNote", typeof(RectTransform), typeof(TextMeshProUGUI));
+                emptyObj.transform.SetParent(leftPageObj.transform, false);
+                RectTransform empRect = emptyObj.GetComponent<RectTransform>();
+                empRect.anchorMin = new Vector2(0.5f, 0.5f);
+                empRect.anchorMax = new Vector2(0.5f, 0.5f);
+                empRect.pivot = new Vector2(0.5f, 0.5f);
+                empRect.anchoredPosition = Vector2.zero;
+                empRect.localScale = Vector3.one;
+                empRect.sizeDelta = new Vector2(420f, 60f);
+
+                TextMeshProUGUI empTxt = emptyObj.GetComponent<TextMeshProUGUI>();
+                empTxt.alignment = TextAlignmentOptions.Center;
+                empTxt.fontSize = 22f;
+                empTxt.fontStyle = FontStyles.Italic;
+                empTxt.color = new Color(0.32f, 0.21f, 0.11f, 0.85f);
+                empTxt.raycastTarget = false;
+                empTxt.text = "No spells inscribed in this school.";
+            }
+            else
+            {
+                for (int slot = 0; slot < spellsPerSpread; slot++)
+                {
+                    int idx = startIndex + slot;
+                    if (idx >= filteredSpells.Count) break;
+
+                    Spell spell = filteredSpells[idx];
+                    Transform targetCol = (slot < 3) ? leftCol : rightCol;
+                    BuildGrimoireSpellEntry(targetCol, spell, active, heroData, currentMana);
+                }
             }
 
-            foreach (var spell in filteredSpells)
+            // 9. Optional Page-Turn Buttons (< / >) when more than 6 spells match active school
+            if (filteredSpells.Count > spellsPerSpread)
             {
-                bool canAfford = currentMana >= spell.ManaCost;
-                Color schoolColor = (spell.School == MagicSchool.Light) ? MedievalUITheme.GoldHighlight :
-                                    (spell.School == MagicSchool.Dark) ? new Color(0.78f, 0.52f, 1f) :
-                                                                         new Color(1f, 0.44f, 0.38f);
-                string schoolTag = spell.School switch
+                BuildGrimoirePageTurnButton(
+                    leftPageObj.transform,
+                    "PrevPageBtn",
+                    "<",
+                    anchor: new Vector2(0f, 0f),
+                    pivot: new Vector2(0f, 0f),
+                    anchoredPos: new Vector2(22f, 18f),
+                    interactable: _spellBookPageIndex > 0,
+                    onClick: () =>
+                    {
+                        if (_spellBookPageIndex > 0)
+                        {
+                            _spellBookPageIndex--;
+                            HideHoverTooltip();
+                            ShowSpellBook();
+                        }
+                    });
+
+                BuildGrimoirePageTurnButton(
+                    rightPageObj.transform,
+                    "NextPageBtn",
+                    ">",
+                    anchor: new Vector2(1f, 0f),
+                    pivot: new Vector2(1f, 0f),
+                    anchoredPos: new Vector2(-98f, 18f),
+                    interactable: _spellBookPageIndex < totalPages - 1,
+                    onClick: () =>
+                    {
+                        if (_spellBookPageIndex < totalPages - 1)
+                        {
+                            _spellBookPageIndex++;
+                            HideHoverTooltip();
+                            ShowSpellBook();
+                        }
+                    });
+
+                GameObject pgNumObj = new GameObject("PageNumber", typeof(RectTransform), typeof(TextMeshProUGUI));
+                pgNumObj.transform.SetParent(leftPageObj.transform, false);
+                RectTransform pgRect = pgNumObj.GetComponent<RectTransform>();
+                pgRect.anchorMin = new Vector2(0.5f, 0f);
+                pgRect.anchorMax = new Vector2(0.5f, 0f);
+                pgRect.pivot = new Vector2(0.5f, 0f);
+                pgRect.anchoredPosition = new Vector2(0f, 14f);
+                pgRect.localScale = Vector3.one;
+                pgRect.sizeDelta = new Vector2(160f, 24f);
+                TextMeshProUGUI pgTxt = pgNumObj.GetComponent<TextMeshProUGUI>();
+                pgTxt.alignment = TextAlignmentOptions.Center;
+                pgTxt.fontSize = 15f;
+                pgTxt.fontStyle = FontStyles.Italic;
+                pgTxt.color = new Color(0.28f, 0.18f, 0.09f, 0.90f);
+                pgTxt.raycastTarget = false;
+                pgTxt.text = $"Page {_spellBookPageIndex + 1} / {totalPages}";
+            }
+
+            // 10. Bottom-Right Circular Parchment-Framed Crimson X Close Button (68 x 68 on RightPage)
+            GameObject closeObj = new GameObject("GrimoireCloseBtn", typeof(RectTransform), typeof(Image), typeof(Button), typeof(Shadow));
+            closeObj.transform.SetParent(rightPageObj.transform, false);
+            RectTransform closeRect = closeObj.GetComponent<RectTransform>();
+            closeRect.anchorMin = new Vector2(1f, 0f);
+            closeRect.anchorMax = new Vector2(1f, 0f);
+            closeRect.pivot = new Vector2(1f, 0f);
+            closeRect.anchoredPosition = new Vector2(-18f, 18f);
+            closeRect.localScale = Vector3.one;
+            closeRect.sizeDelta = new Vector2(68f, 68f);
+
+            Image closeImg = closeObj.GetComponent<Image>();
+            closeImg.sprite = GetGrimoireCloseButtonSprite();
+            closeImg.color = Color.white;
+
+            Shadow closeShadow = closeObj.GetComponent<Shadow>();
+            closeShadow.effectColor = new Color(0.18f, 0.10f, 0.04f, 0.55f);
+            closeShadow.effectDistance = new Vector2(2f, -3f);
+
+            Button closeBtn = closeObj.GetComponent<Button>();
+            ColorBlock closeColors = closeBtn.colors;
+            closeColors.normalColor = Color.white;
+            closeColors.highlightedColor = new Color(1.08f, 1.04f, 0.96f, 1f);
+            closeColors.pressedColor = new Color(0.86f, 0.78f, 0.72f, 1f);
+            closeBtn.colors = closeColors;
+            closeBtn.onClick.AddListener(HideSpellBook);
+        }
+
+        private static List<MagicSchool> BuildOrderedSpellSchools()
+        {
+            List<MagicSchool> ordered = new List<MagicSchool>();
+            MagicSchool[] preferred = new MagicSchool[] { MagicSchool.Destructive, MagicSchool.Light, MagicSchool.Dark };
+            for (int i = 0; i < preferred.Length; i++)
+            {
+                if (System.Enum.IsDefined(typeof(MagicSchool), preferred[i]) && !ordered.Contains(preferred[i]))
                 {
-                    Spells.MagicSchool.Destructive => "DEST",
-                    Spells.MagicSchool.Dark => "DARK",
-                    Spells.MagicSchool.Light => "LIGHT",
-                    _ => "ARC"
-                };
-
-                SpellMastery castMastery = ResolveActiveCastMastery(active, spell, heroData);
-                string effectSummary = BuildSpellEffectSummary(spell, active.SpellPower, castMastery);
-
-                GameObject btnObj = new GameObject($"Spell_{spell.SpellName}", typeof(RectTransform), typeof(Image), typeof(Button));
-                btnObj.transform.SetParent(gridObj.transform, false);
-                RectTransform cardRect = btnObj.GetComponent<RectTransform>();
-                cardRect.sizeDelta = new Vector2(280f, 96f);
-                cardRect.localScale = Vector3.one;
-
-                Button btn = btnObj.GetComponent<Button>();
-                MedievalUITheme.ApplyIronButton(btn);
-
-                Outline cardBorder = btnObj.AddComponent<Outline>();
-                cardBorder.effectColor = canAfford
-                    ? new Color(schoolColor.r, schoolColor.g, schoolColor.b, 0.85f)
-                    : new Color(0.45f, 0.40f, 0.36f, 0.45f);
-                cardBorder.effectDistance = new Vector2(1.4f, -1.4f);
-
-                // School Tag Pill (Top-Left 54x22)
-                GameObject tagObj = new GameObject("SchoolTag", typeof(RectTransform), typeof(Image));
-                tagObj.transform.SetParent(btnObj.transform, false);
-                RectTransform tagRect = tagObj.GetComponent<RectTransform>();
-                tagRect.anchorMin = new Vector2(0f, 1f);
-                tagRect.anchorMax = new Vector2(0f, 1f);
-                tagRect.pivot = new Vector2(0f, 1f);
-                tagRect.anchoredPosition = new Vector2(10f, -9f);
-                tagRect.sizeDelta = new Vector2(54f, 22f);
-                Image tagBg = tagObj.GetComponent<Image>();
-                MedievalUITheme.ApplyInnerWell(tagBg);
-                tagBg.raycastTarget = false;
-                Outline tagOutline = tagObj.AddComponent<Outline>();
-                tagOutline.effectColor = canAfford ? schoolColor : new Color(schoolColor.r, schoolColor.g, schoolColor.b, 0.40f);
-                tagOutline.effectDistance = new Vector2(1f, -1f);
-
-                GameObject tagTxtObj = new GameObject("Txt", typeof(RectTransform), typeof(TextMeshProUGUI));
-                tagTxtObj.transform.SetParent(tagObj.transform, false);
-                StretchFull(tagTxtObj.GetComponent<RectTransform>());
-                TextMeshProUGUI tagTxt = tagTxtObj.GetComponent<TextMeshProUGUI>();
-                tagTxt.alignment = TextAlignmentOptions.Center;
-                tagTxt.fontSize = 11f;
-                tagTxt.fontStyle = FontStyles.Bold;
-                tagTxt.color = canAfford ? schoolColor : new Color(schoolColor.r, schoolColor.g, schoolColor.b, 0.45f);
-                tagTxt.raycastTarget = false;
-                tagTxt.text = $"[{schoolTag}]";
-
-                // Spell Name (Top-Middle, fontSize = 17 bold)
-                GameObject nameObj = new GameObject("SpellName", typeof(RectTransform), typeof(TextMeshProUGUI));
-                nameObj.transform.SetParent(btnObj.transform, false);
-                RectTransform nameRect = nameObj.GetComponent<RectTransform>();
-                nameRect.anchorMin = new Vector2(0f, 1f);
-                nameRect.anchorMax = new Vector2(0f, 1f);
-                nameRect.pivot = new Vector2(0f, 1f);
-                nameRect.anchoredPosition = new Vector2(72f, -7f);
-                nameRect.sizeDelta = new Vector2(134f, 26f);
-                TextMeshProUGUI nameTxt = nameObj.GetComponent<TextMeshProUGUI>();
-                nameTxt.alignment = TextAlignmentOptions.MidlineLeft;
-                nameTxt.fontSize = 17f;
-                nameTxt.fontStyle = FontStyles.Bold;
-                nameTxt.textWrappingMode = TextWrappingModes.NoWrap;
-                nameTxt.overflowMode = TextOverflowModes.Ellipsis;
-                nameTxt.color = canAfford ? MedievalUITheme.IvoryLight : new Color(0.68f, 0.64f, 0.58f, 0.50f);
-                nameTxt.raycastTarget = false;
-                nameTxt.text = MedievalUITheme.SanitizeAscii(spell.SpellName);
-
-                // Mana Cost Badge (Top-Right 62x22, red if unaffordable)
-                GameObject costObj = new GameObject("ManaCostBadge", typeof(RectTransform), typeof(Image));
-                costObj.transform.SetParent(btnObj.transform, false);
-                RectTransform costRect = costObj.GetComponent<RectTransform>();
-                costRect.anchorMin = new Vector2(1f, 1f);
-                costRect.anchorMax = new Vector2(1f, 1f);
-                costRect.pivot = new Vector2(1f, 1f);
-                costRect.anchoredPosition = new Vector2(-10f, -9f);
-                costRect.sizeDelta = new Vector2(62f, 22f);
-                Image costBg = costObj.GetComponent<Image>();
-                MedievalUITheme.ApplyInnerWell(costBg);
-                costBg.raycastTarget = false;
-
-                GameObject costTxtObj = new GameObject("Txt", typeof(RectTransform), typeof(TextMeshProUGUI));
-                costTxtObj.transform.SetParent(costObj.transform, false);
-                StretchFull(costTxtObj.GetComponent<RectTransform>());
-                TextMeshProUGUI costTxt = costTxtObj.GetComponent<TextMeshProUGUI>();
-                costTxt.alignment = TextAlignmentOptions.Center;
-                costTxt.fontSize = 12.5f;
-                costTxt.fontStyle = FontStyles.Bold;
-                costTxt.raycastTarget = false;
-                costTxt.text = canAfford
-                    ? $"<color={MedievalUITheme.HexAzure}>MP: {spell.ManaCost}</color>"
-                    : $"<color={MedievalUITheme.HexCrimson}>MP: {spell.ManaCost}</color>";
-
-                // Subtle Horizontal Rule (260x1)
-                GameObject ruleObj = new GameObject("Rule", typeof(RectTransform), typeof(Image));
-                ruleObj.transform.SetParent(btnObj.transform, false);
-                RectTransform ruleRect = ruleObj.GetComponent<RectTransform>();
-                ruleRect.anchorMin = new Vector2(0.5f, 1f);
-                ruleRect.anchorMax = new Vector2(0.5f, 1f);
-                ruleRect.pivot = new Vector2(0.5f, 1f);
-                ruleRect.anchoredPosition = new Vector2(0f, -38f);
-                ruleRect.sizeDelta = new Vector2(260f, 1f);
-                Image ruleImg = ruleObj.GetComponent<Image>();
-                ruleImg.color = new Color(0.55f, 0.43f, 0.24f, 0.35f);
-                ruleImg.raycastTarget = false;
-
-                // Effect Description (Bottom 260x46, fontSize = 13 high-contrast ivory)
-                GameObject descObj = new GameObject("Description", typeof(RectTransform), typeof(TextMeshProUGUI));
-                descObj.transform.SetParent(btnObj.transform, false);
-                RectTransform descRect = descObj.GetComponent<RectTransform>();
-                descRect.anchorMin = new Vector2(0.5f, 0f);
-                descRect.anchorMax = new Vector2(0.5f, 0f);
-                descRect.pivot = new Vector2(0.5f, 0f);
-                descRect.anchoredPosition = new Vector2(0f, 7f);
-                descRect.sizeDelta = new Vector2(260f, 44f);
-
-                TextMeshProUGUI descTxt = descObj.GetComponent<TextMeshProUGUI>();
-                descTxt.alignment = TextAlignmentOptions.TopLeft;
-                descTxt.fontSize = 13f;
-                descTxt.lineSpacing = 2.5f;
-                descTxt.textWrappingMode = TextWrappingModes.Normal;
-                descTxt.overflowMode = TextOverflowModes.Ellipsis;
-                descTxt.color = canAfford ? MedievalUITheme.IvoryLight : new Color(0.68f, 0.64f, 0.58f, 0.45f);
-                descTxt.raycastTarget = false;
-                descTxt.text = effectSummary;
-
-                if (!canAfford)
+                    ordered.Add(preferred[i]);
+                }
+            }
+            foreach (MagicSchool s in System.Enum.GetValues(typeof(MagicSchool)))
+            {
+                if (!ordered.Contains(s))
                 {
-                    btn.interactable = false;
+                    ordered.Add(s);
+                }
+            }
+            return ordered;
+        }
+
+        private static void BuildGrimoirePageEdgeStack(Transform parent, string objName, Vector2 anchoredPos, float width)
+        {
+            GameObject edgeObj = new GameObject(objName, typeof(RectTransform), typeof(Image));
+            edgeObj.transform.SetParent(parent, false);
+            RectTransform rt = edgeObj.GetComponent<RectTransform>();
+            rt.anchorMin = new Vector2(0.5f, 0.5f);
+            rt.anchorMax = new Vector2(0.5f, 0.5f);
+            rt.pivot = new Vector2(0.5f, 0.5f);
+            rt.anchoredPosition = anchoredPos;
+            rt.localScale = Vector3.one;
+            rt.sizeDelta = new Vector2(width, 10f);
+            Image img = edgeObj.GetComponent<Image>();
+            img.color = new Color(0.70f, 0.58f, 0.39f, 1f);
+            img.raycastTarget = false;
+        }
+
+        private static GameObject BuildGrimoirePage(Transform parent, string pageName, Vector2 anchoredPos, bool isLeftPage)
+        {
+            GameObject pageObj = new GameObject(pageName, typeof(RectTransform), typeof(Image));
+            pageObj.transform.SetParent(parent, false);
+            RectTransform rt = pageObj.GetComponent<RectTransform>();
+            rt.anchorMin = new Vector2(0.5f, 0.5f);
+            rt.anchorMax = new Vector2(0.5f, 0.5f);
+            rt.pivot = new Vector2(0.5f, 0.5f);
+            rt.anchoredPosition = anchoredPos;
+            rt.localScale = Vector3.one;
+            rt.sizeDelta = new Vector2(576f, 696f);
+
+            Image img = pageObj.GetComponent<Image>();
+            img.sprite = GetGrimoirePageSprite(isLeftPage);
+            img.color = Color.white;
+            img.raycastTarget = false;
+            return pageObj;
+        }
+
+        private static Transform CreateGrimoireSpellColumn(Transform pageParent, string colName)
+        {
+            GameObject colObj = new GameObject(colName, typeof(RectTransform), typeof(VerticalLayoutGroup));
+            colObj.transform.SetParent(pageParent, false);
+            RectTransform rt = colObj.GetComponent<RectTransform>();
+            rt.anchorMin = new Vector2(0.5f, 0.5f);
+            rt.anchorMax = new Vector2(0.5f, 0.5f);
+            rt.pivot = new Vector2(0.5f, 0.5f);
+            rt.anchoredPosition = Vector2.zero;
+            rt.localScale = Vector3.one;
+            rt.sizeDelta = new Vector2(440f, 652f);
+
+            VerticalLayoutGroup vlg = colObj.GetComponent<VerticalLayoutGroup>();
+            vlg.padding = new RectOffset(0, 0, 0, 0);
+            vlg.spacing = 14f;
+            vlg.childAlignment = TextAnchor.UpperCenter;
+            vlg.childControlWidth = false;
+            vlg.childControlHeight = false;
+            vlg.childForceExpandWidth = false;
+            vlg.childForceExpandHeight = false;
+            return colObj.transform;
+        }
+
+        private void BuildGrimoireSpellEntry(
+            Transform parentColumn,
+            Spell spell,
+            ITimelineParticipant active,
+            HommClone.World.HeroData heroData,
+            int currentMana)
+        {
+            bool canAfford = currentMana >= spell.ManaCost;
+            Color schoolAccent = GetSchoolAccentColor(spell.School);
+            SpellMastery castMastery = ResolveActiveCastMastery(active, spell, heroData);
+            string effectSummary = BuildSpellEffectSummary(spell, active.SpellPower, castMastery);
+
+            GameObject entryObj = new GameObject($"SpellEntry_{spell.SpellName}", typeof(RectTransform), typeof(Image), typeof(Button), typeof(LayoutElement));
+            entryObj.transform.SetParent(parentColumn, false);
+            RectTransform entryRect = entryObj.GetComponent<RectTransform>();
+            entryRect.localScale = Vector3.one;
+            entryRect.sizeDelta = new Vector2(440f, 208f);
+
+            LayoutElement le = entryObj.GetComponent<LayoutElement>();
+            le.minWidth = 440f;
+            le.preferredWidth = 440f;
+            le.minHeight = 208f;
+            le.preferredHeight = 208f;
+
+            Image hitImg = entryObj.GetComponent<Image>();
+            hitImg.color = new Color(0f, 0f, 0f, 0f);
+            hitImg.raycastTarget = true;
+
+            Button btn = entryObj.GetComponent<Button>();
+            btn.transition = Selectable.Transition.None;
+            btn.interactable = canAfford;
+
+            // Framed 114 x 114 Spell Icon Medallion
+            GameObject frameObj = new GameObject("IconMedallionFrame", typeof(RectTransform), typeof(Image), typeof(Shadow));
+            frameObj.transform.SetParent(entryObj.transform, false);
+            RectTransform frameRect = frameObj.GetComponent<RectTransform>();
+            frameRect.anchorMin = new Vector2(0.5f, 1f);
+            frameRect.anchorMax = new Vector2(0.5f, 1f);
+            frameRect.pivot = new Vector2(0.5f, 1f);
+            frameRect.anchoredPosition = new Vector2(0f, -10f);
+            frameRect.localScale = Vector3.one;
+            frameRect.sizeDelta = new Vector2(114f, 114f);
+
+            Image frameImg = frameObj.GetComponent<Image>();
+            MedievalUITheme.ApplyIronPanel(frameImg);
+            frameImg.raycastTarget = false;
+
+            Color baseOutlineColor = canAfford
+                ? schoolAccent
+                : new Color(0.45f, 0.36f, 0.28f, 0.65f);
+            Outline frameOutline = frameObj.AddComponent<Outline>();
+            frameOutline.effectColor = baseOutlineColor;
+            frameOutline.effectDistance = new Vector2(2f, -2f);
+
+            Shadow frameShadow = frameObj.GetComponent<Shadow>();
+            frameShadow.effectColor = new Color(0.18f, 0.11f, 0.05f, 0.55f);
+            frameShadow.effectDistance = new Vector2(2f, -4f);
+
+            GameObject iconObj = new GameObject("SpellIcon", typeof(RectTransform), typeof(Image));
+            iconObj.transform.SetParent(frameObj.transform, false);
+            RectTransform iconRect = iconObj.GetComponent<RectTransform>();
+            iconRect.anchorMin = new Vector2(0.5f, 0.5f);
+            iconRect.anchorMax = new Vector2(0.5f, 0.5f);
+            iconRect.pivot = new Vector2(0.5f, 0.5f);
+            iconRect.anchoredPosition = Vector2.zero;
+            iconRect.localScale = Vector3.one;
+            iconRect.sizeDelta = new Vector2(100f, 100f);
+
+            Image iconImg = iconObj.GetComponent<Image>();
+            iconImg.sprite = GetSpellGrimoireIcon(spell);
+            iconImg.preserveAspect = true;
+            iconImg.color = canAfford ? Color.white : new Color(0.55f, 0.50f, 0.48f, 0.60f);
+            iconImg.raycastTarget = false;
+
+            // Spell Name (Centered Bold Italic Dark Sepia Ink, fontSize = 23)
+            GameObject nameObj = new GameObject("SpellName", typeof(RectTransform), typeof(TextMeshProUGUI));
+            nameObj.transform.SetParent(entryObj.transform, false);
+            RectTransform nameRect = nameObj.GetComponent<RectTransform>();
+            nameRect.anchorMin = new Vector2(0.5f, 1f);
+            nameRect.anchorMax = new Vector2(0.5f, 1f);
+            nameRect.pivot = new Vector2(0.5f, 1f);
+            nameRect.anchoredPosition = new Vector2(0f, -132f);
+            nameRect.localScale = Vector3.one;
+            nameRect.sizeDelta = new Vector2(420f, 32f);
+
+            TextMeshProUGUI nameTxt = nameObj.GetComponent<TextMeshProUGUI>();
+            nameTxt.alignment = TextAlignmentOptions.Center;
+            nameTxt.fontSize = 23f;
+            nameTxt.fontStyle = FontStyles.Bold | FontStyles.Italic;
+            nameTxt.textWrappingMode = TextWrappingModes.NoWrap;
+            nameTxt.overflowMode = TextOverflowModes.Ellipsis;
+            nameTxt.color = canAfford
+                ? new Color(0.165f, 0.102f, 0.047f, 1f) // #2A1A0C
+                : new Color(0.35f, 0.25f, 0.17f, 0.65f);
+            nameTxt.raycastTarget = false;
+            nameTxt.text = MedievalUITheme.SanitizeAscii(spell.SpellName);
+
+            // Mana Cost (Centered Italic Sepia Ink, fontSize = 19; dark crimson if unaffordable)
+            GameObject costObj = new GameObject("ManaCost", typeof(RectTransform), typeof(TextMeshProUGUI));
+            costObj.transform.SetParent(entryObj.transform, false);
+            RectTransform costRect = costObj.GetComponent<RectTransform>();
+            costRect.anchorMin = new Vector2(0.5f, 1f);
+            costRect.anchorMax = new Vector2(0.5f, 1f);
+            costRect.pivot = new Vector2(0.5f, 1f);
+            costRect.anchoredPosition = new Vector2(0f, -166f);
+            costRect.localScale = Vector3.one;
+            costRect.sizeDelta = new Vector2(420f, 26f);
+
+            TextMeshProUGUI costTxt = costObj.GetComponent<TextMeshProUGUI>();
+            costTxt.alignment = TextAlignmentOptions.Center;
+            costTxt.fontSize = 19f;
+            costTxt.fontStyle = FontStyles.Italic;
+            costTxt.color = canAfford
+                ? new Color(0.231f, 0.141f, 0.071f, 1f) // #3B2412
+                : new Color(0.608f, 0.110f, 0.110f, 1f); // #9B1C1C
+            costTxt.raycastTarget = false;
+            costTxt.text = $"Mana: {spell.ManaCost}";
+
+            // Hover Tooltip with Live SpellPower-Scaled Effect Description & Subtle Frame Highlight
+            string schoolHex = ColorUtility.ToHtmlStringRGB(schoolAccent);
+            string tooltipContent =
+                $"<color={MedievalUITheme.HexGold}><b>{MedievalUITheme.SanitizeAscii(spell.SpellName)}</b></color> " +
+                $"<color=#{schoolHex}>[{spell.School}]</color>\n" +
+                $"{effectSummary}\n" +
+                $"Cost: <color={(canAfford ? MedievalUITheme.HexAzure : MedievalUITheme.HexCrimson)}><b>{spell.ManaCost} Mana</b></color>" +
+                (canAfford ? "" : $" <color={MedievalUITheme.HexCrimson}>(Insufficient Mana)</color>");
+
+            EventTrigger trigger = entryObj.AddComponent<EventTrigger>();
+
+            EventTrigger.Entry enterEntry = new EventTrigger.Entry { eventID = EventTriggerType.PointerEnter };
+            enterEntry.callback.AddListener(data =>
+            {
+                if (canAfford && frameOutline != null)
+                {
+                    frameOutline.effectColor = MedievalUITheme.GoldHighlight;
+                    frameOutline.effectDistance = new Vector2(2.8f, -2.8f);
+                }
+                _hoveredSpellTooltipContent = tooltipContent;
+                if (data is PointerEventData ped)
+                {
+                    ShowHoverTooltip(ped.position, tooltipContent);
+                }
+            });
+            trigger.triggers.Add(enterEntry);
+
+            EventTrigger.Entry exitEntry = new EventTrigger.Entry { eventID = EventTriggerType.PointerExit };
+            exitEntry.callback.AddListener(_ =>
+            {
+                if (frameOutline != null)
+                {
+                    frameOutline.effectColor = baseOutlineColor;
+                    frameOutline.effectDistance = new Vector2(2f, -2f);
+                }
+                if (_hoveredSpellTooltipContent == tooltipContent)
+                {
+                    _hoveredSpellTooltipContent = null;
+                }
+                HideHoverTooltip();
+            });
+            trigger.triggers.Add(exitEntry);
+
+            if (canAfford)
+            {
+                btn.onClick.AddListener(() =>
+                {
+                    HideSpellBook();
+                    var interactionManager = FindFirstObjectByType<Interaction.BattleInteractionManager>();
+                    if (interactionManager != null)
+                    {
+                        interactionManager.StartSpellTargeting(spell);
+                    }
+                });
+            }
+        }
+
+        private void BuildGrimoireRightRibbonTabs(Transform bookParent, List<MagicSchool> orderedSchools)
+        {
+            int totalTabs = 1 + orderedSchools.Count;
+            for (int i = 0; i < totalTabs; i++)
+            {
+                int tabIdx = i;
+                bool isSelected = (_selectedSpellTab == tabIdx);
+                string labelText;
+                Color fillColor;
+                Color trimColor;
+
+                if (tabIdx == 0)
+                {
+                    labelText = "All";
+                    fillColor = new Color(0.42f, 0.14f, 0.16f, 1f); // Royal burgundy
+                    trimColor = MedievalUITheme.GoldHighlight;
                 }
                 else
                 {
-                    btn.onClick.AddListener(() =>
+                    MagicSchool school = orderedSchools[tabIdx - 1];
+                    labelText = school.ToString();
+                    GetSchoolRibbonColors(school, out fillColor, out trimColor);
+                }
+
+                float protrudeX = isSelected ? 4f : -8f;
+                float posY = -74f - tabIdx * 64f;
+
+                GameObject tabObj = new GameObject($"RibbonTab_{labelText}", typeof(RectTransform), typeof(Image), typeof(Button), typeof(Shadow));
+                tabObj.transform.SetParent(bookParent, false);
+                RectTransform rt = tabObj.GetComponent<RectTransform>();
+                rt.anchorMin = new Vector2(1f, 1f);
+                rt.anchorMax = new Vector2(1f, 1f);
+                rt.pivot = new Vector2(0f, 1f);
+                rt.anchoredPosition = new Vector2(protrudeX, posY);
+                rt.localScale = Vector3.one;
+                rt.sizeDelta = new Vector2(126f, 54f);
+
+                Image tabImg = tabObj.GetComponent<Image>();
+                Color effectiveTrim = isSelected ? MedievalUITheme.GoldHighlight : trimColor;
+                Color effectiveFill = isSelected
+                    ? Color.Lerp(fillColor, new Color(1f, 0.92f, 0.72f, 1f), 0.16f)
+                    : fillColor * 0.85f;
+                effectiveFill.a = 1f;
+                tabImg.sprite = GetRibbonBookmarkSprite($"Ribbon_{labelText}_{(isSelected ? "On" : "Off")}", effectiveFill, effectiveTrim);
+                tabImg.color = Color.white;
+
+                Shadow sh = tabObj.GetComponent<Shadow>();
+                sh.effectColor = new Color(0f, 0f, 0f, 0.72f);
+                sh.effectDistance = new Vector2(2f, -4f);
+
+                Button btn = tabObj.GetComponent<Button>();
+                ColorBlock cb = btn.colors;
+                cb.normalColor = Color.white;
+                cb.highlightedColor = new Color(1.08f, 1.05f, 0.98f, 1f);
+                cb.pressedColor = new Color(0.88f, 0.84f, 0.78f, 1f);
+                btn.colors = cb;
+                btn.onClick.AddListener(() =>
+                {
+                    if (_selectedSpellTab != tabIdx)
                     {
-                        HideSpellBook();
-                        var interactionManager = FindFirstObjectByType<Interaction.BattleInteractionManager>();
-                        if (interactionManager != null)
+                        _selectedSpellTab = tabIdx;
+                        _spellBookPageIndex = 0;
+                        HideHoverTooltip();
+                        ShowSpellBook();
+                    }
+                });
+
+                GameObject lblObj = new GameObject("Label", typeof(RectTransform), typeof(TextMeshProUGUI));
+                lblObj.transform.SetParent(tabObj.transform, false);
+                RectTransform lRect = lblObj.GetComponent<RectTransform>();
+                lRect.anchorMin = Vector2.zero;
+                lRect.anchorMax = Vector2.one;
+                lRect.offsetMin = new Vector2(10f, 4f);
+                lRect.offsetMax = new Vector2(-18f, -4f);
+
+                TextMeshProUGUI lbl = lblObj.GetComponent<TextMeshProUGUI>();
+                lbl.alignment = TextAlignmentOptions.MidlineLeft;
+                lbl.fontSize = 14.5f;
+                lbl.fontStyle = FontStyles.Bold | FontStyles.Italic;
+                lbl.textWrappingMode = TextWrappingModes.NoWrap;
+                lbl.overflowMode = TextOverflowModes.Ellipsis;
+                lbl.color = isSelected ? MedievalUITheme.GoldHighlight : MedievalUITheme.IvoryLight;
+                lbl.raycastTarget = false;
+                lbl.text = labelText;
+            }
+        }
+
+        private static void BuildGrimoireManaBookmark(Transform bookParent, int currentMana, int maxMana)
+        {
+            GameObject bmObj = new GameObject("ManaBookmark", typeof(RectTransform), typeof(Image), typeof(Shadow));
+            bmObj.transform.SetParent(bookParent, false);
+            RectTransform rt = bmObj.GetComponent<RectTransform>();
+            rt.anchorMin = new Vector2(0.5f, 0f);
+            rt.anchorMax = new Vector2(0.5f, 0f);
+            rt.pivot = new Vector2(0.5f, 1f);
+            rt.anchoredPosition = new Vector2(-110f, 12f);
+            rt.localScale = Vector3.one;
+            rt.sizeDelta = new Vector2(154f, 96f);
+
+            Image img = bmObj.GetComponent<Image>();
+            img.sprite = GetManaBookmarkSprite();
+            img.color = Color.white;
+            img.raycastTarget = false;
+
+            Shadow sh = bmObj.GetComponent<Shadow>();
+            sh.effectColor = new Color(0f, 0f, 0f, 0.72f);
+            sh.effectDistance = new Vector2(2f, -5f);
+
+            GameObject txtObj = new GameObject("ManaText", typeof(RectTransform), typeof(TextMeshProUGUI));
+            txtObj.transform.SetParent(bmObj.transform, false);
+            RectTransform tRect = txtObj.GetComponent<RectTransform>();
+            tRect.anchorMin = Vector2.zero;
+            tRect.anchorMax = Vector2.one;
+            tRect.offsetMin = new Vector2(8f, 16f);
+            tRect.offsetMax = new Vector2(-8f, -12f);
+
+            TextMeshProUGUI txt = txtObj.GetComponent<TextMeshProUGUI>();
+            txt.alignment = TextAlignmentOptions.Center;
+            txt.fontSize = 23f;
+            txt.fontStyle = FontStyles.Bold | FontStyles.Italic;
+            txt.lineSpacing = -4f;
+            txt.color = new Color(0.165f, 0.102f, 0.047f, 1f); // #2A1A0C
+            txt.raycastTarget = false;
+            txt.text = $"Mana:\n{currentMana}/{maxMana}";
+        }
+
+        private static void BuildGrimoirePageTurnButton(
+            Transform parent,
+            string objName,
+            string symbol,
+            Vector2 anchor,
+            Vector2 pivot,
+            Vector2 anchoredPos,
+            bool interactable,
+            System.Action onClick)
+        {
+            GameObject btnObj = new GameObject(objName, typeof(RectTransform), typeof(Image), typeof(Button));
+            btnObj.transform.SetParent(parent, false);
+            RectTransform rt = btnObj.GetComponent<RectTransform>();
+            rt.anchorMin = anchor;
+            rt.anchorMax = anchor;
+            rt.pivot = pivot;
+            rt.anchoredPosition = anchoredPos;
+            rt.localScale = Vector3.one;
+            rt.sizeDelta = new Vector2(46f, 46f);
+
+            Button btn = btnObj.GetComponent<Button>();
+            btn.interactable = interactable;
+            btn.onClick.AddListener(() => onClick?.Invoke());
+
+            GameObject lblObj = new GameObject("Label", typeof(RectTransform), typeof(TextMeshProUGUI));
+            lblObj.transform.SetParent(btnObj.transform, false);
+            StretchFull(lblObj.GetComponent<RectTransform>());
+            TextMeshProUGUI lbl = lblObj.GetComponent<TextMeshProUGUI>();
+            lbl.alignment = TextAlignmentOptions.Center;
+            lbl.fontSize = 22f;
+            lbl.fontStyle = FontStyles.Bold;
+            lbl.color = interactable ? new Color(0.18f, 0.11f, 0.05f, 1f) : new Color(0.35f, 0.28f, 0.20f, 0.45f);
+            lbl.raycastTarget = false;
+            lbl.text = symbol;
+
+            MedievalUITheme.ApplyScrollButton(btn, lbl);
+        }
+
+        private static Color GetSchoolAccentColor(MagicSchool school)
+        {
+            switch (school)
+            {
+                case MagicSchool.Light: return MedievalUITheme.GoldHighlight;
+                case MagicSchool.Dark: return new Color(0.76f, 0.48f, 1.00f, 1f);
+                case MagicSchool.Destructive: return new Color(1.00f, 0.42f, 0.30f, 1f);
+                default: return MedievalUITheme.EmeraldBright;
+            }
+        }
+
+        private static void GetSchoolRibbonColors(MagicSchool school, out Color fillColor, out Color trimColor)
+        {
+            switch (school)
+            {
+                case MagicSchool.Destructive:
+                    fillColor = new Color(0.56f, 0.14f, 0.12f, 1f);
+                    trimColor = new Color(0.95f, 0.52f, 0.28f, 1f);
+                    break;
+                case MagicSchool.Light:
+                    fillColor = new Color(0.54f, 0.40f, 0.12f, 1f);
+                    trimColor = MedievalUITheme.GoldHighlight;
+                    break;
+                case MagicSchool.Dark:
+                    fillColor = new Color(0.28f, 0.14f, 0.44f, 1f);
+                    trimColor = new Color(0.74f, 0.50f, 0.96f, 1f);
+                    break;
+                default:
+                    fillColor = new Color(0.14f, 0.38f, 0.22f, 1f);
+                    trimColor = MedievalUITheme.EmeraldBright;
+                    break;
+            }
+        }
+
+        // =====================================================================
+        // PHASE 6D: STATIC CACHED PROCEDURAL GRIMOIRE & SPELL EMBLEM ART
+        // =====================================================================
+        private static Sprite GetGrimoireCoverSprite()
+        {
+            if (_grimoireCoverSprite != null) return _grimoireCoverSprite;
+
+            const int w = 512;
+            const int h = 320;
+            Texture2D tex = new Texture2D(w, h, TextureFormat.RGBA32, false, false);
+            tex.name = "Tex_GrimoireCover";
+            tex.wrapMode = TextureWrapMode.Clamp;
+            tex.filterMode = FilterMode.Bilinear;
+
+            Color[] px = new Color[w * h];
+            Color leatherBase = new Color(0.19f, 0.11f, 0.065f, 1f);
+            Color leatherDark = new Color(0.10f, 0.055f, 0.032f, 1f);
+            Color ironEdge = new Color(0.26f, 0.23f, 0.20f, 1f);
+            Color ironBright = new Color(0.46f, 0.41f, 0.34f, 1f);
+            Color giltLine = new Color(0.72f, 0.54f, 0.24f, 0.90f);
+
+            for (int y = 0; y < h; y++)
+            {
+                float ny = (y / (float)(h - 1)) * 2f - 1f;
+                for (int x = 0; x < w; x++)
+                {
+                    float nx = (x / (float)(w - 1)) * 2f - 1f;
+                    int edgeDist = Mathf.Min(Mathf.Min(x, w - 1 - x), Mathf.Min(y, h - 1 - y));
+                    float grain = Mathf.Sin(x * 0.37f + y * 0.19f) * Mathf.Cos(x * 0.13f - y * 0.41f) * 0.025f;
+                    float vignette = Mathf.Clamp01(0.45f * (nx * nx + ny * ny));
+                    Color c = Color.Lerp(leatherBase, leatherDark, vignette) + new Color(grain, grain * 0.7f, grain * 0.5f, 0f);
+
+                    if (edgeDist < 4)
+                    {
+                        c = (edgeDist == 1 || edgeDist == 2) ? ironBright : ironEdge;
+                    }
+                    else if (edgeDist == 10 || edgeDist == 11)
+                    {
+                        c = Color.Lerp(c, giltLine, 0.65f);
+                    }
+
+                    // Metallic iron corner brackets (34x34 L-plates)
+                    int cx = Mathf.Min(x, w - 1 - x);
+                    int cy = Mathf.Min(y, h - 1 - y);
+                    bool inCornerBracket = (cx < 34 && cy < 12) || (cy < 34 && cx < 12) || (cx < 18 && cy < 18);
+                    if (inCornerBracket && edgeDist >= 2)
+                    {
+                        bool bracketBorder = (cx == 33 && cy < 12) || (cy == 33 && cx < 12) ||
+                                             (cx == 11 && cy >= 18 && cy < 34) || (cy == 11 && cx >= 18 && cx < 34);
+                        c = bracketBorder ? ironBright : Color.Lerp(ironEdge, ironBright, 0.35f + grain * 4f);
+
+                        // Gold corner rivets
+                        float r1 = Vector2.Distance(new Vector2(cx, cy), new Vector2(7f, 7f));
+                        float r2 = Vector2.Distance(new Vector2(cx, cy), new Vector2(26f, 6f));
+                        float r3 = Vector2.Distance(new Vector2(cx, cy), new Vector2(6f, 26f));
+                        if (r1 < 2.2f || r2 < 2.0f || r3 < 2.0f)
                         {
-                            interactionManager.StartSpellTargeting(spell);
+                            c = MedievalUITheme.GoldHighlight;
                         }
-                    });
+                    }
+
+                    c.a = 1f;
+                    px[y * w + x] = c;
                 }
             }
 
-            // 4. Footer Close Button (156x36)
-            GameObject closeObj = new GameObject("CloseButton", typeof(RectTransform), typeof(Image), typeof(Button));
-            closeObj.transform.SetParent(_spellBookPanel.transform, false);
-            RectTransform closeRect = closeObj.GetComponent<RectTransform>();
-            closeRect.anchorMin = new Vector2(0.5f, 0f);
-            closeRect.anchorMax = new Vector2(0.5f, 0f);
-            closeRect.pivot = new Vector2(0.5f, 0f);
-            closeRect.anchoredPosition = new Vector2(0f, 14f);
-            closeRect.sizeDelta = new Vector2(156f, 36f);
+            tex.SetPixels(px);
+            tex.Apply(false, true);
+            _grimoireCoverSprite = Sprite.Create(tex, new Rect(0, 0, w, h), new Vector2(0.5f, 0.5f), 100f);
+            return _grimoireCoverSprite;
+        }
 
-            Button closeBtn = closeObj.GetComponent<Button>();
-            closeBtn.onClick.AddListener(HideSpellBook);
+        private static Sprite GetGrimoireSpineSprite()
+        {
+            if (_grimoireSpineSprite != null) return _grimoireSpineSprite;
 
-            GameObject closeLblObj = new GameObject("Label", typeof(RectTransform), typeof(TextMeshProUGUI));
-            closeLblObj.transform.SetParent(closeObj.transform, false);
-            StretchFull(closeLblObj.GetComponent<RectTransform>());
-            TextMeshProUGUI closeLbl = closeLblObj.GetComponent<TextMeshProUGUI>();
-            closeLbl.alignment = TextAlignmentOptions.Center;
-            closeLbl.fontSize = 13.5f;
-            closeLbl.color = MedievalUITheme.IvoryLight;
-            closeLbl.raycastTarget = false;
-            closeLbl.text = "<b>CLOSE</b>";
+            const int w = 64;
+            const int h = 256;
+            Texture2D tex = new Texture2D(w, h, TextureFormat.RGBA32, false, false);
+            tex.name = "Tex_GrimoireSpine";
+            tex.wrapMode = TextureWrapMode.Clamp;
+            tex.filterMode = FilterMode.Bilinear;
 
-            MedievalUITheme.ApplyIronButton(closeBtn, closeLbl, destructiveAccent: true);
+            Color[] px = new Color[w * h];
+            for (int y = 0; y < h; y++)
+            {
+                bool giltBand = (y >= 24 && y <= 28) || (y >= 125 && y <= 130) || (y >= 227 && y <= 231);
+                for (int x = 0; x < w; x++)
+                {
+                    float u = (x / (float)(w - 1)) * 2f - 1f; // -1..1
+                    float absU = Mathf.Abs(u);
+                    if (absU > 0.72f)
+                    {
+                        float shadowAlpha = Mathf.SmoothStep(0.55f, 0f, (absU - 0.72f) / 0.28f);
+                        px[y * w + x] = new Color(0.08f, 0.04f, 0.015f, shadowAlpha);
+                    }
+                    else
+                    {
+                        float crease = Mathf.Pow(absU / 0.72f, 1.4f);
+                        Color spineCol = Color.Lerp(new Color(0.06f, 0.035f, 0.02f, 1f), new Color(0.24f, 0.14f, 0.08f, 1f), crease);
+                        if (giltBand && absU < 0.58f)
+                        {
+                            spineCol = Color.Lerp(spineCol, MedievalUITheme.BronzeBright, 0.55f);
+                        }
+                        px[y * w + x] = spineCol;
+                    }
+                }
+            }
+
+            tex.SetPixels(px);
+            tex.Apply(false, true);
+            _grimoireSpineSprite = Sprite.Create(tex, new Rect(0, 0, w, h), new Vector2(0.5f, 0.5f), 100f);
+            return _grimoireSpineSprite;
+        }
+
+        private static Sprite GetGrimoirePageSprite(bool isLeftPage)
+        {
+            if (isLeftPage && _grimoireLeftPageSprite != null) return _grimoireLeftPageSprite;
+            if (!isLeftPage && _grimoireRightPageSprite != null) return _grimoireRightPageSprite;
+
+            const int w = 256;
+            const int h = 320;
+            Texture2D tex = new Texture2D(w, h, TextureFormat.RGBA32, false, false);
+            tex.name = isLeftPage ? "Tex_GrimoireLeftPage" : "Tex_GrimoireRightPage";
+            tex.wrapMode = TextureWrapMode.Clamp;
+            tex.filterMode = FilterMode.Bilinear;
+
+            Color cream = new Color(0.937f, 0.878f, 0.722f, 1f); // #EFE0B8
+            Color agedEdge = new Color(0.80f, 0.69f, 0.49f, 1f);
+            Color sepiaBorder = new Color(0.42f, 0.29f, 0.16f, 1f);
+            Color filigreeInk = new Color(0.52f, 0.37f, 0.21f, 0.75f);
+
+            Color[] px = new Color[w * h];
+            for (int y = 0; y < h; y++)
+            {
+                float v = y / (float)(h - 1);
+                for (int x = 0; x < w; x++)
+                {
+                    float u = x / (float)(w - 1);
+                    float noise = Mathf.Sin(x * 0.21f + y * 0.17f) * Mathf.Cos(x * 0.09f - y * 0.27f) * 0.020f
+                                + Mathf.Sin(x * 0.53f - y * 0.47f) * 0.008f;
+
+                    // Soft edge aging
+                    float edgeV = Mathf.Max(Mathf.Abs(v * 2f - 1f), Mathf.Abs(u * 2f - 1f));
+                    float edgeFactor = Mathf.SmoothStep(0.70f, 1.0f, edgeV);
+                    Color c = Color.Lerp(cream, agedEdge, edgeFactor * 0.72f) + new Color(noise, noise * 0.9f, noise * 0.7f, 0f);
+
+                    // Realistic spine gutter shading along center spine edge
+                    float spineDist = isLeftPage ? (1f - u) : u;
+                    if (spineDist < 0.14f)
+                    {
+                        float gutterShade = Mathf.SmoothStep(0.14f, 0f, spineDist);
+                        c = Color.Lerp(c, new Color(0.32f, 0.22f, 0.12f, 1f), gutterShade * 0.62f);
+                    }
+
+                    // Crisp outer parchment rim
+                    if (x < 2 || x >= w - 2 || y < 2 || y >= h - 2)
+                    {
+                        c = sepiaBorder;
+                    }
+
+                    // Ornate vertical double-line decorative margin strips (inner & outer margins)
+                    if (y >= 16 && y <= h - 16)
+                    {
+                        bool outerStripe = (x == 11 || x == 16);
+                        bool innerStripe = (x == w - 12 || x == w - 17);
+                        if (outerStripe || innerStripe)
+                        {
+                            c = Color.Lerp(c, filigreeInk, 0.65f);
+                        }
+
+                        // Periodic diamond filigree beads along vertical margins
+                        int modY = y % 20;
+                        int dy = Mathf.Abs(modY - 10);
+                        int dxL = Mathf.Abs(x - 13);
+                        int dxR = Mathf.Abs(x - (w - 14));
+                        if ((dxL + dy <= 2) || (dxR + dy <= 2))
+                        {
+                            c = Color.Lerp(c, sepiaBorder, 0.60f);
+                        }
+                    }
+
+                    // Top & bottom thin sepia header/footer rules connecting the side borders
+                    if ((y == 16 || y == h - 16) && x >= 11 && x <= w - 12)
+                    {
+                        c = Color.Lerp(c, filigreeInk, 0.55f);
+                    }
+
+                    c.a = 1f;
+                    px[y * w + x] = c;
+                }
+            }
+
+            tex.SetPixels(px);
+            tex.Apply(false, true);
+            Sprite sp = Sprite.Create(tex, new Rect(0, 0, w, h), new Vector2(0.5f, 0.5f), 100f);
+            if (isLeftPage) _grimoireLeftPageSprite = sp;
+            else _grimoireRightPageSprite = sp;
+            return sp;
+        }
+
+        private static Sprite GetManaBookmarkSprite()
+        {
+            if (_grimoireManaBookmarkSprite != null) return _grimoireManaBookmarkSprite;
+
+            const int w = 160;
+            const int h = 104;
+            Texture2D tex = new Texture2D(w, h, TextureFormat.RGBA32, false, false);
+            tex.name = "Tex_GrimoireManaBookmark";
+            tex.wrapMode = TextureWrapMode.Clamp;
+            tex.filterMode = FilterMode.Bilinear;
+
+            Color cream = new Color(0.92f, 0.85f, 0.67f, 1f);
+            Color edgeDark = new Color(0.74f, 0.61f, 0.40f, 1f);
+            Color sepiaBorder = new Color(0.36f, 0.24f, 0.13f, 1f);
+
+            Color[] px = new Color[w * h];
+            for (int y = 0; y < h; y++)
+            {
+                for (int x = 0; x < w; x++)
+                {
+                    float u = x / (float)(w - 1);
+                    // Torn/notched ragged bottom edge (y near 0)
+                    float notch = Mathf.Max(0f, 12f - Mathf.Abs(u - 0.5f) * 52f);
+                    float ragged = 5f + notch + Mathf.Sin(x * 0.23f) * 2.2f + Mathf.Cos(x * 0.61f) * 1.3f;
+                    if (y < ragged)
+                    {
+                        px[y * w + x] = Color.clear;
+                        continue;
+                    }
+
+                    float grain = Mathf.Sin(x * 0.25f + y * 0.19f) * 0.018f;
+                    float edgeShade = Mathf.SmoothStep(0.75f, 1f, Mathf.Abs(u * 2f - 1f));
+                    Color c = Color.Lerp(cream, edgeDark, edgeShade * 0.65f) + new Color(grain, grain * 0.85f, grain * 0.65f, 0f);
+
+                    // Top shadow where bookmark emerges beneath leather cover
+                    if (y > h - 18)
+                    {
+                        float topShadow = (y - (h - 18)) / 18f;
+                        c = Color.Lerp(c, new Color(0.28f, 0.18f, 0.09f, 1f), topShadow * 0.58f);
+                    }
+
+                    // Sepia side borders and ragged bottom edge rim
+                    if (x < 3 || x >= w - 3 || y < ragged + 2.5f)
+                    {
+                        c = sepiaBorder;
+                    }
+                    else if (x == 7 || x == w - 8)
+                    {
+                        c = Color.Lerp(c, sepiaBorder, 0.55f);
+                    }
+
+                    c.a = 1f;
+                    px[y * w + x] = c;
+                }
+            }
+
+            tex.SetPixels(px);
+            tex.Apply(false, true);
+            _grimoireManaBookmarkSprite = Sprite.Create(tex, new Rect(0, 0, w, h), new Vector2(0.5f, 0.5f), 100f);
+            return _grimoireManaBookmarkSprite;
+        }
+
+        private static Sprite GetRibbonBookmarkSprite(string cacheKey, Color fillColor, Color trimColor)
+        {
+            if (_grimoireRibbonCache.TryGetValue(cacheKey, out Sprite cached) && cached != null)
+            {
+                return cached;
+            }
+
+            const int w = 144;
+            const int h = 60;
+            Texture2D tex = new Texture2D(w, h, TextureFormat.RGBA32, false, false);
+            tex.name = $"Tex_{cacheKey}";
+            tex.wrapMode = TextureWrapMode.Clamp;
+            tex.filterMode = FilterMode.Bilinear;
+
+            Color[] px = new Color[w * h];
+            for (int y = 0; y < h; y++)
+            {
+                float dyCenter = Mathf.Abs(y - (h - 1) * 0.5f) / ((h - 1) * 0.5f); // 0 center, 1 top/bottom
+                float rightLimit = (w - 1) - (1f - dyCenter) * 16f; // Classic medieval swallowtail V-notch
+
+                for (int x = 0; x < w; x++)
+                {
+                    if (x > rightLimit)
+                    {
+                        px[y * w + x] = Color.clear;
+                        continue;
+                    }
+
+                    float shade = 0.86f + 0.14f * (1f - dyCenter * dyCenter);
+                    Color c = fillColor * shade;
+
+                    // Soft tuck shadow on left edge under book cover
+                    if (x < 16)
+                    {
+                        float tuck = 1f - (x / 16f);
+                        c = Color.Lerp(c, new Color(0.05f, 0.03f, 0.02f, 1f), tuck * 0.52f);
+                    }
+
+                    bool outerBorder = (y < 3 || y >= h - 3 || x > rightLimit - 3.2f);
+                    bool innerTrim = (y == 6 || y == h - 7);
+                    if (outerBorder)
+                    {
+                        c = trimColor;
+                    }
+                    else if (innerTrim && x > 6 && x < rightLimit - 6f)
+                    {
+                        c = Color.Lerp(c, trimColor, 0.62f);
+                    }
+
+                    c.a = 1f;
+                    px[y * w + x] = c;
+                }
+            }
+
+            tex.SetPixels(px);
+            tex.Apply(false, true);
+            Sprite sp = Sprite.Create(tex, new Rect(0, 0, w, h), new Vector2(0.5f, 0.5f), 100f);
+            _grimoireRibbonCache[cacheKey] = sp;
+            return sp;
+        }
+
+        private static Sprite GetGrimoireCloseButtonSprite()
+        {
+            if (_grimoireCloseBtnSprite != null) return _grimoireCloseBtnSprite;
+
+            const int s = 96;
+            Texture2D tex = new Texture2D(s, s, TextureFormat.RGBA32, false, false);
+            tex.name = "Tex_GrimoireCloseBtn";
+            tex.wrapMode = TextureWrapMode.Clamp;
+            tex.filterMode = FilterMode.Bilinear;
+
+            Color[] px = new Color[s * s];
+            Vector2 center = new Vector2((s - 1) * 0.5f, (s - 1) * 0.5f);
+            Color parchmentFace = new Color(0.91f, 0.83f, 0.64f, 1f);
+            Color parchmentRim = new Color(0.70f, 0.56f, 0.35f, 1f);
+            Color bronzeRing = MedievalUITheme.BronzeMid;
+            Color bronzeDark = MedievalUITheme.BronzeDark;
+            Color crimsonX = new Color(0.68f, 0.11f, 0.11f, 1f);
+            Color crimsonEdge = new Color(0.36f, 0.04f, 0.04f, 1f);
+
+            for (int y = 0; y < s; y++)
+            {
+                for (int x = 0; x < s; x++)
+                {
+                    float d = Vector2.Distance(new Vector2(x, y), center);
+                    if (d > 45f)
+                    {
+                        px[y * s + x] = Color.clear;
+                        continue;
+                    }
+
+                    Color c;
+                    if (d > 41f)
+                    {
+                        c = bronzeDark;
+                    }
+                    else if (d > 36f)
+                    {
+                        c = bronzeRing;
+                    }
+                    else
+                    {
+                        float t = Mathf.Clamp01(d / 36f);
+                        c = Color.Lerp(parchmentFace, parchmentRim, t * 0.65f);
+                    }
+
+                    // Bold Crimson X strokes inside r <= 23
+                    float dx = x - center.x;
+                    float dy = y - center.y;
+                    float absMax = Mathf.Max(Mathf.Abs(dx), Mathf.Abs(dy));
+                    if (absMax <= 21f)
+                    {
+                        float dDiag1 = Mathf.Abs(dx - dy) * 0.7071f;
+                        float dDiag2 = Mathf.Abs(dx + dy) * 0.7071f;
+                        float dStroke = Mathf.Min(dDiag1, dDiag2);
+                        if (dStroke < 4.4f)
+                        {
+                            c = crimsonX;
+                        }
+                        else if (dStroke < 6.0f)
+                        {
+                            c = crimsonEdge;
+                        }
+                    }
+
+                    c.a = 1f;
+                    px[y * s + x] = c;
+                }
+            }
+
+            tex.SetPixels(px);
+            tex.Apply(false, true);
+            _grimoireCloseBtnSprite = Sprite.Create(tex, new Rect(0, 0, s, s), new Vector2(0.5f, 0.5f), 100f);
+            return _grimoireCloseBtnSprite;
+        }
+
+        private static Sprite GetSpellGrimoireIcon(Spell spell)
+        {
+            if (spell == null) return null;
+            if (spell.Icon != null) return spell.Icon;
+
+            string key;
+            if (spell is IceBoltSpell) key = "IceBolt";
+            else if (spell is FireballSpell) key = "Fireball";
+            else if (spell is HasteSpell) key = "Haste";
+            else if (spell is SlowSpell) key = "Slow";
+            else key = $"School_{spell.School}";
+
+            if (_proceduralSpellIconCache.TryGetValue(key, out Sprite cached) && cached != null)
+            {
+                return cached;
+            }
+
+            const int size = 128;
+            Texture2D tex = new Texture2D(size, size, TextureFormat.RGBA32, false, false);
+            tex.name = $"Tex_SpellEmblem_{key}";
+            tex.wrapMode = TextureWrapMode.Clamp;
+            tex.filterMode = FilterMode.Bilinear;
+
+            Color[] px = new Color[size * size];
+            Vector2 c = new Vector2(63.5f, 63.5f);
+
+            Color bgCenter, bgEdge, accent, highlight;
+            if (key == "IceBolt")
+            {
+                bgCenter = new Color(0.10f, 0.34f, 0.56f, 1f);
+                bgEdge = new Color(0.04f, 0.10f, 0.22f, 1f);
+                accent = new Color(0.45f, 0.88f, 1.00f, 1f);
+                highlight = new Color(0.92f, 0.98f, 1.00f, 1f);
+            }
+            else if (key == "Fireball")
+            {
+                bgCenter = new Color(0.58f, 0.16f, 0.04f, 1f);
+                bgEdge = new Color(0.18f, 0.04f, 0.02f, 1f);
+                accent = new Color(1.00f, 0.52f, 0.10f, 1f);
+                highlight = new Color(1.00f, 0.95f, 0.65f, 1f);
+            }
+            else if (key == "Haste")
+            {
+                bgCenter = new Color(0.46f, 0.32f, 0.08f, 1f);
+                bgEdge = new Color(0.16f, 0.10f, 0.03f, 1f);
+                accent = new Color(1.00f, 0.82f, 0.28f, 1f);
+                highlight = new Color(1.00f, 0.98f, 0.82f, 1f);
+            }
+            else if (key == "Slow")
+            {
+                bgCenter = new Color(0.28f, 0.12f, 0.44f, 1f);
+                bgEdge = new Color(0.09f, 0.04f, 0.16f, 1f);
+                accent = new Color(0.74f, 0.48f, 0.98f, 1f);
+                highlight = new Color(0.96f, 0.84f, 0.52f, 1f);
+            }
+            else if (spell.School == MagicSchool.Light)
+            {
+                bgCenter = new Color(0.44f, 0.34f, 0.10f, 1f);
+                bgEdge = new Color(0.15f, 0.11f, 0.04f, 1f);
+                accent = MedievalUITheme.GoldHighlight;
+                highlight = Color.white;
+            }
+            else if (spell.School == MagicSchool.Dark)
+            {
+                bgCenter = new Color(0.24f, 0.10f, 0.36f, 1f);
+                bgEdge = new Color(0.08f, 0.03f, 0.14f, 1f);
+                accent = new Color(0.76f, 0.48f, 1.00f, 1f);
+                highlight = new Color(0.92f, 0.82f, 1.00f, 1f);
+            }
+            else
+            {
+                bgCenter = new Color(0.48f, 0.14f, 0.10f, 1f);
+                bgEdge = new Color(0.16f, 0.04f, 0.04f, 1f);
+                accent = new Color(1.00f, 0.46f, 0.32f, 1f);
+                highlight = new Color(1.00f, 0.90f, 0.72f, 1f);
+            }
+
+            // Fill radial arcane medallion background + ornate inner rune ring
+            for (int y = 0; y < size; y++)
+            {
+                for (int x = 0; x < size; x++)
+                {
+                    float dist = Vector2.Distance(new Vector2(x, y), c);
+                    float t = Mathf.Clamp01(dist / 78f);
+                    Color col = Color.Lerp(bgCenter, bgEdge, t);
+
+                    // Subtle concentric arcane halo ring
+                    if (Mathf.Abs(dist - 52f) < 1.8f)
+                    {
+                        col = Color.Lerp(col, accent, 0.50f);
+                    }
+                    if (x < 3 || x >= size - 3 || y < 3 || y >= size - 3)
+                    {
+                        col = Color.Lerp(col, accent, 0.65f);
+                    }
+
+                    // Tailored emblem shapes per spell
+                    if (key == "IceBolt")
+                    {
+                        // Central diagonal crystalline ice spear + two flanking frost shards
+                        float rx = (x - c.x) * 0.7071f + (y - c.y) * 0.7071f;
+                        float ry = -(x - c.x) * 0.7071f + (y - c.y) * 0.7071f;
+                        float mainHalfW = (rx >= -44f && rx <= 46f) ? (1f - Mathf.Abs(rx - 4f) / 50f) * 14f : -1f;
+                        float topHalfW = (rx >= -26f && rx <= 22f) ? (1f - Mathf.Abs(rx + 2f) / 26f) * 7f : -1f;
+
+                        if (Mathf.Abs(ry) < mainHalfW)
+                        {
+                            float core = 1f - Mathf.Clamp01(Mathf.Abs(ry) / Mathf.Max(1f, mainHalfW));
+                            col = Color.Lerp(accent, highlight, core * 0.85f);
+                        }
+                        else if (Mathf.Abs(ry - 17f) < topHalfW || Mathf.Abs(ry + 17f) < topHalfW)
+                        {
+                            col = Color.Lerp(col, accent, 0.88f);
+                        }
+                        else if (Mathf.Abs(ry) < mainHalfW + 5f && mainHalfW > 0f)
+                        {
+                            col = Color.Lerp(col, accent, 0.38f);
+                        }
+                    }
+                    else if (key == "Fireball")
+                    {
+                        float angle = Mathf.Atan2(y - c.y, x - c.x);
+                        float flameRadius = 34f + Mathf.Sin(angle * 7f) * 5.5f + Mathf.Cos(angle * 4f + 0.8f) * 4f;
+                        if (dist < 22f)
+                        {
+                            col = Color.Lerp(highlight, accent, dist / 22f);
+                        }
+                        else if (dist < flameRadius)
+                        {
+                            float ft = (dist - 22f) / Mathf.Max(1f, flameRadius - 22f);
+                            col = Color.Lerp(accent, new Color(0.86f, 0.20f, 0.04f, 1f), ft);
+                        }
+                    }
+                    else if (key == "Haste")
+                    {
+                        // Twin forward golden speed chevrons / arcane lightning wing
+                        float dx = x - c.x;
+                        float dy = y - c.y;
+                        float chev1 = Mathf.Abs(dx + Mathf.Abs(dy) * 0.82f - 16f);
+                        float chev2 = Mathf.Abs(dx + Mathf.Abs(dy) * 0.82f + 12f);
+                        if (Mathf.Abs(dy) < 38f && (chev1 < 6.5f || chev2 < 6.5f))
+                        {
+                            float dMin = Mathf.Min(chev1, chev2);
+                            col = Color.Lerp(highlight, accent, dMin / 6.5f);
+                        }
+                        else if (Mathf.Abs(dy) < 38f && (chev1 < 11f || chev2 < 11f))
+                        {
+                            col = Color.Lerp(col, accent, 0.35f);
+                        }
+                    }
+                    else if (key == "Slow")
+                    {
+                        // Ornate golden arcane hourglass with violet sands
+                        float dx = Mathf.Abs(x - c.x);
+                        float dy = y - c.y;
+                        float absY = Mathf.Abs(dy);
+                        bool capBar = (absY >= 34f && absY <= 40f && dx <= 30f);
+                        float glassHalfW = 4f + (absY / 34f) * 23f;
+                        bool glassFrame = (absY <= 34f && Mathf.Abs(dx - glassHalfW) < 3.0f);
+                        bool sandTop = (dy > 4f && dy < 20f && dx < glassHalfW - 3.5f);
+                        bool sandBot = (dy < -14f && dy > -33f && dx < glassHalfW - 3.5f);
+                        bool sandStream = (dy <= 4f && dy >= -16f && dx < 2.2f);
+
+                        if (capBar || glassFrame)
+                        {
+                            col = highlight;
+                        }
+                        else if (sandTop || sandBot || sandStream)
+                        {
+                            col = Color.Lerp(accent, Color.white, 0.25f);
+                        }
+                    }
+                    else
+                    {
+                        // School fallback: 8-point arcane sunburst/sigil
+                        float angle = Mathf.Atan2(y - c.y, x - c.x);
+                        float starR = 16f + Mathf.Pow(Mathf.Abs(Mathf.Cos(angle * 4f)), 2.5f) * 28f;
+                        if (dist < starR)
+                        {
+                            col = Color.Lerp(highlight, accent, dist / starR);
+                        }
+                    }
+
+                    col.a = 1f;
+                    px[y * size + x] = col;
+                }
+            }
+
+            tex.SetPixels(px);
+            tex.Apply(false, true);
+            Sprite sp = Sprite.Create(tex, new Rect(0, 0, size, size), new Vector2(0.5f, 0.5f), 100f);
+            _proceduralSpellIconCache[key] = sp;
+            return sp;
         }
 
         private static SpellMastery ResolveActiveCastMastery(ITimelineParticipant caster, Spell spell, HommClone.World.HeroData heroData)

@@ -212,6 +212,13 @@ namespace HommClone.Interaction
                 return;
             }
 
+            // Isolate board raycasts and right-click inspection while the Spellbook modal is open
+            if (_uiManager != null && _uiManager.IsSpellBookOpen)
+            {
+                if (_hasActiveHighlights) ClearHighlights();
+                return;
+            }
+
             // Handle right-click detailed info sheet on CreatureStacks or Heroes
             if (!_isSpellTargetingMode && Mouse.current.rightButton.wasPressedThisFrame)
             {
