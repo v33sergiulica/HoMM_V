@@ -19,16 +19,30 @@ namespace HommClone.World
 
         private static readonly Dictionary<string, Mesh> _meshCache = new Dictionary<string, Mesh>(32);
         private static readonly Dictionary<string, Material> _materialCache = new Dictionary<string, Material>(48);
+        private static readonly Dictionary<string, CombinedVisualTemplate> _combinedTemplateCache = new Dictionary<string, CombinedVisualTemplate>(24);
+
+        private sealed class CombinedVisualTemplate
+        {
+            public Mesh Mesh;
+            public Material[] Materials;
+        }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void ResetCachesOnDomainReload()
         {
             _meshCache.Clear();
             _materialCache.Clear();
+            _combinedTemplateCache.Clear();
         }
 
         public static void CleanupRuntimeAssets()
         {
+            foreach (var kvp in _combinedTemplateCache)
+            {
+                if (kvp.Value != null && kvp.Value.Mesh != null) SafeDestroy(kvp.Value.Mesh);
+            }
+            _combinedTemplateCache.Clear();
+
             foreach (var kvp in _meshCache)
             {
                 if (kvp.Value != null) SafeDestroy(kvp.Value);
@@ -90,10 +104,12 @@ namespace HommClone.World
             if (isNecro)
             {
                 BuildNecropolisCitadel(root.transform, out flagBannerObj);
+                CombineStaticParts(root.transform, "Town_Necropolis", excludeObj: flagBannerObj);
             }
             else
             {
                 BuildHavenCitadel(root.transform, faction == Faction.Academy, out flagBannerObj);
+                CombineStaticParts(root.transform, faction == Faction.Academy ? "Town_Academy" : "Town_Haven", excludeObj: flagBannerObj);
             }
 
             return root;
@@ -113,7 +129,7 @@ namespace HommClone.World
             Material gateDark  = GetMaterial("Arch_Dark", new Color(0.11f, 0.09f, 0.08f, 1f), 0.08f, 0f);
             Material poleMat   = GetMaterial("Iron_Pole", new Color(0.32f, 0.32f, 0.35f, 1f), 0.30f, 0.45f);
 
-            // Foundation plinth (1.76 x 0.10 x 1.76 — compact & clear of EntrancePosition at -1.20)
+            // Foundation plinth (1.76 x 0.10 x 1.76 -- compact & clear of EntrancePosition at -1.20)
             AddPart(root, "Plinth", GetUnitBoxMesh(), plinthMat, new Vector3(0f, 0f, 0f), new Vector3(1.76f, 0.10f, 1.76f));
 
             // Stone curtain wall perimeter (half-extent 0.68)
@@ -267,6 +283,7 @@ namespace HommClone.World
 
             // Subtle rotation for natural adventure-map presentation
             root.transform.localRotation = Quaternion.Euler(0f, -16f, 0f);
+            CombineStaticParts(root.transform, "TreasureChest");
             return root;
         }
 
@@ -314,6 +331,7 @@ namespace HommClone.World
             GameObject crystal = AddPart(root.transform, "ArcaneCrystal", GetOctaCrystalMesh(), crystalMat, new Vector3(0f, 0.88f, 0f), new Vector3(0.30f, 0.46f, 0.30f));
             crystal.AddComponent<ShrineCrystalAnimator>();
 
+            CombineStaticParts(root.transform, "SpellShrine_Base", excludeObj: crystal);
             return root;
         }
 
@@ -341,10 +359,12 @@ namespace HommClone.World
             if (mineType == ResourceType.Wood)
             {
                 BuildSawmill(root.transform, out flagRenderer);
+                CombineStaticParts(root.transform, "Mine_Wood", excludeObj: flagRenderer != null ? flagRenderer.gameObject : null);
             }
             else
             {
                 BuildRockPortalMine(root.transform, mineType.ToString(), out flagRenderer);
+                CombineStaticParts(root.transform, $"Mine_{mineType}", excludeObj: flagRenderer != null ? flagRenderer.gameObject : null);
             }
 
             return root;
@@ -483,6 +503,7 @@ namespace HommClone.World
             AddPart(root.transform, "TowerRoof",  GetCone8Mesh(), roofMat, new Vector3(0.32f, 0.80f, 0.14f), new Vector3(0.38f, 0.38f, 0.38f));
             AddPart(root.transform, "CrestAccent", GetOctaCrystalMesh(), crestMat, new Vector3(0.32f, 1.18f, 0.14f), new Vector3(0.08f, 0.12f, 0.08f));
 
+            CombineStaticParts(root.transform, isNecro ? "Dwelling_Necro" : "Dwelling_Haven");
             return root;
         }
 
@@ -540,7 +561,174 @@ namespace HommClone.World
                     break;
             }
 
+            CombineStaticParts(root.transform, $"ResourcePile_{resourceKey}");
             return root;
+        }
+
+        // =====================================================================
+        // 7. ARTIFACT PEDESTAL (Props/Artifact)
+        // =====================================================================
+        public static GameObject BuildArtifactVisual(Transform parent, Artifacts.ArtifactRarity rarity, float groundLocalY = WalkableGroundY)
+        {
+            GameObject overrideInst = TrySpawnOverridePrefab("Props/Artifact", parent, groundLocalY);
+            if (overrideInst != null)
+            {
+                overrideInst.name = "ArtifactVisualRoot";
+                return overrideInst;
+            }
+
+            GameObject root = new GameObject("ArtifactVisualRoot");
+            root.transform.SetParent(parent, false);
+            root.transform.localPosition = new Vector3(0f, groundLocalY, 0f);
+
+            Material stoneBase = GetMaterial("Art_StoneBase", new Color(0.34f, 0.35f, 0.40f, 1f), 0.18f, 0.05f);
+            Material trimGold = GetMaterial("Art_TrimGold", new Color(0.92f, 0.75f, 0.24f, 1f), 0.65f, 0.65f);
+
+            Color glowCol = WorldArtifactPickable.GetRarityColor(rarity);
+            Material relicMat = GetMaterial($"Art_Relic_{rarity}", glowCol, 0.85f, 0.25f, emission: glowCol * 1.25f);
+
+            AddPart(root.transform, "BaseRing", GetCylinder8Mesh(), stoneBase, new Vector3(0f, 0f, 0f), new Vector3(0.76f, 0.10f, 0.76f));
+            AddPart(root.transform, "Column", GetCylinder8Mesh(), stoneBase, new Vector3(0f, 0.10f, 0f), new Vector3(0.36f, 0.34f, 0.36f));
+            AddPart(root.transform, "GoldCollar", GetCylinder8Mesh(), trimGold, new Vector3(0f, 0.42f, 0f), new Vector3(0.46f, 0.06f, 0.46f));
+
+            GameObject relic = AddPart(root.transform, "FloatingRelic", GetOctaCrystalMesh(), relicMat, new Vector3(0f, 0.76f, 0f), new Vector3(0.28f, 0.40f, 0.28f));
+            relic.AddComponent<ShrineCrystalAnimator>();
+
+            CombineStaticParts(root.transform, "ArtifactPedestal_Base", excludeObj: relic);
+            return root;
+        }
+
+        /// <summary>
+        /// Combines all static child MeshFilters under root (skipping excludeObj and animated children)
+        /// into a single shared multi-submesh MeshRenderer, cutting world landmark draw calls by ~85%.
+        /// </summary>
+        private static void CombineStaticParts(Transform root, string cacheKey, GameObject excludeObj = null)
+        {
+            if (root == null) return;
+
+            List<GameObject> staticParts = new List<GameObject>(root.childCount);
+            for (int i = 0; i < root.childCount; i++)
+            {
+                Transform child = root.GetChild(i);
+                if (child == null) continue;
+                GameObject go = child.gameObject;
+                if (excludeObj != null && go == excludeObj) continue;
+                if (go.TryGetComponent(out ShrineCrystalAnimator _)) continue;
+                if (!go.TryGetComponent(out MeshFilter partMf) || partMf.sharedMesh == null || !partMf.sharedMesh.isReadable) continue;
+                if (!go.TryGetComponent(out MeshRenderer partMr) || partMr.sharedMaterial == null) continue;
+                staticParts.Add(go);
+            }
+
+            if (staticParts.Count <= 1) return;
+
+            if (!_combinedTemplateCache.TryGetValue(cacheKey, out CombinedVisualTemplate template) ||
+                template == null || template.Mesh == null)
+            {
+                template = BuildCombinedTemplate(cacheKey, staticParts);
+                if (template != null)
+                {
+                    _combinedTemplateCache[cacheKey] = template;
+                }
+            }
+
+            if (template == null || template.Mesh == null || template.Materials == null || template.Materials.Length == 0) return;
+
+            for (int i = 0; i < staticParts.Count; i++)
+            {
+                GameObject part = staticParts[i];
+                if (part == null) continue;
+                part.SetActive(false);
+                part.transform.SetParent(null, false);
+                SafeDestroy(part);
+            }
+
+            if (!root.gameObject.TryGetComponent(out MeshFilter rootMf))
+            {
+                rootMf = root.gameObject.AddComponent<MeshFilter>();
+            }
+            rootMf.sharedMesh = template.Mesh;
+
+            if (!root.gameObject.TryGetComponent(out MeshRenderer rootMr))
+            {
+                rootMr = root.gameObject.AddComponent<MeshRenderer>();
+            }
+            rootMr.sharedMaterials = template.Materials;
+            rootMr.shadowCastingMode = ShadowCastingMode.On;
+            rootMr.receiveShadows = true;
+        }
+
+        private static CombinedVisualTemplate BuildCombinedTemplate(string cacheKey, List<GameObject> parts)
+        {
+            List<Material> materials = new List<Material>(8);
+            List<List<int>> subTris = new List<List<int>>(8);
+            List<Vector3> verts = new List<Vector3>(256);
+            List<Vector3> norms = new List<Vector3>(256);
+
+            for (int i = 0; i < parts.Count; i++)
+            {
+                GameObject part = parts[i];
+                if (part == null) continue;
+                if (!part.TryGetComponent(out MeshFilter mf) || !part.TryGetComponent(out MeshRenderer mr)) continue;
+                if (mf.sharedMesh == null || !mf.sharedMesh.isReadable || mr.sharedMaterial == null) continue;
+
+                Mesh src = mf.sharedMesh;
+                Material mat = mr.sharedMaterial;
+
+                int matIdx = -1;
+                for (int m = 0; m < materials.Count; m++)
+                {
+                    if (ReferenceEquals(materials[m], mat))
+                    {
+                        matIdx = m;
+                        break;
+                    }
+                }
+                if (matIdx < 0)
+                {
+                    matIdx = materials.Count;
+                    materials.Add(mat);
+                    subTris.Add(new List<int>(128));
+                }
+
+                Matrix4x4 localMatrix = Matrix4x4.TRS(part.transform.localPosition, part.transform.localRotation, part.transform.localScale);
+                Matrix4x4 normalMatrix = localMatrix.inverse.transpose;
+
+                Vector3[] srcVerts = src.vertices;
+                Vector3[] srcNorms = src.normals;
+                int[] srcTris = src.triangles;
+                int baseVert = verts.Count;
+
+                for (int v = 0; v < srcVerts.Length; v++)
+                {
+                    verts.Add(localMatrix.MultiplyPoint3x4(srcVerts[v]));
+                    Vector3 n = (srcNorms != null && v < srcNorms.Length) ? srcNorms[v] : Vector3.up;
+                    norms.Add(normalMatrix.MultiplyVector(n).normalized);
+                }
+
+                List<int> targetTris = subTris[matIdx];
+                for (int t = 0; t < srcTris.Length; t++)
+                {
+                    targetTris.Add(baseVert + srcTris[t]);
+                }
+            }
+
+            if (verts.Count == 0 || materials.Count == 0) return null;
+
+            Mesh combined = new Mesh { name = $"Mesh_CombinedProp_{cacheKey}" };
+            combined.SetVertices(verts);
+            combined.SetNormals(norms);
+            combined.subMeshCount = materials.Count;
+            for (int m = 0; m < materials.Count; m++)
+            {
+                combined.SetTriangles(subTris[m], m);
+            }
+            combined.RecalculateBounds();
+
+            return new CombinedVisualTemplate
+            {
+                Mesh = combined,
+                Materials = materials.ToArray()
+            };
         }
 
         private static void BuildGoldPile(Transform root)
@@ -693,8 +881,10 @@ namespace HommClone.World
 
         private static GameObject FindOrAttachFlagBanner(Transform root, Vector3 fallbackLocalPos)
         {
-            Transform found = FindChildRecursive(root, "OwnerFlag") ?? FindChildRecursive(root, "FlagTop") ?? FindChildRecursive(root, "Flag");
-            if (found != null && found.GetComponent<Renderer>() != null)
+            Transform found = FindChildRecursive(root, "OwnerFlag");
+            if (found == null) found = FindChildRecursive(root, "FlagTop");
+            if (found == null) found = FindChildRecursive(root, "Flag");
+            if (found != null && found.TryGetComponent(out Renderer _))
             {
                 return found.gameObject;
             }

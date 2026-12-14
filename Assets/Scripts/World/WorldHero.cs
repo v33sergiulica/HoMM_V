@@ -273,9 +273,15 @@ namespace HommClone.World
                 Collider strayCol = teamRing.GetComponent<Collider>();
                 if (strayCol != null) Destroy(strayCol);
 
-                MeshFilter mf = teamRing.GetComponent<MeshFilter>() ?? teamRing.AddComponent<MeshFilter>();
+                if (!teamRing.TryGetComponent(out MeshFilter mf))
+                {
+                    mf = teamRing.AddComponent<MeshFilter>();
+                }
                 mf.sharedMesh = GetOrCreateHollowRingMesh();
-                ringRenderer = teamRing.GetComponent<MeshRenderer>() ?? teamRing.AddComponent<MeshRenderer>();
+                if (!teamRing.TryGetComponent(out ringRenderer))
+                {
+                    ringRenderer = teamRing.AddComponent<MeshRenderer>();
+                }
             }
 
             teamRing.SetActive(true);
@@ -544,7 +550,8 @@ namespace HommClone.World
             }
 
             int startIndex = (path[0] == gridPosition) ? 1 : 0;
-            WorldMapManager cachedMapManager = WorldMapManager.Instance ?? FindFirstObjectByType<WorldMapManager>();
+            WorldMapManager cachedMapManager = WorldMapManager.Instance;
+            if (cachedMapManager == null) cachedMapManager = FindFirstObjectByType<WorldMapManager>();
 
             for (int i = startIndex; i < path.Count; i++)
             {
@@ -600,7 +607,8 @@ namespace HommClone.World
                 bool isLocalTurn = net == null || net.IsMyTurn();
                 bool isMyHero = net == null || net.LocalPlayerIndex == PlayerIndex;
 
-                if (cachedMapManager == null) cachedMapManager = WorldMapManager.Instance ?? FindFirstObjectByType<WorldMapManager>();
+                if (cachedMapManager == null) cachedMapManager = WorldMapManager.Instance;
+                if (cachedMapManager == null) cachedMapManager = FindFirstObjectByType<WorldMapManager>();
                 if (isLocalTurn && isMyHero && cachedMapManager != null && cachedMapManager.CheckTileEncounter(node))
                 {
                     Debug.Log($"[WorldHero] Battle encounter triggered at step {node}! Stopping hero movement immediately.");

@@ -79,12 +79,21 @@ namespace HommClone.UI
         [SerializeField] private TMP_InputField inputJoinIp;
 
         private string _selectedSaveFileName = "";
+        private int _lastValidMapSizeIndex = 0;
         private int _lastValidP1FactionIndex = 0;
         private int _lastValidP2FactionIndex = 2;
         private int _lastValidDuelPresetIndex = 0;
+        private string _mapSizeLockNotice = "";
         private string _factionLockNotice = "";
         private string _duelLockNotice = "";
         private Transform _saveListContentRoot;
+
+        // Dynamically created Phase 7B Map Template & Saved Maps Library controls (zero .unity scene edits)
+        private TMP_Dropdown _mapTemplateDropdown;
+        private Button _btnSavedMaps;
+        private GameObject _savedMapsPanel;
+        private Transform _savedMapsListContent;
+        private TextMeshProUGUI _noSavedMapsText;
 
         // Runtime Video Backdrop state (strictly cleaned up in OnDestroy)
         private VideoPlayer _videoPlayer;
@@ -657,47 +666,60 @@ namespace HommClone.UI
             LayoutGroup rootLg = gameSetupPanel.GetComponent<LayoutGroup>();
             if (rootLg != null) rootLg.enabled = false;
 
-            PlaceCentered(gameSetupPanel.GetComponent<RectTransform>(), Vector2.zero, new Vector2(980f, 680f));
+            PlaceCentered(gameSetupPanel.GetComponent<RectTransform>(), Vector2.zero, new Vector2(980f, 720f));
             MedievalUITheme.ApplyParchmentModalBackdrop(gameSetupPanel);
-            StyleParchmentHeader(gameSetupPanel, "NEW CAMPAIGN SETUP", titleY: 278f, dividerY: 242f, dividerWidth: 820f);
+            StyleParchmentHeader(gameSetupPanel, "NEW CAMPAIGN SETUP", titleY: 306f, dividerY: 270f, dividerWidth: 820f);
 
-            // Clean 5-row vertical stack (60 px pitch, zero crowding)
-            StyleParchmentLabel(FindDirectLabel(gameSetupPanel, "LblSize", "Map Size"), "Map Size:", new Vector2(-260f, 184f), new Vector2(260f, 44f));
+            // Clean 6-row vertical stack (50 px pitch, 42 px control height, zero overlap)
+            StyleParchmentLabel(FindDirectLabel(gameSetupPanel, "LblSize", "Map Size"), "Map Size:", new Vector2(-260f, 218f), new Vector2(260f, 42f));
             if (mapSizeDropdown != null)
             {
-                PlaceCentered(mapSizeDropdown.GetComponent<RectTransform>(), new Vector2(145f, 184f), new Vector2(510f, 46f));
+                PlaceCentered(mapSizeDropdown.GetComponent<RectTransform>(), new Vector2(145f, 218f), new Vector2(510f, 42f));
                 MedievalUITheme.StyleParchmentDropdown(mapSizeDropdown);
             }
 
-            StyleParchmentLabel(FindDirectLabel(gameSetupPanel, "LblP1", "Player 1"), "Player 1 (Human):", new Vector2(-260f, 124f), new Vector2(260f, 44f));
+            // Row 2: Dynamically cloned Map Template Dropdown (Bordered Lands / Free Roam)
+            EnsureMapTemplateControls();
+            TextMeshProUGUI tplLabel = FindDirectLabel(gameSetupPanel, "LblTemplate", "Map Template");
+            if (tplLabel != null)
+            {
+                StyleParchmentLabel(tplLabel, "Map Template:", new Vector2(-260f, 168f), new Vector2(260f, 42f));
+            }
+            if (_mapTemplateDropdown != null)
+            {
+                PlaceCentered(_mapTemplateDropdown.GetComponent<RectTransform>(), new Vector2(145f, 168f), new Vector2(510f, 42f));
+                MedievalUITheme.StyleParchmentDropdown(_mapTemplateDropdown);
+            }
+
+            StyleParchmentLabel(FindDirectLabel(gameSetupPanel, "LblP1", "Player 1"), "Player 1 (Human):", new Vector2(-260f, 118f), new Vector2(260f, 42f));
             if (p1FactionDropdown != null)
             {
-                PlaceCentered(p1FactionDropdown.GetComponent<RectTransform>(), new Vector2(145f, 124f), new Vector2(510f, 46f));
+                PlaceCentered(p1FactionDropdown.GetComponent<RectTransform>(), new Vector2(145f, 118f), new Vector2(510f, 42f));
                 MedievalUITheme.StyleParchmentDropdown(p1FactionDropdown);
             }
 
-            StyleParchmentLabel(FindDirectLabel(gameSetupPanel, "LblP2", "Player 2"), "Player 2 (Opponent):", new Vector2(-260f, 64f), new Vector2(260f, 44f));
+            StyleParchmentLabel(FindDirectLabel(gameSetupPanel, "LblP2", "Player 2"), "Player 2 (Opponent):", new Vector2(-260f, 68f), new Vector2(260f, 42f));
             if (p2FactionDropdown != null)
             {
-                PlaceCentered(p2FactionDropdown.GetComponent<RectTransform>(), new Vector2(145f, 64f), new Vector2(510f, 46f));
+                PlaceCentered(p2FactionDropdown.GetComponent<RectTransform>(), new Vector2(145f, 68f), new Vector2(510f, 42f));
                 MedievalUITheme.StyleParchmentDropdown(p2FactionDropdown);
             }
 
-            StyleParchmentLabel(FindDirectLabel(gameSetupPanel, "LblSeed", "Seed"), "World Seed:", new Vector2(-260f, 4f), new Vector2(260f, 44f));
+            StyleParchmentLabel(FindDirectLabel(gameSetupPanel, "LblSeed", "Seed"), "World Seed:", new Vector2(-260f, 18f), new Vector2(260f, 42f));
             if (seedInputField != null)
             {
-                PlaceCentered(seedInputField.GetComponent<RectTransform>(), new Vector2(77f, 4f), new Vector2(374f, 46f));
+                PlaceCentered(seedInputField.GetComponent<RectTransform>(), new Vector2(77f, 18f), new Vector2(374f, 42f));
                 MedievalUITheme.StyleParchmentInputField(seedInputField);
             }
             if (btnRndSeed != null)
             {
-                PlaceCentered(btnRndSeed.GetComponent<RectTransform>(), new Vector2(338f, 4f), new Vector2(124f, 46f));
+                PlaceCentered(btnRndSeed.GetComponent<RectTransform>(), new Vector2(338f, 18f), new Vector2(124f, 42f));
             }
 
-            StyleParchmentLabel(FindDirectLabel(gameSetupPanel, "LblDiff", "Resources"), "Starting Resources:", new Vector2(-260f, -56f), new Vector2(260f, 44f));
+            StyleParchmentLabel(FindDirectLabel(gameSetupPanel, "LblDiff", "Resources"), "Starting Resources:", new Vector2(-260f, -32f), new Vector2(260f, 42f));
             if (difficultyDropdown != null)
             {
-                PlaceCentered(difficultyDropdown.GetComponent<RectTransform>(), new Vector2(145f, -56f), new Vector2(510f, 46f));
+                PlaceCentered(difficultyDropdown.GetComponent<RectTransform>(), new Vector2(145f, -32f), new Vector2(510f, 42f));
                 MedievalUITheme.StyleParchmentDropdown(difficultyDropdown);
             }
 
@@ -709,29 +731,334 @@ namespace HommClone.UI
                     ? existingPlaque.gameObject
                     : new GameObject("MapDetails_WellBg", typeof(RectTransform), typeof(Image));
                 plaqueObj.transform.SetParent(gameSetupPanel.transform, false);
-                PlaceCentered(plaqueObj.GetComponent<RectTransform>(), new Vector2(0f, -148f), new Vector2(820f, 84f));
+                PlaceCentered(plaqueObj.GetComponent<RectTransform>(), new Vector2(0f, -138f), new Vector2(820f, 108f));
                 Image plaqueImg = plaqueObj.GetComponent<Image>() ?? plaqueObj.AddComponent<Image>();
                 MedievalUITheme.StyleParchmentInsetBox(plaqueImg);
                 plaqueImg.raycastTarget = false;
 
                 mapDetailsText.transform.SetParent(gameSetupPanel.transform, false);
                 plaqueObj.transform.SetSiblingIndex(1);
-                PlaceCentered(mapDetailsText.rectTransform, new Vector2(0f, -148f), new Vector2(784f, 70f));
+                PlaceCentered(mapDetailsText.rectTransform, new Vector2(0f, -138f), new Vector2(784f, 94f));
                 mapDetailsText.color = new Color(0.137f, 0.102f, 0.071f, 1f);
-                mapDetailsText.fontSize = 18.5f;
+                mapDetailsText.fontSize = 17.5f;
                 mapDetailsText.alignment = TextAlignmentOptions.Center;
                 mapDetailsText.raycastTarget = false;
             }
 
-            // Footer Action Buttons
+            // Footer Action Buttons (BACK | SAVED MAPS | START CAMPAIGN)
             if (btnBackSetup != null)
             {
-                PlaceCentered(btnBackSetup.GetComponent<RectTransform>(), new Vector2(-210f, -262f), new Vector2(270f, 54f));
+                PlaceCentered(btnBackSetup.GetComponent<RectTransform>(), new Vector2(-295f, -278f), new Vector2(220f, 54f));
+            }
+            EnsureSavedMapsButtonAndPanel();
+            if (_btnSavedMaps != null)
+            {
+                PlaceCentered(_btnSavedMaps.GetComponent<RectTransform>(), new Vector2(-20f, -278f), new Vector2(240f, 54f));
             }
             if (btnStartGame != null)
             {
-                PlaceCentered(btnStartGame.GetComponent<RectTransform>(), new Vector2(185f, -262f), new Vector2(330f, 54f));
+                PlaceCentered(btnStartGame.GetComponent<RectTransform>(), new Vector2(275f, -278f), new Vector2(280f, 54f));
             }
+        }
+
+        private void EnsureMapTemplateControls()
+        {
+            if (gameSetupPanel == null) return;
+
+            if (FindDirectLabel(gameSetupPanel, "LblTemplate", "Map Template") == null)
+            {
+                GameObject lblObj = new GameObject("LblTemplate", typeof(RectTransform), typeof(TextMeshProUGUI));
+                lblObj.transform.SetParent(gameSetupPanel.transform, false);
+                lblObj.GetComponent<RectTransform>().sizeDelta = new Vector2(260f, 42f);
+            }
+
+            if (_mapTemplateDropdown == null && mapSizeDropdown != null)
+            {
+                Transform existing = gameSetupPanel.transform.Find("MapTemplateDropdown");
+                if (existing != null)
+                {
+                    _mapTemplateDropdown = existing.GetComponent<TMP_Dropdown>();
+                }
+                else
+                {
+                    GameObject cloned = Instantiate(mapSizeDropdown.gameObject, gameSetupPanel.transform, false);
+                    cloned.name = "MapTemplateDropdown";
+                    cloned.GetComponent<RectTransform>().sizeDelta = new Vector2(510f, 42f);
+                    _mapTemplateDropdown = cloned.GetComponent<TMP_Dropdown>();
+                }
+            }
+        }
+
+        private void EnsureSavedMapsButtonAndPanel()
+        {
+            if (gameSetupPanel == null) return;
+
+            if (_btnSavedMaps == null)
+            {
+                GameObject btnObj = new GameObject("Btn_SavedMaps", typeof(RectTransform), typeof(Image), typeof(Button));
+                btnObj.transform.SetParent(gameSetupPanel.transform, false);
+                RectTransform bRect = btnObj.GetComponent<RectTransform>();
+                bRect.sizeDelta = new Vector2(240f, 54f);
+
+                GameObject txtObj = new GameObject("Label", typeof(RectTransform), typeof(TextMeshProUGUI));
+                txtObj.transform.SetParent(btnObj.transform, false);
+                RectTransform tRect = txtObj.GetComponent<RectTransform>();
+                tRect.anchorMin = Vector2.zero;
+                tRect.anchorMax = Vector2.one;
+                tRect.offsetMin = Vector2.zero;
+                tRect.offsetMax = Vector2.zero;
+                TextMeshProUGUI txt = txtObj.GetComponent<TextMeshProUGUI>();
+                txt.text = "<b>SAVED MAPS</b>";
+                txt.fontSize = 18f;
+                txt.alignment = TextAlignmentOptions.Center;
+                txt.raycastTarget = false;
+
+                _btnSavedMaps = btnObj.GetComponent<Button>();
+                _btnSavedMaps.onClick.RemoveAllListeners();
+                _btnSavedMaps.onClick.AddListener(ShowSavedMapsPanel);
+                MedievalUITheme.ApplyIronButton(_btnSavedMaps, txt, primaryAccent: false);
+            }
+
+            if (_savedMapsPanel == null && gameSetupPanel.transform.parent != null)
+            {
+                BuildSavedMapsPanel(gameSetupPanel.transform.parent);
+            }
+        }
+
+        private void BuildSavedMapsPanel(Transform canvasParent)
+        {
+            _savedMapsPanel = new GameObject("SavedMapsLibraryPanel", typeof(RectTransform), typeof(Image));
+            _savedMapsPanel.transform.SetParent(canvasParent, false);
+            PlaceCentered(_savedMapsPanel.GetComponent<RectTransform>(), Vector2.zero, new Vector2(920f, 640f));
+            MedievalUITheme.ApplyParchmentModalBackdrop(_savedMapsPanel);
+            StyleParchmentHeader(_savedMapsPanel, "SAVED MAPS LIBRARY", titleY: 264f, dividerY: 228f, dividerWidth: 780f);
+
+            // Scrollable Inner Well
+            GameObject wellObj = new GameObject("SavedMapsScrollWell", typeof(RectTransform), typeof(Image), typeof(ScrollRect));
+            wellObj.transform.SetParent(_savedMapsPanel.transform, false);
+            PlaceCentered(wellObj.GetComponent<RectTransform>(), new Vector2(0f, -8f), new Vector2(800f, 392f));
+            MedievalUITheme.StyleParchmentInsetBox(wellObj.GetComponent<Image>());
+
+            ScrollRect sr = wellObj.GetComponent<ScrollRect>();
+            sr.horizontal = false;
+            sr.vertical = true;
+            sr.movementType = ScrollRect.MovementType.Clamped;
+
+            GameObject vpObj = new GameObject("Viewport", typeof(RectTransform), typeof(RectMask2D));
+            vpObj.transform.SetParent(wellObj.transform, false);
+            RectTransform vpRect = vpObj.GetComponent<RectTransform>();
+            vpRect.anchorMin = Vector2.zero;
+            vpRect.anchorMax = Vector2.one;
+            vpRect.offsetMin = new Vector2(8f, 8f);
+            vpRect.offsetMax = new Vector2(-8f, -8f);
+            sr.viewport = vpRect;
+
+            GameObject contentObj = new GameObject("Content", typeof(RectTransform), typeof(VerticalLayoutGroup), typeof(ContentSizeFitter));
+            contentObj.transform.SetParent(vpObj.transform, false);
+            RectTransform ctRect = contentObj.GetComponent<RectTransform>();
+            ctRect.anchorMin = new Vector2(0f, 1f);
+            ctRect.anchorMax = new Vector2(1f, 1f);
+            ctRect.pivot = new Vector2(0.5f, 1f);
+            ctRect.anchoredPosition = Vector2.zero;
+            ctRect.sizeDelta = new Vector2(0f, 0f);
+
+            VerticalLayoutGroup vlg = contentObj.GetComponent<VerticalLayoutGroup>();
+            vlg.padding = new RectOffset(6, 6, 6, 6);
+            vlg.spacing = 8f;
+            vlg.childAlignment = TextAnchor.UpperCenter;
+            vlg.childControlHeight = false;
+            vlg.childControlWidth = true;
+            vlg.childForceExpandWidth = true;
+
+            ContentSizeFitter fitter = contentObj.GetComponent<ContentSizeFitter>();
+            fitter.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+
+            sr.content = ctRect;
+            _savedMapsListContent = contentObj.transform;
+
+            GameObject emptyObj = new GameObject("NoSavedMapsText", typeof(RectTransform), typeof(TextMeshProUGUI));
+            emptyObj.transform.SetParent(contentObj.transform, false);
+            emptyObj.GetComponent<RectTransform>().sizeDelta = new Vector2(740f, 64f);
+            LayoutElement emptyLe = emptyObj.AddComponent<LayoutElement>();
+            emptyLe.minHeight = 64f;
+            emptyLe.preferredHeight = 64f;
+            _noSavedMapsText = emptyObj.GetComponent<TextMeshProUGUI>();
+            _noSavedMapsText.text = "No saved maps yet.\nUse MENU -> SAVE MAP during a match to add maps to your library.";
+            _noSavedMapsText.fontSize = 18f;
+            _noSavedMapsText.color = new Color(0.28f, 0.21f, 0.14f, 1f);
+            _noSavedMapsText.alignment = TextAlignmentOptions.Center;
+            _noSavedMapsText.raycastTarget = false;
+
+            // Back Button
+            GameObject backObj = new GameObject("Btn_BackSavedMaps", typeof(RectTransform), typeof(Image), typeof(Button));
+            backObj.transform.SetParent(_savedMapsPanel.transform, false);
+            PlaceCentered(backObj.GetComponent<RectTransform>(), new Vector2(0f, -258f), new Vector2(280f, 52f));
+
+            GameObject backTxtObj = new GameObject("Label", typeof(RectTransform), typeof(TextMeshProUGUI));
+            backTxtObj.transform.SetParent(backObj.transform, false);
+            RectTransform btRect = backTxtObj.GetComponent<RectTransform>();
+            btRect.anchorMin = Vector2.zero;
+            btRect.anchorMax = Vector2.one;
+            btRect.offsetMin = Vector2.zero;
+            btRect.offsetMax = Vector2.zero;
+            TextMeshProUGUI backTxt = backTxtObj.GetComponent<TextMeshProUGUI>();
+            backTxt.text = "<b>< BACK TO SETUP</b>";
+            backTxt.fontSize = 17.5f;
+            backTxt.alignment = TextAlignmentOptions.Center;
+            backTxt.raycastTarget = false;
+
+            Button backBtn = backObj.GetComponent<Button>();
+            backBtn.onClick.AddListener(ShowGameSetupPanel);
+            MedievalUITheme.ApplyIronButton(backBtn, backTxt);
+
+            _savedMapsPanel.SetActive(false);
+        }
+
+        public void ShowSavedMapsPanel()
+        {
+            EnsureSavedMapsButtonAndPanel();
+            HideAllPanels();
+            if (_savedMapsPanel != null)
+            {
+                _savedMapsPanel.SetActive(true);
+                RefreshSavedMapsList();
+            }
+        }
+
+        private void RefreshSavedMapsList()
+        {
+            if (_savedMapsListContent == null) return;
+
+            List<GameObject> toRemove = new List<GameObject>();
+            foreach (Transform child in _savedMapsListContent)
+            {
+                if (_noSavedMapsText != null && child.gameObject == _noSavedMapsText.gameObject) continue;
+                toRemove.Add(child.gameObject);
+            }
+            for (int i = 0; i < toRemove.Count; i++) Destroy(toRemove[i]);
+
+            List<SavedMapSummary> maps = SavedMapLibrary.ListSavedMaps();
+            if (maps.Count == 0)
+            {
+                if (_noSavedMapsText != null) _noSavedMapsText.gameObject.SetActive(true);
+                return;
+            }
+
+            if (_noSavedMapsText != null) _noSavedMapsText.gameObject.SetActive(false);
+
+            for (int i = 0; i < maps.Count; i++)
+            {
+                SavedMapSummary summary = maps[i];
+                GameObject row = new GameObject($"SavedMapRow_{summary.mapId}", typeof(RectTransform), typeof(Image));
+                row.transform.SetParent(_savedMapsListContent, false);
+                RectTransform rowRect = row.GetComponent<RectTransform>();
+                rowRect.sizeDelta = new Vector2(764f, 64f);
+
+                LayoutElement le = row.AddComponent<LayoutElement>();
+                le.minHeight = 64f;
+                le.preferredHeight = 64f;
+
+                MedievalUITheme.ApplyIronPanel(row.GetComponent<Image>());
+
+                string safeName = SavedMapLibrary.SanitizeDisplayName(summary.mapName, summary.mapId);
+                string sizeLabel = WorldZoneGraphGenerator.GetSizeTierShortLabel(summary.sizeTier);
+                string tplLabel = WorldZoneGraphGenerator.GetTemplateDisplayName(summary.templateType);
+
+                GameObject infoObj = new GameObject("Info", typeof(RectTransform), typeof(TextMeshProUGUI));
+                infoObj.transform.SetParent(row.transform, false);
+                RectTransform infoRect = infoObj.GetComponent<RectTransform>();
+                infoRect.anchorMin = Vector2.zero;
+                infoRect.anchorMax = Vector2.one;
+                infoRect.offsetMin = new Vector2(16f, 4f);
+                infoRect.offsetMax = new Vector2(-238f, -4f);
+
+                TextMeshProUGUI infoTxt = infoObj.GetComponent<TextMeshProUGUI>();
+                infoTxt.text = $"<color={MedievalUITheme.HexGold}><b>{safeName}</b></color>\n<size=80%><color={MedievalUITheme.HexMuted}>{sizeLabel}  |  {tplLabel}  |  Seed {summary.seed}</color></size>";
+                infoTxt.fontSize = 16f;
+                infoTxt.alignment = TextAlignmentOptions.MidlineLeft;
+                infoTxt.raycastTarget = false;
+
+                string capturedId = summary.mapId;
+
+                // PLAY Button
+                GameObject playObj = new GameObject("Btn_PlayMap", typeof(RectTransform), typeof(Image), typeof(Button));
+                playObj.transform.SetParent(row.transform, false);
+                RectTransform playRect = playObj.GetComponent<RectTransform>();
+                playRect.anchorMin = new Vector2(1f, 0.5f);
+                playRect.anchorMax = new Vector2(1f, 0.5f);
+                playRect.pivot = new Vector2(1f, 0.5f);
+                playRect.anchoredPosition = new Vector2(-118f, 0f);
+                playRect.sizeDelta = new Vector2(104f, 40f);
+
+                GameObject playLblObj = new GameObject("Label", typeof(RectTransform), typeof(TextMeshProUGUI));
+                playLblObj.transform.SetParent(playObj.transform, false);
+                RectTransform plRect = playLblObj.GetComponent<RectTransform>();
+                plRect.anchorMin = Vector2.zero;
+                plRect.anchorMax = Vector2.one;
+                plRect.offsetMin = Vector2.zero;
+                plRect.offsetMax = Vector2.zero;
+                TextMeshProUGUI playTxt = playLblObj.GetComponent<TextMeshProUGUI>();
+                playTxt.text = "<b>PLAY</b>";
+                playTxt.fontSize = 15f;
+                playTxt.alignment = TextAlignmentOptions.Center;
+                playTxt.raycastTarget = false;
+
+                Button playBtn = playObj.GetComponent<Button>();
+                playBtn.onClick.AddListener(() => LaunchSavedMap(capturedId));
+                MedievalUITheme.ApplyIronButton(playBtn, playTxt, primaryAccent: true);
+
+                // DELETE Button
+                GameObject delObj = new GameObject("Btn_DeleteMap", typeof(RectTransform), typeof(Image), typeof(Button));
+                delObj.transform.SetParent(row.transform, false);
+                RectTransform delRect = delObj.GetComponent<RectTransform>();
+                delRect.anchorMin = new Vector2(1f, 0.5f);
+                delRect.anchorMax = new Vector2(1f, 0.5f);
+                delRect.pivot = new Vector2(1f, 0.5f);
+                delRect.anchoredPosition = new Vector2(-12f, 0f);
+                delRect.sizeDelta = new Vector2(96f, 40f);
+
+                GameObject delLblObj = new GameObject("Label", typeof(RectTransform), typeof(TextMeshProUGUI));
+                delLblObj.transform.SetParent(delObj.transform, false);
+                RectTransform dlRect = delLblObj.GetComponent<RectTransform>();
+                dlRect.anchorMin = Vector2.zero;
+                dlRect.anchorMax = Vector2.one;
+                dlRect.offsetMin = Vector2.zero;
+                dlRect.offsetMax = Vector2.zero;
+                TextMeshProUGUI delTxt = delLblObj.GetComponent<TextMeshProUGUI>();
+                delTxt.text = "<b>DELETE</b>";
+                delTxt.fontSize = 14.5f;
+                delTxt.alignment = TextAlignmentOptions.Center;
+                delTxt.raycastTarget = false;
+
+                Button delBtn = delObj.GetComponent<Button>();
+                delBtn.onClick.AddListener(() =>
+                {
+                    SavedMapLibrary.DeleteMap(capturedId);
+                    RefreshSavedMapsList();
+                });
+                MedievalUITheme.ApplyIronButton(delBtn, delTxt, destructiveAccent: true);
+            }
+        }
+
+        private void LaunchSavedMap(string mapId)
+        {
+            WorldMapBlueprint bp = SavedMapLibrary.LoadMap(mapId);
+            if (bp == null)
+            {
+                Debug.LogWarning($"[MainMenuUI] Failed to load saved map '{mapId}'.");
+                RefreshSavedMapsList();
+                return;
+            }
+
+            Faction p1 = ResolveValidatedFaction(p1FactionDropdown, _lastValidP1FactionIndex, Faction.Haven);
+            Faction p2 = ResolveValidatedFaction(p2FactionDropdown, _lastValidP2FactionIndex, Faction.Necropolis);
+            bool isHard = difficultyDropdown != null && difficultyDropdown.value == 1;
+
+            var gdm = GameDataManager.GetOrCreateInstance();
+            gdm.ResetToNewGame(bp.sizeTier, bp.templateType, bp.seed, p1, p2, GameDataManager.GameMode.Hotseat, isHard, customBlueprint: bp);
+
+            Debug.Log($"[MainMenuUI] Launching Saved Map '{bp.mapName}' ({bp.width}x{bp.height}, {bp.templateType}) as {p1} vs {p2}.");
+            SceneManager.LoadScene("WorldMapScene");
         }
 
         private void StyleMultiplayerParchmentPanel()
@@ -1238,8 +1565,8 @@ namespace HommClone.UI
         {
             try
             {
-                int sizeIdx = mapSizeDropdown != null ? mapSizeDropdown.value : 1;
-                WorldMapPreset preset = sizeIdx == 0 ? WorldMapPreset.Small : (sizeIdx == 1 ? WorldMapPreset.Medium : WorldMapPreset.Large);
+                WorldMapSizeTier sizeTier = ResolveSelectedSizeTier();
+                WorldMapTemplateType template = ResolveSelectedTemplate();
 
                 Faction p1 = ResolveValidatedFaction(p1FactionDropdown, _lastValidP1FactionIndex, Faction.Haven);
                 Faction p2 = ResolveValidatedFaction(p2FactionDropdown, _lastValidP2FactionIndex, Faction.Necropolis);
@@ -1253,10 +1580,10 @@ namespace HommClone.UI
                 bool isHard = difficultyDropdown != null && difficultyDropdown.value == 1;
 
                 var gdm = GameDataManager.GetOrCreateInstance();
-                gdm.ResetToNewGame(preset, seed, p1, p2, GameDataManager.GameMode.OnlineLan, isHard);
+                gdm.ResetToNewGame(sizeTier, template, seed, p1, p2, GameDataManager.GameMode.OnlineLan, isHard);
 
                 Network.GameNetManager.GetOrCreateInstance().StartHostMode(7777);
-                Debug.Log("[MainMenuUI] Starting Multiplayer HOST on port 7777 -> Loading WorldMapScene");
+                Debug.Log($"[MainMenuUI] Starting Multiplayer HOST ({sizeTier}, {template}) on port 7777 -> Loading WorldMapScene");
             }
             catch (Exception ex)
             {
@@ -1270,8 +1597,8 @@ namespace HommClone.UI
         {
             try
             {
-                int sizeIdx = mapSizeDropdown != null ? mapSizeDropdown.value : 1;
-                WorldMapPreset preset = sizeIdx == 0 ? WorldMapPreset.Small : (sizeIdx == 1 ? WorldMapPreset.Medium : WorldMapPreset.Large);
+                WorldMapSizeTier sizeTier = ResolveSelectedSizeTier();
+                WorldMapTemplateType template = ResolveSelectedTemplate();
 
                 Faction p1 = ResolveValidatedFaction(p1FactionDropdown, _lastValidP1FactionIndex, Faction.Haven);
                 Faction p2 = ResolveValidatedFaction(p2FactionDropdown, _lastValidP2FactionIndex, Faction.Necropolis);
@@ -1290,7 +1617,7 @@ namespace HommClone.UI
                 if (string.IsNullOrWhiteSpace(ip)) ip = "127.0.0.1";
 
                 var gdm = GameDataManager.GetOrCreateInstance();
-                gdm.ResetToNewGame(preset, seed, p1, p2, GameDataManager.GameMode.OnlineLan, isHard);
+                gdm.ResetToNewGame(sizeTier, template, seed, p1, p2, GameDataManager.GameMode.OnlineLan, isHard);
 
                 Network.GameNetManager.GetOrCreateInstance().StartClientMode(ip, 7777);
                 Debug.Log($"[MainMenuUI] Starting Multiplayer CLIENT to {ip}:7777 -> Loading WorldMapScene");
@@ -1430,6 +1757,7 @@ namespace HommClone.UI
             if (duelSetupPanel != null) duelSetupPanel.SetActive(false);
             if (multiplayerPanel != null) multiplayerPanel.SetActive(false);
             if (settingsPanel != null) settingsPanel.SetActive(false);
+            if (_savedMapsPanel != null) _savedMapsPanel.SetActive(false);
         }
         #endregion
 
@@ -1453,15 +1781,101 @@ namespace HommClone.UI
             return fallback;
         }
 
+        private static readonly WorldMapSizeTier[] AllMapSizeTiers =
+        {
+            WorldMapSizeTier.Tiny,
+            WorldMapSizeTier.Small,
+            WorldMapSizeTier.Medium,
+            WorldMapSizeTier.Large,
+            WorldMapSizeTier.ExtraLarge,
+            WorldMapSizeTier.Huge,
+            WorldMapSizeTier.Impossible
+        };
+
+        private WorldMapSizeTier ResolveSelectedSizeTier()
+        {
+            int idx = mapSizeDropdown != null ? mapSizeDropdown.value : _lastValidMapSizeIndex;
+            if (idx >= 0 && idx < AllMapSizeTiers.Length && WorldZoneGraphGenerator.IsSizeTierUnlockedV1(AllMapSizeTiers[idx]))
+            {
+                return AllMapSizeTiers[idx];
+            }
+            if (_lastValidMapSizeIndex >= 0 && _lastValidMapSizeIndex < AllMapSizeTiers.Length &&
+                WorldZoneGraphGenerator.IsSizeTierUnlockedV1(AllMapSizeTiers[_lastValidMapSizeIndex]))
+            {
+                return AllMapSizeTiers[_lastValidMapSizeIndex];
+            }
+            return WorldMapSizeTier.Small;
+        }
+
+        private WorldMapTemplateType ResolveSelectedTemplate()
+        {
+            if (_mapTemplateDropdown != null && _mapTemplateDropdown.value == 1)
+            {
+                return WorldMapTemplateType.FreeRoam;
+            }
+            return WorldMapTemplateType.BorderedLands;
+        }
+
+        private void OnMapSizeDropdownChanged(int selectedIndex)
+        {
+            if (selectedIndex < 0 || selectedIndex >= AllMapSizeTiers.Length) return;
+
+            WorldMapSizeTier chosen = AllMapSizeTiers[selectedIndex];
+            if (!WorldZoneGraphGenerator.IsSizeTierUnlockedV1(chosen))
+            {
+                if (mapSizeDropdown != null)
+                {
+                    mapSizeDropdown.SetValueWithoutNotify(_lastValidMapSizeIndex);
+                    mapSizeDropdown.RefreshShownValue();
+                }
+                _mapSizeLockNotice = $"Note: {WorldZoneGraphGenerator.GetSizeTierShortLabel(chosen)} is locked in V1 [LOCKED].";
+                UpdateMapSetupPreview();
+                return;
+            }
+
+            _lastValidMapSizeIndex = selectedIndex;
+            _mapSizeLockNotice = "";
+            UpdateMapSetupPreview();
+        }
+
         private void InitializeGameSetupDefaults()
         {
+            EnsureMapTemplateControls();
+
+            _lastValidMapSizeIndex = 1; // Small (S) - 96x96 default
             if (mapSizeDropdown != null)
             {
                 mapSizeDropdown.ClearOptions();
-                mapSizeDropdown.AddOptions(new List<string> { "Small (18x18) - Fast Duel", "Medium (26x26) - Standard", "Large (36x36) - Epic Campaign" });
-                mapSizeDropdown.value = 1;
+                Color lockedTint = new Color(0.55f, 0.52f, 0.48f, 1f);
+                var sizeOptions = new List<TMP_Dropdown.OptionData>
+                {
+                    new TMP_Dropdown.OptionData("Tiny (T) - 72x72 [5 Zones]"),
+                    new TMP_Dropdown.OptionData("Small (S) - 96x96 [7 Zones]"),
+                    new TMP_Dropdown.OptionData("Medium (M) - 136x136 [11 Zones]"),
+                    new TMP_Dropdown.OptionData("Large (L) - 176x176 [15 Zones]"),
+                    new TMP_Dropdown.OptionData("<color=#7A746C>Extra Large (XL) - 216x216 [LOCKED]</color>", MedievalUITheme.IconLock, lockedTint),
+                    new TMP_Dropdown.OptionData("<color=#7A746C>Huge (H) - 256x256 [LOCKED]</color>", MedievalUITheme.IconLock, lockedTint),
+                    new TMP_Dropdown.OptionData("<color=#7A746C>Impossible (I) - 320x320 [LOCKED]</color>", MedievalUITheme.IconLock, lockedTint)
+                };
+                mapSizeDropdown.AddOptions(sizeOptions);
+                mapSizeDropdown.SetValueWithoutNotify(_lastValidMapSizeIndex);
+                mapSizeDropdown.RefreshShownValue();
                 mapSizeDropdown.onValueChanged.RemoveAllListeners();
-                mapSizeDropdown.onValueChanged.AddListener(_ => UpdateMapSetupPreview());
+                mapSizeDropdown.onValueChanged.AddListener(OnMapSizeDropdownChanged);
+            }
+
+            if (_mapTemplateDropdown != null)
+            {
+                _mapTemplateDropdown.ClearOptions();
+                _mapTemplateDropdown.AddOptions(new List<string>
+                {
+                    "Bordered Lands (Guarded Chokepoint Passes)",
+                    "Free Roam (Open Passes, Guarded Clusters)"
+                });
+                _mapTemplateDropdown.SetValueWithoutNotify(0);
+                _mapTemplateDropdown.RefreshShownValue();
+                _mapTemplateDropdown.onValueChanged.RemoveAllListeners();
+                _mapTemplateDropdown.onValueChanged.AddListener(_ => UpdateMapSetupPreview());
             }
 
             Faction[] allFactions = (Faction[])Enum.GetValues(typeof(Faction));
@@ -1554,16 +1968,22 @@ namespace HommClone.UI
         public void UpdateMapSetupPreview()
         {
             if (mapDetailsText == null) return;
-            int sizeIdx = mapSizeDropdown != null ? mapSizeDropdown.value : 1;
-            WorldMapPreset preset = sizeIdx == 0 ? WorldMapPreset.Small : (sizeIdx == 1 ? WorldMapPreset.Medium : WorldMapPreset.Large);
-            int size = (int)preset;
+            WorldMapSizeTier tier = ResolveSelectedSizeTier();
+            WorldMapTemplateType template = ResolveSelectedTemplate();
+            int size = (int)tier;
+            int zoneCount = tier == WorldMapSizeTier.Tiny ? 5 : (tier == WorldMapSizeTier.Small ? 7 : (tier == WorldMapSizeTier.Medium ? 11 : 15));
+            string templateDesc = template == WorldMapTemplateType.BorderedLands
+                ? "Mountain/Forest Zone Borders + Guarded Chokepoints"
+                : "Wide Open Zone Passes + Guarded Resource & Relic Alcoves";
 
-            string baseInfo = $"<color=#6B1D18><b>Map Dimensions:</b></color> <color=#231A12>{size}x{size} Tiles ({size * size} Total)</color>\n" +
-                              $"<color=#4A3319><b>Guaranteed Landmarks:</b></color> <color=#231A12>2 Faction Citadels, 6 Resource Mines, 2 Dwellings, Arcane Shrines</color>";
+            string baseInfo = $"<color=#6B1D18><b>Map Scale:</b></color> <color=#231A12>{WorldZoneGraphGenerator.GetSizeTierShortLabel(tier)} ({size * size:N0} Tiles, {zoneCount} Land Zones)</color>\n" +
+                              $"<color=#4A3319><b>Template:</b></color> <color=#231A12>{WorldZoneGraphGenerator.GetTemplateDisplayName(template)} - {templateDesc}</color>\n" +
+                              $"<color=#4A3319><b>Homeland Guarantee:</b></color> <color=#231A12>Opposite-Corner Towns, Close Sawmill & Ore Pit, Guarded Clusters</color>";
 
-            if (!string.IsNullOrEmpty(_factionLockNotice))
+            string notice = !string.IsNullOrEmpty(_mapSizeLockNotice) ? _mapSizeLockNotice : _factionLockNotice;
+            if (!string.IsNullOrEmpty(notice))
             {
-                mapDetailsText.text = $"{baseInfo}\n<color=#8C2626><b>{_factionLockNotice}</b></color>";
+                mapDetailsText.text = $"{baseInfo}\n<color=#8C2626><b>{notice}</b></color>";
             }
             else
             {
@@ -1573,8 +1993,8 @@ namespace HommClone.UI
 
         public void StartNewGame()
         {
-            int sizeIdx = mapSizeDropdown != null ? mapSizeDropdown.value : 1;
-            WorldMapPreset preset = sizeIdx == 0 ? WorldMapPreset.Small : (sizeIdx == 1 ? WorldMapPreset.Medium : WorldMapPreset.Large);
+            WorldMapSizeTier sizeTier = ResolveSelectedSizeTier();
+            WorldMapTemplateType template = ResolveSelectedTemplate();
 
             // Guard 3: Defensively validate factions before launching
             Faction p1 = ResolveValidatedFaction(p1FactionDropdown, _lastValidP1FactionIndex, Faction.Haven);
@@ -1589,9 +2009,9 @@ namespace HommClone.UI
             bool isHard = difficultyDropdown != null && difficultyDropdown.value == 1;
 
             var gdm = GameDataManager.GetOrCreateInstance();
-            gdm.ResetToNewGame(preset, seed, p1, p2, GameDataManager.GameMode.Hotseat, isHard);
+            gdm.ResetToNewGame(sizeTier, template, seed, p1, p2, GameDataManager.GameMode.Hotseat, isHard);
 
-            Debug.Log($"[MainMenuUI] Launching New Game: {preset} ({p1} vs {p2}) Seed: {seed}");
+            Debug.Log($"[MainMenuUI] Launching New Game: {sizeTier} {template} ({p1} vs {p2}) Seed: {seed}");
             SceneManager.LoadScene("WorldMapScene");
         }
         #endregion

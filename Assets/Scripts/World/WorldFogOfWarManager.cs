@@ -129,7 +129,8 @@ namespace HommClone.World
                 return net.LocalPlayerIndex > 0 ? net.LocalPlayerIndex : 1;
             }
 
-            var gdm = GameDataManager.Instance ?? GameDataManager.GetOrCreateInstance();
+            var gdm = GameDataManager.Instance;
+            if (gdm == null) gdm = GameDataManager.GetOrCreateInstance();
             int active = gdm != null ? gdm.activePlayerIndex : 1;
             return active > 0 ? active : 1;
         }
@@ -608,6 +609,13 @@ namespace HommClone.World
                 if (c != null) SetObjectRenderersEnabledCached(c.gameObject, IsPosExploredFlat(c.GridPosition, exploredFlat), forceAll);
             }
 
+            var artifacts = reg.Artifacts;
+            for (int i = 0; i < artifacts.Count; i++)
+            {
+                var a = artifacts[i];
+                if (a != null) SetObjectRenderersEnabledCached(a.gameObject, IsPosExploredFlat(a.GridPosition, exploredFlat), forceAll);
+            }
+
             var dwellings = reg.Dwellings;
             for (int i = 0; i < dwellings.Count; i++)
             {
@@ -694,6 +702,7 @@ namespace HommClone.World
             for (int i = 0; i < reg.Monsters.Count; i++) if (reg.Monsters[i] != null) SetObjectRenderersEnabledCached(reg.Monsters[i].gameObject, true, force: true);
             for (int i = 0; i < reg.Pickables.Count; i++) if (reg.Pickables[i] != null) SetObjectRenderersEnabledCached(reg.Pickables[i].gameObject, true, force: true);
             for (int i = 0; i < reg.Chests.Count; i++) if (reg.Chests[i] != null) SetObjectRenderersEnabledCached(reg.Chests[i].gameObject, true, force: true);
+            for (int i = 0; i < reg.Artifacts.Count; i++) if (reg.Artifacts[i] != null) SetObjectRenderersEnabledCached(reg.Artifacts[i].gameObject, true, force: true);
             for (int i = 0; i < reg.Dwellings.Count; i++) if (reg.Dwellings[i] != null) SetObjectRenderersEnabledCached(reg.Dwellings[i].gameObject, true, force: true);
             for (int i = 0; i < reg.Shrines.Count; i++) if (reg.Shrines[i] != null) SetObjectRenderersEnabledCached(reg.Shrines[i].gameObject, true, force: true);
             for (int i = 0; i < reg.Mines.Count; i++) if (reg.Mines[i] != null) SetObjectRenderersEnabledCached(reg.Mines[i].gameObject, true, force: true);

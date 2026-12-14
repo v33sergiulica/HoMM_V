@@ -312,32 +312,17 @@ namespace HommClone.World
                         var m = reg.Monsters[i];
                         if (m != null && m.GridPosition == monsterPos)
                         {
-                            Debug.Log($"[WorldMapManager] Defeated monster stack at {m.GridPosition} removed from World Map!");
+                            Debug.Log($"[WorldMapManager] Defeated monster stack at {m.GridPosition} removed from World Map; alcove access unlocked!");
                             m.gameObject.SetActive(false);
                             Destroy(m.gameObject);
                             break;
                         }
                     }
 
-                    // Auto-claim any mines or collect pickable resources adjacent to or guarded by the defeated monster!
-                    for (int i = 0; i < reg.Mines.Count; i++)
-                    {
-                        var mine = reg.Mines[i];
-                        if (mine != null && (mine.GridPosition == monsterPos || Vector2Int.Distance(mine.GridPosition, monsterPos) <= 1.5f))
-                        {
-                            mine.ClaimMine(manager.activePlayerIndex);
-                        }
-                    }
+                    // Clean HoMM V alcove resolution: defeating a guard removes the monster stack and opens
+                    // direct access to guarded mines, resource piles, chests, artifacts, shrines, and dwellings
+                    // without blindly auto-vacuuming rewards through obstacle walls across a radius.
                     UI.ResourceBarUI.Instance?.InvalidateMineCache();
-
-                    for (int i = reg.Pickables.Count - 1; i >= 0; i--)
-                    {
-                        var p = reg.Pickables[i];
-                        if (p != null && (p.GridPosition == monsterPos || Vector2Int.Distance(p.GridPosition, monsterPos) <= 1.5f))
-                        {
-                            p.Collect(manager.activePlayerIndex);
-                        }
-                    }
                 }
 
                 if (awardBattleXp)
@@ -630,6 +615,11 @@ namespace HommClone.World
                         {
                             targetPos = targetChest.GridPosition;
                             clickedEntityPos = targetChest.GridPosition;
+                        }
+                        else if (hitCol.GetComponentInParent<WorldArtifactPickable>() is WorldArtifactPickable targetArtifact)
+                        {
+                            targetPos = targetArtifact.GridPosition;
+                            clickedEntityPos = targetArtifact.GridPosition;
                         }
                         else if (hitCol.GetComponentInParent<WorldResourcePickable>() is WorldResourcePickable targetPickable)
                         {
@@ -1166,6 +1156,21 @@ namespace HommClone.World
                 }
             }
 
+            // 4b. Artifact pedestals (guarded encounter + diagonal blocker)
+            var artifacts = reg.Artifacts;
+            for (int i = 0; i < artifacts.Count; i++)
+            {
+                WorldArtifactPickable art = artifacts[i];
+                if (art == null) continue;
+                Vector2Int ap = art.GridPosition;
+                if (ap.x >= 0 && ap.x < width && ap.y >= 0 && ap.y < height)
+                {
+                    int idx = ap.y * width + ap.x;
+                    _diagonalBlockerStamp[idx] = stamp;
+                    if (_guardedZoneStamp[idx] == stamp) _encounterStamp[idx] = stamp;
+                }
+            }
+
             // 5. Spell Shrines (guarded encounter + diagonal blocker)
             var shrines = reg.Shrines;
             for (int i = 0; i < shrines.Count; i++)
@@ -1308,6 +1313,16 @@ namespace HommClone.World
                 if (chest != null)
                 {
                     Vector2Int p = chest.GridPosition;
+                    if (p.x >= 0 && p.x < width && p.y >= 0 && p.y < height) _stopMovementStamp[p.y * width + p.x] = stamp;
+                }
+            }
+            var artifacts = reg.Artifacts;
+            for (int i = 0; i < artifacts.Count; i++)
+            {
+                var art = artifacts[i];
+                if (art != null)
+                {
+                    Vector2Int p = art.GridPosition;
                     if (p.x >= 0 && p.x < width && p.y >= 0 && p.y < height) _stopMovementStamp[p.y * width + p.x] = stamp;
                 }
             }
@@ -1590,6 +1605,28 @@ namespace HommClone.World
                         HeroData heroData = _activeHero != null ? _activeHero.Data : GameDataManager.GetOrCreateInstance().player1Hero;
                         chest.Interact(heroData);
                         return true; // Chest opened -> stop movement at this tile!
+                    }
+                }
+            }
+
+            // 4b. Check artifact pedestals (Must step on artifact tile)
+            var artifacts = reg.Artifacts;
+            for (int i = 0; i < artifacts.Count; i++)
+            {
+                var art = artifacts[i];
+                if (art != null && art.GridPosition == heroPos)
+                {
+                    if (CheckGuardedInteraction(art.GridPosition, out var guardMonster))
+                    {
+                        Debug.Log($"[WorldMapManager] Artifact at {art.GridPosition} is guarded by monster at {guardMonster.GridPosition}! Triggering battle!");
+                        TriggerBattleEncounter(guardMonster);
+                        return true;
+                    }
+                    else
+                    {
+                        HeroData heroData = _activeHero != null ? _activeHero.Data : (manager != null ? manager.GetActiveHero() : null);
+                        art.Collect(heroData);
+                        return true;
                     }
                 }
             }

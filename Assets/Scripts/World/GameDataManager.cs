@@ -366,12 +366,14 @@ namespace HommClone.World
         [Header("Launcher & Map Configuration")]
         public GameMode gameMode = GameMode.Hotseat;
         public WorldMapPreset selectedMapPreset = WorldMapPreset.Medium;
-        public int selectedMapSize = 26;
+        public int selectedMapSize = 72;
+        public WorldMapSizeTier selectedMapSizeTier = WorldMapSizeTier.Tiny;
         public WorldMapTemplateType selectedMapTemplate = WorldMapTemplateType.BorderedLands;
         public int customSeed = 12345;
         public bool isGameLoadedFromSave = false;
         public GameSaveData loadedSaveData = null;
         [System.NonSerialized] public WorldMapBlueprint cachedMapBlueprint = null;
+        [System.NonSerialized] public WorldMapBlueprint pendingCustomBlueprint = null;
         public Faction player1Faction = Faction.Haven;
         public Faction player2Faction = Faction.Necropolis;
 
@@ -482,10 +484,27 @@ namespace HommClone.World
 
         public void ResetToNewGame(WorldMapPreset preset, int seed, Faction p1Faction, Faction p2Faction, GameMode mode = GameMode.Hotseat, bool isHard = false)
         {
-            gameMode = mode;
+            WorldMapSizeTier tier = MapPresetToSizeTier(preset);
+            ResetToNewGame(tier, selectedMapTemplate, seed, p1Faction, p2Faction, mode, isHard, customBlueprint: null);
             selectedMapPreset = preset;
-            selectedMapSize = (int)preset;
-            customSeed = seed;
+        }
+
+        public void ResetToNewGame(
+            WorldMapSizeTier sizeTier,
+            WorldMapTemplateType template,
+            int seed,
+            Faction p1Faction,
+            Faction p2Faction,
+            GameMode mode = GameMode.Hotseat,
+            bool isHard = false,
+            WorldMapBlueprint customBlueprint = null)
+        {
+            gameMode = mode;
+            selectedMapSizeTier = sizeTier;
+            selectedMapSize = (customBlueprint != null && customBlueprint.width > 0) ? customBlueprint.width : (int)sizeTier;
+            selectedMapPreset = SizeTierToLegacyPreset(sizeTier);
+            selectedMapTemplate = customBlueprint != null ? customBlueprint.templateType : template;
+            customSeed = customBlueprint != null ? customBlueprint.seed : seed;
             isGameLoadedFromSave = false;
             loadedSaveData = null;
             p1ExploredFog = "";
@@ -511,7 +530,28 @@ namespace HommClone.World
 
             // Rebuild heroes, starter armies, and clear stale towns/mines/fog for the newly chosen P1 & P2 factions
             ResetSavedState();
+            pendingCustomBlueprint = customBlueprint;
             _hasInitializedArmiesOnce = true;
+        }
+
+        public static WorldMapSizeTier MapPresetToSizeTier(WorldMapPreset preset)
+        {
+            switch (preset)
+            {
+                case WorldMapPreset.Small: return WorldMapSizeTier.Tiny;
+                case WorldMapPreset.Large: return WorldMapSizeTier.Medium;
+                default: return WorldMapSizeTier.Small;
+            }
+        }
+
+        public static WorldMapPreset SizeTierToLegacyPreset(WorldMapSizeTier tier)
+        {
+            switch (tier)
+            {
+                case WorldMapSizeTier.Tiny: return WorldMapPreset.Small;
+                case WorldMapSizeTier.Small: return WorldMapPreset.Medium;
+                default: return WorldMapPreset.Large;
+            }
         }
 
         public int GetPlayerGold(int playerIndex)
@@ -527,8 +567,10 @@ namespace HommClone.World
             worldTowns.Clear();
             collectedChests.Clear();
             collectedPickables.Clear();
+            collectedArtifacts.Clear();
             defeatedMonsters.Clear();
             cachedMapBlueprint = null;
+            pendingCustomBlueprint = null;
             InvalidateDeltaCaches();
             p1ExploredFog = "";
             p2ExploredFog = "";
@@ -657,11 +699,13 @@ namespace HommClone.World
         public List<HommClone.Towns.TownData> worldTowns = new List<HommClone.Towns.TownData>();
         public List<Vector2Int> collectedChests = new List<Vector2Int>();
         public List<Vector2Int> collectedPickables = new List<Vector2Int>();
+        public List<Vector2Int> collectedArtifacts = new List<Vector2Int>();
         public List<Vector2Int> defeatedMonsters = new List<Vector2Int>();
 
         // O(1) runtime lookup caches synchronized with the serialized Lists above
         [System.NonSerialized] private HashSet<Vector2Int> _collectedChestsSet;
         [System.NonSerialized] private HashSet<Vector2Int> _collectedPickablesSet;
+        [System.NonSerialized] private HashSet<Vector2Int> _collectedArtifactsSet;
         [System.NonSerialized] private HashSet<Vector2Int> _defeatedMonstersSet;
         [System.NonSerialized] private Dictionary<Vector2Int, int> _savedMineOwnersMap;
         [System.NonSerialized] private Dictionary<Vector2Int, int> _savedDwellingCountsMap;
@@ -670,9 +714,33 @@ namespace HommClone.World
         {
             _collectedChestsSet = null;
             _collectedPickablesSet = null;
+            _collectedArtifactsSet = null;
             _defeatedMonstersSet = null;
             _savedMineOwnersMap = null;
             _savedDwellingCountsMap = null;
+        }
+
+        private HashSet<Vector2Int> EnsureArtifactsSet()
+        {
+            if (collectedArtifacts == null) collectedArtifacts = new List<Vector2Int>();
+            if (_collectedArtifactsSet == null || _collectedArtifactsSet.Count != collectedArtifacts.Count)
+            {
+                _collectedArtifactsSet = new HashSet<Vector2Int>(collectedArtifacts);
+            }
+            return _collectedArtifactsSet;
+        }
+
+        public void MarkArtifactCollected(Vector2Int pos)
+        {
+            if (EnsureArtifactsSet().Add(pos))
+            {
+                collectedArtifacts.Add(pos);
+            }
+        }
+
+        public bool IsArtifactCollected(Vector2Int pos)
+        {
+            return EnsureArtifactsSet().Contains(pos);
         }
 
         private HashSet<Vector2Int> EnsureChestsSet()

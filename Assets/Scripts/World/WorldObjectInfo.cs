@@ -73,8 +73,27 @@ namespace HommClone.World
             if (chest != null)
             {
                 outTitle = "Treasure Chest";
-                outDesc = "A ancient chest containing valuable Gold or Experience Points for the hero who claims it.";
+                outDesc = "An ancient chest containing valuable Gold or Experience Points for the hero who claims it.";
                 outHeaderColor = new Color(1f, 0.85f, 0.3f);
+                return;
+            }
+
+            WorldArtifactPickable artifact = obj.GetComponentInParent<WorldArtifactPickable>() ?? obj.GetComponent<WorldArtifactPickable>();
+            if (artifact != null)
+            {
+                var data = artifact.ArtifactData;
+                if (data != null)
+                {
+                    outTitle = $"{data.name} ({data.rarity})";
+                    outDesc = $"{data.description}\n\nSlot: <b>{data.slotType}</b>\nStep onto this pedestal to claim the artifact.";
+                    outHeaderColor = WorldArtifactPickable.GetRarityColor(data.rarity);
+                }
+                else
+                {
+                    outTitle = "Ancient Artifact";
+                    outDesc = "A mysterious relic waiting to be claimed by a passing hero.";
+                    outHeaderColor = new Color(0.75f, 0.55f, 1f);
+                }
                 return;
             }
 

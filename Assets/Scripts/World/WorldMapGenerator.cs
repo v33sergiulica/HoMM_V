@@ -107,6 +107,18 @@ namespace HommClone.World
                 }
             }
 
+            if (gdm.collectedArtifacts != null && gdm.collectedArtifacts.Count > 0)
+            {
+                for (int i = reg.Artifacts.Count - 1; i >= 0; i--)
+                {
+                    var a = reg.Artifacts[i];
+                    if (a != null && gdm.IsArtifactCollected(a.GridPosition))
+                    {
+                        Destroy(a.gameObject);
+                    }
+                }
+            }
+
             if (gdm.defeatedMonsters != null && gdm.defeatedMonsters.Count > 0)
             {
                 for (int i = reg.Monsters.Count - 1; i >= 0; i--)
@@ -213,15 +225,15 @@ namespace HommClone.World
 
             if (UnityEngine.InputSystem.Keyboard.current.f1Key.wasPressedThisFrame)
             {
-                GenerateMapWithExplicitSize(WorldMapPreset.Small, (int)WorldMapPreset.Small);
+                GenerateMapWithTier(WorldMapPreset.Small, WorldMapSizeTier.Tiny);
             }
             else if (UnityEngine.InputSystem.Keyboard.current.f2Key.wasPressedThisFrame)
             {
-                GenerateMapWithExplicitSize(WorldMapPreset.Medium, (int)WorldMapPreset.Medium);
+                GenerateMapWithTier(WorldMapPreset.Medium, WorldMapSizeTier.Small);
             }
             else if (UnityEngine.InputSystem.Keyboard.current.f3Key.wasPressedThisFrame)
             {
-                GenerateMapWithExplicitSize(WorldMapPreset.Large, (int)WorldMapPreset.Large);
+                GenerateMapWithTier(WorldMapPreset.Large, WorldMapSizeTier.Medium);
             }
             else if (UnityEngine.InputSystem.Keyboard.current.f4Key.wasPressedThisFrame)
             {
@@ -229,26 +241,28 @@ namespace HommClone.World
             }
         }
 
-        private void GenerateMapWithExplicitSize(WorldMapPreset preset, int size)
+        private void GenerateMapWithTier(WorldMapPreset preset, WorldMapSizeTier tier)
         {
             var gdm = GameDataManager.Instance;
             if (gdm != null)
             {
                 gdm.selectedMapPreset = preset;
-                gdm.selectedMapSize = size;
+                gdm.selectedMapSizeTier = tier;
+                gdm.selectedMapSize = (int)tier;
                 gdm.cachedMapBlueprint = null;
+                gdm.pendingCustomBlueprint = null;
             }
             GenerateMap(preset);
         }
 
-        [ContextMenu("Generate Small Map (18x18)")]
-        public void GenerateSmallMap() => GenerateMapWithExplicitSize(WorldMapPreset.Small, (int)WorldMapPreset.Small);
+        [ContextMenu("Generate Tiny Map (72x72)")]
+        public void GenerateSmallMap() => GenerateMapWithTier(WorldMapPreset.Small, WorldMapSizeTier.Tiny);
 
-        [ContextMenu("Generate Medium Map (26x26)")]
-        public void GenerateMediumMap() => GenerateMapWithExplicitSize(WorldMapPreset.Medium, (int)WorldMapPreset.Medium);
+        [ContextMenu("Generate Small Map (96x96)")]
+        public void GenerateMediumMap() => GenerateMapWithTier(WorldMapPreset.Medium, WorldMapSizeTier.Small);
 
-        [ContextMenu("Generate Large Map (36x36)")]
-        public void GenerateLargeMap() => GenerateMapWithExplicitSize(WorldMapPreset.Large, (int)WorldMapPreset.Large);
+        [ContextMenu("Generate Medium Map (136x136)")]
+        public void GenerateLargeMap() => GenerateMapWithTier(WorldMapPreset.Large, WorldMapSizeTier.Medium);
 
         [ContextMenu("Clear Entire World Map")]
         public void ClearEntireWorldMap()
@@ -269,8 +283,10 @@ namespace HommClone.World
                 gdm.savedDwellings.Clear();
                 gdm.collectedChests.Clear();
                 gdm.collectedPickables.Clear();
+                gdm.collectedArtifacts.Clear();
                 gdm.defeatedMonsters.Clear();
                 gdm.cachedMapBlueprint = null;
+                gdm.pendingCustomBlueprint = null;
                 gdm.InvalidateDeltaCaches();
                 gdm.p1ExploredFog = "";
                 gdm.p2ExploredFog = "";
@@ -286,16 +302,6 @@ namespace HommClone.World
             defaultPreset = preset;
             var gdm = GameDataManager.GetOrCreateInstance();
 
-            int mapSize = (int)preset;
-            if (gdm != null && gdm.selectedMapSize >= 18 && gdm.selectedMapPreset == preset)
-            {
-                mapSize = gdm.selectedMapSize;
-            }
-
-            int finalSeed = seed >= 0 ? seed : (useRandomSeed ? UnityEngine.Random.Range(1000, 999999) : customSeed);
-            customSeed = finalSeed;
-            HasGeneratedMap = true;
-
             if (_gridManager == null) _gridManager = FindFirstObjectByType<WorldGridManager>();
             if (_gridManager == null)
             {
@@ -308,9 +314,38 @@ namespace HommClone.World
             if (gdm != null && gdm.player1Hero != null) p1Faction = gdm.player1Hero.faction;
             if (gdm != null && gdm.player2Hero != null) p2Faction = gdm.player2Hero.faction;
 
+            // 0. Saved Map Launch path: directly load pendingCustomBlueprint without regenerating
+            if (gdm != null && gdm.pendingCustomBlueprint != null)
+            {
+                WorldMapBlueprint customBp = gdm.pendingCustomBlueprint;
+                gdm.pendingCustomBlueprint = null;
+                gdm.cachedMapBlueprint = customBp;
+                gdm.selectedMapSize = customBp.width;
+                gdm.selectedMapSizeTier = customBp.sizeTier;
+                gdm.selectedMapTemplate = customBp.templateType;
+                gdm.customSeed = customBp.seed;
+                customSeed = customBp.seed;
+                HasGeneratedMap = true;
+
+                UI.WorldNotificationUI.ShowNotification(
+                    "SAVED MAP LOADED",
+                    $"<b>{customBp.mapName}</b> ({customBp.width}x{customBp.height})\n{WorldZoneGraphGenerator.GetTemplateDisplayName(customBp.templateType)}",
+                    accentColor: new Color(0.2f, 0.85f, 1f)
+                );
+
+                InstantiateFromBlueprint(customBp, preserveExistingTownData);
+                return;
+            }
+
+            WorldMapSizeTier resolvedTier = ResolveEffectiveSizeTier(gdm, preset);
+            int mapSize = (int)resolvedTier;
+            int finalSeed = seed >= 0 ? seed : (useRandomSeed ? UnityEngine.Random.Range(1000, 999999) : customSeed);
+            customSeed = finalSeed;
+            HasGeneratedMap = true;
+
             WorldMapTemplateType template = gdm != null ? gdm.selectedMapTemplate : WorldMapTemplateType.BorderedLands;
 
-            // Fast Battle-return path: reuse cached WorldMapBlueprint on GameDataManager to skip RMG completely
+            // 1. Fast Battle-return path: reuse cached WorldMapBlueprint on GameDataManager (0 ms RMG!)
             WorldMapBlueprint blueprint = null;
             bool reusedBlueprint = false;
             if (preserveExistingTownData && gdm != null && gdm.cachedMapBlueprint != null &&
@@ -318,14 +353,49 @@ namespace HommClone.World
             {
                 blueprint = gdm.cachedMapBlueprint;
                 reusedBlueprint = true;
-                Debug.Log($"[WorldMapGenerator] Reusing cached WorldMapBlueprint ({mapSize}x{mapSize}, Seed {finalSeed}) for fast scene restoration.");
+                Debug.Log($"[WorldMapGenerator] Reusing cached WorldMapBlueprint ({mapSize}x{mapSize}, {template}, Seed {finalSeed}) for fast scene restoration.");
+            }
+            else if (preserveExistingTownData && gdm != null && gdm.cachedMapBlueprint != null &&
+                     gdm.cachedMapBlueprint.seed == finalSeed && gdm.cachedMapBlueprint.width == mapSize)
+            {
+                // Also support battle return on a Saved Map played with different factions than original save metadata
+                blueprint = gdm.cachedMapBlueprint;
+                reusedBlueprint = true;
             }
             else
             {
-                Debug.Log($"[WorldMapGenerator] Generating Procedural Blueprint: {preset} ({mapSize}x{mapSize}) with Seed {finalSeed}...");
-                blueprint = BuildLegacyBlueprint(mapSize, finalSeed, template, p1Faction, p2Faction);
+                Debug.Log($"[WorldMapGenerator] Generating HoMM V Zone-Graph Map: {WorldZoneGraphGenerator.GetSizeTierShortLabel(resolvedTier)} {template} (Seed {finalSeed})...");
+                var allCreatures = SaveSystem.GetAllCreatures();
+                if (allCreatures == null || allCreatures.Count == 0)
+                {
+                    allCreatures = new List<CreatureData>(Resources.FindObjectsOfTypeAll<CreatureData>());
+                }
+                var candidates = WorldZoneGraphGenerator.BuildCandidatesFromUnityAssets(allCreatures);
+
+                var allSpells = Resources.FindObjectsOfTypeAll<Spell>();
+                var spellNames = new List<string>(allSpells.Length);
+                for (int i = 0; i < allSpells.Length; i++)
+                {
+                    if (allSpells[i] != null && !string.IsNullOrEmpty(allSpells[i].SpellName) && !spellNames.Contains(allSpells[i].SpellName))
+                    {
+                        spellNames.Add(allSpells[i].SpellName);
+                    }
+                }
+
+                blueprint = WorldZoneGraphGenerator.GenerateBlueprint(
+                    finalSeed,
+                    resolvedTier,
+                    template,
+                    p1Faction,
+                    p2Faction,
+                    candidates,
+                    spellNames
+                );
+
                 if (gdm != null)
                 {
+                    gdm.selectedMapSize = mapSize;
+                    gdm.selectedMapSizeTier = resolvedTier;
                     gdm.cachedMapBlueprint = blueprint;
                 }
             }
@@ -334,12 +404,29 @@ namespace HommClone.World
             {
                 UI.WorldNotificationUI.ShowNotification(
                     "MAP GENERATED",
-                    $"<b>{preset} Map ({mapSize}x{mapSize})</b>\nSeed: <color=#88DDFF>{finalSeed}</color>",
+                    $"<b>{WorldZoneGraphGenerator.GetSizeTierShortLabel(resolvedTier)} - {WorldZoneGraphGenerator.GetTemplateDisplayName(template)}</b>\nSeed: <color=#88DDFF>{finalSeed}</color>",
                     accentColor: new Color(0.2f, 0.8f, 1f)
                 );
             }
 
             InstantiateFromBlueprint(blueprint, preserveExistingTownData);
+        }
+
+        private static WorldMapSizeTier ResolveEffectiveSizeTier(GameDataManager gdm, WorldMapPreset preset)
+        {
+            if (gdm != null)
+            {
+                if (gdm.selectedMapSize >= 72)
+                {
+                    WorldMapSizeTier bySize = ResolveSizeTier(gdm.selectedMapSize);
+                    return WorldZoneGraphGenerator.IsSizeTierUnlockedV1(bySize) ? bySize : WorldMapSizeTier.Large;
+                }
+                if (WorldZoneGraphGenerator.IsSizeTierUnlockedV1(gdm.selectedMapSizeTier))
+                {
+                    return gdm.selectedMapSizeTier;
+                }
+            }
+            return GameDataManager.MapPresetToSizeTier(preset);
         }
 
         /// <summary>
@@ -426,7 +513,14 @@ namespace HommClone.World
                         Faction townFaction = e.faction;
                         int owner = e.ownerPlayerIndex;
                         string tId = !string.IsNullOrEmpty(e.townId) ? e.townId : $"town_{pos.x}_{pos.y}";
-                        string tName = !string.IsNullOrEmpty(e.townName) ? e.townName : GameDataManager.GetDefaultTownName(townFaction, owner);
+                        if (!keepExistingTownData && gdm != null)
+                        {
+                            if (owner == 1) townFaction = gdm.player1Faction;
+                            else if (owner == 2) townFaction = gdm.player2Faction;
+                        }
+                        string tName = !string.IsNullOrEmpty(e.townName) && (owner == 0 || keepExistingTownData)
+                            ? e.townName
+                            : GameDataManager.GetDefaultTownName(townFaction, owner);
 
                         if (gdm != null)
                         {
@@ -545,6 +639,20 @@ namespace HommClone.World
                         reg.RegisterPickable(pick);
                         break;
                     }
+
+                    case BlueprintEntityKind.ArtifactPickable:
+                    {
+                        if (preserveExistingState && gdm != null && gdm.IsArtifactCollected(pos))
+                        {
+                            break;
+                        }
+                        GameObject artObj = new GameObject($"Artifact_{e.artifactId} [X:{pos.x}, Y:{pos.y}]");
+                        artObj.transform.SetParent(chestCat, false);
+                        var art = artObj.AddComponent<WorldArtifactPickable>();
+                        art.Initialize(e.artifactId, pos);
+                        reg.RegisterArtifact(art);
+                        break;
+                    }
                 }
             }
 
@@ -554,7 +662,8 @@ namespace HommClone.World
             // 7. Refresh caches, camera, UI, and Fog of War (triggers lazy build of explored chunks only!)
             UI.ResourceBarUI.Instance?.InvalidateMineCache();
 
-            var mapManager = WorldMapManager.Instance ?? FindFirstObjectByType<WorldMapManager>();
+            var mapManager = WorldMapManager.Instance;
+            if (mapManager == null) mapManager = FindFirstObjectByType<WorldMapManager>();
             if (mapManager != null)
             {
                 mapManager.InvalidatePathQueryLookups();
@@ -1119,6 +1228,9 @@ namespace HommClone.World
 
             foreach (var pick in FindObjectsByType<WorldResourcePickable>(FindObjectsSortMode.None))
                 if (pick.transform.parent == null || !pick.transform.IsChildOf(transform)) { pick.gameObject.SetActive(false); if (Application.isPlaying) Destroy(pick.gameObject); else DestroyImmediate(pick.gameObject); }
+
+            foreach (var art in FindObjectsByType<WorldArtifactPickable>(FindObjectsSortMode.None))
+                if (art.transform.parent == null || !art.transform.IsChildOf(transform)) { art.gameObject.SetActive(false); if (Application.isPlaying) Destroy(art.gameObject); else DestroyImmediate(art.gameObject); }
 
             foreach (var mon in FindObjectsByType<WorldMonsterStack>(FindObjectsSortMode.None))
                 if (mon.transform.parent == null || !mon.transform.IsChildOf(transform)) { mon.gameObject.SetActive(false); if (Application.isPlaying) Destroy(mon.gameObject); else DestroyImmediate(mon.gameObject); }

@@ -24,6 +24,8 @@ namespace HommClone.UI
         private GameObject _modalPanelObj;
         private GameObject _customSaveModalObj;
         private TMP_InputField _saveNameInputField;
+        private GameObject _saveMapModalObj;
+        private TMP_InputField _mapNameInputField;
         private GameObject _savesSubPanelObj;
         private Transform _saveListContent;
         private TextMeshProUGUI _noSavesText;
@@ -35,6 +37,7 @@ namespace HommClone.UI
             _isMenuOpen ||
             (_modalPanelObj != null && _modalPanelObj.activeSelf) ||
             (_customSaveModalObj != null && _customSaveModalObj.activeSelf) ||
+            (_saveMapModalObj != null && _saveMapModalObj.activeSelf) ||
             (_savesSubPanelObj != null && _savesSubPanelObj.activeSelf);
 
         public void SetHudVisible(bool visible)
@@ -101,6 +104,11 @@ namespace HommClone.UI
                     _customSaveModalObj.SetActive(false);
                     if (_modalPanelObj != null) _modalPanelObj.SetActive(true);
                 }
+                else if (_saveMapModalObj != null && _saveMapModalObj.activeSelf)
+                {
+                    _saveMapModalObj.SetActive(false);
+                    if (_modalPanelObj != null) _modalPanelObj.SetActive(true);
+                }
                 else if (_savesSubPanelObj != null && _savesSubPanelObj.activeSelf)
                 {
                     _savesSubPanelObj.SetActive(false);
@@ -118,6 +126,7 @@ namespace HommClone.UI
             _isMenuOpen = !_isMenuOpen;
             if (_modalPanelObj != null) _modalPanelObj.SetActive(_isMenuOpen);
             if (_customSaveModalObj != null) _customSaveModalObj.SetActive(false);
+            if (_saveMapModalObj != null) _saveMapModalObj.SetActive(false);
             if (_savesSubPanelObj != null) _savesSubPanelObj.SetActive(false);
         }
 
@@ -126,6 +135,7 @@ namespace HommClone.UI
             _isMenuOpen = false;
             if (_modalPanelObj != null) _modalPanelObj.SetActive(false);
             if (_customSaveModalObj != null) _customSaveModalObj.SetActive(false);
+            if (_saveMapModalObj != null) _saveMapModalObj.SetActive(false);
             if (_savesSubPanelObj != null) _savesSubPanelObj.SetActive(false);
         }
 
@@ -180,12 +190,12 @@ namespace HommClone.UI
             var cardRect = cardObj.GetComponent<RectTransform>();
             cardRect.anchorMin = new Vector2(0.5f, 0.5f);
             cardRect.anchorMax = new Vector2(0.5f, 0.5f);
-            cardRect.sizeDelta = new Vector2(460f, 560f);
+            cardRect.sizeDelta = new Vector2(460f, 622f);
             MedievalUITheme.ApplyIronPanel(cardObj.AddComponent<Image>());
 
             var vLayout = cardObj.AddComponent<VerticalLayoutGroup>();
-            vLayout.padding = new RectOffset(34, 34, 30, 30);
-            vLayout.spacing = 11f;
+            vLayout.padding = new RectOffset(34, 34, 28, 28);
+            vLayout.spacing = 10f;
             vLayout.childAlignment = TextAnchor.MiddleCenter;
             vLayout.childControlHeight = true;
             vLayout.childControlWidth = true;
@@ -201,6 +211,7 @@ namespace HommClone.UI
             MedievalUITheme.CreateOrnateDivider(cardObj.transform, 10f);
 
             CreateModalButton(cardObj.transform, "SAVE CAMPAIGN", OpenCustomSaveDialog, primary: true);
+            CreateModalButton(cardObj.transform, "SAVE MAP", OpenSaveMapDialog);
             CreateModalButton(cardObj.transform, "QUICK SAVE (F5)", OnQuickSaveClicked);
             CreateModalButton(cardObj.transform, "LOAD SAVED GAME", OnOpenLoadBrowserClicked);
             CreateModalButton(cardObj.transform, "SETTINGS", OnSettingsClicked);
@@ -209,6 +220,9 @@ namespace HommClone.UI
 
             // 3. Custom Save Name Modal
             CreateCustomSaveModal();
+
+            // 3b. Save Clean Map Blueprint Modal
+            CreateSaveMapModal();
 
             // 4. Saves Sub-Panel (Load & Delete Browser)
             CreateSavesSubPanel();
@@ -295,6 +309,87 @@ namespace HommClone.UI
             MedievalUITheme.ApplyIronButton(cBtn, cTxt);
 
             _customSaveModalObj.SetActive(false);
+        }
+
+        private void CreateSaveMapModal()
+        {
+            _saveMapModalObj = CreateUIElement("SaveMapModal", _canvasObj.transform);
+            var rect = _saveMapModalObj.GetComponent<RectTransform>();
+            rect.anchorMin = Vector2.zero;
+            rect.anchorMax = Vector2.one;
+            rect.sizeDelta = Vector2.zero;
+
+            var bg = _saveMapModalObj.AddComponent<Image>();
+            bg.color = new Color(0.03f, 0.02f, 0.02f, 0.80f);
+
+            GameObject card = CreateUIElement("SaveMapCard", _saveMapModalObj.transform);
+            var cRect = card.GetComponent<RectTransform>();
+            cRect.anchorMin = new Vector2(0.5f, 0.5f);
+            cRect.anchorMax = new Vector2(0.5f, 0.5f);
+            cRect.sizeDelta = new Vector2(540f, 360f);
+            MedievalUITheme.ApplyIronPanel(card.AddComponent<Image>());
+
+            var vLayout = card.AddComponent<VerticalLayoutGroup>();
+            vLayout.padding = new RectOffset(34, 34, 28, 28);
+            vLayout.spacing = 14f;
+            vLayout.childAlignment = TextAnchor.MiddleCenter;
+            vLayout.childControlHeight = false;
+            vLayout.childControlWidth = true;
+
+            var title = CreateText("Title", card.transform, $"<b><color={MedievalUITheme.HexGold}>SAVE MAP TO LIBRARY</color></b>", 24f, Vector2.zero, new Vector2(460f, 38f));
+            title.alignment = TextAlignmentOptions.Center;
+
+            MedievalUITheme.CreateOrnateDivider(card.transform, 8f);
+
+            var desc = CreateText("Desc", card.transform, $"<color={MedievalUITheme.HexMuted}>Saves the clean initial map layout for replay from Main Menu:</color>", 15f, Vector2.zero, new Vector2(460f, 34f));
+            desc.alignment = TextAlignmentOptions.Center;
+
+            GameObject inputObj = TMP_DefaultControls.CreateInputField(new TMP_DefaultControls.Resources());
+            inputObj.name = "MapNameInputField";
+            inputObj.transform.SetParent(card.transform, false);
+            var iRect = inputObj.GetComponent<RectTransform>();
+            iRect.sizeDelta = new Vector2(460f, 48f);
+
+            _mapNameInputField = inputObj.GetComponent<TMP_InputField>();
+            _mapNameInputField.text = "My_Realm_Map";
+            _mapNameInputField.textComponent.fontSize = 18f;
+            _mapNameInputField.textComponent.alignment = TextAlignmentOptions.MidlineLeft;
+            MedievalUITheme.StyleInputField(_mapNameInputField);
+
+            GameObject btnRow = CreateUIElement("BtnRow", card.transform);
+            var rRect = btnRow.GetComponent<RectTransform>();
+            rRect.sizeDelta = new Vector2(460f, 50f);
+            var hLayout = btnRow.AddComponent<HorizontalLayoutGroup>();
+            hLayout.spacing = 14f;
+            hLayout.childAlignment = TextAnchor.MiddleCenter;
+            hLayout.childControlWidth = true;
+            hLayout.childControlHeight = true;
+            hLayout.childForceExpandWidth = true;
+            hLayout.childForceExpandHeight = true;
+
+            GameObject saveBtnObj = CreateUIElement("Btn_SaveMapConfirm", btnRow.transform);
+            saveBtnObj.GetComponent<RectTransform>().sizeDelta = new Vector2(220f, 48f);
+            saveBtnObj.AddComponent<Image>();
+            var sBtn = saveBtnObj.AddComponent<Button>();
+            sBtn.onClick.AddListener(OnConfirmSaveMap);
+            var sTxt = CreateText("Label", saveBtnObj.transform, "<b>SAVE MAP</b>", 17f, Vector2.zero, new Vector2(220f, 48f));
+            sTxt.alignment = TextAlignmentOptions.Center;
+            MedievalUITheme.ApplyIronButton(sBtn, sTxt, primaryAccent: true);
+
+            GameObject cancelBtnObj = CreateUIElement("Btn_SaveMapCancel", btnRow.transform);
+            cancelBtnObj.GetComponent<RectTransform>().sizeDelta = new Vector2(220f, 48f);
+            cancelBtnObj.AddComponent<Image>();
+            var cBtn = cancelBtnObj.AddComponent<Button>();
+            cBtn.onClick.AddListener(() =>
+            {
+                _saveMapModalObj.SetActive(false);
+                if (_modalPanelObj != null) _modalPanelObj.SetActive(true);
+            });
+            var cTxt = CreateText("Label", cancelBtnObj.transform, "<b>< CANCEL</b>", 17f, Vector2.zero, new Vector2(220f, 48f));
+            cTxt.alignment = TextAlignmentOptions.Center;
+            MedievalUITheme.ApplyIronButton(cBtn, cTxt);
+
+            _saveMapModalObj.SetActive(false);
         }
 
         private void CreateSavesSubPanel()
@@ -457,6 +552,60 @@ namespace HommClone.UI
             if (saved)
             {
                 WorldNotificationUI.ShowNotification("GAME SAVED", $"Campaign <b>'{saveName}'</b> saved successfully!", accentColor: MedievalUITheme.BronzeBright);
+            }
+
+            CloseMenu();
+        }
+
+        private void OpenSaveMapDialog()
+        {
+            if (_modalPanelObj != null) _modalPanelObj.SetActive(false);
+            if (_saveMapModalObj == null) return;
+
+            var gdm = GameDataManager.GetOrCreateInstance();
+            WorldMapBlueprint bp = gdm != null ? gdm.cachedMapBlueprint : null;
+            if (_mapNameInputField != null)
+            {
+                if (bp != null)
+                {
+                    string tierStr = WorldZoneGraphGenerator.GetSizeTierShortLabel(bp.sizeTier).Split(' ')[0];
+                    string tplStr = bp.templateType == WorldMapTemplateType.FreeRoam ? "FreeRoam" : "Bordered";
+                    _mapNameInputField.text = $"Realm_{tierStr}_{tplStr}_{bp.seed}";
+                }
+                else
+                {
+                    _mapNameInputField.text = "Saved_Realm_Map";
+                }
+            }
+
+            _saveMapModalObj.SetActive(true);
+        }
+
+        private void OnConfirmSaveMap()
+        {
+            var gdm = GameDataManager.GetOrCreateInstance();
+            WorldMapBlueprint bp = gdm != null ? gdm.cachedMapBlueprint : null;
+            if (bp == null)
+            {
+                WorldNotificationUI.ShowNotification("SAVE MAP FAILED", "No active generated map blueprint found.", accentColor: new Color(0.95f, 0.35f, 0.35f));
+                CloseMenu();
+                return;
+            }
+
+            string mapName = _mapNameInputField != null ? _mapNameInputField.text.Trim() : "";
+            bool ok = SavedMapLibrary.SaveMap(bp, mapName, out string savedId);
+            if (ok)
+            {
+                string safeName = SavedMapLibrary.SanitizeDisplayName(mapName, savedId);
+                WorldNotificationUI.ShowNotification(
+                    "MAP SAVED TO LIBRARY",
+                    $"<b>{safeName}</b> ({bp.width}x{bp.height} {WorldZoneGraphGenerator.GetTemplateDisplayName(bp.templateType)}) saved!",
+                    accentColor: MedievalUITheme.BronzeBright
+                );
+            }
+            else
+            {
+                WorldNotificationUI.ShowNotification("SAVE MAP FAILED", "Could not write map file to SavedMaps folder.", accentColor: new Color(0.95f, 0.35f, 0.35f));
             }
 
             CloseMenu();

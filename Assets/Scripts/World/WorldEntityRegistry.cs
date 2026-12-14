@@ -21,6 +21,7 @@ namespace HommClone.World
         private readonly List<WorldSpellShrine> _shrines = new List<WorldSpellShrine>(16);
         private readonly List<WorldAdventureDwelling> _dwellings = new List<WorldAdventureDwelling>(32);
         private readonly List<WorldMonsterStack> _monsters = new List<WorldMonsterStack>(128);
+        private readonly List<WorldArtifactPickable> _artifacts = new List<WorldArtifactPickable>(32);
 
         private bool _hasBootstrappedScene = false;
         private int _version = 0;
@@ -33,6 +34,7 @@ namespace HommClone.World
         public IReadOnlyList<WorldSpellShrine> Shrines => _shrines;
         public IReadOnlyList<WorldAdventureDwelling> Dwellings => _dwellings;
         public IReadOnlyList<WorldMonsterStack> Monsters => _monsters;
+        public IReadOnlyList<WorldArtifactPickable> Artifacts => _artifacts;
         public int Version => _version;
 
         public static WorldEntityRegistry GetOrCreateInstance()
@@ -81,6 +83,7 @@ namespace HommClone.World
             _shrines.Clear();
             _dwellings.Clear();
             _monsters.Clear();
+            _artifacts.Clear();
             _hasBootstrappedScene = false;
             _version++;
         }
@@ -102,6 +105,7 @@ namespace HommClone.World
             foreach (var s in FindObjectsByType<WorldSpellShrine>(FindObjectsSortMode.None)) RegisterShrine(s);
             foreach (var d in FindObjectsByType<WorldAdventureDwelling>(FindObjectsSortMode.None)) RegisterDwelling(d);
             foreach (var ms in FindObjectsByType<WorldMonsterStack>(FindObjectsSortMode.None)) RegisterMonster(ms);
+            foreach (var a in FindObjectsByType<WorldArtifactPickable>(FindObjectsSortMode.None)) RegisterArtifact(a);
         }
 
         public void MarkBootstrapped()
@@ -133,6 +137,9 @@ namespace HommClone.World
         public void RegisterMonster(WorldMonsterStack monster) => RegisterItem(_monsters, monster);
         public void UnregisterMonster(WorldMonsterStack monster) => UnregisterItem(_monsters, monster);
 
+        public void RegisterArtifact(WorldArtifactPickable artifact) => RegisterItem(_artifacts, artifact);
+        public void UnregisterArtifact(WorldArtifactPickable artifact) => UnregisterItem(_artifacts, artifact);
+
         public void PruneDestroyed()
         {
             PruneList(_heroes);
@@ -143,6 +150,7 @@ namespace HommClone.World
             PruneList(_shrines);
             PruneList(_dwellings);
             PruneList(_monsters);
+            PruneList(_artifacts);
         }
 
         public WorldHero FindHeroByPlayer(int playerIndex)
