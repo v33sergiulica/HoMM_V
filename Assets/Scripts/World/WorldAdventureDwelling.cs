@@ -31,8 +31,24 @@ namespace HommClone.World
         public int CostPerUnit => goldCostPerUnit;
         public Vector2Int GridPosition => gridPosition;
 
+        private void OnEnable()
+        {
+            WorldEntityRegistry.Instance?.RegisterDwelling(this);
+        }
+
+        private void OnDisable()
+        {
+            WorldEntityRegistry.Instance?.UnregisterDwelling(this);
+        }
+
+        private void OnDestroy()
+        {
+            WorldEntityRegistry.Instance?.UnregisterDwelling(this);
+        }
+
         private void Start()
         {
+            WorldEntityRegistry.GetOrCreateInstance()?.RegisterDwelling(this);
             var grid = FindFirstObjectByType<WorldGridManager>();
             if (grid != null)
             {

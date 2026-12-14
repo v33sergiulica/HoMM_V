@@ -49,8 +49,8 @@ namespace HommClone.World
         public string nativeTownId = "town_p1";
         public Sprite heroPortrait;
         public GameObject heroPrefab;
-        public float maxMovementPoints = 15f;
-        public float currentMovementPoints = 15f;
+        public float maxMovementPoints = 24f;
+        public float currentMovementPoints = 24f;
         public int level = 1;
         public int currentXP = 0;
         public int xpToNextLevel = 1000;
@@ -270,9 +270,23 @@ namespace HommClone.World
             return unlockedAdventureSkills.Contains("stealth");
         }
 
+        public float GetArtifactMovementBonus()
+        {
+            float bonus = 0f;
+            if (equippedArtifacts != null)
+            {
+                for (int i = 0; i < equippedArtifacts.Count; i++)
+                {
+                    var a = equippedArtifacts[i];
+                    if (a != null) bonus += a.movementPointsBonus;
+                }
+            }
+            return bonus;
+        }
+
         public float GetEffectiveMaxMovementPoints()
         {
-            return maxMovementPoints * (1f + GetLogisticsBonus());
+            return (maxMovementPoints + GetArtifactMovementBonus()) * (1f + GetLogisticsBonus());
         }
 
         public int GetXPForNextLevel(int lvl)
@@ -353,9 +367,11 @@ namespace HommClone.World
         public GameMode gameMode = GameMode.Hotseat;
         public WorldMapPreset selectedMapPreset = WorldMapPreset.Medium;
         public int selectedMapSize = 26;
+        public WorldMapTemplateType selectedMapTemplate = WorldMapTemplateType.BorderedLands;
         public int customSeed = 12345;
         public bool isGameLoadedFromSave = false;
         public GameSaveData loadedSaveData = null;
+        [System.NonSerialized] public WorldMapBlueprint cachedMapBlueprint = null;
         public Faction player1Faction = Faction.Haven;
         public Faction player2Faction = Faction.Necropolis;
 
@@ -512,6 +528,8 @@ namespace HommClone.World
             collectedChests.Clear();
             collectedPickables.Clear();
             defeatedMonsters.Clear();
+            cachedMapBlueprint = null;
+            InvalidateDeltaCaches();
             p1ExploredFog = "";
             p2ExploredFog = "";
             pendingBattleEnemyArmy.Clear();
@@ -533,8 +551,8 @@ namespace HommClone.World
                 defense = 2,
                 spellPower = 1,
                 knowledge = 1,
-                currentMovementPoints = 15f,
-                maxMovementPoints = 15f,
+                currentMovementPoints = 24f,
+                maxMovementPoints = 24f,
                 worldPosition = new Vector2Int(-1, -1)
             };
 
@@ -549,8 +567,8 @@ namespace HommClone.World
                 defense = 2,
                 spellPower = 1,
                 knowledge = 1,
-                currentMovementPoints = 15f,
-                maxMovementPoints = 15f,
+                currentMovementPoints = 24f,
+                maxMovementPoints = 24f,
                 worldPosition = new Vector2Int(-1, -1)
             };
 
@@ -641,37 +659,117 @@ namespace HommClone.World
         public List<Vector2Int> collectedPickables = new List<Vector2Int>();
         public List<Vector2Int> defeatedMonsters = new List<Vector2Int>();
 
-        public void MarkChestCollected(Vector2Int pos)
+        // O(1) runtime lookup caches synchronized with the serialized Lists above
+        [System.NonSerialized] private HashSet<Vector2Int> _collectedChestsSet;
+        [System.NonSerialized] private HashSet<Vector2Int> _collectedPickablesSet;
+        [System.NonSerialized] private HashSet<Vector2Int> _defeatedMonstersSet;
+        [System.NonSerialized] private Dictionary<Vector2Int, int> _savedMineOwnersMap;
+        [System.NonSerialized] private Dictionary<Vector2Int, int> _savedDwellingCountsMap;
+
+        public void InvalidateDeltaCaches()
+        {
+            _collectedChestsSet = null;
+            _collectedPickablesSet = null;
+            _defeatedMonstersSet = null;
+            _savedMineOwnersMap = null;
+            _savedDwellingCountsMap = null;
+        }
+
+        private HashSet<Vector2Int> EnsureChestsSet()
         {
             if (collectedChests == null) collectedChests = new List<Vector2Int>();
-            if (!collectedChests.Contains(pos)) collectedChests.Add(pos);
+            if (_collectedChestsSet == null || _collectedChestsSet.Count != collectedChests.Count)
+            {
+                _collectedChestsSet = new HashSet<Vector2Int>(collectedChests);
+            }
+            return _collectedChestsSet;
+        }
+
+        private HashSet<Vector2Int> EnsurePickablesSet()
+        {
+            if (collectedPickables == null) collectedPickables = new List<Vector2Int>();
+            if (_collectedPickablesSet == null || _collectedPickablesSet.Count != collectedPickables.Count)
+            {
+                _collectedPickablesSet = new HashSet<Vector2Int>(collectedPickables);
+            }
+            return _collectedPickablesSet;
+        }
+
+        private HashSet<Vector2Int> EnsureMonstersSet()
+        {
+            if (defeatedMonsters == null) defeatedMonsters = new List<Vector2Int>();
+            if (_defeatedMonstersSet == null || _defeatedMonstersSet.Count != defeatedMonsters.Count)
+            {
+                _defeatedMonstersSet = new HashSet<Vector2Int>(defeatedMonsters);
+            }
+            return _defeatedMonstersSet;
+        }
+
+        private Dictionary<Vector2Int, int> EnsureMineOwnersMap()
+        {
+            if (savedMines == null) savedMines = new List<SavedMineData>();
+            if (_savedMineOwnersMap == null || _savedMineOwnersMap.Count != savedMines.Count)
+            {
+                _savedMineOwnersMap = new Dictionary<Vector2Int, int>(savedMines.Count);
+                for (int i = 0; i < savedMines.Count; i++)
+                {
+                    if (savedMines[i] != null) _savedMineOwnersMap[savedMines[i].gridPosition] = savedMines[i].ownerPlayerIndex;
+                }
+            }
+            return _savedMineOwnersMap;
+        }
+
+        private Dictionary<Vector2Int, int> EnsureDwellingCountsMap()
+        {
+            if (savedDwellings == null) savedDwellings = new List<SavedDwellingData>();
+            if (_savedDwellingCountsMap == null || _savedDwellingCountsMap.Count != savedDwellings.Count)
+            {
+                _savedDwellingCountsMap = new Dictionary<Vector2Int, int>(savedDwellings.Count);
+                for (int i = 0; i < savedDwellings.Count; i++)
+                {
+                    if (savedDwellings[i] != null) _savedDwellingCountsMap[savedDwellings[i].gridPosition] = savedDwellings[i].availableCount;
+                }
+            }
+            return _savedDwellingCountsMap;
+        }
+
+        public void MarkChestCollected(Vector2Int pos)
+        {
+            if (EnsureChestsSet().Add(pos))
+            {
+                collectedChests.Add(pos);
+            }
         }
 
         public bool IsChestCollected(Vector2Int pos)
         {
-            return collectedChests != null && collectedChests.Contains(pos);
+            return EnsureChestsSet().Contains(pos);
         }
 
         public void MarkPickableCollected(Vector2Int pos)
         {
-            if (collectedPickables == null) collectedPickables = new List<Vector2Int>();
-            if (!collectedPickables.Contains(pos)) collectedPickables.Add(pos);
+            if (EnsurePickablesSet().Add(pos))
+            {
+                collectedPickables.Add(pos);
+            }
         }
 
         public bool IsPickableCollected(Vector2Int pos)
         {
-            return collectedPickables != null && collectedPickables.Contains(pos);
+            return EnsurePickablesSet().Contains(pos);
         }
 
         public void MarkMonsterDefeated(Vector2Int pos)
         {
-            if (defeatedMonsters == null) defeatedMonsters = new List<Vector2Int>();
-            if (!defeatedMonsters.Contains(pos)) defeatedMonsters.Add(pos);
+            if (EnsureMonstersSet().Add(pos))
+            {
+                defeatedMonsters.Add(pos);
+            }
         }
 
         public bool IsMonsterDefeated(Vector2Int pos)
         {
-            return defeatedMonsters != null && defeatedMonsters.Contains(pos);
+            return EnsureMonstersSet().Contains(pos);
         }
 
         public HommClone.Towns.TownData GetTownById(string id)
@@ -701,7 +799,10 @@ namespace HommClone.World
 
         public void SaveMineOwner(Vector2Int pos, int ownerIndex)
         {
-            var existing = savedMines.Find(m => m.gridPosition == pos);
+            var map = EnsureMineOwnersMap();
+            map[pos] = ownerIndex;
+
+            var existing = savedMines.Find(m => m != null && m.gridPosition == pos);
             if (existing != null)
             {
                 existing.ownerPlayerIndex = ownerIndex;
@@ -714,14 +815,16 @@ namespace HommClone.World
 
         public int GetSavedMineOwner(Vector2Int pos, int defaultOwner = 0)
         {
-            var existing = savedMines.Find(m => m.gridPosition == pos);
-            return existing != null ? existing.ownerPlayerIndex : defaultOwner;
+            var map = EnsureMineOwnersMap();
+            return map.TryGetValue(pos, out int owner) ? owner : defaultOwner;
         }
 
         public void SaveDwellingCount(Vector2Int pos, int count)
         {
             int safeCount = Mathf.Max(0, count);
-            if (savedDwellings == null) savedDwellings = new List<SavedDwellingData>();
+            var map = EnsureDwellingCountsMap();
+            map[pos] = safeCount;
+
             var existing = savedDwellings.Find(d => d != null && d.gridPosition == pos);
             if (existing != null)
             {
@@ -733,27 +836,60 @@ namespace HommClone.World
             }
         }
 
+        public bool TryGetSavedDwellingCount(Vector2Int pos, out int count)
+        {
+            return EnsureDwellingCountsMap().TryGetValue(pos, out count);
+        }
+
         public void ProcessDailyIncome()
         {
             var mineSources = new List<MineIncomeSource>();
-            WorldMine[] mines = FindObjectsByType<WorldMine>(FindObjectsSortMode.None);
-            foreach (var mine in mines)
+            var reg = WorldEntityRegistry.Instance;
+            if (reg != null)
             {
-                if (mine == null) continue;
-                int owner = GetSavedMineOwner(mine.GridPosition, mine.OwnerPlayerIndex);
-                if (owner <= 0) continue;
-
-                TurnResourceKind kind;
-                switch (mine.Type)
+                reg.EnsureSceneSyncedOnce();
+                var mines = reg.Mines;
+                for (int i = 0; i < mines.Count; i++)
                 {
-                    case ResourceType.Gold: kind = TurnResourceKind.Gold; break;
-                    case ResourceType.Wood: kind = TurnResourceKind.Wood; break;
-                    case ResourceType.Ore: kind = TurnResourceKind.Ore; break;
-                    case ResourceType.Gems: kind = TurnResourceKind.Gems; break;
-                    default: continue;
-                }
+                    var mine = mines[i];
+                    if (mine == null) continue;
+                    int owner = GetSavedMineOwner(mine.GridPosition, mine.OwnerPlayerIndex);
+                    if (owner <= 0) continue;
 
-                mineSources.Add(new MineIncomeSource(owner, kind, mine.Income));
+                    TurnResourceKind kind;
+                    switch (mine.Type)
+                    {
+                        case ResourceType.Gold: kind = TurnResourceKind.Gold; break;
+                        case ResourceType.Wood: kind = TurnResourceKind.Wood; break;
+                        case ResourceType.Ore: kind = TurnResourceKind.Ore; break;
+                        case ResourceType.Gems: kind = TurnResourceKind.Gems; break;
+                        default: continue;
+                    }
+
+                    mineSources.Add(new MineIncomeSource(owner, kind, mine.Income));
+                }
+            }
+            else
+            {
+                WorldMine[] mines = FindObjectsByType<WorldMine>(FindObjectsSortMode.None);
+                foreach (var mine in mines)
+                {
+                    if (mine == null) continue;
+                    int owner = GetSavedMineOwner(mine.GridPosition, mine.OwnerPlayerIndex);
+                    if (owner <= 0) continue;
+
+                    TurnResourceKind kind;
+                    switch (mine.Type)
+                    {
+                        case ResourceType.Gold: kind = TurnResourceKind.Gold; break;
+                        case ResourceType.Wood: kind = TurnResourceKind.Wood; break;
+                        case ResourceType.Ore: kind = TurnResourceKind.Ore; break;
+                        case ResourceType.Gems: kind = TurnResourceKind.Gems; break;
+                        default: continue;
+                    }
+
+                    mineSources.Add(new MineIncomeSource(owner, kind, mine.Income));
+                }
             }
 
             var townSources = new List<TownIncomeSource>();
@@ -923,7 +1059,7 @@ namespace HommClone.World
         {
             if (hero != null)
             {
-                hero.currentMovementPoints = hero.maxMovementPoints;
+                hero.currentMovementPoints = hero.GetEffectiveMaxMovementPoints();
             }
         }
     }

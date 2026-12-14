@@ -21,8 +21,24 @@ namespace HommClone.World
         public int Amount => amount;
         public Vector2Int GridPosition => gridPosition;
 
+        private void OnEnable()
+        {
+            WorldEntityRegistry.Instance?.RegisterPickable(this);
+        }
+
+        private void OnDisable()
+        {
+            WorldEntityRegistry.Instance?.UnregisterPickable(this);
+        }
+
+        private void OnDestroy()
+        {
+            WorldEntityRegistry.Instance?.UnregisterPickable(this);
+        }
+
         private void Start()
         {
+            WorldEntityRegistry.GetOrCreateInstance()?.RegisterPickable(this);
             var gameData = GameDataManager.GetOrCreateInstance();
             if (gameData != null && gameData.IsPickableCollected(gridPosition))
             {
@@ -96,7 +112,8 @@ namespace HommClone.World
             UI.ResourceBarUI.GetOrCreateInstance().UpdateUI();
             WorldMapManager.Instance?.UpdateUI();
 
-            // Destroy pickup object upon collection
+            // Deactivate immediately so OnDisable unregisters from WorldEntityRegistry on the same frame
+            gameObject.SetActive(false);
             Destroy(gameObject);
         }
 

@@ -22,8 +22,24 @@ namespace HommClone.World
         public Spell SpellToTeach => spellToTeach;
         public Vector2Int GridPosition => gridPosition;
 
+        private void OnEnable()
+        {
+            WorldEntityRegistry.Instance?.RegisterShrine(this);
+        }
+
+        private void OnDisable()
+        {
+            WorldEntityRegistry.Instance?.UnregisterShrine(this);
+        }
+
+        private void OnDestroy()
+        {
+            WorldEntityRegistry.Instance?.UnregisterShrine(this);
+        }
+
         private void Start()
         {
+            WorldEntityRegistry.GetOrCreateInstance()?.RegisterShrine(this);
             var grid = FindFirstObjectByType<WorldGridManager>();
             if (grid != null)
             {

@@ -111,8 +111,24 @@ namespace HommClone.World
             }
         }
 
+        private void OnEnable()
+        {
+            WorldEntityRegistry.Instance?.RegisterChest(this);
+        }
+
+        private void OnDisable()
+        {
+            WorldEntityRegistry.Instance?.UnregisterChest(this);
+        }
+
+        private void OnDestroy()
+        {
+            WorldEntityRegistry.Instance?.UnregisterChest(this);
+        }
+
         private void Start()
         {
+            WorldEntityRegistry.GetOrCreateInstance()?.RegisterChest(this);
             EnsureCollider();
 
             var manager = GameDataManager.GetOrCreateInstance();
@@ -150,6 +166,7 @@ namespace HommClone.World
                 if (manager != null) manager.MarkChestCollected(gridPosition);
 
                 Debug.Log($"[WorldTreasureChest] Chest at {gridPosition} collected and opened!");
+                gameObject.SetActive(false);
                 Destroy(gameObject);
             });
         }

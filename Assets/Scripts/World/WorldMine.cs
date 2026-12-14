@@ -36,8 +36,24 @@ namespace HommClone.World
         public Vector2Int GridPosition => gridPosition;
         public int OwnerPlayerIndex => ownerPlayerIndex;
 
+        private void OnEnable()
+        {
+            WorldEntityRegistry.Instance?.RegisterMine(this);
+        }
+
+        private void OnDisable()
+        {
+            WorldEntityRegistry.Instance?.UnregisterMine(this);
+        }
+
+        private void OnDestroy()
+        {
+            WorldEntityRegistry.Instance?.UnregisterMine(this);
+        }
+
         private void Start()
         {
+            WorldEntityRegistry.GetOrCreateInstance()?.RegisterMine(this);
             var grid = FindFirstObjectByType<WorldGridManager>();
             if (grid != null)
             {

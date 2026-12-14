@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using UnityEngine;
 using HommClone.Creatures;
@@ -14,13 +15,9 @@ namespace HommClone.World
     }
 
     /// <summary>
-    /// Procedurally generates rich Heroes of Might & Magic V style adventure maps:
-    /// - Size presets: Small (18x18), Medium (26x26), Large (36x36)
-    /// - Haven & Necropolis starting towns with faction-specific biomes
-    /// - Road network connecting towns, mines, and crossroads
-    /// - Guarded resource mines (Wood, Ore, Gold, Gems)
-    /// - Adventure recruitment dwellings & factories
-    /// - Treasure chests, resource pickables, and spell shrines
+    /// Procedurally generates Heroes of Might & Magic V style adventure maps using
+    /// WorldMapBlueprint + data-only WorldGridManager + 16x16 chunked WorldTerrainVisuals.
+    /// Caches the active blueprint on GameDataManager for fast Battle-return reconstruction.
     /// </summary>
     public class WorldMapGenerator : MonoBehaviour
     {
@@ -77,22 +74,21 @@ namespace HommClone.World
 
             bool shouldPreserve = preserveExistingState || gdm.isReturningFromBattle;
             GenerateMap(gdm.selectedMapPreset, gdm.customSeed, preserveExistingTownData: shouldPreserve);
-
-            if (shouldPreserve)
-            {
-                ApplyPersistedWorldState(gdm);
-            }
         }
 
         private void ApplyPersistedWorldState(GameDataManager gdm)
         {
             if (gdm == null) return;
 
+            var reg = WorldEntityRegistry.GetOrCreateInstance();
+            reg.EnsureSceneSyncedOnce();
+
             if (gdm.collectedChests != null && gdm.collectedChests.Count > 0)
             {
-                foreach (var c in FindObjectsByType<WorldTreasureChest>(FindObjectsSortMode.None))
+                for (int i = reg.Chests.Count - 1; i >= 0; i--)
                 {
-                    if (c != null && gdm.collectedChests.Contains(c.GridPosition))
+                    var c = reg.Chests[i];
+                    if (c != null && gdm.IsChestCollected(c.GridPosition))
                     {
                         Destroy(c.gameObject);
                     }
@@ -101,9 +97,10 @@ namespace HommClone.World
 
             if (gdm.collectedPickables != null && gdm.collectedPickables.Count > 0)
             {
-                foreach (var p in FindObjectsByType<WorldResourcePickable>(FindObjectsSortMode.None))
+                for (int i = reg.Pickables.Count - 1; i >= 0; i--)
                 {
-                    if (p != null && gdm.collectedPickables.Contains(p.GridPosition))
+                    var p = reg.Pickables[i];
+                    if (p != null && gdm.IsPickableCollected(p.GridPosition))
                     {
                         Destroy(p.gameObject);
                     }
@@ -112,46 +109,42 @@ namespace HommClone.World
 
             if (gdm.defeatedMonsters != null && gdm.defeatedMonsters.Count > 0)
             {
-                foreach (var m in FindObjectsByType<WorldMonsterStack>(FindObjectsSortMode.None))
+                for (int i = reg.Monsters.Count - 1; i >= 0; i--)
                 {
-                    if (m != null && gdm.defeatedMonsters.Contains(m.GridPosition))
+                    var m = reg.Monsters[i];
+                    if (m != null && gdm.IsMonsterDefeated(m.GridPosition))
                     {
                         Destroy(m.gameObject);
                     }
                 }
             }
 
-            if (gdm.savedMines != null && gdm.savedMines.Count > 0)
+            for (int i = 0; i < reg.Mines.Count; i++)
             {
-                foreach (var mine in FindObjectsByType<WorldMine>(FindObjectsSortMode.None))
+                var mine = reg.Mines[i];
+                if (mine == null) continue;
+                int savedOwner = gdm.GetSavedMineOwner(mine.GridPosition, mine.OwnerPlayerIndex);
+                if (savedOwner != mine.OwnerPlayerIndex)
                 {
-                    if (mine == null) continue;
-                    var sm = gdm.savedMines.Find(s => s != null && s.gridPosition == mine.GridPosition);
-                    if (sm != null)
-                    {
-                        mine.SetOwner(sm.ownerPlayerIndex);
-                    }
+                    mine.SetOwner(savedOwner);
                 }
             }
 
-            if (gdm.savedDwellings != null && gdm.savedDwellings.Count > 0)
+            for (int i = 0; i < reg.Dwellings.Count; i++)
             {
-                foreach (var dw in FindObjectsByType<WorldAdventureDwelling>(FindObjectsSortMode.None))
+                var dw = reg.Dwellings[i];
+                if (dw == null) continue;
+                if (gdm.TryGetSavedDwellingCount(dw.GridPosition, out int savedCount))
                 {
-                    if (dw == null) continue;
-                    var sd = gdm.savedDwellings.Find(s => s != null && s.gridPosition == dw.GridPosition);
-                    if (sd != null)
-                    {
-                        dw.SetAvailableCount(sd.availableCount);
-                    }
+                    dw.SetAvailableCount(savedCount);
                 }
             }
 
-            foreach (var town in FindObjectsByType<WorldTown>(FindObjectsSortMode.None))
+            for (int i = 0; i < reg.Towns.Count; i++)
             {
-                if (town != null)
+                if (reg.Towns[i] != null)
                 {
-                    town.RefreshFromGameData();
+                    reg.Towns[i].RefreshFromGameData();
                 }
             }
 
@@ -163,87 +156,25 @@ namespace HommClone.World
             if (saveData == null) return;
             Debug.Log($"[WorldMapGenerator] Reconstructing map from Save '{saveData.saveName}'...");
 
+            var gdm = GameDataManager.GetOrCreateInstance();
+            if (gdm != null)
+            {
+                gdm.selectedMapPreset = saveData.mapPreset;
+                gdm.selectedMapSize = saveData.mapSize > 0 ? saveData.mapSize : (int)saveData.mapPreset;
+                gdm.selectedMapTemplate = saveData.mapTemplate;
+                gdm.customSeed = saveData.seed;
+                gdm.InvalidateDeltaCaches();
+            }
+
             GenerateMap(saveData.mapPreset, saveData.seed, preserveExistingTownData: true);
-
-            // Hide/Destroy collected entities
-            if (saveData.collectedChests != null)
-            {
-                var allChests = FindObjectsByType<WorldTreasureChest>(FindObjectsSortMode.None);
-                foreach (var c in allChests)
-                {
-                    if (c != null && saveData.collectedChests.Contains(c.GridPosition))
-                    {
-                        Destroy(c.gameObject);
-                    }
-                }
-            }
-
-            if (saveData.collectedPickables != null)
-            {
-                var allPickables = FindObjectsByType<WorldResourcePickable>(FindObjectsSortMode.None);
-                foreach (var p in allPickables)
-                {
-                    if (p != null && saveData.collectedPickables.Contains(p.GridPosition))
-                    {
-                        Destroy(p.gameObject);
-                    }
-                }
-            }
-
-            if (saveData.defeatedMonsters != null)
-            {
-                var allMonsters = FindObjectsByType<WorldMonsterStack>(FindObjectsSortMode.None);
-                foreach (var m in allMonsters)
-                {
-                    if (m != null && saveData.defeatedMonsters.Contains(m.GridPosition))
-                    {
-                        Destroy(m.gameObject);
-                    }
-                }
-            }
-
-            // Restore Mines
-            if (saveData.savedMines != null)
-            {
-                var allMines = FindObjectsByType<WorldMine>(FindObjectsSortMode.None);
-                foreach (var mine in allMines)
-                {
-                    if (mine == null) continue;
-                    var sm = saveData.savedMines.Find(s => s != null && s.gridPosition == mine.GridPosition);
-                    if (sm != null)
-                    {
-                        mine.SetOwner(sm.ownerPlayerIndex);
-                    }
-                }
-            }
-
-            // Restore Adventure Dwellings available counts (backward-compatible with older saves)
-            if (saveData.savedDwellings != null && saveData.savedDwellings.Count > 0)
-            {
-                var allDwellings = FindObjectsByType<WorldAdventureDwelling>(FindObjectsSortMode.None);
-                foreach (var dw in allDwellings)
-                {
-                    if (dw == null) continue;
-                    var sd = saveData.savedDwellings.Find(s => s != null && s.gridPosition == dw.GridPosition);
-                    if (sd != null)
-                    {
-                        dw.SetAvailableCount(sd.availableCount);
-                    }
-                }
-            }
-
-            // Restore Town ownership and sync town data
-            var allTowns = FindObjectsByType<WorldTown>(FindObjectsSortMode.None);
-            foreach (var town in allTowns)
-            {
-                if (town == null) continue;
-                town.RefreshFromGameData();
-            }
+            ApplyPersistedWorldState(gdm);
 
             // Place Heroes at exact saved positions (or remove if dead)
-            var heroes = FindObjectsByType<WorldHero>(FindObjectsSortMode.None);
-            foreach (var h in heroes)
+            var reg = WorldEntityRegistry.GetOrCreateInstance();
+            reg.EnsureSceneSyncedOnce();
+            for (int i = reg.Heroes.Count - 1; i >= 0; i--)
             {
+                var h = reg.Heroes[i];
                 if (h == null) continue;
                 if (h.PlayerIndex == 1 && saveData.player1Hero != null)
                 {
@@ -257,7 +188,6 @@ namespace HommClone.World
                 }
             }
 
-            var gdm = GameDataManager.GetOrCreateInstance();
             if (gdm != null)
             {
                 gdm.p1ExploredFog = saveData.p1ExploredFog ?? "";
@@ -283,30 +213,42 @@ namespace HommClone.World
 
             if (UnityEngine.InputSystem.Keyboard.current.f1Key.wasPressedThisFrame)
             {
-                GenerateMap(WorldMapPreset.Small);
+                GenerateMapWithExplicitSize(WorldMapPreset.Small, (int)WorldMapPreset.Small);
             }
             else if (UnityEngine.InputSystem.Keyboard.current.f2Key.wasPressedThisFrame)
             {
-                GenerateMap(WorldMapPreset.Medium);
+                GenerateMapWithExplicitSize(WorldMapPreset.Medium, (int)WorldMapPreset.Medium);
             }
             else if (UnityEngine.InputSystem.Keyboard.current.f3Key.wasPressedThisFrame)
             {
-                GenerateMap(WorldMapPreset.Large);
+                GenerateMapWithExplicitSize(WorldMapPreset.Large, (int)WorldMapPreset.Large);
             }
             else if (UnityEngine.InputSystem.Keyboard.current.f4Key.wasPressedThisFrame)
             {
-                GenerateMap(defaultPreset, seed: Random.Range(1000, 999999));
+                GenerateMap(defaultPreset, seed: UnityEngine.Random.Range(1000, 999999));
             }
         }
 
+        private void GenerateMapWithExplicitSize(WorldMapPreset preset, int size)
+        {
+            var gdm = GameDataManager.Instance;
+            if (gdm != null)
+            {
+                gdm.selectedMapPreset = preset;
+                gdm.selectedMapSize = size;
+                gdm.cachedMapBlueprint = null;
+            }
+            GenerateMap(preset);
+        }
+
         [ContextMenu("Generate Small Map (18x18)")]
-        public void GenerateSmallMap() => GenerateMap(WorldMapPreset.Small);
+        public void GenerateSmallMap() => GenerateMapWithExplicitSize(WorldMapPreset.Small, (int)WorldMapPreset.Small);
 
         [ContextMenu("Generate Medium Map (26x26)")]
-        public void GenerateMediumMap() => GenerateMap(WorldMapPreset.Medium);
+        public void GenerateMediumMap() => GenerateMapWithExplicitSize(WorldMapPreset.Medium, (int)WorldMapPreset.Medium);
 
         [ContextMenu("Generate Large Map (36x36)")]
-        public void GenerateLargeMap() => GenerateMap(WorldMapPreset.Large);
+        public void GenerateLargeMap() => GenerateMapWithExplicitSize(WorldMapPreset.Large, (int)WorldMapPreset.Large);
 
         [ContextMenu("Clear Entire World Map")]
         public void ClearEntireWorldMap()
@@ -315,6 +257,7 @@ namespace HommClone.World
             if (_gridManager != null) _gridManager.ClearWorldGrid();
             WorldTerrainVisuals.Instance?.CleanupRuntimeVisuals();
             WorldPropVisuals.CleanupRuntimeAssets();
+            WorldPathPreviewVisual.Instance?.Clear();
 
             ClearExistingWorldEntities();
 
@@ -327,31 +270,31 @@ namespace HommClone.World
                 gdm.collectedChests.Clear();
                 gdm.collectedPickables.Clear();
                 gdm.defeatedMonsters.Clear();
+                gdm.cachedMapBlueprint = null;
+                gdm.InvalidateDeltaCaches();
                 gdm.p1ExploredFog = "";
                 gdm.p2ExploredFog = "";
             }
 
             HasGeneratedMap = false;
             UI.ResourceBarUI.Instance?.InvalidateMineCache();
-            Debug.Log("[WorldMapGenerator] Entire World Map cleared successfully! (All tiles, towns, mines, structures, and monsters removed)");
+            Debug.Log("[WorldMapGenerator] Entire World Map cleared successfully!");
         }
 
         public void GenerateMap(WorldMapPreset preset, int seed = -1, bool preserveExistingTownData = false)
         {
             defaultPreset = preset;
+            var gdm = GameDataManager.GetOrCreateInstance();
+
             int mapSize = (int)preset;
-            int finalSeed = seed >= 0 ? seed : (useRandomSeed ? Random.Range(1000, 999999) : customSeed);
+            if (gdm != null && gdm.selectedMapSize >= 18 && gdm.selectedMapPreset == preset)
+            {
+                mapSize = gdm.selectedMapSize;
+            }
+
+            int finalSeed = seed >= 0 ? seed : (useRandomSeed ? UnityEngine.Random.Range(1000, 999999) : customSeed);
             customSeed = finalSeed;
             HasGeneratedMap = true;
-            Random.InitState(finalSeed);
-
-            Debug.Log($"[WorldMapGenerator] Generating Procedural Map: {preset} ({mapSize}x{mapSize}) with Seed {finalSeed}...");
-
-            UI.WorldNotificationUI.ShowNotification(
-                "MAP GENERATED",
-                $"<b>{preset} Map ({mapSize}x{mapSize})</b>\nSeed: <color=#88DDFF>{finalSeed}</color>",
-                accentColor: new Color(0.2f, 0.8f, 1f)
-            );
 
             if (_gridManager == null) _gridManager = FindFirstObjectByType<WorldGridManager>();
             if (_gridManager == null)
@@ -360,32 +303,308 @@ namespace HommClone.World
                 return;
             }
 
-            // 1. Clear old map objects
+            Faction p1Faction = gdm != null ? gdm.player1Faction : Faction.Haven;
+            Faction p2Faction = gdm != null ? gdm.player2Faction : Faction.Necropolis;
+            if (gdm != null && gdm.player1Hero != null) p1Faction = gdm.player1Hero.faction;
+            if (gdm != null && gdm.player2Hero != null) p2Faction = gdm.player2Hero.faction;
+
+            WorldMapTemplateType template = gdm != null ? gdm.selectedMapTemplate : WorldMapTemplateType.BorderedLands;
+
+            // Fast Battle-return path: reuse cached WorldMapBlueprint on GameDataManager to skip RMG completely
+            WorldMapBlueprint blueprint = null;
+            bool reusedBlueprint = false;
+            if (preserveExistingTownData && gdm != null && gdm.cachedMapBlueprint != null &&
+                gdm.cachedMapBlueprint.Matches(finalSeed, mapSize, mapSize, template, p1Faction, p2Faction))
+            {
+                blueprint = gdm.cachedMapBlueprint;
+                reusedBlueprint = true;
+                Debug.Log($"[WorldMapGenerator] Reusing cached WorldMapBlueprint ({mapSize}x{mapSize}, Seed {finalSeed}) for fast scene restoration.");
+            }
+            else
+            {
+                Debug.Log($"[WorldMapGenerator] Generating Procedural Blueprint: {preset} ({mapSize}x{mapSize}) with Seed {finalSeed}...");
+                blueprint = BuildLegacyBlueprint(mapSize, finalSeed, template, p1Faction, p2Faction);
+                if (gdm != null)
+                {
+                    gdm.cachedMapBlueprint = blueprint;
+                }
+            }
+
+            if (!reusedBlueprint)
+            {
+                UI.WorldNotificationUI.ShowNotification(
+                    "MAP GENERATED",
+                    $"<b>{preset} Map ({mapSize}x{mapSize})</b>\nSeed: <color=#88DDFF>{finalSeed}</color>",
+                    accentColor: new Color(0.2f, 0.8f, 1f)
+                );
+            }
+
+            InstantiateFromBlueprint(blueprint, preserveExistingTownData);
+        }
+
+        /// <summary>
+        /// Instantiates data-only grid, 16x16 chunked terrain visuals, and live world entities
+        /// directly from a WorldMapBlueprint. Skips spawning already-collected/defeated deltas upfront.
+        /// </summary>
+        public void InstantiateFromBlueprint(WorldMapBlueprint blueprint, bool preserveExistingState)
+        {
+            if (blueprint == null) return;
+            if (_gridManager == null) _gridManager = FindFirstObjectByType<WorldGridManager>();
+            if (_gridManager == null) return;
+
+            var gdm = GameDataManager.GetOrCreateInstance();
+            var reg = WorldEntityRegistry.GetOrCreateInstance();
+
+            // 1. Clear previous entities & reset registry
             ClearExistingWorldEntities();
+            reg.ClearAll();
+            reg.MarkBootstrapped();
+            WorldPathPreviewVisual.Instance?.Clear();
 
-            // 2. Set grid size and generate base terrain
-            var widthField = typeof(WorldGridManager).GetField("width", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            var heightField = typeof(WorldGridManager).GetField("height", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            if (widthField != null) widthField.SetValue(_gridManager, mapSize);
-            if (heightField != null) heightField.SetValue(_gridManager, mapSize);
+            // 2. Load data-only terrain grid (zero per-tile Cube GameObjects, zero reflection)
+            WorldTileType[] terrain = blueprint.GetTerrain();
+            byte[] zones = blueprint.GetZones();
+            _gridManager.LoadGridData(blueprint.width, blueprint.height, terrain, zones);
 
-            // Clean up ALL old tiles and children under WorldGridManager completely
-            List<GameObject> oldGridChildren = new List<GameObject>();
-            foreach (Transform child in _gridManager.transform)
+            // 3. Build 16x16 chunked terrain scaffold (ground textures & combined obstacles populate lazily on fog reveal)
+            WorldTerrainVisuals.GetOrCreate(_gridManager).RebuildVisuals(_gridManager, blueprint.seed);
+
+            // 4. Prepare category folders once (never overwritten by subsequent spawns)
+            Transform townCat = GetOrCreateCategory("[TOWNS]");
+            Transform heroCat = GetOrCreateCategory("[HEROES]");
+            Transform mineCat = GetOrCreateCategory("[MINES & RESOURCES]");
+            Transform dwCat = GetOrCreateCategory("[DWELLINGS & SHRINES]");
+            Transform monCat = GetOrCreateCategory("[MONSTER STACKS]");
+            Transform chestCat = GetOrCreateCategory("[CHESTS & PICKABLES]");
+
+            // Resolve creature & spell lookup tables once for O(1)/O(N) lookup
+            var allCreatures = SaveSystem.GetAllCreatures();
+            if (allCreatures == null || allCreatures.Count == 0)
             {
-                oldGridChildren.Add(child.gameObject);
+                allCreatures = new List<CreatureData>(Resources.FindObjectsOfTypeAll<CreatureData>());
             }
-            foreach (var g in oldGridChildren)
+            var creatureByName = new Dictionary<string, CreatureData>(allCreatures.Count);
+            for (int i = 0; i < allCreatures.Count; i++)
             {
-                if (Application.isPlaying) Destroy(g);
-                else DestroyImmediate(g);
+                var c = allCreatures[i];
+                if (c != null && !string.IsNullOrEmpty(c.CreatureName) && !creatureByName.ContainsKey(c.CreatureName))
+                {
+                    creatureByName[c.CreatureName] = c;
+                }
             }
 
-            GameObject tileCatObj = new GameObject("[TILES]");
-            tileCatObj.transform.SetParent(_gridManager.transform, false);
-            Transform tileCat = tileCatObj.transform;
+            var allSpells = new List<Spell>(Resources.FindObjectsOfTypeAll<Spell>());
+            var spellByName = new Dictionary<string, Spell>(allSpells.Count);
+            for (int i = 0; i < allSpells.Count; i++)
+            {
+                var s = allSpells[i];
+                if (s != null && !string.IsNullOrEmpty(s.SpellName) && !spellByName.ContainsKey(s.SpellName))
+                {
+                    spellByName[s.SpellName] = s;
+                }
+            }
 
-            // 3. Reserve Town Coordinates & Footprints strictly inside opposite quadrants BEFORE obstacles/water
+            bool keepExistingTownData = preserveExistingState || (gdm != null && gdm.isGameLoadedFromSave);
+            if (gdm != null && !keepExistingTownData)
+            {
+                if (gdm.worldTowns == null) gdm.worldTowns = new List<TownData>();
+                gdm.worldTowns.Clear();
+            }
+
+            // 5. Spawn entities from blueprint, skipping already-collected/defeated entries before instantiation
+            var entities = blueprint.entities;
+            for (int i = 0; i < entities.Count; i++)
+            {
+                BlueprintEntity e = entities[i];
+                if (e == null) continue;
+                Vector2Int pos = e.GridPosition;
+
+                switch (e.kind)
+                {
+                    case BlueprintEntityKind.Town:
+                    {
+                        Faction townFaction = e.faction;
+                        int owner = e.ownerPlayerIndex;
+                        string tId = !string.IsNullOrEmpty(e.townId) ? e.townId : $"town_{pos.x}_{pos.y}";
+                        string tName = !string.IsNullOrEmpty(e.townName) ? e.townName : GameDataManager.GetDefaultTownName(townFaction, owner);
+
+                        if (gdm != null)
+                        {
+                            if (!keepExistingTownData)
+                            {
+                                gdm.worldTowns.Add(new TownData(tId, tName, townFaction, owner, pos));
+                            }
+                            else
+                            {
+                                var savedTown = gdm.GetTownById(tId) ?? gdm.GetTownAtPosition(pos);
+                                if (savedTown != null)
+                                {
+                                    savedTown.gridPosition = pos;
+                                    townFaction = savedTown.faction;
+                                    owner = savedTown.ownerPlayerIndex;
+                                    if (!string.IsNullOrEmpty(savedTown.townName)) tName = savedTown.townName;
+                                }
+                                else
+                                {
+                                    gdm.worldTowns.Add(new TownData(tId, tName, townFaction, owner, pos));
+                                }
+                            }
+                        }
+
+                        GameObject tObj = new GameObject($"Town_{townFaction}_P{owner} [X:{pos.x}, Y:{pos.y}]");
+                        tObj.transform.SetParent(townCat, false);
+                        var townComp = tObj.AddComponent<WorldTown>();
+                        townComp.SetPositionAndOwner(pos, owner, tId, tName, townFaction);
+                        reg.RegisterTown(townComp);
+                        break;
+                    }
+
+                    case BlueprintEntityKind.Mine:
+                    {
+                        int owner = (preserveExistingState && gdm != null)
+                            ? gdm.GetSavedMineOwner(pos, e.ownerPlayerIndex)
+                            : e.ownerPlayerIndex;
+
+                        GameObject mineObj = new GameObject($"Mine_{e.resourceType} [X:{pos.x}, Y:{pos.y}]");
+                        mineObj.transform.SetParent(mineCat, false);
+                        var mine = mineObj.AddComponent<WorldMine>();
+                        mine.Initialize(e.resourceType, e.amount, pos, owner: owner);
+                        reg.RegisterMine(mine);
+                        break;
+                    }
+
+                    case BlueprintEntityKind.AdventureDwelling:
+                    {
+                        CreatureData cData = ResolveCreature(e.creatureId, creatureByName, allCreatures);
+                        int initialCount = e.amount;
+                        if (preserveExistingState && gdm != null && gdm.TryGetSavedDwellingCount(pos, out int savedCount))
+                        {
+                            initialCount = savedCount;
+                        }
+
+                        GameObject dwObj = new GameObject($"Dwelling_{e.faction} [X:{pos.x}, Y:{pos.y}]");
+                        dwObj.transform.SetParent(dwCat, false);
+                        var dw = dwObj.AddComponent<WorldAdventureDwelling>();
+                        dw.Initialize(cData, initialCount, e.secondaryAmount, e.tertiaryAmount, pos, e.label);
+                        reg.RegisterDwelling(dw);
+                        break;
+                    }
+
+                    case BlueprintEntityKind.SpellShrine:
+                    {
+                        Spell spell = ResolveSpell(e.spellId, spellByName, allSpells);
+                        if (spell == null) break;
+
+                        GameObject shrineObj = new GameObject($"Shrine_{spell.SpellName} [X:{pos.x}, Y:{pos.y}]");
+                        shrineObj.transform.SetParent(dwCat, false);
+                        var shrine = shrineObj.AddComponent<WorldSpellShrine>();
+                        shrine.Initialize(spell, pos, string.IsNullOrEmpty(e.label) ? $"Shrine of {spell.SpellName}" : e.label);
+                        reg.RegisterShrine(shrine);
+                        break;
+                    }
+
+                    case BlueprintEntityKind.MonsterStack:
+                    {
+                        if (preserveExistingState && gdm != null && gdm.IsMonsterDefeated(pos))
+                        {
+                            break;
+                        }
+                        CreatureData guard = ResolveCreature(e.creatureId, creatureByName, allCreatures);
+                        GameObject monObj = new GameObject($"Monster_{e.label} [X:{pos.x}, Y:{pos.y}]");
+                        monObj.transform.SetParent(monCat, false);
+                        var mStack = monObj.AddComponent<WorldMonsterStack>();
+                        mStack.Initialize(guard, e.count, pos);
+                        reg.RegisterMonster(mStack);
+                        break;
+                    }
+
+                    case BlueprintEntityKind.TreasureChest:
+                    {
+                        if (preserveExistingState && gdm != null && gdm.IsChestCollected(pos))
+                        {
+                            break;
+                        }
+                        GameObject chestObj = new GameObject($"Chest_Treasure [X:{pos.x}, Y:{pos.y}]");
+                        chestObj.transform.SetParent(chestCat, false);
+                        var chest = chestObj.AddComponent<WorldTreasureChest>();
+                        chest.Initialize(pos, goldValue: e.amount, expValue: e.secondaryAmount);
+                        reg.RegisterChest(chest);
+                        break;
+                    }
+
+                    case BlueprintEntityKind.ResourcePickable:
+                    {
+                        if (preserveExistingState && gdm != null && gdm.IsPickableCollected(pos))
+                        {
+                            break;
+                        }
+                        GameObject pickObj = new GameObject($"Resource_{e.resourceType}_{e.amount} [X:{pos.x}, Y:{pos.y}]");
+                        pickObj.transform.SetParent(chestCat, false);
+                        var pick = pickObj.AddComponent<WorldResourcePickable>();
+                        pick.Initialize(e.resourceType, e.amount, pos);
+                        reg.RegisterPickable(pick);
+                        break;
+                    }
+                }
+            }
+
+            // 6. Spawn Heroes at Town Entrances (or persisted worldPosition)
+            SpawnHeroes(heroCat, blueprint.Player1Spawn, blueprint.Player2Spawn, reg);
+
+            // 7. Refresh caches, camera, UI, and Fog of War (triggers lazy build of explored chunks only!)
+            UI.ResourceBarUI.Instance?.InvalidateMineCache();
+
+            var mapManager = WorldMapManager.Instance ?? FindFirstObjectByType<WorldMapManager>();
+            if (mapManager != null)
+            {
+                mapManager.InvalidatePathQueryLookups();
+                mapManager.FocusCameraOnActiveHero();
+                mapManager.UpdateUI();
+            }
+
+            var fog = WorldFogOfWarManager.GetOrCreateInstance();
+            if (fog != null)
+            {
+                if (!preserveExistingState)
+                {
+                    if (gdm != null)
+                    {
+                        gdm.p1ExploredFog = "";
+                        gdm.p2ExploredFog = "";
+                    }
+                    fog.ResetFogData();
+                }
+                else
+                {
+                    fog.InitializeFogData();
+                    fog.RestoreExploredFromGameData();
+                }
+                fog.RevealInitialVisionForAllPlayers();
+                fog.RefreshFogOfWar();
+            }
+
+            Debug.Log($"[WorldMapGenerator] World instantiated from blueprint ({blueprint.width}x{blueprint.height}, entities={blueprint.entities.Count}).");
+        }
+
+        private WorldMapBlueprint BuildLegacyBlueprint(int mapSize, int finalSeed, WorldMapTemplateType template, Faction p1Faction, Faction p2Faction)
+        {
+            System.Random rng = new System.Random(finalSeed);
+
+            var blueprint = new WorldMapBlueprint
+            {
+                mapId = $"map_{finalSeed}_{mapSize}_{(int)template}",
+                mapName = $"Seed {finalSeed} ({mapSize}x{mapSize})",
+                createdUtc = DateTime.UtcNow.ToString("o"),
+                seed = finalSeed,
+                width = mapSize,
+                height = mapSize,
+                sizeTier = ResolveSizeTier(mapSize),
+                templateType = template,
+                player1Faction = p1Faction,
+                player2Faction = p2Faction
+            };
+
+            // 1. Reserve Town Coordinates & Footprints inside opposite quadrants
             int halfSize = mapSize / 2;
             Vector2Int p1TownPos = ResolveQuadrantTownPosition(
                 preferred: new Vector2Int(3, 3),
@@ -403,122 +622,274 @@ namespace HommClone.World
             );
             Vector2Int p2Entrance = new Vector2Int(p2TownPos.x, p2TownPos.y - 1);
 
+            blueprint.p1SpawnX = p1Entrance.x;
+            blueprint.p1SpawnY = p1Entrance.y;
+            blueprint.p2SpawnX = p2Entrance.x;
+            blueprint.p2SpawnY = p2Entrance.y;
+
             HashSet<Vector2Int> reservedTownTiles = new HashSet<Vector2Int>();
             ReserveTownFootprint(reservedTownTiles, p1TownPos, p1Entrance, mapSize);
             ReserveTownFootprint(reservedTownTiles, p2TownPos, p2Entrance, mapSize);
 
-            // 4. Generate Road Network & Terrain Biomes (strictly respecting carved town footprints)
+            // 2. Terrain & Road Network
             HashSet<Vector2Int> roadTiles = BuildRoadNetwork(mapSize, p1Entrance, p2Entrance);
             HashSet<Vector2Int> mountainTiles = BuildMountainBorders(mapSize, roadTiles, reservedTownTiles);
             HashSet<Vector2Int> waterTiles = BuildRiversAndLakes(mapSize, roadTiles, mountainTiles, reservedTownTiles, p1TownPos, p2TownPos);
 
-            var gdmBiome = GameDataManager.Instance;
-            Faction p1BiomeFaction = gdmBiome != null ? gdmBiome.player1Faction : Faction.Haven;
-            Faction p2BiomeFaction = gdmBiome != null ? gdmBiome.player2Faction : Faction.Necropolis;
-            WorldTileType p1BaseTerrain = p1BiomeFaction == Faction.Necropolis ? WorldTileType.Dirt : WorldTileType.Grass;
-            WorldTileType p2BaseTerrain = p2BiomeFaction == Faction.Necropolis ? WorldTileType.Dirt : WorldTileType.Grass;
+            WorldTileType p1BaseTerrain = p1Faction == Faction.Necropolis ? WorldTileType.Dirt : WorldTileType.Grass;
+            WorldTileType p2BaseTerrain = p2Faction == Faction.Necropolis ? WorldTileType.Dirt : WorldTileType.Grass;
 
-            for (int x = 0; x < mapSize; x++)
+            WorldTileType[] terrain = new WorldTileType[mapSize * mapSize];
+            byte[] zones = new byte[mapSize * mapSize];
+            for (int y = 0; y < mapSize; y++)
             {
-                for (int y = 0; y < mapSize; y++)
+                int row = y * mapSize;
+                for (int x = 0; x < mapSize; x++)
                 {
                     Vector2Int pos = new Vector2Int(x, y);
-                    WorldTileType terrain;
+                    WorldTileType t;
+                    float distToP1 = Vector2Int.Distance(pos, p1TownPos);
+                    float distToP2 = Vector2Int.Distance(pos, p2TownPos);
+                    byte zone = (distToP1 <= distToP2) ? (byte)1 : (byte)2;
 
-                    if (roadTiles.Contains(pos)) terrain = WorldTileType.Road;
-                    else if (mountainTiles.Contains(pos)) terrain = WorldTileType.Mountain;
-                    else if (waterTiles.Contains(pos)) terrain = WorldTileType.Water;
-                    else
-                    {
-                        // Match each player's territory biome to their chosen faction (supports mirror & swapped matches)
-                        float distToP1 = Vector2Int.Distance(pos, p1TownPos);
-                        float distToP2 = Vector2Int.Distance(pos, p2TownPos);
-                        terrain = (distToP1 <= distToP2) ? p1BaseTerrain : p2BaseTerrain;
-                    }
+                    if (roadTiles.Contains(pos)) t = WorldTileType.Road;
+                    else if (mountainTiles.Contains(pos)) t = WorldTileType.Mountain;
+                    else if (waterTiles.Contains(pos)) t = WorldTileType.Water;
+                    else t = (zone == 1) ? p1BaseTerrain : p2BaseTerrain;
 
-                    Vector3 worldPos = _gridManager.GridToWorldPosition(pos);
-                    GameObject tileObj = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                    tileObj.name = $"WorldTile_{x}_{y}";
-                    tileObj.transform.SetParent(tileCat, false);
-
-                    tileObj.transform.position = (terrain == WorldTileType.Water) ? new Vector3(worldPos.x, -0.05f, worldPos.z) : worldPos;
-                    
-                    float heightScale = (terrain == WorldTileType.Mountain) ? 0.8f : 0.2f;
-                    if (terrain == WorldTileType.Mountain) tileObj.transform.position += new Vector3(0f, 0.3f, 0f);
-
-                    tileObj.transform.localScale = new Vector3(_gridManager.TileSize, heightScale, _gridManager.TileSize);
-
-                    WorldTile wTile = tileObj.AddComponent<WorldTile>();
-                    wTile.Initialize(pos, terrain);
+                    terrain[row + x] = t;
+                    zones[row + x] = zone;
                 }
             }
 
-            _gridManager.InitializeGrid();
-            WorldTerrainVisuals.GetOrCreate(_gridManager).RebuildVisuals(_gridManager, finalSeed);
+            blueprint.SetTerrain(terrain);
+            blueprint.SetZones(zones);
 
-            HashSet<Vector2Int> occupiedTiles = new HashSet<Vector2Int>(roadTiles);
-            foreach (var m in mountainTiles) occupiedTiles.Add(m);
-            foreach (var w in waterTiles) occupiedTiles.Add(w);
+            HashSet<Vector2Int> occupied = new HashSet<Vector2Int>(roadTiles);
+            foreach (var m in mountainTiles) occupied.Add(m);
+            foreach (var w in waterTiles) occupied.Add(w);
+            occupied.Add(p1TownPos);
+            occupied.Add(p1Entrance);
+            occupied.Add(p2TownPos);
+            occupied.Add(p2Entrance);
 
-            occupiedTiles.Add(p1TownPos);
-            occupiedTiles.Add(p1Entrance);
-            occupiedTiles.Add(p2TownPos);
-            occupiedTiles.Add(p2Entrance);
-
-            // 5. Spawn Towns
-            SpawnTowns(p1TownPos, p2TownPos, preserveExistingTownData);
-
-            // 6. Spawn Heroes at Town Entrances
-            SpawnHeroes(p1Entrance, p2Entrance);
-
-            // 7. Spawn Guarded Mines
-            SpawnGuardedMines(mapSize, occupiedTiles, p1TownPos, p2TownPos);
-
-            // 8. Spawn Adventure Dwellings
-            SpawnAdventureDwellings(mapSize, occupiedTiles, p1TownPos, p2TownPos);
-
-            // 9. Spawn Spell Shrines
-            SpawnSpellShrines(mapSize, occupiedTiles);
-
-            // 10. Spawn Neutral Monster Stacks at Chokepoints
-            SpawnChokepointMonsters(mapSize, occupiedTiles);
-
-            // 11. Spawn Treasure Chests & Resource Pickables (Only on guaranteed free tiles)
-            SpawnTreasuresAndPickables(mapSize, occupiedTiles);
-
-            // 12. Invalidate mine cache, Focus Camera, Refresh UI, and Apply Fog of War
-            UI.ResourceBarUI.Instance?.InvalidateMineCache();
-
-            var mapManager = WorldMapManager.Instance ?? FindFirstObjectByType<WorldMapManager>();
-            if (mapManager != null)
+            // 3. Towns
+            blueprint.entities.Add(new BlueprintEntity
             {
-                mapManager.FocusCameraOnActiveHero();
-                mapManager.UpdateUI();
+                kind = BlueprintEntityKind.Town,
+                x = p1TownPos.x,
+                y = p1TownPos.y,
+                ownerPlayerIndex = 1,
+                faction = p1Faction,
+                townId = "town_p1",
+                townName = GameDataManager.GetDefaultTownName(p1Faction, 1)
+            });
+            blueprint.entities.Add(new BlueprintEntity
+            {
+                kind = BlueprintEntityKind.Town,
+                x = p2TownPos.x,
+                y = p2TownPos.y,
+                ownerPlayerIndex = 2,
+                faction = p2Faction,
+                townId = "town_p2",
+                townName = GameDataManager.GetDefaultTownName(p2Faction, 2)
+            });
+
+            // 4. Guarded Mines (all 6 now survive thanks to fixed GetOrCreateCategory!)
+            var creatures = SaveSystem.GetAllCreatures();
+            if (creatures == null || creatures.Count == 0)
+            {
+                creatures = new List<CreatureData>(Resources.FindObjectsOfTypeAll<CreatureData>());
+            }
+            CreatureData t2Guard = creatures.Find(c => c != null && c.Tier == 2) ?? (creatures.Count > 0 ? creatures[0] : null);
+            CreatureData t1Guard = creatures.Find(c => c != null && c.Tier == 1) ?? (creatures.Count > 0 ? creatures[0] : null);
+            string t2GuardName = t2Guard != null ? t2Guard.CreatureName : "";
+            string t1GuardName = t1Guard != null ? t1Guard.CreatureName : "";
+
+            AddGuardedMineToBlueprint(blueprint, ResourceType.Wood, 2, new Vector2Int(p1TownPos.x + 2, p1TownPos.y), t2GuardName, 15, occupied);
+            AddGuardedMineToBlueprint(blueprint, ResourceType.Ore, 2, new Vector2Int(p1TownPos.x, p1TownPos.y + 2), t2GuardName, 15, occupied);
+            AddGuardedMineToBlueprint(blueprint, ResourceType.Wood, 2, new Vector2Int(p2TownPos.x - 2, p2TownPos.y), t2GuardName, 18, occupied);
+            AddGuardedMineToBlueprint(blueprint, ResourceType.Ore, 2, new Vector2Int(p2TownPos.x, p2TownPos.y - 2), t2GuardName, 18, occupied);
+
+            Vector2Int center = new Vector2Int(mapSize / 2, mapSize / 2);
+            AddGuardedMineToBlueprint(blueprint, ResourceType.Gold, 1000, new Vector2Int(center.x - 2, center.y + 2), t2GuardName, 25, occupied);
+            AddGuardedMineToBlueprint(blueprint, ResourceType.Gems, 1, new Vector2Int(center.x + 2, center.y - 2), t2GuardName, 10, occupied);
+
+            // 5. Adventure Dwellings
+            CreatureData p1T1 = creatures.Find(c => c != null && c.FactionType == p1Faction && c.Tier == 1)
+                             ?? creatures.Find(c => c != null && c.FactionType == p1Faction);
+            CreatureData p2T1 = creatures.Find(c => c != null && c.FactionType == p2Faction && c.Tier == 1)
+                             ?? creatures.Find(c => c != null && c.FactionType == p2Faction);
+
+            if (p1T1 != null)
+            {
+                Vector2Int dPos = new Vector2Int(p1TownPos.x + 3, p1TownPos.y + 1);
+                occupied.Add(dPos);
+                blueprint.entities.Add(new BlueprintEntity
+                {
+                    kind = BlueprintEntityKind.AdventureDwelling,
+                    x = dPos.x,
+                    y = dPos.y,
+                    faction = p1Faction,
+                    creatureId = p1T1.CreatureName,
+                    amount = 20,
+                    secondaryAmount = 15,
+                    tertiaryAmount = 22,
+                    label = p1Faction == Faction.Necropolis ? "Ancient Crypt" : "Peasant Hut"
+                });
             }
 
-            var fog = WorldFogOfWarManager.GetOrCreateInstance();
-            if (fog != null)
+            if (p2T1 != null)
             {
-                if (!preserveExistingTownData)
+                Vector2Int dPos = new Vector2Int(p2TownPos.x - 3, p2TownPos.y - 1);
+                occupied.Add(dPos);
+                blueprint.entities.Add(new BlueprintEntity
                 {
-                    var gdmForFog = GameDataManager.Instance;
-                    if (gdmForFog != null)
+                    kind = BlueprintEntityKind.AdventureDwelling,
+                    x = dPos.x,
+                    y = dPos.y,
+                    faction = p2Faction,
+                    creatureId = p2T1.CreatureName,
+                    amount = 25,
+                    secondaryAmount = 20,
+                    tertiaryAmount = 22,
+                    label = p2Faction == Faction.Necropolis ? "Ancient Crypt" : "Peasant Hut"
+                });
+            }
+
+            // 6. Spell Shrine
+            var allSpells = new List<Spell>(Resources.FindObjectsOfTypeAll<Spell>());
+            if (allSpells.Count > 0 && allSpells[0] != null)
+            {
+                Vector2Int shrinePos = new Vector2Int(center.x - 3, center.y);
+                occupied.Add(shrinePos);
+                blueprint.entities.Add(new BlueprintEntity
+                {
+                    kind = BlueprintEntityKind.SpellShrine,
+                    x = shrinePos.x,
+                    y = shrinePos.y,
+                    spellId = allSpells[0].SpellName,
+                    label = $"Shrine of {allSpells[0].SpellName}"
+                });
+            }
+
+            // 7. Central Chokepoint Guard
+            Vector2Int chokepoint = center + new Vector2Int(1, 0);
+            occupied.Add(chokepoint);
+            blueprint.entities.Add(new BlueprintEntity
+            {
+                kind = BlueprintEntityKind.MonsterStack,
+                x = chokepoint.x,
+                y = chokepoint.y,
+                creatureId = t1GuardName,
+                count = 25,
+                label = "Chokepoint"
+            });
+
+            // 8. Treasure Chests & Resource Pickables (scaled mildly with mapSize)
+            int count = (mapSize <= 18) ? 8 : (mapSize <= 26 ? 16 : (mapSize <= 36 ? 28 : Mathf.Clamp(mapSize, 36, 120)));
+            int placed = 0;
+            int maxAttempts = count * 12;
+            int attempt = 0;
+            while (placed < count && attempt++ < maxAttempts)
+            {
+                int rx = rng.Next(2, mapSize - 2);
+                int ry = rng.Next(2, mapSize - 2);
+                Vector2Int pos = new Vector2Int(rx, ry);
+                if (occupied.Contains(pos)) continue;
+
+                occupied.Add(pos);
+                placed++;
+
+                if (placed % 3 == 0)
+                {
+                    blueprint.entities.Add(new BlueprintEntity
                     {
-                        gdmForFog.p1ExploredFog = "";
-                        gdmForFog.p2ExploredFog = "";
-                    }
-                    fog.ResetFogData();
+                        kind = BlueprintEntityKind.TreasureChest,
+                        x = pos.x,
+                        y = pos.y,
+                        amount = 1500,
+                        secondaryAmount = 1000
+                    });
                 }
                 else
                 {
-                    fog.InitializeFogData();
-                    fog.RestoreExploredFromGameData();
+                    ResourceType rType = (ResourceType)(placed % 4);
+                    int qty = rType == ResourceType.Gold ? 500 : (rType == ResourceType.Gems ? 2 : 5);
+                    blueprint.entities.Add(new BlueprintEntity
+                    {
+                        kind = BlueprintEntityKind.ResourcePickable,
+                        x = pos.x,
+                        y = pos.y,
+                        resourceType = rType,
+                        amount = qty
+                    });
                 }
-                fog.RevealInitialVisionForAllPlayers();
-                fog.RefreshFogOfWar();
             }
 
-            Debug.Log($"[WorldMapGenerator] Map generation complete for {preset} ({mapSize}x{mapSize}) with 0 overlap!");
+            return blueprint;
+        }
+
+        private static void AddGuardedMineToBlueprint(
+            WorldMapBlueprint blueprint,
+            ResourceType type,
+            int income,
+            Vector2Int pos,
+            string guardCreatureName,
+            int guardCount,
+            HashSet<Vector2Int> occupied)
+        {
+            occupied.Add(pos);
+            blueprint.entities.Add(new BlueprintEntity
+            {
+                kind = BlueprintEntityKind.Mine,
+                x = pos.x,
+                y = pos.y,
+                resourceType = type,
+                amount = income,
+                ownerPlayerIndex = 0
+            });
+
+            Vector2Int guardPos = new Vector2Int(pos.x, Mathf.Max(1, pos.y - 1));
+            occupied.Add(guardPos);
+            blueprint.entities.Add(new BlueprintEntity
+            {
+                kind = BlueprintEntityKind.MonsterStack,
+                x = guardPos.x,
+                y = guardPos.y,
+                creatureId = guardCreatureName,
+                count = guardCount,
+                label = $"Guard_{type}"
+            });
+        }
+
+        private static WorldMapSizeTier ResolveSizeTier(int mapSize)
+        {
+            if (mapSize <= 72) return WorldMapSizeTier.Tiny;
+            if (mapSize <= 96) return WorldMapSizeTier.Small;
+            if (mapSize <= 136) return WorldMapSizeTier.Medium;
+            if (mapSize <= 176) return WorldMapSizeTier.Large;
+            if (mapSize <= 216) return WorldMapSizeTier.ExtraLarge;
+            if (mapSize <= 256) return WorldMapSizeTier.Huge;
+            return WorldMapSizeTier.Impossible;
+        }
+
+        private static CreatureData ResolveCreature(string creatureName, Dictionary<string, CreatureData> byName, List<CreatureData> all)
+        {
+            if (!string.IsNullOrEmpty(creatureName) && byName.TryGetValue(creatureName, out CreatureData exact))
+            {
+                return exact;
+            }
+            return all.Count > 0 ? all[0] : null;
+        }
+
+        private static Spell ResolveSpell(string spellName, Dictionary<string, Spell> byName, List<Spell> all)
+        {
+            if (!string.IsNullOrEmpty(spellName) && byName.TryGetValue(spellName, out Spell exact))
+            {
+                return exact;
+            }
+            return all.Count > 0 ? all[0] : null;
         }
 
         private HashSet<Vector2Int> BuildRoadNetwork(int size, Vector2Int start, Vector2Int end)
@@ -526,17 +897,14 @@ namespace HommClone.World
             HashSet<Vector2Int> roads = new HashSet<Vector2Int>();
             Vector2Int center = new Vector2Int(size / 2, size / 2);
 
-            // Road from P1 to Center
             Vector2Int cur = start;
             roads.Add(cur);
             while (cur.x != center.x) { cur.x += (center.x > cur.x ? 1 : -1); roads.Add(cur); }
             while (cur.y != center.y) { cur.y += (center.y > cur.y ? 1 : -1); roads.Add(cur); }
 
-            // Road from Center to P2
             while (cur.x != end.x) { cur.x += (end.x > cur.x ? 1 : -1); roads.Add(cur); }
             while (cur.y != end.y) { cur.y += (end.y > cur.y ? 1 : -1); roads.Add(cur); }
 
-            // Central crossroads ring
             roads.Add(center + Vector2Int.up);
             roads.Add(center + Vector2Int.down);
             roads.Add(center + Vector2Int.left);
@@ -558,7 +926,6 @@ namespace HommClone.World
                 return preferred;
             }
 
-            // Fallback search strictly clamped inside the player's assigned quadrant
             Vector2Int best = new Vector2Int(
                 Mathf.Clamp(preferred.x, clampedMinX, clampedMaxX),
                 Mathf.Clamp(preferred.y, clampedMinY, clampedMaxY)
@@ -568,7 +935,6 @@ namespace HommClone.World
             {
                 for (int y = clampedMinY; y <= clampedMaxY; y++)
                 {
-                    // Ensure south entrance (x, y - 1) also stays inside valid interior bounds
                     if (y - 1 < 1) continue;
                     float dist = Vector2Int.Distance(new Vector2Int(x, y), preferred);
                     if (dist < bestDist)
@@ -583,7 +949,6 @@ namespace HommClone.World
 
         private static void ReserveTownFootprint(HashSet<Vector2Int> reserved, Vector2Int townPos, Vector2Int entrancePos, int mapSize)
         {
-            // Reserve citadel center, south entrance (x, y - 1), and immediate courtyard clearance so obstacles/water never overlap
             reserved.Add(townPos);
             reserved.Add(entrancePos);
             for (int dx = -1; dx <= 1; dx++)
@@ -611,7 +976,6 @@ namespace HommClone.World
                     Vector2Int pos = new Vector2Int(x, y);
                     if (roads.Contains(pos) || (reservedTownTiles != null && reservedTownTiles.Contains(pos))) continue;
 
-                    // Natural outer boundary walls
                     if (x == 0 || y == 0 || x == size - 1 || y == size - 1)
                     {
                         mountains.Add(pos);
@@ -645,15 +1009,16 @@ namespace HommClone.World
         }
 
         #region Category Folder Management
+        /// <summary>
+        /// Reuses an existing active category folder if present so multiple spawns into the same
+        /// category never wipe out previously created mines, dwellings, or monster guards.
+        /// </summary>
         private Transform GetOrCreateCategory(string categoryName)
         {
-            Transform cat = transform.Find(categoryName);
-            if (cat != null)
+            Transform existing = transform.Find(categoryName);
+            if (existing != null && existing.gameObject.activeSelf)
             {
-                cat.name = $"{categoryName}_OLD";
-                cat.gameObject.SetActive(false);
-                if (Application.isPlaying) Destroy(cat.gameObject);
-                else DestroyImmediate(cat.gameObject);
+                return existing;
             }
 
             GameObject catObj = new GameObject(categoryName);
@@ -681,69 +1046,8 @@ namespace HommClone.World
         }
         #endregion
 
-        private void SpawnTowns(Vector2Int p1Pos, Vector2Int p2Pos, bool preserveExistingTownData = false)
+        private void SpawnHeroes(Transform heroCat, Vector2Int p1Pos, Vector2Int p2Pos, WorldEntityRegistry reg)
         {
-            var gdm = GameDataManager.GetOrCreateInstance();
-            Faction p1Faction = gdm != null ? gdm.player1Faction : Faction.Haven;
-            Faction p2Faction = gdm != null ? gdm.player2Faction : Faction.Necropolis;
-            if (gdm != null && gdm.player1Hero != null) p1Faction = gdm.player1Hero.faction;
-            if (gdm != null && gdm.player2Hero != null) p2Faction = gdm.player2Hero.faction;
-
-            int p1Owner = 1;
-            int p2Owner = 2;
-            string p1Name = GameDataManager.GetDefaultTownName(p1Faction, 1);
-            string p2Name = GameDataManager.GetDefaultTownName(p2Faction, 2);
-
-            if (gdm != null)
-            {
-                bool shouldPreserve = (preserveExistingTownData || gdm.isGameLoadedFromSave) && gdm.worldTowns != null && gdm.worldTowns.Count > 0;
-                if (!shouldPreserve)
-                {
-                    if (gdm.worldTowns == null) gdm.worldTowns = new List<TownData>();
-                    gdm.worldTowns.Clear();
-                    gdm.worldTowns.Add(new TownData("town_p1", p1Name, p1Faction, 1, p1Pos));
-                    gdm.worldTowns.Add(new TownData("town_p2", p2Name, p2Faction, 2, p2Pos));
-                }
-                else
-                {
-                    var savedT1 = gdm.GetTownById("town_p1") ?? gdm.GetTownAtPosition(p1Pos);
-                    if (savedT1 != null)
-                    {
-                        savedT1.gridPosition = p1Pos;
-                        p1Faction = savedT1.faction;
-                        p1Owner = savedT1.ownerPlayerIndex;
-                        if (!string.IsNullOrEmpty(savedT1.townName)) p1Name = savedT1.townName;
-                    }
-                    var savedT2 = gdm.GetTownById("town_p2") ?? gdm.GetTownAtPosition(p2Pos);
-                    if (savedT2 != null)
-                    {
-                        savedT2.gridPosition = p2Pos;
-                        p2Faction = savedT2.faction;
-                        p2Owner = savedT2.ownerPlayerIndex;
-                        if (!string.IsNullOrEmpty(savedT2.townName)) p2Name = savedT2.townName;
-                    }
-                }
-            }
-
-            Transform townCat = GetOrCreateCategory("[TOWNS]");
-
-            // P1 Town Object
-            GameObject t1Obj = new GameObject($"Town_{p1Faction}_P1 [X:{p1Pos.x}, Y:{p1Pos.y}]");
-            t1Obj.transform.SetParent(townCat, false);
-            var townComp1 = t1Obj.AddComponent<WorldTown>();
-            townComp1.SetPositionAndOwner(p1Pos, p1Owner, "town_p1", p1Name, p1Faction);
-
-            // P2 Town Object
-            GameObject t2Obj = new GameObject($"Town_{p2Faction}_P2 [X:{p2Pos.x}, Y:{p2Pos.y}]");
-            t2Obj.transform.SetParent(townCat, false);
-            var townComp2 = t2Obj.AddComponent<WorldTown>();
-            townComp2.SetPositionAndOwner(p2Pos, p2Owner, "town_p2", p2Name, p2Faction);
-        }
-
-        private void SpawnHeroes(Vector2Int p1Pos, Vector2Int p2Pos)
-        {
-            Transform heroCat = GetOrCreateCategory("[HEROES]");
-
             var gdm = GameDataManager.GetOrCreateInstance();
             Vector2Int finalP1Pos = (gdm != null && gdm.player1Hero != null && gdm.player1Hero.worldPosition != Vector2Int.zero && gdm.player1Hero.worldPosition != new Vector2Int(-1, -1))
                 ? gdm.player1Hero.worldPosition
@@ -766,173 +1070,22 @@ namespace HommClone.World
                 ? gdm.player2Hero.heroName.Replace(" ", "")
                 : "Sandro";
 
-            GameObject h1Obj = new GameObject($"Hero_P1_{p1HeroLabel} [X:{finalP1Pos.x}, Y:{finalP1Pos.y}]");
-            h1Obj.transform.SetParent(heroCat, false);
-            WorldHero p1Hero = h1Obj.AddComponent<WorldHero>();
-            p1Hero.SetPlayerIndexAndPosition(1, finalP1Pos);
-
-            GameObject h2Obj = new GameObject($"Hero_P2_{p2HeroLabel} [X:{finalP2Pos.x}, Y:{finalP2Pos.y}]");
-            h2Obj.transform.SetParent(heroCat, false);
-            WorldHero p2Hero = h2Obj.AddComponent<WorldHero>();
-            p2Hero.SetPlayerIndexAndPosition(2, finalP2Pos);
-        }
-
-        private void SpawnGuardedMines(int size, HashSet<Vector2Int> occupied, Vector2Int p1Town, Vector2Int p2Town)
-        {
-            var creatures = new List<CreatureData>(Resources.FindObjectsOfTypeAll<CreatureData>());
-            CreatureData guardCreature = creatures.Find(c => c != null && c.Tier == 2) ?? (creatures.Count > 0 ? creatures[0] : null);
-
-            // Mine definitions for P1 side
-            CreateGuardedMine(ResourceType.Wood, 2, new Vector2Int(p1Town.x + 2, p1Town.y), guardCreature, 15, occupied);
-            CreateGuardedMine(ResourceType.Ore, 2, new Vector2Int(p1Town.x, p1Town.y + 2), guardCreature, 15, occupied);
-
-            // Mine definitions for P2 side
-            CreateGuardedMine(ResourceType.Wood, 2, new Vector2Int(p2Town.x - 2, p2Town.y), guardCreature, 18, occupied);
-            CreateGuardedMine(ResourceType.Ore, 2, new Vector2Int(p2Town.x, p2Town.y - 2), guardCreature, 18, occupied);
-
-            // Central Contested Mines
-            Vector2Int center = new Vector2Int(size / 2, size / 2);
-            CreateGuardedMine(ResourceType.Gold, 1000, new Vector2Int(center.x - 2, center.y + 2), guardCreature, 25, occupied);
-            CreateGuardedMine(ResourceType.Gems, 1, new Vector2Int(center.x + 2, center.y - 2), guardCreature, 10, occupied);
-        }
-
-        private void CreateGuardedMine(ResourceType type, int income, Vector2Int pos, CreatureData guard, int guardCount, HashSet<Vector2Int> occupied)
-        {
-            occupied.Add(pos);
-            Transform mineCat = GetOrCreateCategory("[MINES & RESOURCES]");
-            Transform monsterCat = GetOrCreateCategory("[MONSTER STACKS]");
-
-            GameObject mineObj = new GameObject($"Mine_{type} [X:{pos.x}, Y:{pos.y}]");
-            mineObj.transform.SetParent(mineCat, false);
-            var mine = mineObj.AddComponent<WorldMine>();
-            mine.Initialize(type, income, pos, owner: 0);
-
-            // Place monster guard at adjacent tile (pos.x, pos.y - 1)
-            Vector2Int guardPos = new Vector2Int(pos.x, Mathf.Max(0, pos.y - 1));
-            occupied.Add(guardPos);
-            GameObject guardObj = new GameObject($"MonsterGuard_{type} [X:{guardPos.x}, Y:{guardPos.y}]");
-            guardObj.transform.SetParent(monsterCat, false);
-            var mStack = guardObj.AddComponent<WorldMonsterStack>();
-            mStack.Initialize(guard, guardCount, guardPos);
-        }
-
-        private void SpawnAdventureDwellings(int size, HashSet<Vector2Int> occupied, Vector2Int p1Town, Vector2Int p2Town)
-        {
-            Transform dwCat = GetOrCreateCategory("[DWELLINGS & SHRINES]");
-
-            var creatures = SaveSystem.GetAllCreatures();
-            if (creatures == null || creatures.Count == 0)
+            if (gdm == null || gdm.player1Hero == null || !gdm.player1Hero.isDead)
             {
-                creatures = new List<CreatureData>(Resources.FindObjectsOfTypeAll<CreatureData>());
+                GameObject h1Obj = new GameObject($"Hero_P1_{p1HeroLabel} [X:{finalP1Pos.x}, Y:{finalP1Pos.y}]");
+                h1Obj.transform.SetParent(heroCat, false);
+                WorldHero p1Hero = h1Obj.AddComponent<WorldHero>();
+                p1Hero.SetPlayerIndexAndPosition(1, finalP1Pos);
+                reg?.RegisterHero(p1Hero);
             }
 
-            var gdm = GameDataManager.Instance;
-            Faction p1Faction = (gdm != null && gdm.player1Hero != null) ? gdm.player1Hero.faction : Faction.Haven;
-            Faction p2Faction = (gdm != null && gdm.player2Hero != null) ? gdm.player2Hero.faction : Faction.Necropolis;
-
-            CreatureData p1T1 = creatures.Find(c => c != null && c.FactionType == p1Faction && c.Tier == 1)
-                             ?? creatures.Find(c => c != null && c.FactionType == p1Faction);
-            CreatureData p2T1 = creatures.Find(c => c != null && c.FactionType == p2Faction && c.Tier == 1)
-                             ?? creatures.Find(c => c != null && c.FactionType == p2Faction);
-
-            // Player 1 Side Outpost (matches P1 chosen faction)
-            if (p1T1 != null)
+            if (gdm == null || gdm.player2Hero == null || !gdm.player2Hero.isDead)
             {
-                Vector2Int dPos = new Vector2Int(p1Town.x + 3, p1Town.y + 1);
-                occupied.Add(dPos);
-                string dName = p1Faction == Faction.Necropolis ? "Ancient Crypt" : "Peasant Hut";
-                GameObject dwObj = new GameObject($"Dwelling_P1_{p1Faction} [X:{dPos.x}, Y:{dPos.y}]");
-                dwObj.transform.SetParent(dwCat, false);
-                var dw = dwObj.AddComponent<WorldAdventureDwelling>();
-                dw.Initialize(p1T1, 20, 15, 22, dPos, dName);
-            }
-
-            // Player 2 Side Outpost (matches P2 chosen faction)
-            if (p2T1 != null)
-            {
-                Vector2Int dPos = new Vector2Int(p2Town.x - 3, p2Town.y - 1);
-                occupied.Add(dPos);
-                string dName = p2Faction == Faction.Necropolis ? "Ancient Crypt" : "Peasant Hut";
-                GameObject dwObj = new GameObject($"Dwelling_P2_{p2Faction} [X:{dPos.x}, Y:{dPos.y}]");
-                dwObj.transform.SetParent(dwCat, false);
-                var dw = dwObj.AddComponent<WorldAdventureDwelling>();
-                dw.Initialize(p2T1, 25, 20, 22, dPos, dName);
-            }
-        }
-
-        private void SpawnSpellShrines(int size, HashSet<Vector2Int> occupied)
-        {
-            var allSpells = new List<Spell>(Resources.FindObjectsOfTypeAll<Spell>());
-            if (allSpells.Count == 0) return;
-
-            Transform dwCat = GetOrCreateCategory("[DWELLINGS & SHRINES]");
-
-            Vector2Int center = new Vector2Int(size / 2, size / 2);
-            Vector2Int shrinePos = new Vector2Int(center.x - 3, center.y);
-            occupied.Add(shrinePos);
-
-            string sName = allSpells[0] != null ? allSpells[0].SpellName : "Magic";
-            GameObject shrineObj = new GameObject($"Shrine_{sName} [X:{shrinePos.x}, Y:{shrinePos.y}]");
-            shrineObj.transform.SetParent(dwCat, false);
-            var shrine = shrineObj.AddComponent<WorldSpellShrine>();
-            shrine.Initialize(allSpells[0], shrinePos, $"Shrine of {sName}");
-        }
-
-        private void SpawnChokepointMonsters(int size, HashSet<Vector2Int> occupied)
-        {
-            Transform monCat = GetOrCreateCategory("[MONSTER STACKS]");
-
-            var creatures = new List<CreatureData>(Resources.FindObjectsOfTypeAll<CreatureData>());
-            CreatureData guard = creatures.Find(c => c != null && c.Tier == 1) ?? (creatures.Count > 0 ? creatures[0] : null);
-
-            Vector2Int center = new Vector2Int(size / 2, size / 2);
-            Vector2Int chokepoint = center + new Vector2Int(1, 0);
-            occupied.Add(chokepoint);
-
-            GameObject monObj = new GameObject($"Monster_Chokepoint [X:{chokepoint.x}, Y:{chokepoint.y}]");
-            monObj.transform.SetParent(monCat, false);
-            var mStack = monObj.AddComponent<WorldMonsterStack>();
-            mStack.Initialize(guard, 25, chokepoint);
-        }
-
-        private void SpawnTreasuresAndPickables(int size, HashSet<Vector2Int> occupied)
-        {
-            Transform chestCat = GetOrCreateCategory("[CHESTS & PICKABLES]");
-            int count = (size <= 18) ? 8 : (size <= 26 ? 16 : 28);
-
-            int placed = 0;
-            int maxAttempts = 300;
-            int attempt = 0;
-
-            while (placed < count && attempt++ < maxAttempts)
-            {
-                int rx = Random.Range(2, size - 2);
-                int ry = Random.Range(2, size - 2);
-                Vector2Int pos = new Vector2Int(rx, ry);
-
-                if (occupied.Contains(pos)) continue;
-
-                occupied.Add(pos);
-                placed++;
-
-                if (placed % 3 == 0)
-                {
-                    // Treasure Chest
-                    GameObject chestObj = new GameObject($"Chest_Treasure [X:{pos.x}, Y:{pos.y}]");
-                    chestObj.transform.SetParent(chestCat, false);
-                    var chest = chestObj.AddComponent<WorldTreasureChest>();
-                    chest.Initialize(pos, goldValue: 1500, expValue: 1000);
-                }
-                else
-                {
-                    // Resource Pickable
-                    ResourceType rType = (ResourceType)(placed % 4);
-                    int qty = rType == ResourceType.Gold ? 500 : (rType == ResourceType.Gems ? 2 : 5);
-                    GameObject pickObj = new GameObject($"Resource_{rType}_{qty} [X:{pos.x}, Y:{pos.y}]");
-                    pickObj.transform.SetParent(chestCat, false);
-                    var pick = pickObj.AddComponent<WorldResourcePickable>();
-                    pick.Initialize(rType, qty, pos);
-                }
+                GameObject h2Obj = new GameObject($"Hero_P2_{p2HeroLabel} [X:{finalP2Pos.x}, Y:{finalP2Pos.y}]");
+                h2Obj.transform.SetParent(heroCat, false);
+                WorldHero p2Hero = h2Obj.AddComponent<WorldHero>();
+                p2Hero.SetPlayerIndexAndPosition(2, finalP2Pos);
+                reg?.RegisterHero(p2Hero);
             }
         }
 
@@ -945,7 +1098,7 @@ namespace HommClone.World
             ClearCategory("[CHESTS & PICKABLES]");
             ClearCategory("[HEROES]");
 
-            // Cleanup any stray orphan entities in scene (deactivate immediately so deferred Destroy cannot leak into same-frame FindObjectsByType)
+            // Cleanup any stray orphan entities in scene (deactivate immediately so deferred Destroy cannot leak)
             foreach (var hero in FindObjectsByType<WorldHero>(FindObjectsSortMode.None))
                 if (hero.transform.parent == null || !hero.transform.IsChildOf(transform)) { hero.gameObject.SetActive(false); if (Application.isPlaying) Destroy(hero.gameObject); else DestroyImmediate(hero.gameObject); }
 
@@ -970,16 +1123,13 @@ namespace HommClone.World
             foreach (var mon in FindObjectsByType<WorldMonsterStack>(FindObjectsSortMode.None))
                 if (mon.transform.parent == null || !mon.transform.IsChildOf(transform)) { mon.gameObject.SetActive(false); if (Application.isPlaying) Destroy(mon.gameObject); else DestroyImmediate(mon.gameObject); }
 
-            // Cleanup any stray orphan tiles in scene
-            if (_gridManager != null)
+            foreach (var tile in FindObjectsByType<WorldTile>(FindObjectsSortMode.None))
             {
-                foreach (var tile in FindObjectsByType<WorldTile>(FindObjectsSortMode.None))
+                if (tile != null)
                 {
-                    if (tile != null && (tile.transform.parent == null || !tile.transform.IsChildOf(_gridManager.transform)))
-                    {
-                        if (Application.isPlaying) Destroy(tile.gameObject);
-                        else DestroyImmediate(tile.gameObject);
-                    }
+                    tile.gameObject.SetActive(false);
+                    if (Application.isPlaying) Destroy(tile.gameObject);
+                    else DestroyImmediate(tile.gameObject);
                 }
             }
         }

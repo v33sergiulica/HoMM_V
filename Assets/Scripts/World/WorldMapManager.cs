@@ -62,9 +62,10 @@ namespace HommClone.World
         private int _lastUiGems = int.MinValue;
         private float _lastUiHeroMp = -1f;
 
-        // Frame-scoped generation-stamped flat lookup grids for O(1) encounter & stop-tile checks
+        // Frame-scoped generation-stamped flat lookup grids for O(1) encounter, diagonal-blocker, & stop-tile checks
         private int[] _encounterStamp;
         private int[] _guardedZoneStamp;
+        private int[] _diagonalBlockerStamp;
         private int[] _stopMovementStamp;
         private int _encounterStampCounter = 0;
         private int _stopStampCounter = 0;
@@ -72,8 +73,11 @@ namespace HommClone.World
         private int _stampGridHeight = 0;
         private int _encounterCacheFrame = -1;
         private int _encounterCachePlayer = -1;
+        private int _encounterCacheRegistryVersion = -1;
         private int _stopCacheFrame = -1;
         private int _stopCachePlayer = -1;
+        private int _stopCacheRegistryVersion = -1;
+        private readonly List<PathTileState> _pathPreviewStates = new List<PathTileState>(64);
 
         private void Awake()
         {
@@ -102,6 +106,8 @@ namespace HommClone.World
                 audioManager.PlayWorldMapMusic();
             }
             _gridManager = FindFirstObjectByType<WorldGridManager>();
+            WorldEntityRegistry.GetOrCreateInstance();
+            WorldPathPreviewVisual.GetOrCreate(transform);
             var mapGen = WorldMapGenerator.Instance ?? FindFirstObjectByType<WorldMapGenerator>();
             if (mapGen == null)
             {
@@ -298,21 +304,25 @@ namespace HommClone.World
                     Vector2Int monsterPos = manager.pendingBattleMonsterPosition;
                     manager.MarkMonsterDefeated(monsterPos);
 
-                    WorldMonsterStack[] monsters = FindObjectsByType<WorldMonsterStack>(FindObjectsSortMode.None);
-                    foreach (var m in monsters)
+                    var reg = WorldEntityRegistry.GetOrCreateInstance();
+                    reg.EnsureSceneSyncedOnce();
+
+                    for (int i = reg.Monsters.Count - 1; i >= 0; i--)
                     {
+                        var m = reg.Monsters[i];
                         if (m != null && m.GridPosition == monsterPos)
                         {
                             Debug.Log($"[WorldMapManager] Defeated monster stack at {m.GridPosition} removed from World Map!");
+                            m.gameObject.SetActive(false);
                             Destroy(m.gameObject);
                             break;
                         }
                     }
 
                     // Auto-claim any mines or collect pickable resources adjacent to or guarded by the defeated monster!
-                    WorldMine[] mines = FindObjectsByType<WorldMine>(FindObjectsSortMode.None);
-                    foreach (var mine in mines)
+                    for (int i = 0; i < reg.Mines.Count; i++)
                     {
+                        var mine = reg.Mines[i];
                         if (mine != null && (mine.GridPosition == monsterPos || Vector2Int.Distance(mine.GridPosition, monsterPos) <= 1.5f))
                         {
                             mine.ClaimMine(manager.activePlayerIndex);
@@ -320,9 +330,9 @@ namespace HommClone.World
                     }
                     UI.ResourceBarUI.Instance?.InvalidateMineCache();
 
-                    WorldResourcePickable[] pickables = FindObjectsByType<WorldResourcePickable>(FindObjectsSortMode.None);
-                    foreach (var p in pickables)
+                    for (int i = reg.Pickables.Count - 1; i >= 0; i--)
                     {
+                        var p = reg.Pickables[i];
                         if (p != null && (p.GridPosition == monsterPos || Vector2Int.Distance(p.GridPosition, monsterPos) <= 1.5f))
                         {
                             p.Collect(manager.activePlayerIndex);
@@ -593,11 +603,14 @@ namespace HommClone.World
             // Left-Click for 2-Step Path Selection & Confirmation (HoMM Classic Style!)
             if (Mouse.current.leftButton.wasPressedThisFrame)
             {
+                Vector2Int targetPos = new Vector2Int(-1, -1);
+                Vector2Int clickedEntityPos = new Vector2Int(-1, -1);
+                bool hasHit = false;
+
                 if (Physics.Raycast(ray, out RaycastHit hit))
                 {
+                    hasHit = true;
                     Collider hitCol = hit.collider;
-                    Vector2Int targetPos = new Vector2Int(-1, -1);
-                    Vector2Int clickedEntityPos = new Vector2Int(-1, -1);
 
                     WorldMonsterStack targetMonster = hitCol.GetComponentInParent<WorldMonsterStack>();
                     if (targetMonster != null)
@@ -656,7 +669,15 @@ namespace HommClone.World
                             }
                         }
                     }
+                }
+                else if (TryPickGroundTile(ray, out Vector2Int groundTile))
+                {
+                    hasHit = true;
+                    targetPos = groundTile;
+                }
 
+                if (hasHit)
+                {
                     // Guard 2: Strictly block clicking/pathing into Unexplored Fog of War (both tiles and any entity colliders)
                     if (IsTileBlockedByUnexploredFog(targetPos) ||
                         (clickedEntityPos != new Vector2Int(-1, -1) && IsTileBlockedByUnexploredFog(clickedEntityPos)))
@@ -727,6 +748,25 @@ namespace HommClone.World
             }
         }
 
+        private bool TryPickGroundTile(Ray ray, out Vector2Int gridPos)
+        {
+            gridPos = new Vector2Int(-1, -1);
+            if (_gridManager == null) return false;
+
+            Plane groundPlane = new Plane(Vector3.up, new Vector3(0f, WorldTerrainVisuals.WalkableGroundY, 0f));
+            if (groundPlane.Raycast(ray, out float enter) && enter > 0f)
+            {
+                Vector3 hitPoint = ray.GetPoint(enter);
+                Vector2Int candidate = _gridManager.WorldToGridPosition(hitPoint);
+                if (_gridManager.IsValidGridPosition(candidate))
+                {
+                    gridPos = candidate;
+                    return true;
+                }
+            }
+            return false;
+        }
+
         private static bool IsTileBlockedByUnexploredFog(Vector2Int pos)
         {
             if (pos.x < 0 || pos.y < 0) return false;
@@ -736,19 +776,38 @@ namespace HommClone.World
 
         private void HandleWorldRightClick(Ray ray)
         {
+            WorldTown hitTown = null;
+            WorldHero hero = null;
+            WorldMonsterStack monster = null;
+            WorldTile tile = null;
+            Collider hitCollider = null;
+            Vector2Int rGridPos = new Vector2Int(-1, -1);
+            bool hasHit = false;
+
             if (Physics.Raycast(ray, out RaycastHit rHit))
             {
-                WorldTown hitTown = rHit.collider.GetComponentInParent<WorldTown>() ?? rHit.collider.GetComponent<WorldTown>();
-                WorldHero hero = rHit.collider.GetComponentInParent<WorldHero>() ?? rHit.collider.GetComponent<WorldHero>();
-                WorldMonsterStack monster = rHit.collider.GetComponentInParent<WorldMonsterStack>() ?? rHit.collider.GetComponent<WorldMonsterStack>();
-                WorldTile tile = rHit.collider.GetComponentInParent<WorldTile>() ?? rHit.collider.GetComponent<WorldTile>();
+                hasHit = true;
+                hitCollider = rHit.collider;
+                hitTown = hitCollider.GetComponentInParent<WorldTown>() ?? hitCollider.GetComponent<WorldTown>();
+                hero = hitCollider.GetComponentInParent<WorldHero>() ?? hitCollider.GetComponent<WorldHero>();
+                monster = hitCollider.GetComponentInParent<WorldMonsterStack>() ?? hitCollider.GetComponent<WorldMonsterStack>();
+                tile = hitCollider.GetComponentInParent<WorldTile>() ?? hitCollider.GetComponent<WorldTile>();
 
-                // Never reveal/inspect hidden entities or tiles inside Unexplored Fog of War
-                Vector2Int rGridPos = hitTown != null ? hitTown.GridPosition
+                rGridPos = hitTown != null ? hitTown.GridPosition
                     : (hero != null ? hero.GridPosition
                     : (monster != null ? monster.GridPosition
                     : (tile != null ? tile.GridPosition
                     : (_gridManager != null ? _gridManager.WorldToGridPosition(rHit.point) : new Vector2Int(-1, -1)))));
+            }
+            else if (TryPickGroundTile(ray, out Vector2Int groundPos))
+            {
+                hasHit = true;
+                rGridPos = groundPos;
+            }
+
+            if (hasHit)
+            {
+                // Never reveal/inspect hidden entities or tiles inside Unexplored Fog of War
                 if (IsTileBlockedByUnexploredFog(rGridPos))
                 {
                     if (_activeHero != null && _activeHero.IsMoving) _activeHero.StopMovement();
@@ -759,19 +818,13 @@ namespace HommClone.World
                 }
 
                 int localPlayer = GetLocalOrActivePlayerIndex();
+                var reg = WorldEntityRegistry.GetOrCreateInstance();
+                reg.EnsureSceneSyncedOnce();
 
                 // 1. Direct right-click on a friendly 3D WorldTown (or its tile) -> enter TownScreenUI immediately!
-                if (hitTown == null && hero == null && monster == null && tile != null)
+                if (hitTown == null && hero == null && monster == null && rGridPos.x >= 0)
                 {
-                    WorldTown[] allTowns = FindObjectsByType<WorldTown>(FindObjectsSortMode.None);
-                    foreach (var t in allTowns)
-                    {
-                        if (t != null && t.OwnerPlayerIndex == localPlayer && t.GridPosition == tile.GridPosition)
-                        {
-                            hitTown = t;
-                            break;
-                        }
-                    }
+                    hitTown = reg.FindTownAt(rGridPos, ownerFilter: localPlayer);
                 }
 
                 if (hitTown != null && hitTown.OwnerPlayerIndex == localPlayer)
@@ -788,12 +841,12 @@ namespace HommClone.World
                 }
 
                 // 2. Right-click Hero -> open/toggle Hero Character Sheet
-                if (hero == null && tile != null)
+                if (hero == null && rGridPos.x >= 0)
                 {
-                    WorldHero[] allHeroes = FindObjectsByType<WorldHero>(FindObjectsSortMode.None);
-                    foreach (var h in allHeroes)
+                    for (int i = 0; i < reg.Heroes.Count; i++)
                     {
-                        if (h != null && h.GridPosition == tile.GridPosition)
+                        var h = reg.Heroes[i];
+                        if (h != null && h.GridPosition == rGridPos)
                         {
                             hero = h;
                             break;
@@ -836,9 +889,9 @@ namespace HommClone.World
                         {
                             infoUI.HideInfo();
                         }
-                        else if (rHit.collider != null && tile == null)
+                        else if (hitCollider != null && tile == null)
                         {
-                            WorldObjectInfo.GetObjectInfo(rHit.collider.gameObject, out string title, out string desc, out Sprite icon, out Color accentColor);
+                            WorldObjectInfo.GetObjectInfo(hitCollider.gameObject, out string title, out string desc, out Sprite icon, out Color accentColor);
                             infoUI.ShowInfo(title, desc, icon, accentColor);
                         }
                     }
@@ -925,20 +978,22 @@ namespace HommClone.World
 
             HeroData data = hero.Data;
             float remainingMp = data != null ? data.currentMovementPoints : 0f;
-            executable.Add(hero.GridPosition);
+            Vector2Int prevNode = hero.GridPosition;
+            executable.Add(prevNode);
 
-            int startIndex = (candidatePath[0] == hero.GridPosition) ? 1 : 0;
+            int startIndex = (candidatePath[0] == prevNode) ? 1 : 0;
             for (int i = startIndex; i < candidatePath.Count; i++)
             {
                 Vector2Int node = candidatePath[i];
-                WorldTile tile = _gridManager.GetTileAt(node);
-                if (tile == null || !tile.IsPassable) break;
+                if (!_gridManager.IsValidGridPosition(node) || !_gridManager.IsPassable(node)) break;
 
-                float mpCost = tile.MovementCost;
-                if (remainingMp < mpCost) break;
+                bool isDiag = WorldGridManager.IsStepDiagonal(prevNode, node);
+                float mpCost = WorldGridManager.GetStepMovementCost(data, _gridManager.GetTileType(node), isDiag);
+                if (remainingMp + 0.0001f < mpCost) break;
 
                 remainingMp = Mathf.Max(0f, remainingMp - mpCost);
                 executable.Add(node);
+                prevNode = node;
 
                 if (WillTileStopMovement(node))
                 {
@@ -962,10 +1017,12 @@ namespace HommClone.World
             if (totalTiles <= 0) return;
 
             if (_encounterStamp == null || _encounterStamp.Length != totalTiles ||
+                _diagonalBlockerStamp == null || _diagonalBlockerStamp.Length != totalTiles ||
                 _stampGridWidth != width || _stampGridHeight != height)
             {
                 _encounterStamp = new int[totalTiles];
                 _guardedZoneStamp = new int[totalTiles];
+                _diagonalBlockerStamp = new int[totalTiles];
                 _stopMovementStamp = new int[totalTiles];
                 _encounterStampCounter = 0;
                 _stopStampCounter = 0;
@@ -977,9 +1034,9 @@ namespace HommClone.World
         }
 
         /// <summary>
-        /// Refreshes the frame-scoped generation-stamped encounter grid once per frame (or after invalidation),
-        /// enabling O(1) zero-allocation encounter lookups inside WorldGridManager.FindPath and HighlightCurrentPath.
-        /// Preserves exact parity with IsEncounterTile and CheckGuardedInteraction.
+        /// Refreshes the frame-scoped generation-stamped encounter and diagonal-blocker grids once per frame
+        /// (or after invalidation), enabling O(1) zero-allocation lookups inside WorldGridManager.FindPath
+        /// and HighlightCurrentPath using WorldEntityRegistry.
         /// </summary>
         public bool PrepareEncounterLookup(int width, int height)
         {
@@ -990,7 +1047,12 @@ namespace HommClone.World
             int activePlayer = manager != null ? manager.activePlayerIndex : -1;
             int frame = Time.frameCount;
 
+            var reg = WorldEntityRegistry.GetOrCreateInstance();
+            reg.EnsureSceneSyncedOnce();
+            int regVersion = reg.Version;
+
             if (_encounterCacheFrame == frame && _encounterCachePlayer == activePlayer &&
+                _encounterCacheRegistryVersion == regVersion &&
                 _stampGridWidth == width && _stampGridHeight == height)
             {
                 return true;
@@ -1000,6 +1062,7 @@ namespace HommClone.World
             {
                 System.Array.Clear(_encounterStamp, 0, _encounterStamp.Length);
                 System.Array.Clear(_guardedZoneStamp, 0, _guardedZoneStamp.Length);
+                System.Array.Clear(_diagonalBlockerStamp, 0, _diagonalBlockerStamp.Length);
                 _encounterStampCounter = 1;
             }
             else
@@ -1012,8 +1075,8 @@ namespace HommClone.World
             // 0. Direct Enemy Hero tile
             if (manager != null)
             {
-                WorldHero[] heroes = FindObjectsByType<WorldHero>(FindObjectsSortMode.None);
-                for (int i = 0; i < heroes.Length; i++)
+                var heroes = reg.Heroes;
+                for (int i = 0; i < heroes.Count; i++)
                 {
                     WorldHero h = heroes[i];
                     if (h != null && h.PlayerIndex != activePlayer)
@@ -1021,15 +1084,17 @@ namespace HommClone.World
                         Vector2Int hp = h.GridPosition;
                         if (hp.x >= 0 && hp.x < width && hp.y >= 0 && hp.y < height)
                         {
-                            _encounterStamp[hp.y * width + hp.x] = stamp;
+                            int idx = hp.y * width + hp.x;
+                            _encounterStamp[idx] = stamp;
+                            _diagonalBlockerStamp[idx] = stamp;
                         }
                     }
                 }
             }
 
-            // 1. Direct monster stack tile + 8-neighbor guarded adjacency zone (matches CheckGuardedInteraction)
-            WorldMonsterStack[] monsters = FindObjectsByType<WorldMonsterStack>(FindObjectsSortMode.None);
-            for (int i = 0; i < monsters.Length; i++)
+            // 1. Direct monster stack tile + 8-neighbor guarded adjacency zone
+            var monsters = reg.Monsters;
+            for (int i = 0; i < monsters.Count; i++)
             {
                 WorldMonsterStack m = monsters[i];
                 if (m == null || m.Count <= 0) continue;
@@ -1037,7 +1102,9 @@ namespace HommClone.World
                 Vector2Int mp = m.GridPosition;
                 if (mp.x >= 0 && mp.x < width && mp.y >= 0 && mp.y < height)
                 {
-                    _encounterStamp[mp.y * width + mp.x] = stamp;
+                    int idx = mp.y * width + mp.x;
+                    _encounterStamp[idx] = stamp;
+                    _diagonalBlockerStamp[idx] = stamp;
                 }
 
                 int minX = Mathf.Max(0, mp.x - 1);
@@ -1054,9 +1121,9 @@ namespace HommClone.World
                 }
             }
 
-            // 2. Guarded pickable resource tile
-            WorldResourcePickable[] pickables = FindObjectsByType<WorldResourcePickable>(FindObjectsSortMode.None);
-            for (int i = 0; i < pickables.Length; i++)
+            // 2. Pickable resources (guarded encounter + diagonal blocker)
+            var pickables = reg.Pickables;
+            for (int i = 0; i < pickables.Count; i++)
             {
                 WorldResourcePickable p = pickables[i];
                 if (p == null) continue;
@@ -1064,13 +1131,14 @@ namespace HommClone.World
                 if (pp.x >= 0 && pp.x < width && pp.y >= 0 && pp.y < height)
                 {
                     int idx = pp.y * width + pp.x;
+                    _diagonalBlockerStamp[idx] = stamp;
                     if (_guardedZoneStamp[idx] == stamp) _encounterStamp[idx] = stamp;
                 }
             }
 
-            // 3. Guarded mine / factory tile
-            WorldMine[] mines = FindObjectsByType<WorldMine>(FindObjectsSortMode.None);
-            for (int i = 0; i < mines.Length; i++)
+            // 3. Mines / factories (guarded encounter + diagonal blocker)
+            var mines = reg.Mines;
+            for (int i = 0; i < mines.Count; i++)
             {
                 WorldMine mine = mines[i];
                 if (mine == null) continue;
@@ -1078,13 +1146,14 @@ namespace HommClone.World
                 if (mp.x >= 0 && mp.x < width && mp.y >= 0 && mp.y < height)
                 {
                     int idx = mp.y * width + mp.x;
+                    _diagonalBlockerStamp[idx] = stamp;
                     if (_guardedZoneStamp[idx] == stamp) _encounterStamp[idx] = stamp;
                 }
             }
 
-            // 4. Guarded treasure chest tile
-            WorldTreasureChest[] chests = FindObjectsByType<WorldTreasureChest>(FindObjectsSortMode.None);
-            for (int i = 0; i < chests.Length; i++)
+            // 4. Treasure chests (guarded encounter + diagonal blocker)
+            var chests = reg.Chests;
+            for (int i = 0; i < chests.Count; i++)
             {
                 WorldTreasureChest chest = chests[i];
                 if (chest == null) continue;
@@ -1092,12 +1161,57 @@ namespace HommClone.World
                 if (cp.x >= 0 && cp.x < width && cp.y >= 0 && cp.y < height)
                 {
                     int idx = cp.y * width + cp.x;
+                    _diagonalBlockerStamp[idx] = stamp;
                     if (_guardedZoneStamp[idx] == stamp) _encounterStamp[idx] = stamp;
+                }
+            }
+
+            // 5. Spell Shrines (guarded encounter + diagonal blocker)
+            var shrines = reg.Shrines;
+            for (int i = 0; i < shrines.Count; i++)
+            {
+                WorldSpellShrine shrine = shrines[i];
+                if (shrine == null) continue;
+                Vector2Int sp = shrine.GridPosition;
+                if (sp.x >= 0 && sp.x < width && sp.y >= 0 && sp.y < height)
+                {
+                    int idx = sp.y * width + sp.x;
+                    _diagonalBlockerStamp[idx] = stamp;
+                    if (_guardedZoneStamp[idx] == stamp) _encounterStamp[idx] = stamp;
+                }
+            }
+
+            // 6. Adventure Dwellings (guarded encounter + diagonal blocker)
+            var dwellings = reg.Dwellings;
+            for (int i = 0; i < dwellings.Count; i++)
+            {
+                WorldAdventureDwelling dw = dwellings[i];
+                if (dw == null) continue;
+                Vector2Int dp = dw.GridPosition;
+                if (dp.x >= 0 && dp.x < width && dp.y >= 0 && dp.y < height)
+                {
+                    int idx = dp.y * width + dp.x;
+                    _diagonalBlockerStamp[idx] = stamp;
+                    if (_guardedZoneStamp[idx] == stamp) _encounterStamp[idx] = stamp;
+                }
+            }
+
+            // 7. Towns (solid citadel footprint blocks diagonal corner cutting)
+            var towns = reg.Towns;
+            for (int i = 0; i < towns.Count; i++)
+            {
+                WorldTown town = towns[i];
+                if (town == null) continue;
+                Vector2Int tp = town.GridPosition;
+                if (tp.x >= 0 && tp.x < width && tp.y >= 0 && tp.y < height)
+                {
+                    _diagonalBlockerStamp[tp.y * width + tp.x] = stamp;
                 }
             }
 
             _encounterCacheFrame = frame;
             _encounterCachePlayer = activePlayer;
+            _encounterCacheRegistryVersion = regVersion;
             return true;
         }
 
@@ -1106,6 +1220,13 @@ namespace HommClone.World
             return _encounterStamp != null &&
                    (uint)flatIndex < (uint)_encounterStamp.Length &&
                    _encounterStamp[flatIndex] == _encounterStampCounter;
+        }
+
+        public bool IsDiagonalBlockerFast(int flatIndex)
+        {
+            return _diagonalBlockerStamp != null &&
+                   (uint)flatIndex < (uint)_diagonalBlockerStamp.Length &&
+                   _diagonalBlockerStamp[flatIndex] == _encounterStampCounter;
         }
 
         private bool PrepareStopMovementLookup(int width, int height)
@@ -1117,7 +1238,12 @@ namespace HommClone.World
             int activePlayer = manager != null ? manager.activePlayerIndex : 1;
             int frame = Time.frameCount;
 
+            var reg = WorldEntityRegistry.GetOrCreateInstance();
+            reg.EnsureSceneSyncedOnce();
+            int regVersion = reg.Version;
+
             if (_stopCacheFrame == frame && _stopCachePlayer == activePlayer &&
+                _stopCacheRegistryVersion == regVersion &&
                 _stampGridWidth == width && _stampGridHeight == height)
             {
                 return true;
@@ -1135,56 +1261,70 @@ namespace HommClone.World
 
             int stamp = _stopStampCounter;
 
-            foreach (var h in FindObjectsByType<WorldHero>(FindObjectsSortMode.None))
+            var heroes = reg.Heroes;
+            for (int i = 0; i < heroes.Count; i++)
             {
+                var h = heroes[i];
                 if (h != null && h.PlayerIndex != activePlayer)
                 {
                     Vector2Int p = h.GridPosition;
                     if (p.x >= 0 && p.x < width && p.y >= 0 && p.y < height) _stopMovementStamp[p.y * width + p.x] = stamp;
                 }
             }
-            foreach (var m in FindObjectsByType<WorldMonsterStack>(FindObjectsSortMode.None))
+            var monsters = reg.Monsters;
+            for (int i = 0; i < monsters.Count; i++)
             {
+                var m = monsters[i];
                 if (m != null && m.Count > 0)
                 {
                     Vector2Int p = m.GridPosition;
                     if (p.x >= 0 && p.x < width && p.y >= 0 && p.y < height) _stopMovementStamp[p.y * width + p.x] = stamp;
                 }
             }
-            foreach (var pick in FindObjectsByType<WorldResourcePickable>(FindObjectsSortMode.None))
+            var pickables = reg.Pickables;
+            for (int i = 0; i < pickables.Count; i++)
             {
+                var pick = pickables[i];
                 if (pick != null)
                 {
                     Vector2Int p = pick.GridPosition;
                     if (p.x >= 0 && p.x < width && p.y >= 0 && p.y < height) _stopMovementStamp[p.y * width + p.x] = stamp;
                 }
             }
-            foreach (var mine in FindObjectsByType<WorldMine>(FindObjectsSortMode.None))
+            var mines = reg.Mines;
+            for (int i = 0; i < mines.Count; i++)
             {
+                var mine = mines[i];
                 if (mine != null)
                 {
                     Vector2Int p = mine.GridPosition;
                     if (p.x >= 0 && p.x < width && p.y >= 0 && p.y < height) _stopMovementStamp[p.y * width + p.x] = stamp;
                 }
             }
-            foreach (var chest in FindObjectsByType<WorldTreasureChest>(FindObjectsSortMode.None))
+            var chests = reg.Chests;
+            for (int i = 0; i < chests.Count; i++)
             {
+                var chest = chests[i];
                 if (chest != null)
                 {
                     Vector2Int p = chest.GridPosition;
                     if (p.x >= 0 && p.x < width && p.y >= 0 && p.y < height) _stopMovementStamp[p.y * width + p.x] = stamp;
                 }
             }
-            foreach (var shrine in FindObjectsByType<WorldSpellShrine>(FindObjectsSortMode.None))
+            var shrines = reg.Shrines;
+            for (int i = 0; i < shrines.Count; i++)
             {
+                var shrine = shrines[i];
                 if (shrine != null)
                 {
                     Vector2Int p = shrine.GridPosition;
                     if (p.x >= 0 && p.x < width && p.y >= 0 && p.y < height) _stopMovementStamp[p.y * width + p.x] = stamp;
                 }
             }
-            foreach (var town in FindObjectsByType<WorldTown>(FindObjectsSortMode.None))
+            var towns = reg.Towns;
+            for (int i = 0; i < towns.Count; i++)
             {
+                var town = towns[i];
                 if (town != null)
                 {
                     Vector2Int ep = town.EntrancePosition;
@@ -1193,8 +1333,10 @@ namespace HommClone.World
                     if (tp.x >= 0 && tp.x < width && tp.y >= 0 && tp.y < height) _stopMovementStamp[tp.y * width + tp.x] = stamp;
                 }
             }
-            foreach (var dw in FindObjectsByType<WorldAdventureDwelling>(FindObjectsSortMode.None))
+            var dwellings = reg.Dwellings;
+            for (int i = 0; i < dwellings.Count; i++)
             {
+                var dw = dwellings[i];
                 if (dw != null)
                 {
                     Vector2Int p = dw.GridPosition;
@@ -1204,6 +1346,7 @@ namespace HommClone.World
 
             _stopCacheFrame = frame;
             _stopCachePlayer = activePlayer;
+            _stopCacheRegistryVersion = regVersion;
             return true;
         }
 
@@ -1258,9 +1401,12 @@ namespace HommClone.World
         public bool CheckGuardedInteraction(Vector2Int targetTile, out WorldMonsterStack guardingMonster)
         {
             guardingMonster = null;
-            WorldMonsterStack[] monsterStacks = FindObjectsByType<WorldMonsterStack>(FindObjectsSortMode.None);
-            foreach (var monster in monsterStacks)
+            var reg = WorldEntityRegistry.GetOrCreateInstance();
+            reg.EnsureSceneSyncedOnce();
+            var monsterStacks = reg.Monsters;
+            for (int i = 0; i < monsterStacks.Count; i++)
             {
+                var monster = monsterStacks[i];
                 if (monster == null || monster.Count <= 0) continue;
                 int dx = Mathf.Abs(targetTile.x - monster.GridPosition.x);
                 int dy = Mathf.Abs(targetTile.y - monster.GridPosition.y);
@@ -1352,13 +1498,16 @@ namespace HommClone.World
             }
 
             var manager = GameDataManager.GetOrCreateInstance();
+            var reg = WorldEntityRegistry.GetOrCreateInstance();
+            reg.EnsureSceneSyncedOnce();
 
             // 0. Check PvP Hero vs Hero encounter
             if (manager != null)
             {
-                WorldHero[] heroes = FindObjectsByType<WorldHero>(FindObjectsSortMode.None);
-                foreach (var h in heroes)
+                var heroes = reg.Heroes;
+                for (int i = 0; i < heroes.Count; i++)
                 {
+                    var h = heroes[i];
                     if (h != null && h.PlayerIndex != manager.activePlayerIndex && (h.GridPosition == heroPos || (_selectedTargetPos == h.GridPosition && Vector2Int.Distance(h.GridPosition, heroPos) <= 1.5f)))
                     {
                         TriggerPvPBattleEncounter(h);
@@ -1368,9 +1517,10 @@ namespace HommClone.World
             }
 
             // 1. Check direct monster stack encounters (Must step directly onto monster stack tile!)
-            WorldMonsterStack[] monsters = FindObjectsByType<WorldMonsterStack>(FindObjectsSortMode.None);
-            foreach (var m in monsters)
+            var monsters = reg.Monsters;
+            for (int i = 0; i < monsters.Count; i++)
             {
+                var m = monsters[i];
                 if (m != null && m.Count > 0 && m.GridPosition == heroPos)
                 {
                     TriggerBattleEncounter(m);
@@ -1379,9 +1529,10 @@ namespace HommClone.World
             }
 
             // 2. Check pickable resources (Must step on resource tile)
-            WorldResourcePickable[] pickables = FindObjectsByType<WorldResourcePickable>(FindObjectsSortMode.None);
-            foreach (var p in pickables)
+            var pickables = reg.Pickables;
+            for (int i = 0; i < pickables.Count; i++)
             {
+                var p = pickables[i];
                 if (p != null && p.GridPosition == heroPos)
                 {
                     if (CheckGuardedInteraction(p.GridPosition, out var guardMonster))
@@ -1399,9 +1550,10 @@ namespace HommClone.World
             }
 
             // 3. Check mines / factories (Must step on mine tile)
-            WorldMine[] mines = FindObjectsByType<WorldMine>(FindObjectsSortMode.None);
-            foreach (var mine in mines)
+            var mines = reg.Mines;
+            for (int i = 0; i < mines.Count; i++)
             {
+                var mine = mines[i];
                 if (mine != null && mine.GridPosition == heroPos)
                 {
                     if (CheckGuardedInteraction(mine.GridPosition, out var guardMonster))
@@ -1421,9 +1573,10 @@ namespace HommClone.World
             }
 
             // 4. Check treasure chests (Must step on chest tile)
-            WorldTreasureChest[] chests = FindObjectsByType<WorldTreasureChest>(FindObjectsSortMode.None);
-            foreach (var chest in chests)
+            var chests = reg.Chests;
+            for (int i = 0; i < chests.Count; i++)
             {
+                var chest = chests[i];
                 if (chest != null && chest.GridPosition == heroPos)
                 {
                     if (CheckGuardedInteraction(chest.GridPosition, out var guardMonster))
@@ -1442,9 +1595,10 @@ namespace HommClone.World
             }
 
             // 5. Check Magic Shrines (Must step on shrine tile)
-            WorldSpellShrine[] shrines = FindObjectsByType<WorldSpellShrine>(FindObjectsSortMode.None);
-            foreach (var shrine in shrines)
+            var shrines = reg.Shrines;
+            for (int i = 0; i < shrines.Count; i++)
             {
+                var shrine = shrines[i];
                 if (shrine != null && shrine.GridPosition == heroPos)
                 {
                     if (CheckGuardedInteraction(shrine.GridPosition, out var guardMonster))
@@ -1463,9 +1617,10 @@ namespace HommClone.World
             }
 
             // 6. Check Towns (Must step on town entrance tile directly below the town or town tile)
-            WorldTown[] towns = FindObjectsByType<WorldTown>(FindObjectsSortMode.None);
-            foreach (var town in towns)
+            var towns = reg.Towns;
+            for (int i = 0; i < towns.Count; i++)
             {
+                var town = towns[i];
                 if (town != null && (town.EntrancePosition == heroPos || town.GridPosition == heroPos))
                 {
                     HeroData heroData = _activeHero != null ? _activeHero.Data : (manager != null ? manager.GetActiveHero() : null);
@@ -1475,9 +1630,10 @@ namespace HommClone.World
             }
 
             // 7. Check Adventure Dwellings (Must step on dwelling tile)
-            WorldAdventureDwelling[] dwellings = FindObjectsByType<WorldAdventureDwelling>(FindObjectsSortMode.None);
-            foreach (var dw in dwellings)
+            var dwellings = reg.Dwellings;
+            for (int i = 0; i < dwellings.Count; i++)
             {
+                var dw = dwellings[i];
                 if (dw != null && dw.GridPosition == heroPos)
                 {
                     if (CheckGuardedInteraction(dw.GridPosition, out var guardMonster))
@@ -1551,6 +1707,7 @@ namespace HommClone.World
             manager.pendingSiegeAttackerPlayerIndex = attackerPlayerIndex;
 
             Debug.Log($"[WorldMapManager] Triggering Siege Battle for town '{townId}' at {townPos} (Attacker P{attackerPlayerIndex})!");
+            WorldFogOfWarManager.Instance?.SyncExploredToGameData();
 
             string targetScene = !string.IsNullOrEmpty(battleSceneName) ? battleSceneName : "BattleScene";
             try
@@ -1591,6 +1748,7 @@ namespace HommClone.World
             manager.pendingBattleMonsterPosition = monster.GridPosition;
 
             Debug.Log($"[WorldMapManager] Triggering Battle Encounter vs {monster.Count}x {(monster.CreatureData != null ? monster.CreatureData.CreatureName : "Monster")} at {monster.GridPosition}!");
+            WorldFogOfWarManager.Instance?.SyncExploredToGameData();
 
             string targetScene = !string.IsNullOrEmpty(battleSceneName) ? battleSceneName : "BattleScene";
 
@@ -1638,6 +1796,7 @@ namespace HommClone.World
             }
 
             Debug.Log($"[WorldMapManager] Triggering PvP Battle Encounter: Player {manager.activePlayerIndex} Hero vs Player {enemyHero.PlayerIndex} Hero at {enemyHero.GridPosition}!");
+            WorldFogOfWarManager.Instance?.SyncExploredToGameData();
 
             // In Online Multiplayer, notify opponent to enter battle scene simultaneously
             var net = Network.GameNetManager.Instance;
@@ -1664,61 +1823,65 @@ namespace HommClone.World
         {
             ClearPathHighlight();
             _currentPath = path;
-            if (path == null || _gridManager == null) return;
+            if (path == null || path.Count <= 1 || _gridManager == null) return;
 
             int gridWidth = _gridManager.Width;
             bool hasFastEncounterLookup = PrepareEncounterLookup(gridWidth, _gridManager.Height);
 
             HeroData data = _activeHero != null ? _activeHero.Data : null;
-            float remainingMP = data != null ? data.currentMovementPoints : 15f;
+            float remainingMP = data != null ? data.currentMovementPoints : 24f;
             float accumulatedCost = 0f;
             bool encounterTriggeredInPath = false;
 
+            _pathPreviewStates.Clear();
+
             for (int i = 1; i < path.Count; i++)
             {
+                Vector2Int prev = path[i - 1];
                 Vector2Int pos = path[i];
-                WorldTile tile = _gridManager.GetTileAt(pos);
-                if (tile != null)
+                if (!_gridManager.IsValidGridPosition(pos))
                 {
-                    accumulatedCost += tile.MovementCost;
-                    bool inRange = accumulatedCost <= remainingMP;
-
-                    bool isEncounter = hasFastEncounterLookup && _gridManager.IsValidGridPosition(pos)
-                        ? IsEncounterTileFast(pos.y * gridWidth + pos.x)
-                        : IsEncounterTile(pos);
-                    if (isEncounter)
-                    {
-                        encounterTriggeredInPath = true;
-                    }
-
-                    PathTileState state;
-                    if (!inRange)
-                    {
-                        state = PathTileState.OutOfRange; // Grey
-                    }
-                    else if (encounterTriggeredInPath)
-                    {
-                        state = PathTileState.ReachableCombat; // Red
-                    }
-                    else
-                    {
-                        state = PathTileState.ReachableSafe; // Green
-                    }
-
-                    tile.HighlightAsPath(state);
+                    _pathPreviewStates.Add(PathTileState.OutOfRange);
+                    continue;
                 }
+
+                bool isDiag = WorldGridManager.IsStepDiagonal(prev, pos);
+                accumulatedCost += WorldGridManager.GetStepMovementCost(data, _gridManager.GetTileType(pos), isDiag);
+                bool inRange = accumulatedCost <= remainingMP + 0.0001f;
+
+                bool isEncounter = hasFastEncounterLookup
+                    ? IsEncounterTileFast(pos.y * gridWidth + pos.x)
+                    : IsEncounterTile(pos);
+                if (isEncounter)
+                {
+                    encounterTriggeredInPath = true;
+                }
+
+                PathTileState state;
+                if (!inRange)
+                {
+                    state = PathTileState.OutOfRange; // Grey
+                }
+                else if (encounterTriggeredInPath)
+                {
+                    state = PathTileState.ReachableCombat; // Red
+                }
+                else
+                {
+                    state = PathTileState.ReachableSafe; // Cyan/Green
+                }
+
+                _pathPreviewStates.Add(state);
             }
+
+            WorldPathPreviewVisual.GetOrCreate(transform).ShowPath(_gridManager, path, _pathPreviewStates);
         }
 
         private void ClearPathHighlight()
         {
+            WorldPathPreviewVisual.Instance?.Clear();
             if (_currentPath != null)
             {
-                foreach (var pos in _currentPath)
-                {
-                    WorldTile tile = _gridManager.GetTileAt(pos);
-                    if (tile != null) tile.ResetHighlight();
-                }
                 _currentPath.Clear();
             }
         }
@@ -1771,7 +1934,8 @@ namespace HommClone.World
 
                 if (heroInfoText != null && h != null)
                 {
-                    heroInfoText.text = $"P{manager.activePlayerIndex} MP: {h.currentMovementPoints:F1} / {h.maxMovementPoints:F1}";
+                    float effectiveMaxMp = h.GetEffectiveMaxMovementPoints();
+                    heroInfoText.text = $"P{manager.activePlayerIndex} MP: {h.currentMovementPoints:F1} / {effectiveMaxMp:F1}";
                 }
 
                 if (dateText != null)
@@ -1800,10 +1964,11 @@ namespace HommClone.World
                 }
 
                 // Fill Radial Ring for Hero Movement Points progress & bottom-left green MP bar
-                float mpFraction = (h != null && h.maxMovementPoints > 0f)
-                    ? Mathf.Clamp01(h.currentMovementPoints / h.maxMovementPoints)
+                float effectiveMax = h != null ? h.GetEffectiveMaxMovementPoints() : 0f;
+                float mpFraction = (h != null && effectiveMax > 0f)
+                    ? Mathf.Clamp01(h.currentMovementPoints / effectiveMax)
                     : 0f;
-                if (movementProgressImage != null && h != null && h.maxMovementPoints > 0)
+                if (movementProgressImage != null && h != null && effectiveMax > 0f)
                 {
                     movementProgressImage.type = Image.Type.Filled;
                     movementProgressImage.fillAmount = mpFraction;
@@ -2372,10 +2537,12 @@ namespace HommClone.World
 
             if (manager.activePlayerIndex == 1)
             {
-                // Switch to Player 2
+                // Persist current player's explored fog before turn switch
+                WorldFogOfWarManager.Instance?.SyncExploredToGameData();
+
+                // Switch to Player 2 (do NOT mutate base maxMovementPoints so Logistics never compounds)
                 manager.activePlayerIndex = 2;
-                manager.player2Hero.maxMovementPoints = manager.player2Hero.GetEffectiveMaxMovementPoints();
-                manager.player2Hero.currentMovementPoints = manager.player2Hero.maxMovementPoints;
+                manager.ResetHeroMovement(manager.player2Hero);
 
                 FocusCameraOnActiveHero();
                 UpdateUI();
@@ -2393,13 +2560,15 @@ namespace HommClone.World
             }
             else
             {
+                // Persist current player's explored fog before turn switch
+                WorldFogOfWarManager.Instance?.SyncExploredToGameData();
+
                 // Advance Day & Process Daily Income (once, inside ProcessDaySkip) for Both Players
                 manager.ProcessDaySkip();
 
-                // Switch to Player 1
+                // Switch to Player 1 (do NOT mutate base maxMovementPoints so Logistics never compounds)
                 manager.activePlayerIndex = 1;
-                manager.player1Hero.maxMovementPoints = manager.player1Hero.GetEffectiveMaxMovementPoints();
-                manager.player1Hero.currentMovementPoints = manager.player1Hero.maxMovementPoints;
+                manager.ResetHeroMovement(manager.player1Hero);
 
                 FocusCameraOnActiveHero();
                 UpdateUI();
@@ -2431,18 +2600,17 @@ namespace HommClone.World
                 return _activeHero;
             }
 
-            WorldHero[] heroes = FindObjectsByType<WorldHero>(FindObjectsSortMode.None);
-            foreach (var h in heroes)
+            var reg = WorldEntityRegistry.GetOrCreateInstance();
+            reg.EnsureSceneSyncedOnce();
+            WorldHero found = reg.FindHeroByPlayer(targetPlayer);
+            if (found != null)
             {
-                if (h != null && h.PlayerIndex == targetPlayer)
-                {
-                    _activeHero = h;
-                    return _activeHero;
-                }
+                _activeHero = found;
+                return _activeHero;
             }
-            if (_activeHero == null && heroes.Length > 0)
+            if (_activeHero == null && reg.Heroes.Count > 0)
             {
-                _activeHero = heroes[0];
+                _activeHero = reg.Heroes[0];
             }
             return _activeHero;
         }
@@ -2455,32 +2623,30 @@ namespace HommClone.World
             var net = Network.GameNetManager.Instance;
             int targetPlayer = (net != null && (net.IsConnected || net.CurrentMode == Network.NetGameMode.Client)) ? net.LocalPlayerIndex : manager.activePlayerIndex;
 
-            WorldHero[] heroes = FindObjectsByType<WorldHero>(FindObjectsSortMode.None);
-            foreach (var h in heroes)
+            var reg = WorldEntityRegistry.GetOrCreateInstance();
+            reg.EnsureSceneSyncedOnce();
+            WorldHero h = reg.FindHeroByPlayer(targetPlayer);
+            if (h != null)
             {
-                if (h != null && h.PlayerIndex == targetPlayer)
-                {
-                    _activeHero = h;
+                _activeHero = h;
 
-                    WorldCameraController camController = FindFirstObjectByType<WorldCameraController>();
-                    if (camController == null && Camera.main != null)
-                    {
-                        camController = Camera.main.gameObject.AddComponent<WorldCameraController>();
-                    }
-                    if (camController != null)
-                    {
-                        camController.SetTargetHero(h.transform, snap: true);
-                    }
-                    else if (Camera.main != null)
-                    {
-                        Vector3 targetCam = h.transform.position;
-                        targetCam.y = Camera.main.transform.position.y;
-                        targetCam.z = h.transform.position.z - 6f; // Position camera view behind hero
-                        Camera.main.transform.position = targetCam;
-                    }
-                    Debug.Log($"[WorldMapManager] Camera focused on Player {targetPlayer} Hero '{h.name}' at position {h.transform.position} (Grid: {h.GridPosition})!");
-                    break;
+                if (_cachedCameraController == null) _cachedCameraController = FindFirstObjectByType<WorldCameraController>();
+                if (_cachedCameraController == null && Camera.main != null)
+                {
+                    _cachedCameraController = Camera.main.gameObject.AddComponent<WorldCameraController>();
                 }
+                if (_cachedCameraController != null)
+                {
+                    _cachedCameraController.SetTargetHero(h.transform, snap: true);
+                }
+                else if (Camera.main != null)
+                {
+                    Vector3 targetCam = h.transform.position;
+                    targetCam.y = Camera.main.transform.position.y;
+                    targetCam.z = h.transform.position.z - 6f;
+                    Camera.main.transform.position = targetCam;
+                }
+                Debug.Log($"[WorldMapManager] Camera focused on Player {targetPlayer} Hero '{h.name}' at position {h.transform.position} (Grid: {h.GridPosition})!");
             }
         }
 

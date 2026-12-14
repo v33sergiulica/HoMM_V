@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
@@ -7,9 +8,9 @@ using HommClone.World;
 namespace HommClone.UI
 {
     /// <summary>
-    /// Ornate HoMM V-style bottom-left World Map Minimap:
-    /// - Live terrain + Fog of War texture (Unexplored #050507, Explored 45%, Visible 100%)
-    /// - Crisp hero, town, and mine pips (enemy heroes strictly only when Visible)
+    /// Ornate HoMM V-style bottom-left World Map Minimap optimized for 72x72..176x176+ maps:
+    /// - 1 px/tile terrain + Fog of War texture with incremental dirty-rect GPU uploads
+    /// - Resolution-independent crisp UI markers for Towns, Heroes, and Mines (never sub-pixel alias)
     /// - Live tilted cream-white camera frustum quadrilateral clipped inside a RectMask2D
     /// - Left-click and drag panning of the WorldCameraController focal point
     /// </summary>
@@ -21,26 +22,43 @@ namespace HommClone.UI
         public const float MinimapOffsetY = 14f;
         public const float MinimapSize = 210f;
         private const float FrameInset = 10f; // 190x190 inner viewport
-        private const int PixelsPerTile = 4;
 
         private GameObject _canvasObj;
         private RectTransform _canvasRect;
         private GameObject _clusterRoot;
         private RectTransform _mapViewportRect;
         private RawImage _mapRawImage;
+        private RectTransform _markersRoot;
         private MinimapViewportBoxGraphic _frustumBox;
         private MinimapPointerHandler _pointerHandler;
 
         private Texture2D _minimapTexture;
         private Color32[] _pixelBuffer;
+        private Color32[] _dirtyBlockBuffer;
         private int _texGridWidth = -1;
         private int _texGridHeight = -1;
+
+        private readonly List<MarkerVisual> _markerPool = new List<MarkerVisual>(64);
+        private int _activeMarkerCount = 0;
 
         private WorldGridManager _gridManager;
         private WorldFogOfWarManager _subscribedFog;
         private WorldCameraController _cameraController;
-        private bool _dirty = true;
-        private float _movingRefreshTimer = 0f;
+
+        private bool _fullTextureDirty = true;
+        private bool _hasPendingDirtyRect = false;
+        private int _pendingMinX, _pendingMinY, _pendingMaxX, _pendingMaxY;
+        private bool _markersDirty = true;
+        private int _lastRegistryVersion = -1;
+        private float _movingMarkerTimer = 0f;
+
+        private struct MarkerVisual
+        {
+            public GameObject root;
+            public RectTransform rect;
+            public Image outerImg;
+            public Image innerImg;
+        }
 
         public RectTransform ClusterRootRect => _clusterRoot != null ? _clusterRoot.GetComponent<RectTransform>() : null;
         public RectTransform HudCanvasRect => _canvasRect;
@@ -86,6 +104,9 @@ namespace HommClone.UI
                 _minimapTexture = null;
             }
             _pixelBuffer = null;
+            _dirtyBlockBuffer = null;
+            _markerPool.Clear();
+            _activeMarkerCount = 0;
 
             if (Instance == this)
             {
@@ -95,7 +116,8 @@ namespace HommClone.UI
 
         public void RequestRefresh()
         {
-            _dirty = true;
+            _fullTextureDirty = true;
+            _markersDirty = true;
         }
 
         private void BuildUI()
@@ -145,7 +167,7 @@ namespace HommClone.UI
             frameOutline.effectColor = MedievalUITheme.BronzeDark;
             frameOutline.effectDistance = new Vector2(1.5f, -1.5f);
 
-            // Inner 190x190 Viewport with RectMask2D (Guard 2: clips camera frustum trapezoid cleanly inside ornate frame)
+            // Inner 190x190 Viewport with RectMask2D
             GameObject viewportObj = new GameObject("MinimapViewport", typeof(RectTransform), typeof(RectMask2D), typeof(Image));
             viewportObj.transform.SetParent(frameObj.transform, false);
             _mapViewportRect = viewportObj.GetComponent<RectTransform>();
@@ -161,7 +183,7 @@ namespace HommClone.UI
             _pointerHandler = viewportObj.AddComponent<MinimapPointerHandler>();
             _pointerHandler.Initialize(this, _mapViewportRect);
 
-            // Live Terrain + FoW Texture RawImage
+            // Live 1px/tile Terrain + FoW Texture RawImage
             GameObject mapImgObj = new GameObject("MinimapTexture", typeof(RectTransform), typeof(RawImage));
             mapImgObj.transform.SetParent(viewportObj.transform, false);
             RectTransform mapImgRect = mapImgObj.GetComponent<RectTransform>();
@@ -174,6 +196,15 @@ namespace HommClone.UI
             _mapRawImage.color = Color.white;
             _mapRawImage.raycastTarget = false;
 
+            // Resolution-independent UI markers overlay (Towns, Mines, Heroes)
+            GameObject markersObj = new GameObject("MinimapMarkersLayer", typeof(RectTransform));
+            markersObj.transform.SetParent(viewportObj.transform, false);
+            _markersRoot = markersObj.GetComponent<RectTransform>();
+            _markersRoot.anchorMin = Vector2.zero;
+            _markersRoot.anchorMax = Vector2.one;
+            _markersRoot.offsetMin = Vector2.zero;
+            _markersRoot.offsetMax = Vector2.zero;
+
             // Live Camera Viewport Frustum Box (clipped by RectMask2D)
             GameObject boxObj = new GameObject("MinimapCameraFrustum", typeof(RectTransform), typeof(CanvasRenderer), typeof(MinimapViewportBoxGraphic));
             boxObj.transform.SetParent(viewportObj.transform, false);
@@ -184,7 +215,7 @@ namespace HommClone.UI
             boxRect.offsetMax = Vector2.zero;
 
             _frustumBox = boxObj.GetComponent<MinimapViewportBoxGraphic>();
-            _frustumBox.color = new Color(0.96f, 0.94f, 0.88f, 0.92f); // Crisp bright cream-white
+            _frustumBox.color = new Color(0.96f, 0.94f, 0.88f, 0.92f);
             _frustumBox.raycastTarget = false;
         }
 
@@ -208,30 +239,51 @@ namespace HommClone.UI
 
             if (_texGridWidth != _gridManager.Width || _texGridHeight != _gridManager.Height)
             {
-                _dirty = true;
+                _fullTextureDirty = true;
+                _markersDirty = true;
             }
 
-            // Gently refresh pips while any hero is moving so the friendly hero dot glides smoothly
+            var reg = WorldEntityRegistry.Instance;
+            if (reg != null && reg.Version != _lastRegistryVersion)
+            {
+                _lastRegistryVersion = reg.Version;
+                _markersDirty = true;
+            }
+
             var mapMgr = WorldMapManager.Instance;
             var activeHero = mapMgr != null ? mapMgr.GetActiveWorldHero() : null;
             if (activeHero != null && activeHero.IsMoving)
             {
-                _movingRefreshTimer += Time.deltaTime;
-                if (_movingRefreshTimer >= 0.12f)
+                _movingMarkerTimer += Time.deltaTime;
+                if (_movingMarkerTimer >= 0.05f)
                 {
-                    _movingRefreshTimer = 0f;
-                    _dirty = true;
+                    _movingMarkerTimer = 0f;
+                    _markersDirty = true;
                 }
             }
             else
             {
-                _movingRefreshTimer = 0f;
+                _movingMarkerTimer = 0f;
             }
 
-            if (_dirty)
+            if (_fullTextureDirty)
             {
-                _dirty = false;
-                RebuildMinimapTexture();
+                _fullTextureDirty = false;
+                _hasPendingDirtyRect = false;
+                RebuildMinimapTextureRect(0, 0, _gridManager.Width - 1, _gridManager.Height - 1, forceFull: true);
+                _markersDirty = true;
+            }
+            else if (_hasPendingDirtyRect)
+            {
+                _hasPendingDirtyRect = false;
+                RebuildMinimapTextureRect(_pendingMinX, _pendingMinY, _pendingMaxX, _pendingMaxY, forceFull: false);
+                _markersDirty = true;
+            }
+
+            if (_markersDirty)
+            {
+                _markersDirty = false;
+                RefreshMinimapMarkers();
             }
 
             UpdateCameraFrustumBox();
@@ -245,7 +297,9 @@ namespace HommClone.UI
                 UnsubscribeFog();
                 _subscribedFog = fog;
                 _subscribedFog.OnFogOfWarRefreshed += HandleFogRefreshed;
-                _dirty = true;
+                _subscribedFog.OnFogOfWarDirtyRect += HandleFogDirtyRect;
+                _fullTextureDirty = true;
+                _markersDirty = true;
             }
         }
 
@@ -254,25 +308,46 @@ namespace HommClone.UI
             if (_subscribedFog != null)
             {
                 _subscribedFog.OnFogOfWarRefreshed -= HandleFogRefreshed;
+                _subscribedFog.OnFogOfWarDirtyRect -= HandleFogDirtyRect;
                 _subscribedFog = null;
             }
         }
 
         private void HandleFogRefreshed()
         {
-            _dirty = true;
+            _fullTextureDirty = true;
+            _markersDirty = true;
         }
 
-        private void RebuildMinimapTexture()
+        private void HandleFogDirtyRect(int minX, int minY, int maxX, int maxY)
+        {
+            if (_fullTextureDirty) return;
+            if (!_hasPendingDirtyRect)
+            {
+                _hasPendingDirtyRect = true;
+                _pendingMinX = minX;
+                _pendingMinY = minY;
+                _pendingMaxX = maxX;
+                _pendingMaxY = maxY;
+            }
+            else
+            {
+                if (minX < _pendingMinX) _pendingMinX = minX;
+                if (minY < _pendingMinY) _pendingMinY = minY;
+                if (maxX > _pendingMaxX) _pendingMaxX = maxX;
+                if (maxY > _pendingMaxY) _pendingMaxY = maxY;
+            }
+            _markersDirty = true;
+        }
+
+        private void RebuildMinimapTextureRect(int minX, int minY, int maxX, int maxY, bool forceFull)
         {
             if (_gridManager == null) return;
             int w = _gridManager.Width;
             int h = _gridManager.Height;
             if (w <= 0 || h <= 0) return;
 
-            int texW = w * PixelsPerTile;
-            int texH = h * PixelsPerTile;
-
+            bool newlyAllocated = false;
             if (_minimapTexture == null || _texGridWidth != w || _texGridHeight != h)
             {
                 if (_minimapTexture != null)
@@ -283,97 +358,151 @@ namespace HommClone.UI
 
                 _texGridWidth = w;
                 _texGridHeight = h;
-                _minimapTexture = new Texture2D(texW, texH, TextureFormat.RGBA32, mipChain: false)
+                _minimapTexture = new Texture2D(w, h, TextureFormat.RGBA32, mipChain: false)
                 {
                     name = "Tex_WorldMinimap_Live",
                     filterMode = FilterMode.Bilinear,
                     wrapMode = TextureWrapMode.Clamp
                 };
-                _pixelBuffer = new Color32[texW * texH];
+                _pixelBuffer = new Color32[w * h];
                 if (_mapRawImage != null)
                 {
                     _mapRawImage.texture = _minimapTexture;
                 }
+                newlyAllocated = true;
             }
 
             var fog = WorldFogOfWarManager.Instance;
+            bool fogEnabled = fog != null && fog.EnableFogOfWar;
+            bool[] exploredFlat = fogEnabled ? fog.GetActiveExploredFlatGrid(w, h) : null;
             Color32 unexploredCol = new Color32(5, 5, 7, 255); // #050507
 
-            for (int x = 0; x < w; x++)
+            bool doFull = forceFull || newlyAllocated || (minX <= 0 && minY <= 0 && maxX >= w - 1 && maxY >= h - 1);
+            if (doFull)
             {
                 for (int y = 0; y < h; y++)
                 {
-                    Vector2Int pos = new Vector2Int(x, y);
-                    TileFogState fogState = fog != null ? fog.GetTileFogState(pos) : TileFogState.Visible;
-
-                    Color32 col;
-                    if (fogState == TileFogState.Unexplored)
+                    int row = y * w;
+                    for (int x = 0; x < w; x++)
                     {
-                        col = unexploredCol;
+                        int idx = row + x;
+                        if (fogEnabled && exploredFlat != null && !exploredFlat[idx])
+                        {
+                            _pixelBuffer[idx] = unexploredCol;
+                        }
+                        else
+                        {
+                            _pixelBuffer[idx] = GetTerrainMinimapColor(_gridManager.GetTileType(x, y));
+                        }
                     }
-                    else
-                    {
-                        WorldTile tile = _gridManager.GetTileAt(pos);
-                        WorldTileType tType = tile != null ? tile.TileType : WorldTileType.Grass;
-                        // Classic HoMM V: revealed (Explored & Visible) terrain stays at full 100% brightness
-                        col = GetTerrainMinimapColor(tType);
-                    }
+                }
 
-                    FillTileBlock(x, y, texW, col);
+                _minimapTexture.SetPixels32(_pixelBuffer);
+                _minimapTexture.Apply(updateMipmaps: false, makeNoLongerReadable: false);
+                return;
+            }
+
+            minX = Mathf.Clamp(minX, 0, w - 1);
+            minY = Mathf.Clamp(minY, 0, h - 1);
+            maxX = Mathf.Clamp(maxX, 0, w - 1);
+            maxY = Mathf.Clamp(maxY, 0, h - 1);
+
+            int bw = maxX - minX + 1;
+            int bh = maxY - minY + 1;
+            int blockLen = bw * bh;
+            if (_dirtyBlockBuffer == null || _dirtyBlockBuffer.Length != blockLen)
+            {
+                _dirtyBlockBuffer = new Color32[blockLen];
+            }
+
+            for (int by = 0; by < bh; by++)
+            {
+                int y = minY + by;
+                int row = y * w;
+                int outRow = by * bw;
+                for (int bx = 0; bx < bw; bx++)
+                {
+                    int x = minX + bx;
+                    int idx = row + x;
+                    Color32 col = (fogEnabled && exploredFlat != null && !exploredFlat[idx])
+                        ? unexploredCol
+                        : GetTerrainMinimapColor(_gridManager.GetTileType(x, y));
+
+                    _pixelBuffer[idx] = col;
+                    _dirtyBlockBuffer[outRow + bx] = col;
                 }
             }
 
-            int localPlayer = GetLocalPlayerIndex();
+            _minimapTexture.SetPixels32(minX, minY, bw, bh, _dirtyBlockBuffer);
+            _minimapTexture.Apply(updateMipmaps: false, makeNoLongerReadable: false);
+        }
 
-            // 1. Owned / Explored Mines (2x2 muted accent pips)
-            WorldMine[] mines = FindObjectsByType<WorldMine>(FindObjectsSortMode.None);
-            for (int i = 0; i < mines.Length; i++)
+        private void RefreshMinimapMarkers()
+        {
+            if (_markersRoot == null || _gridManager == null) return;
+            int w = _gridManager.Width;
+            int h = _gridManager.Height;
+            if (w <= 0 || h <= 0) return;
+
+            var fog = WorldFogOfWarManager.Instance;
+            int localPlayer = GetLocalPlayerIndex();
+            var reg = WorldEntityRegistry.GetOrCreateInstance();
+            reg.EnsureSceneSyncedOnce();
+
+            int used = 0;
+
+            // 1. Explored Mines (crisp 5x5 px pips)
+            var mines = reg.Mines;
+            for (int i = 0; i < mines.Count; i++)
             {
                 WorldMine mine = mines[i];
                 if (mine == null) continue;
                 TileFogState fs = fog != null ? fog.GetTileFogState(mine.GridPosition) : TileFogState.Visible;
                 if (fs == TileFogState.Unexplored) continue;
 
-                Color32 mineCol = mine.OwnerPlayerIndex == localPlayer
-                    ? new Color32(110, 195, 245, 255)
-                    : (mine.OwnerPlayerIndex > 0 ? new Color32(205, 85, 85, 255) : new Color32(198, 166, 98, 255));
-                DrawPipCentered(mine.GridPosition, texW, texH, radius: 1, mineCol);
+                Color outerCol = mine.OwnerPlayerIndex == localPlayer
+                    ? new Color(0.24f, 0.62f, 0.96f, 1f)
+                    : (mine.OwnerPlayerIndex > 0 ? new Color(0.84f, 0.25f, 0.25f, 1f) : new Color(0.78f, 0.65f, 0.36f, 1f));
+                Color innerCol = Color.Lerp(outerCol, Color.white, 0.35f);
+
+                Vector2 uv = GridToMinimapUV(mine.GridPosition, w, h);
+                SetMarker(used++, uv, sizePx: 5f, outerCol, innerCol);
             }
 
-            // 2. Towns (3x3 / 4x4 pips when Explored/Visible or owned)
-            WorldTown[] towns = FindObjectsByType<WorldTown>(FindObjectsSortMode.None);
-            for (int i = 0; i < towns.Length; i++)
+            // 2. Towns (crisp 9x9 px markers)
+            var towns = reg.Towns;
+            for (int i = 0; i < towns.Count; i++)
             {
                 WorldTown town = towns[i];
                 if (town == null) continue;
                 TileFogState fs = fog != null ? fog.GetTileFogState(town.GridPosition) : TileFogState.Visible;
                 if (town.OwnerPlayerIndex != localPlayer && fs == TileFogState.Unexplored) continue;
 
-                Color32 outerCol;
-                Color32 innerCol;
+                Color outerCol;
+                Color innerCol;
                 if (town.OwnerPlayerIndex == localPlayer)
                 {
-                    outerCol = new Color32(45, 130, 245, 255);  // Royal Blue
-                    innerCol = new Color32(248, 215, 112, 255); // Gold core
+                    outerCol = new Color(0.18f, 0.51f, 0.96f, 1f);
+                    innerCol = new Color(0.97f, 0.84f, 0.44f, 1f);
                 }
                 else if (town.OwnerPlayerIndex > 0)
                 {
-                    outerCol = new Color32(215, 48, 48, 255);   // Crimson
-                    innerCol = new Color32(255, 165, 150, 255);
+                    outerCol = new Color(0.84f, 0.19f, 0.19f, 1f);
+                    innerCol = new Color(1.00f, 0.65f, 0.59f, 1f);
                 }
                 else
                 {
-                    outerCol = new Color32(160, 165, 175, 255); // Neutral Silver
-                    innerCol = new Color32(230, 232, 236, 255);
+                    outerCol = new Color(0.63f, 0.65f, 0.69f, 1f);
+                    innerCol = new Color(0.90f, 0.91f, 0.93f, 1f);
                 }
 
-                DrawPipCentered(town.GridPosition, texW, texH, radius: 2, outerCol);
-                DrawPipCentered(town.GridPosition, texW, texH, radius: 1, innerCol);
+                Vector2 uv = GridToMinimapUV(town.GridPosition, w, h);
+                SetMarker(used++, uv, sizePx: 9f, outerCol, innerCol);
             }
 
-            // 3. Heroes (Friendly: bright gold/cyan; Enemy: crimson ONLY when Visible)
-            WorldHero[] heroes = FindObjectsByType<WorldHero>(FindObjectsSortMode.None);
-            for (int i = 0; i < heroes.Length; i++)
+            // 3. Heroes (crisp 8x8 px markers; enemy strictly only when Visible)
+            var heroes = reg.Heroes;
+            for (int i = 0; i < heroes.Count; i++)
             {
                 WorldHero hero = heroes[i];
                 if (hero == null || !hero.gameObject.activeInHierarchy) continue;
@@ -381,47 +510,70 @@ namespace HommClone.UI
                 TileFogState fs = fog != null ? fog.GetTileFogState(hero.GridPosition) : TileFogState.Visible;
                 if (!isFriendly && fs != TileFogState.Visible) continue;
 
-                Color32 outerCol = isFriendly ? new Color32(250, 214, 72, 255) : new Color32(235, 38, 42, 255);
-                Color32 coreCol  = isFriendly ? new Color32(95, 242, 255, 255) : new Color32(255, 185, 170, 255);
+                Color outerCol = isFriendly ? new Color(0.98f, 0.84f, 0.28f, 1f) : new Color(0.92f, 0.15f, 0.16f, 1f);
+                Color innerCol = isFriendly ? new Color(0.37f, 0.95f, 1.00f, 1f) : new Color(1.00f, 0.73f, 0.67f, 1f);
 
-                DrawPipCentered(hero.GridPosition, texW, texH, radius: 2, outerCol);
-                DrawPipCentered(hero.GridPosition, texW, texH, radius: 1, coreCol);
+                Vector2 uv = WorldToMinimapUV(hero.transform.position);
+                SetMarker(used++, uv, sizePx: 8f, outerCol, innerCol);
             }
 
-            _minimapTexture.SetPixels32(_pixelBuffer);
-            _minimapTexture.Apply(updateMipmaps: false, makeNoLongerReadable: false);
-        }
-
-        private void FillTileBlock(int gx, int gy, int texW, Color32 col)
-        {
-            int px0 = gx * PixelsPerTile;
-            int py0 = gy * PixelsPerTile;
-            for (int dy = 0; dy < PixelsPerTile; dy++)
+            for (int i = used; i < _activeMarkerCount && i < _markerPool.Count; i++)
             {
-                int row = (py0 + dy) * texW + px0;
-                for (int dx = 0; dx < PixelsPerTile; dx++)
+                if (_markerPool[i].root != null)
                 {
-                    _pixelBuffer[row + dx] = col;
+                    _markerPool[i].root.SetActive(false);
                 }
             }
+            _activeMarkerCount = used;
         }
 
-        private void DrawPipCentered(Vector2Int gridPos, int texW, int texH, int radius, Color32 col)
+        private void SetMarker(int index, Vector2 uv, float sizePx, Color outerColor, Color innerColor)
         {
-            int cx = gridPos.x * PixelsPerTile + (PixelsPerTile / 2);
-            int cy = gridPos.y * PixelsPerTile + (PixelsPerTile / 2);
-            for (int dy = -radius; dy < radius; dy++)
+            while (_markerPool.Count <= index)
             {
-                int py = cy + dy;
-                if (py < 0 || py >= texH) continue;
-                int row = py * texW;
-                for (int dx = -radius; dx < radius; dx++)
+                GameObject mObj = new GameObject($"MinimapPip_{_markerPool.Count}", typeof(RectTransform), typeof(Image));
+                mObj.transform.SetParent(_markersRoot, false);
+                RectTransform mr = mObj.GetComponent<RectTransform>();
+                mr.pivot = new Vector2(0.5f, 0.5f);
+
+                Image outerImg = mObj.GetComponent<Image>();
+                outerImg.raycastTarget = false;
+
+                GameObject coreObj = new GameObject("Core", typeof(RectTransform), typeof(Image));
+                coreObj.transform.SetParent(mObj.transform, false);
+                RectTransform coreRect = coreObj.GetComponent<RectTransform>();
+                coreRect.anchorMin = new Vector2(0.22f, 0.22f);
+                coreRect.anchorMax = new Vector2(0.78f, 0.78f);
+                coreRect.offsetMin = Vector2.zero;
+                coreRect.offsetMax = Vector2.zero;
+
+                Image innerImg = coreObj.GetComponent<Image>();
+                innerImg.raycastTarget = false;
+
+                _markerPool.Add(new MarkerVisual
                 {
-                    int px = cx + dx;
-                    if (px < 0 || px >= texW) continue;
-                    _pixelBuffer[row + px] = col;
-                }
+                    root = mObj,
+                    rect = mr,
+                    outerImg = outerImg,
+                    innerImg = innerImg
+                });
             }
+
+            MarkerVisual mv = _markerPool[index];
+            if (!mv.root.activeSelf) mv.root.SetActive(true);
+
+            Vector2 clamped = new Vector2(Mathf.Clamp01(uv.x), Mathf.Clamp01(uv.y));
+            mv.rect.anchorMin = clamped;
+            mv.rect.anchorMax = clamped;
+            mv.rect.anchoredPosition = Vector2.zero;
+            mv.rect.sizeDelta = new Vector2(sizePx, sizePx);
+            mv.outerImg.color = outerColor;
+            mv.innerImg.color = innerColor;
+        }
+
+        private static Vector2 GridToMinimapUV(Vector2Int pos, int width, int height)
+        {
+            return new Vector2((pos.x + 0.5f) / width, (pos.y + 0.5f) / height);
         }
 
         private static Color32 GetTerrainMinimapColor(WorldTileType type)
@@ -501,9 +653,6 @@ namespace HommClone.UI
             return active > 0 ? active : 1;
         }
 
-        /// <summary>
-        /// Click & drag handler for the 190x190 minimap viewport.
-        /// </summary>
         private class MinimapPointerHandler : MonoBehaviour, IPointerDownHandler, IDragHandler, IPointerUpHandler
         {
             private WorldMinimapUI _owner;
@@ -562,10 +711,6 @@ namespace HommClone.UI
             }
         }
 
-        /// <summary>
-        /// Draws a crisp 4-edge cream-white quadrilateral (camera frustum footprint on ground)
-        /// inside the RectMask2D-clipped minimap viewport.
-        /// </summary>
         private class MinimapViewportBoxGraphic : MaskableGraphic
         {
             private Vector2 _uv0;

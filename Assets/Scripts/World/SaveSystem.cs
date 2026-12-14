@@ -88,6 +88,7 @@ namespace HommClone.World
         public int mapSize = 26;
         public int seed = 12345;
         public WorldMapPreset mapPreset = WorldMapPreset.Medium;
+        public WorldMapTemplateType mapTemplate = WorldMapTemplateType.BorderedLands;
 
         public int currentDay = 1;
         public int currentWeek = 1;
@@ -148,17 +149,39 @@ namespace HommClone.World
             if (gdm == null) return null;
 
             // Update heroes positions from actual active scene instances before saving
-            WorldHero[] sceneHeroes = UnityEngine.Object.FindObjectsByType<WorldHero>(FindObjectsSortMode.None);
-            foreach (var h in sceneHeroes)
+            var reg = WorldEntityRegistry.Instance;
+            if (reg != null)
             {
-                if (h == null) continue;
-                if (h.PlayerIndex == 1 && gdm.player1Hero != null && h.GridPosition != Vector2Int.zero)
+                reg.EnsureSceneSyncedOnce();
+                var heroes = reg.Heroes;
+                for (int i = 0; i < heroes.Count; i++)
                 {
-                    gdm.player1Hero.worldPosition = h.GridPosition;
+                    var h = heroes[i];
+                    if (h == null) continue;
+                    if (h.PlayerIndex == 1 && gdm.player1Hero != null && h.GridPosition != Vector2Int.zero)
+                    {
+                        gdm.player1Hero.worldPosition = h.GridPosition;
+                    }
+                    else if (h.PlayerIndex == 2 && gdm.player2Hero != null && h.GridPosition != Vector2Int.zero)
+                    {
+                        gdm.player2Hero.worldPosition = h.GridPosition;
+                    }
                 }
-                else if (h.PlayerIndex == 2 && gdm.player2Hero != null && h.GridPosition != Vector2Int.zero)
+            }
+            else
+            {
+                WorldHero[] sceneHeroes = UnityEngine.Object.FindObjectsByType<WorldHero>(FindObjectsSortMode.None);
+                foreach (var h in sceneHeroes)
                 {
-                    gdm.player2Hero.worldPosition = h.GridPosition;
+                    if (h == null) continue;
+                    if (h.PlayerIndex == 1 && gdm.player1Hero != null && h.GridPosition != Vector2Int.zero)
+                    {
+                        gdm.player1Hero.worldPosition = h.GridPosition;
+                    }
+                    else if (h.PlayerIndex == 2 && gdm.player2Hero != null && h.GridPosition != Vector2Int.zero)
+                    {
+                        gdm.player2Hero.worldPosition = h.GridPosition;
+                    }
                 }
             }
 
@@ -170,6 +193,7 @@ namespace HommClone.World
                 mapSize = gdm.selectedMapSize,
                 seed = gdm.customSeed,
                 mapPreset = gdm.selectedMapPreset,
+                mapTemplate = gdm.selectedMapTemplate,
                 currentDay = gdm.currentDay,
                 currentWeek = gdm.currentWeek,
                 currentMonth = gdm.currentMonth,
@@ -256,23 +280,8 @@ namespace HommClone.World
                 }
             }
 
-            // Convert Grid Tiles if Grid exists in Scene
-            var grid = UnityEngine.Object.FindFirstObjectByType<WorldGridManager>();
-            if (grid != null)
-            {
-                data.tileDataList = new List<TileSaveData>();
-                for (int x = 0; x < grid.Width; x++)
-                {
-                    for (int y = 0; y < grid.Height; y++)
-                    {
-                        var tile = grid.GetTileAt(new Vector2Int(x, y));
-                        if (tile != null)
-                        {
-                            data.tileDataList.Add(new TileSaveData { x = x, y = y, terrainType = tile.TileType });
-                        }
-                    }
-                }
-            }
+            // Keep tileDataList empty for schema compatibility (maps reconstruct deterministically from seed + preset/size/template)
+            data.tileDataList = new List<TileSaveData>();
 
             return data;
         }
@@ -323,8 +332,10 @@ namespace HommClone.World
                 gdm.isReturningFromBattle = false;
                 gdm.ClearPendingSiege();
                 gdm.selectedMapPreset = data.mapPreset;
-                gdm.selectedMapSize = data.mapSize;
+                gdm.selectedMapSize = data.mapSize > 0 ? data.mapSize : (int)data.mapPreset;
+                gdm.selectedMapTemplate = data.mapTemplate;
                 gdm.customSeed = data.seed;
+                gdm.cachedMapBlueprint = null;
                 gdm.currentDay = data.currentDay;
                 gdm.currentWeek = data.currentWeek;
                 gdm.currentMonth = data.currentMonth;
@@ -336,6 +347,7 @@ namespace HommClone.World
                 gdm.collectedChests = new List<Vector2Int>(data.collectedChests ?? new List<Vector2Int>());
                 gdm.collectedPickables = new List<Vector2Int>(data.collectedPickables ?? new List<Vector2Int>());
                 gdm.defeatedMonsters = new List<Vector2Int>(data.defeatedMonsters ?? new List<Vector2Int>());
+                gdm.InvalidateDeltaCaches();
 
                 // Restore Heroes
                 RestoreHeroFromSave(gdm.player1Hero, data.player1Hero);
@@ -457,7 +469,8 @@ namespace HommClone.World
 
                 // Load Settings
                 gdm.selectedMapPreset = data.mapPreset;
-                gdm.selectedMapSize = data.mapSize;
+                gdm.selectedMapSize = data.mapSize > 0 ? data.mapSize : (int)data.mapPreset;
+                gdm.selectedMapTemplate = data.mapTemplate;
                 gdm.customSeed = data.seed;
                 gdm.currentDay = data.currentDay;
                 gdm.currentWeek = data.currentWeek;
@@ -470,6 +483,7 @@ namespace HommClone.World
                 gdm.collectedChests = new List<Vector2Int>(data.collectedChests ?? new List<Vector2Int>());
                 gdm.collectedPickables = new List<Vector2Int>(data.collectedPickables ?? new List<Vector2Int>());
                 gdm.defeatedMonsters = new List<Vector2Int>(data.defeatedMonsters ?? new List<Vector2Int>());
+                gdm.InvalidateDeltaCaches();
 
                 // Restore Heroes
                 RestoreHeroFromSave(gdm.player1Hero, data.player1Hero);
@@ -577,7 +591,8 @@ namespace HommClone.World
                 }
 
                 gdm.selectedMapPreset = data.mapPreset;
-                gdm.selectedMapSize = data.mapSize;
+                gdm.selectedMapSize = data.mapSize > 0 ? data.mapSize : (int)data.mapPreset;
+                gdm.selectedMapTemplate = data.mapTemplate;
                 gdm.customSeed = data.seed;
                 gdm.currentDay = data.currentDay;
                 gdm.currentWeek = data.currentWeek;
@@ -590,6 +605,7 @@ namespace HommClone.World
                 gdm.collectedChests = new List<Vector2Int>(data.collectedChests ?? new List<Vector2Int>());
                 gdm.collectedPickables = new List<Vector2Int>(data.collectedPickables ?? new List<Vector2Int>());
                 gdm.defeatedMonsters = new List<Vector2Int>(data.defeatedMonsters ?? new List<Vector2Int>());
+                gdm.InvalidateDeltaCaches();
 
                 RestoreHeroFromSave(gdm.player1Hero, data.player1Hero);
                 RestoreHeroFromSave(gdm.player2Hero, data.player2Hero);
@@ -738,6 +754,7 @@ namespace HommClone.World
                         });
                     }
                 }
+                gdm.InvalidateDeltaCaches();
             }
         }
 

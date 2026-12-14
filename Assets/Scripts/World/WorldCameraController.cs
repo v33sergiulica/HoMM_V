@@ -31,9 +31,10 @@ namespace HommClone.World
         private const float RotateDegreesPerPixel = 0.28f;
         private const float TightMinDistance = 6.5f;
         private const float TightMaxDistance = 16.5f;
+        private const float LargeMapMaxDistance = 26.0f;
         private const float DefaultZoomDistance = 11.2f;
         private const float MinPitchDeg = 42.5f;
-        private const float MaxPitchDeg = 47.5f;
+        private const float MaxPitchDeg = 53.5f;
 
         private Camera _cam;
         private float _currentZoomHeight;
@@ -93,7 +94,16 @@ namespace HommClone.World
         }
 
         private float GetMinDistance() => Mathf.Max(TightMinDistance, Mathf.Min(minZoom, TightMinDistance));
-        private float GetMaxDistance() => Mathf.Clamp(TightMaxDistance, GetMinDistance() + 2f, Mathf.Max(TightMaxDistance, maxZoom));
+
+        private float GetMaxDistance()
+        {
+            if (_gridManager == null) _gridManager = FindFirstObjectByType<WorldGridManager>();
+            int mapSpan = _gridManager != null ? Mathf.Max(_gridManager.Width, _gridManager.Height) : 26;
+            float sizeScaledCap = mapSpan >= 64
+                ? Mathf.Clamp(maxZoom, 24.0f, LargeMapMaxDistance)
+                : Mathf.Clamp(maxZoom, TightMaxDistance, 22.0f);
+            return Mathf.Max(GetMinDistance() + 2f, sizeScaledCap);
+        }
 
         private float ComputePitch(float distance)
         {
@@ -360,7 +370,7 @@ namespace HommClone.World
                 Vector3 flatRight = yawRot * Vector3.right;
                 Vector3 moveDir = (flatRight * panX + flatForward * panZ).normalized;
 
-                float zoomFactor = Mathf.Lerp(0.78f, 1.18f, Mathf.InverseLerp(GetMinDistance(), GetMaxDistance(), _currentZoomDistance));
+                float zoomFactor = Mathf.Lerp(0.80f, 1.85f, Mathf.InverseLerp(GetMinDistance(), GetMaxDistance(), _currentZoomDistance));
                 _focalPoint += moveDir * (panSpeed * zoomFactor * Time.deltaTime);
                 _focalPoint = ClampFocalPointToMap(_focalPoint);
             }

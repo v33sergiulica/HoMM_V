@@ -27,8 +27,24 @@ namespace HommClone.Towns
         public Vector2Int EntrancePosition => new Vector2Int(gridPosition.x, Mathf.Max(0, gridPosition.y - 1));
         public TownData Data => _townData;
 
+        private void OnEnable()
+        {
+            WorldEntityRegistry.Instance?.RegisterTown(this);
+        }
+
+        private void OnDisable()
+        {
+            WorldEntityRegistry.Instance?.UnregisterTown(this);
+        }
+
+        private void OnDestroy()
+        {
+            WorldEntityRegistry.Instance?.UnregisterTown(this);
+        }
+
         private void Start()
         {
+            WorldEntityRegistry.GetOrCreateInstance()?.RegisterTown(this);
             if (_isInitialized) return;
             _isInitialized = true;
             InitializeTown();

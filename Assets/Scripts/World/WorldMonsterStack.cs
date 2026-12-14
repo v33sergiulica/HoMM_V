@@ -24,8 +24,24 @@ namespace HommClone.World
         public int Count => count;
         public Vector2Int GridPosition => gridPosition;
 
+        private void OnEnable()
+        {
+            WorldEntityRegistry.Instance?.RegisterMonster(this);
+        }
+
+        private void OnDisable()
+        {
+            WorldEntityRegistry.Instance?.UnregisterMonster(this);
+        }
+
+        private void OnDestroy()
+        {
+            WorldEntityRegistry.Instance?.UnregisterMonster(this);
+        }
+
         private void Start()
         {
+            WorldEntityRegistry.GetOrCreateInstance()?.RegisterMonster(this);
             var manager = GameDataManager.GetOrCreateInstance();
             if (manager != null && manager.IsMonsterDefeated(gridPosition))
             {

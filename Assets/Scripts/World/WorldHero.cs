@@ -46,8 +46,14 @@ namespace HommClone.World
             }
         }
 
+        private void OnEnable()
+        {
+            WorldEntityRegistry.Instance?.RegisterHero(this);
+        }
+
         private void Start()
         {
+            WorldEntityRegistry.GetOrCreateInstance()?.RegisterHero(this);
             _gridManager = FindFirstObjectByType<WorldGridManager>();
             if (Data != null && Data.worldPosition != Vector2Int.zero)
             {
@@ -100,6 +106,7 @@ namespace HommClone.World
 
         private void OnDisable()
         {
+            WorldEntityRegistry.Instance?.UnregisterHero(this);
             if (_isMoving)
             {
                 _isMoving = false;
@@ -109,6 +116,7 @@ namespace HommClone.World
 
         private void OnDestroy()
         {
+            WorldEntityRegistry.Instance?.UnregisterHero(this);
             if (_isMoving)
             {
                 _isMoving = false;
@@ -464,11 +472,13 @@ namespace HommClone.World
 
             for (int i = 1; i < authoritativePath.Count; i++)
             {
+                Vector2Int prevNode = gridPosition;
                 Vector2Int node = authoritativePath[i];
-                WorldTile tile = _gridManager != null ? _gridManager.GetTileAt(node) : null;
-                if (tile != null && data != null)
+                if (_gridManager != null && _gridManager.IsValidGridPosition(node) && data != null)
                 {
-                    data.currentMovementPoints = Mathf.Max(0f, data.currentMovementPoints - tile.MovementCost);
+                    bool isDiag = WorldGridManager.IsStepDiagonal(prevNode, node);
+                    float stepCost = WorldGridManager.GetStepMovementCost(data, _gridManager.GetTileType(node), isDiag);
+                    data.currentMovementPoints = Mathf.Max(0f, data.currentMovementPoints - stepCost);
                 }
 
                 Vector3 targetPos = _gridManager.GridToWorldPosition(node);
@@ -476,7 +486,8 @@ namespace HommClone.World
                 Vector3 startPos = transform.position;
 
                 float elapsed = 0f;
-                const float duration = 0.25f;
+                bool isDiagMove = WorldGridManager.IsStepDiagonal(prevNode, node);
+                float duration = isDiagMove ? 0.19f : 0.14f;
 
                 Vector3 dir = (targetPos - startPos).normalized;
                 dir.y = 0f;
@@ -533,19 +544,21 @@ namespace HommClone.World
             }
 
             int startIndex = (path[0] == gridPosition) ? 1 : 0;
+            WorldMapManager cachedMapManager = WorldMapManager.Instance ?? FindFirstObjectByType<WorldMapManager>();
 
             for (int i = startIndex; i < path.Count; i++)
             {
+                Vector2Int prevNode = gridPosition;
                 Vector2Int node = path[i];
-                WorldTile tile = _gridManager.GetTileAt(node);
-                if (tile == null || !tile.IsPassable) break;
+                if (!_gridManager.IsValidGridPosition(node) || !_gridManager.IsPassable(node)) break;
 
                 float currentMP = data != null ? data.currentMovementPoints : 0f;
-                float mpCost = tile.MovementCost;
+                bool isDiag = WorldGridManager.IsStepDiagonal(prevNode, node);
+                float mpCost = WorldGridManager.GetStepMovementCost(data, _gridManager.GetTileType(node), isDiag);
 
-                if (currentMP < mpCost)
+                if (currentMP + 0.0001f < mpCost)
                 {
-                    Debug.Log($"[WorldHero] Stopped movement at tile {node}! Needed MP: {mpCost:F1}, Remaining MP: {currentMP:F1}");
+                    Debug.Log($"[WorldHero] Stopped movement at tile {node}! Needed MP: {mpCost:F2}, Remaining MP: {currentMP:F2}");
                     break; // Strictly stop when Movement Points run out!
                 }
 
@@ -560,7 +573,7 @@ namespace HommClone.World
                 Vector3 startPos = transform.position;
 
                 float elapsed = 0f;
-                float duration = 0.25f; // Step travel speed
+                float duration = isDiag ? 0.19f : 0.14f; // Smooth HoMM V step travel speed
 
                 Vector3 dir = (targetPos - startPos).normalized;
                 dir.y = 0;
@@ -581,14 +594,14 @@ namespace HommClone.World
                 if (data != null) data.worldPosition = node;
 
                 var fog = WorldFogOfWarManager.Instance;
-                if (fog != null) fog.RefreshFogOfWar();
+                if (fog != null) fog.RefreshFogOfWarIncremental(this);
 
                 var net = Network.GameNetManager.Instance;
                 bool isLocalTurn = net == null || net.IsMyTurn();
                 bool isMyHero = net == null || net.LocalPlayerIndex == PlayerIndex;
 
-                var mapManager = FindFirstObjectByType<WorldMapManager>();
-                if (isLocalTurn && isMyHero && mapManager != null && mapManager.CheckTileEncounter(node))
+                if (cachedMapManager == null) cachedMapManager = WorldMapManager.Instance ?? FindFirstObjectByType<WorldMapManager>();
+                if (isLocalTurn && isMyHero && cachedMapManager != null && cachedMapManager.CheckTileEncounter(node))
                 {
                     Debug.Log($"[WorldHero] Battle encounter triggered at step {node}! Stopping hero movement immediately.");
                     StopWalkingAudio();

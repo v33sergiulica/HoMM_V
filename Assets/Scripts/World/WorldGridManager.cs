@@ -4,11 +4,14 @@ using UnityEngine;
 namespace HommClone.World
 {
     /// <summary>
-    /// Manages grid generation, spatial tile lookup, and A* pathfinding
+    /// Manages data-only grid storage, spatial tile lookup, and 8-way admissible A* pathfinding
     /// for World Map exploration and Movement Point navigation.
     /// </summary>
     public class WorldGridManager : MonoBehaviour
     {
+        public const float MinTerrainMovementCost = 0.75f;
+        public const float DiagonalCostMultiplier = 1.41421356f;
+
         [Header("World Grid Configuration")]
         [SerializeField] private int width = 25;
         [SerializeField] private int height = 25;
@@ -19,8 +22,12 @@ namespace HommClone.World
 
         private Dictionary<Vector2Int, WorldTile> _grid = new Dictionary<Vector2Int, WorldTile>();
 
-        // Flat 1D tile cache and reusable generation-stamped A* buffers (sized to width * height)
+        // Flat 1D data-only tile arrays and reusable generation-stamped A* buffers (sized to width * height)
         private WorldTile[] _flatTiles;
+        private WorldTileType[] _tileTypes;
+        private WorldObjectType[] _objectTypes;
+        private byte[] _zoneIds;
+
         private float[] _gCost;
         private float[] _fCost;
         private float[] _hCost;
@@ -34,8 +41,9 @@ namespace HommClone.World
         private int _cachedGridWidth = -1;
         private int _cachedGridHeight = -1;
 
-        private static readonly int[] NeighborDx = { 0, 1, 0, -1 };
-        private static readonly int[] NeighborDy = { 1, 0, -1, 0 };
+        // 0..3: cardinal (N, E, S, W); 4..7: diagonal (NE, SE, SW, NW)
+        private static readonly int[] NeighborDx = { 0, 1, 0, -1, 1, 1, -1, -1 };
+        private static readonly int[] NeighborDy = { 1, 0, -1, 0, 1, -1, -1, 1 };
 
 #if UNITY_EDITOR
         private bool _logPathfindingTiming = false;
@@ -51,6 +59,7 @@ namespace HommClone.World
         public int Width => width;
         public int Height => height;
         public float TileSize => tileSize;
+        public bool HasDataGrid => _tileTypes != null && _cachedGridWidth == width && _cachedGridHeight == height && _tileTypes.Length == width * height;
 
         private void Awake()
         {
@@ -60,23 +69,64 @@ namespace HommClone.World
         public void InitializeGrid()
         {
             _grid.Clear();
-            EnsurePathfindingBuffers(clearFlatTiles: true);
-            WorldTile[] childTiles = GetComponentsInChildren<WorldTile>();
 
-            if (childTiles.Length > 0)
+            // Cleanly discard any pre-baked legacy WorldTile_* children from WorldMapScene.unity once at runtime
+            // without modifying the .unity scene asset.
+            DestroyLegacyTileChildren();
+
+            EnsurePathfindingBuffers(clearFlatTiles: true);
+
+            if (!HasDataGrid) return;
+
+            for (int y = 0; y < height; y++)
             {
-                foreach (WorldTile tile in childTiles)
+                int rowOffset = y * width;
+                for (int x = 0; x < width; x++)
                 {
-                    Vector2Int pos = tile.GridPosition;
-                    _grid[pos] = tile;
-                    SetFlatTile(pos, tile);
-                    tile.Initialize(pos, tile.TileType);
+                    _tileTypes[rowOffset + x] = DetermineTerrainType(x, y);
+                    _objectTypes[rowOffset + x] = WorldObjectType.None;
+                    _zoneIds[rowOffset + x] = 0;
                 }
-                Debug.Log($"[WorldGridManager] Cached {childTiles.Length} existing World Tiles from scene.");
+            }
+        }
+
+        /// <summary>
+        /// Loads a flat row-major WorldTileType[] terrain grid (and optional zone IDs) directly into memory
+        /// without instantiating per-tile GameObjects or Colliders.
+        /// </summary>
+        public void LoadGridData(int newWidth, int newHeight, WorldTileType[] tileTypes, byte[] zoneIds = null)
+        {
+            if (newWidth <= 0 || newHeight <= 0) return;
+
+            DestroyLegacyTileChildren();
+            _grid.Clear();
+
+            width = newWidth;
+            height = newHeight;
+            EnsurePathfindingBuffers(clearFlatTiles: true);
+
+            int total = width * height;
+            if (tileTypes != null && tileTypes.Length >= total)
+            {
+                System.Array.Copy(tileTypes, 0, _tileTypes, 0, total);
             }
             else
             {
-                GenerateWorldGrid();
+                for (int i = 0; i < total; i++)
+                {
+                    _tileTypes[i] = WorldTileType.Grass;
+                }
+            }
+
+            System.Array.Clear(_objectTypes, 0, total);
+
+            if (zoneIds != null && zoneIds.Length >= total)
+            {
+                System.Array.Copy(zoneIds, 0, _zoneIds, 0, total);
+            }
+            else
+            {
+                System.Array.Clear(_zoneIds, 0, total);
             }
         }
 
@@ -86,46 +136,18 @@ namespace HommClone.World
             ClearWorldGrid();
             EnsurePathfindingBuffers(clearFlatTiles: true);
 
-            for (int x = 0; x < width; x++)
+            for (int y = 0; y < height; y++)
             {
-                for (int y = 0; y < height; y++)
+                int rowOffset = y * width;
+                for (int x = 0; x < width; x++)
                 {
-                    Vector2Int pos = new Vector2Int(x, y);
-                    Vector3 worldPos = GridToWorldPosition(pos);
-
-                    GameObject tileObj;
-                    if (tilePrefab != null)
-                    {
-                        tileObj = Instantiate(tilePrefab, worldPos, Quaternion.identity, transform);
-                    }
-                    else
-                    {
-                        tileObj = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                        tileObj.transform.position = worldPos;
-                        tileObj.transform.localScale = new Vector3(tileSize, 0.2f, tileSize);
-                        tileObj.transform.SetParent(transform);
-
-                        // Use URP or Standard shader fallback to prevent magenta error material
-                        Renderer r = tileObj.GetComponent<Renderer>();
-                        if (r != null)
-                        {
-                            MaterialUtils.SetRendererColor(r, Color.white);
-                        }
-                    }
-
-                    tileObj.name = $"WorldTile_{x}_{y}";
-                    WorldTile wTile = tileObj.GetComponent<WorldTile>();
-                    if (wTile == null) wTile = tileObj.AddComponent<WorldTile>();
-
-                    WorldTileType terrainType = DetermineTerrainType(x, y);
-                    wTile.Initialize(pos, terrainType);
-
-                    _grid[pos] = wTile;
-                    SetFlatTile(pos, wTile);
+                    _tileTypes[rowOffset + x] = DetermineTerrainType(x, y);
+                    _objectTypes[rowOffset + x] = WorldObjectType.None;
+                    _zoneIds[rowOffset + x] = 0;
                 }
             }
 
-            Debug.Log($"[WorldGridManager] Generated World Map Grid ({width}x{height}) with {width * height} tiles.");
+            Debug.Log($"[WorldGridManager] Generated data-only World Map Grid ({width}x{height}, {width * height} tiles).");
         }
 
         [ContextMenu("Clear World Map Grid")]
@@ -133,18 +155,28 @@ namespace HommClone.World
         {
             WorldTerrainVisuals.Instance?.CleanupRuntimeVisuals();
             _grid.Clear();
-            if (_flatTiles != null)
-            {
-                System.Array.Clear(_flatTiles, 0, _flatTiles.Length);
-            }
-            List<GameObject> children = new List<GameObject>();
+            if (_flatTiles != null) System.Array.Clear(_flatTiles, 0, _flatTiles.Length);
+            if (_tileTypes != null) System.Array.Clear(_tileTypes, 0, _tileTypes.Length);
+            if (_objectTypes != null) System.Array.Clear(_objectTypes, 0, _objectTypes.Length);
+            if (_zoneIds != null) System.Array.Clear(_zoneIds, 0, _zoneIds.Length);
+            DestroyLegacyTileChildren();
+        }
+
+        private void DestroyLegacyTileChildren()
+        {
+            if (transform.childCount == 0) return;
+
+            List<GameObject> children = new List<GameObject>(transform.childCount);
             foreach (Transform child in transform)
             {
-                children.Add(child.gameObject);
+                if (child != null) children.Add(child.gameObject);
             }
 
-            foreach (GameObject child in children)
+            for (int i = 0; i < children.Count; i++)
             {
+                GameObject child = children[i];
+                if (child == null) continue;
+                child.SetActive(false);
                 if (Application.isPlaying) Destroy(child);
                 else DestroyImmediate(child);
             }
@@ -152,18 +184,15 @@ namespace HommClone.World
 
         private WorldTileType DetermineTerrainType(int x, int y)
         {
-            // Map boundaries as mountains/water
             if (x == 0 || y == 0 || x == width - 1 || y == height - 1)
             {
-                return (x + y) % 2 == 0 ? WorldTileType.Mountain : WorldTileType.Water;
+                return WorldTileType.Mountain;
             }
 
-            // Perlin noise terrain distribution
             float noise = Mathf.PerlinNoise(x * 0.15f + 1.2f, y * 0.15f + 3.4f);
             if (noise < 0.25f) return WorldTileType.Water;
             if (noise > 0.72f) return WorldTileType.Mountain;
 
-            // Road sample strip
             if (y == 5 && x > 2 && x < width - 3) return WorldTileType.Road;
 
             return (noise > 0.5f) ? WorldTileType.Dirt : WorldTileType.Grass;
@@ -188,6 +217,105 @@ namespace HommClone.World
             return gridPos.x >= 0 && gridPos.x < width && gridPos.y >= 0 && gridPos.y < height;
         }
 
+        public bool IsValidGridPosition(int x, int y)
+        {
+            return x >= 0 && x < width && y >= 0 && y < height;
+        }
+
+        public WorldTileType GetTileType(int x, int y)
+        {
+            if (_tileTypes != null && _cachedGridWidth == width && _cachedGridHeight == height &&
+                x >= 0 && x < width && y >= 0 && y < height)
+            {
+                return _tileTypes[y * width + x];
+            }
+            WorldTile legacy = GetTileAt(new Vector2Int(x, y));
+            return legacy != null ? legacy.TileType : WorldTileType.Mountain;
+        }
+
+        public WorldTileType GetTileType(Vector2Int pos) => GetTileType(pos.x, pos.y);
+
+        public WorldTileType[] GetTileTypesArray() => _tileTypes;
+
+        public byte GetZoneId(int x, int y)
+        {
+            if (_zoneIds != null && _cachedGridWidth == width && _cachedGridHeight == height &&
+                x >= 0 && x < width && y >= 0 && y < height)
+            {
+                return _zoneIds[y * width + x];
+            }
+            return 0;
+        }
+
+        public WorldObjectType GetObjectType(int x, int y)
+        {
+            if (_objectTypes != null && _cachedGridWidth == width && _cachedGridHeight == height &&
+                x >= 0 && x < width && y >= 0 && y < height)
+            {
+                return _objectTypes[y * width + x];
+            }
+            return WorldObjectType.None;
+        }
+
+        public void SetObjectType(Vector2Int pos, WorldObjectType objType)
+        {
+            if (_objectTypes != null && _cachedGridWidth == width && _cachedGridHeight == height &&
+                pos.x >= 0 && pos.x < width && pos.y >= 0 && pos.y < height)
+            {
+                _objectTypes[pos.y * width + pos.x] = objType;
+            }
+        }
+
+        public static bool IsTerrainPassable(WorldTileType tileType)
+        {
+            return tileType != WorldTileType.Water && tileType != WorldTileType.Mountain;
+        }
+
+        public bool IsPassable(int x, int y)
+        {
+            if (x < 0 || x >= width || y < 0 || y >= height) return false;
+            return IsTerrainPassable(GetTileType(x, y));
+        }
+
+        public bool IsPassable(Vector2Int pos) => IsPassable(pos.x, pos.y);
+
+        public static float GetBaseTerrainCost(WorldTileType tileType)
+        {
+            switch (tileType)
+            {
+                case WorldTileType.Road: return 0.75f;
+                case WorldTileType.Grass: return 1.0f;
+                case WorldTileType.Dirt: return 1.25f;
+                case WorldTileType.Water: return 999f;
+                case WorldTileType.Mountain: return 999f;
+                default: return 1.0f;
+            }
+        }
+
+        public float GetMovementCost(int x, int y) => GetBaseTerrainCost(GetTileType(x, y));
+
+        public float GetMovementCost(Vector2Int pos) => GetBaseTerrainCost(GetTileType(pos.x, pos.y));
+
+        /// <summary>
+        /// Single source of truth for step Movement Point cost across A*, path preview,
+        /// executable move truncation, and WorldHero movement execution.
+        /// </summary>
+        public static float GetStepMovementCost(HeroData heroData, WorldTileType tileType, bool isDiagonal)
+        {
+            float baseCost = GetBaseTerrainCost(tileType);
+            if (heroData != null && baseCost > 1.0f && baseCost < 500f)
+            {
+                float discount = Mathf.Clamp01(heroData.GetPathfindingDiscount());
+                baseCost = 1.0f + (baseCost - 1.0f) * (1.0f - discount);
+            }
+            return isDiagonal ? (baseCost * DiagonalCostMultiplier) : baseCost;
+        }
+
+        public static bool IsStepDiagonal(Vector2Int from, Vector2Int to)
+        {
+            return from.x != to.x && from.y != to.y;
+        }
+
         public WorldTile GetTileAt(Vector2Int gridPos)
         {
             if (_flatTiles != null && _cachedGridWidth == width && _cachedGridHeight == height &&
@@ -202,26 +330,22 @@ namespace HommClone.World
             return null;
         }
 
-        private void SetFlatTile(Vector2Int pos, WorldTile tile)
-        {
-            if (_flatTiles != null && _cachedGridWidth == width && _cachedGridHeight == height &&
-                pos.x >= 0 && pos.x < width && pos.y >= 0 && pos.y < height)
-            {
-                _flatTiles[pos.y * width + pos.x] = tile;
-            }
-        }
-
         private void EnsurePathfindingBuffers(bool clearFlatTiles = false)
         {
             int totalTiles = width * height;
             if (totalTiles <= 0) return;
 
             bool resized = _flatTiles == null || _flatTiles.Length != totalTiles ||
+                           _tileTypes == null || _tileTypes.Length != totalTiles ||
                            _cachedGridWidth != width || _cachedGridHeight != height;
 
             if (resized)
             {
                 _flatTiles = new WorldTile[totalTiles];
+                _tileTypes = new WorldTileType[totalTiles];
+                _objectTypes = new WorldObjectType[totalTiles];
+                _zoneIds = new byte[totalTiles];
+
                 _gCost = new float[totalTiles];
                 _fCost = new float[totalTiles];
                 _hCost = new float[totalTiles];
@@ -242,7 +366,9 @@ namespace HommClone.World
                         Vector2Int pos = kvp.Key;
                         if (pos.x >= 0 && pos.x < width && pos.y >= 0 && pos.y < height)
                         {
-                            _flatTiles[pos.y * width + pos.x] = kvp.Value;
+                            int idx = pos.y * width + pos.x;
+                            _flatTiles[idx] = kvp.Value;
+                            if (kvp.Value != null) _tileTypes[idx] = kvp.Value.TileType;
                         }
                     }
                 }
@@ -268,11 +394,17 @@ namespace HommClone.World
             return _currentStamp;
         }
 
+        /// <summary>
+        /// Admissible 8-way octile heuristic weighted by MinTerrainMovementCost (Road = 0.75f)
+        /// so A* never overestimates along road networks and always finds optimal paths.
+        /// </summary>
         private static float ComputeHeuristic(int ax, int ay, int bx, int by)
         {
-            float dx = ax - bx;
-            float dy = ay - by;
-            return (float)System.Math.Sqrt(dx * dx + dy * dy);
+            int dx = ax >= bx ? (ax - bx) : (bx - ax);
+            int dy = ay >= by ? (ay - by) : (by - ay);
+            int diag = dx < dy ? dx : dy;
+            int straight = dx + dy - (diag << 1);
+            return (straight + diag * DiagonalCostMultiplier) * MinTerrainMovementCost;
         }
 
         private void HeapPush(int tileIndex)
@@ -380,7 +512,7 @@ namespace HommClone.World
             _heapPos[tileIndex] = pos;
         }
 
-        #region A* Pathfinding for Movement Points
+        #region 8-Way Admissible A* Pathfinding for Movement Points
         public class PathNode
         {
             public Vector2Int pos;
@@ -413,10 +545,8 @@ namespace HommClone.World
             int targetY = target.y;
             int targetIndex = targetY * gridWidth + targetX;
 
-            WorldTile targetTile = _flatTiles[targetIndex];
-            if (targetTile == null || !targetTile.IsPassable) return path;
+            if (!IsTerrainPassable(_tileTypes[targetIndex])) return path;
 
-            // Resolve flat O(1) fog lookup once before the A* hot loop (fails open cleanly if fog is disabled or uninitialized)
             WorldFogOfWarManager fogManager = blockUnexploredFog ? WorldFogOfWarManager.Instance : null;
             bool[] exploredFogFlat = (fogManager != null && fogManager.EnableFogOfWar)
                 ? fogManager.GetActiveExploredFlatGrid(gridWidth, gridHeight)
@@ -440,13 +570,9 @@ namespace HommClone.World
             int stamp = NextPathStamp();
             _heapCount = 0;
 
-            // Cache hero pathfinding discount once before the A* loop
             var gdm = GameDataManager.Instance ?? GameDataManager.GetOrCreateInstance();
-            var activeHeroData = gdm != null ? gdm.GetActiveHero() : null;
-            bool hasHeroDiscount = activeHeroData != null;
-            float discountMultiplier = hasHeroDiscount ? (1.0f - activeHeroData.GetPathfindingDiscount()) : 1.0f;
+            HeroData activeHeroData = gdm != null ? gdm.GetActiveHero() : null;
 
-            // Prepare frame-scoped O(1) encounter lookup once before the A* loop
             WorldMapManager mapManager = WorldMapManager.Instance ?? FindFirstObjectByType<WorldMapManager>();
             bool hasEncounterLookup = mapManager != null && mapManager.PrepareEncounterLookup(gridWidth, gridHeight);
 
@@ -502,7 +628,7 @@ namespace HommClone.World
                 int cx = currentIndex - cy * gridWidth;
                 float currentG = _gCost[currentIndex];
 
-                for (int d = 0; d < 4; d++)
+                for (int d = 0; d < 8; d++)
                 {
                     int nx = cx + NeighborDx[d];
                     int ny = cy + NeighborDy[d];
@@ -512,18 +638,37 @@ namespace HommClone.World
                     if (_closedStamp[neighborIndex] == stamp) continue;
                     if (enforceFog && !exploredFogFlat[neighborIndex]) continue;
 
-                    WorldTile nTile = _flatTiles[neighborIndex];
-                    if (nTile == null || !nTile.IsPassable) continue;
+                    WorldTileType nType = _tileTypes[neighborIndex];
+                    if (!IsTerrainPassable(nType)) continue;
 
-                    float baseCost = nTile.MovementCost;
-                    float stepCost = (hasHeroDiscount && baseCost > 1.0f)
-                        ? 1.0f + (baseCost - 1.0f) * discountMultiplier
-                        : baseCost;
+                    bool isDiagonal = d >= 4;
+                    if (isDiagonal)
+                    {
+                        // Strict no-corner-cutting on BOTH impassable terrain AND blocking monsters/entities (and unexplored fog)
+                        int adjA = cy * gridWidth + nx;
+                        int adjB = ny * gridWidth + cx;
+
+                        if (!IsTerrainPassable(_tileTypes[adjA]) || !IsTerrainPassable(_tileTypes[adjB]))
+                        {
+                            continue;
+                        }
+                        if (enforceFog && (!exploredFogFlat[adjA] || !exploredFogFlat[adjB]))
+                        {
+                            continue;
+                        }
+                        if (hasEncounterLookup &&
+                            (mapManager.IsDiagonalBlockerFast(adjA) || mapManager.IsDiagonalBlockerFast(adjB)))
+                        {
+                            continue;
+                        }
+                    }
+
+                    float stepCost = GetStepMovementCost(activeHeroData, nType, isDiagonal);
 
                     // Add high movement penalty for battle encounter tiles unless it is the final target destination
                     if (neighborIndex != targetIndex && hasEncounterLookup && mapManager.IsEncounterTileFast(neighborIndex))
                     {
-                        stepCost += 50f; // High penalty to force A* to find safe detours around monsters/battles!
+                        stepCost += 50f;
                     }
 
                     float newGCost = currentG + stepCost;
@@ -560,8 +705,8 @@ namespace HommClone.World
 
         public List<Vector2Int> GetNeighbors(Vector2Int pos)
         {
-            List<Vector2Int> neighbors = new List<Vector2Int>(4);
-            for (int d = 0; d < 4; d++)
+            List<Vector2Int> neighbors = new List<Vector2Int>(8);
+            for (int d = 0; d < 8; d++)
             {
                 int nx = pos.x + NeighborDx[d];
                 int ny = pos.y + NeighborDy[d];
@@ -575,12 +720,22 @@ namespace HommClone.World
 
         public float CalculatePathMovementCost(List<Vector2Int> path)
         {
+            var gdm = GameDataManager.Instance;
+            HeroData heroData = gdm != null ? gdm.GetActiveHero() : null;
+            return CalculatePathMovementCost(path, heroData);
+        }
+
+        public float CalculatePathMovementCost(List<Vector2Int> path, HeroData heroData)
+        {
             if (path == null || path.Count <= 1) return 0f;
             float totalCost = 0f;
             for (int i = 1; i < path.Count; i++)
             {
-                WorldTile tile = GetTileAt(path[i]);
-                if (tile != null) totalCost += tile.MovementCost;
+                Vector2Int prev = path[i - 1];
+                Vector2Int cur = path[i];
+                if (!IsValidGridPosition(cur)) continue;
+                bool isDiag = IsStepDiagonal(prev, cur);
+                totalCost += GetStepMovementCost(heroData, GetTileType(cur), isDiag);
             }
             return totalCost;
         }

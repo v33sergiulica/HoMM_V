@@ -6,9 +6,12 @@ using HommClone.Towns;
 namespace HommClone.World
 {
     /// <summary>
-    /// Manages the Fog of War system for the adventure map.
-    /// Provides dynamic line-of-sight revelation for heroes, towns, and mines,
-    /// while hiding unexplored territory and concealed opponent heroes.
+    /// Manages incremental Fog of War for scalable World Maps (up to 176x176+):
+    /// - O(1) flat explored & visible grids
+    /// - Dirty-rect feathered bilinear Fog overlay texture updates
+    /// - Incremental dirty-chunk notifications to WorldTerrainVisuals
+    /// - Registry-backed entity visibility with state caching (zero per-step FindObjectsByType)
+    /// - Compact RLE/bitset serialization synced only on turn switch, battle transition, save, or unload
     /// </summary>
     public class WorldFogOfWarManager : MonoBehaviour
     {
@@ -24,31 +27,22 @@ namespace HommClone.World
         private bool[,] _p2Explored;
         private bool[] _p1ExploredFlat;
         private bool[] _p2ExploredFlat;
+        private bool[] _visibleFlat;
         private int _gridWidth = 25;
         private int _gridHeight = 25;
         private readonly HashSet<Vector2Int> _lastVisibleTiles = new HashSet<Vector2Int>();
 
+        // Entity visibility cache keyed by GameObject instance ID to avoid redundant GetComponentsInChildren sweeps
+        private readonly Dictionary<int, bool> _entityVisibilityCache = new Dictionary<int, bool>(256);
+
         public event System.Action OnFogOfWarRefreshed;
-
-        public TileFogState GetTileFogState(Vector2Int pos)
-        {
-            if (!enableFogOfWar) return TileFogState.Visible;
-            if (pos.x < 0 || pos.x >= _gridWidth || pos.y < 0 || pos.y >= _gridHeight) return TileFogState.Unexplored;
-            if (_lastVisibleTiles.Contains(pos)) return TileFogState.Visible;
-
-            bool[,] explored = GetExploredGrid(GetLocalPlayerIndex());
-            if (explored != null && explored.GetLength(0) == _gridWidth && explored.GetLength(1) == _gridHeight && explored[pos.x, pos.y])
-            {
-                return TileFogState.Explored;
-            }
-            return TileFogState.Unexplored;
-        }
+        public event System.Action<int, int, int, int> OnFogOfWarDirtyRect;
 
         // Feathered bilinear Fog of War overlay plane (worldY = +0.13f, zero parallax, no collider, no shadows)
         private const float FogPlaneWorldY = 0.13f;
         private const int FogBorderPaddingTiles = 4;
         private const int FogTexelsPerTile = 2;
-        private const float ExploredShroudAlpha = 0.0f; // Classic HoMM V: revealed terrain stays crystal clear; enemy heroes remain hidden unless Visible
+        private const float ExploredShroudAlpha = 0.0f;
 
         private GameObject _fogPlaneObj;
         private Mesh _fogMesh;
@@ -61,6 +55,11 @@ namespace HommClone.World
         private float[] _fogAlphaRaw;
         private float[] _fogAlphaTemp;
         private Color32[] _fogPixels;
+        private Color32[] _fogDirtyBlockScratch;
+
+        private WorldGridManager _cachedGrid;
+        private bool _hasPerformedInitialRefresh = false;
+        private int _lastPlayerIndex = -1;
 
         public bool EnableFogOfWar
         {
@@ -70,6 +69,25 @@ namespace HommClone.World
                 enableFogOfWar = value;
                 RefreshFogOfWar();
             }
+        }
+
+        public TileFogState GetTileFogState(Vector2Int pos)
+        {
+            if (!enableFogOfWar) return TileFogState.Visible;
+            if (pos.x < 0 || pos.x >= _gridWidth || pos.y < 0 || pos.y >= _gridHeight) return TileFogState.Unexplored;
+
+            int idx = pos.y * _gridWidth + pos.x;
+            if (_visibleFlat != null && (uint)idx < (uint)_visibleFlat.Length && _visibleFlat[idx])
+            {
+                return TileFogState.Visible;
+            }
+
+            bool[] exploredFlat = GetExploredFlatGrid(GetLocalPlayerIndex());
+            if (exploredFlat != null && (uint)idx < (uint)exploredFlat.Length && exploredFlat[idx])
+            {
+                return TileFogState.Explored;
+            }
+            return TileFogState.Unexplored;
         }
 
         private void Awake()
@@ -84,20 +102,18 @@ namespace HommClone.World
 
         private void OnDestroy()
         {
-            if (GameDataManager.Instance != null && _p1Explored != null && _p2Explored != null)
+            if (GameDataManager.Instance != null && _p1ExploredFlat != null && _p2ExploredFlat != null)
             {
                 GameDataManager.Instance.p1ExploredFog = GetExploredString(1);
                 GameDataManager.Instance.p2ExploredFog = GetExploredString(2);
             }
             CleanupFogOverlay();
+            _entityVisibilityCache.Clear();
             if (Instance == this)
             {
                 Instance = null;
             }
         }
-
-        private int _initialFrames = 0;
-        private int _lastPlayerIndex = -1;
 
         private void Start()
         {
@@ -113,7 +129,7 @@ namespace HommClone.World
                 return net.LocalPlayerIndex > 0 ? net.LocalPlayerIndex : 1;
             }
 
-            var gdm = GameDataManager.GetOrCreateInstance();
+            var gdm = GameDataManager.Instance ?? GameDataManager.GetOrCreateInstance();
             int active = gdm != null ? gdm.activePlayerIndex : 1;
             return active > 0 ? active : 1;
         }
@@ -121,10 +137,9 @@ namespace HommClone.World
         private void LateUpdate()
         {
             int localPlayer = GetLocalPlayerIndex();
-
-            if (_initialFrames < 10 || _lastPlayerIndex != localPlayer)
+            if (!_hasPerformedInitialRefresh || _lastPlayerIndex != localPlayer)
             {
-                _initialFrames++;
+                _hasPerformedInitialRefresh = true;
                 _lastPlayerIndex = localPlayer;
                 RefreshFogOfWar();
             }
@@ -149,9 +164,15 @@ namespace HommClone.World
             return Instance;
         }
 
+        private WorldGridManager ResolveGrid()
+        {
+            if (_cachedGrid == null) _cachedGrid = FindFirstObjectByType<WorldGridManager>();
+            return _cachedGrid;
+        }
+
         public void InitializeFogData()
         {
-            var grid = FindFirstObjectByType<WorldGridManager>();
+            var grid = ResolveGrid();
             if (grid != null)
             {
                 _gridWidth = grid.Width;
@@ -160,6 +181,7 @@ namespace HommClone.World
 
             bool allocated = false;
             int totalTiles = _gridWidth * _gridHeight;
+            if (totalTiles <= 0) return;
 
             if (_p1Explored == null || _p1Explored.GetLength(0) != _gridWidth || _p1Explored.GetLength(1) != _gridHeight ||
                 _p1ExploredFlat == null || _p1ExploredFlat.Length != totalTiles)
@@ -177,32 +199,42 @@ namespace HommClone.World
                 allocated = true;
             }
 
+            if (_visibleFlat == null || _visibleFlat.Length != totalTiles)
+            {
+                _visibleFlat = new bool[totalTiles];
+            }
+
             if (allocated)
             {
+                _entityVisibilityCache.Clear();
                 RestoreExploredFromGameData();
             }
         }
 
         public void ResetFogData()
         {
-            var grid = FindFirstObjectByType<WorldGridManager>();
+            var grid = ResolveGrid();
             if (grid != null)
             {
                 _gridWidth = grid.Width;
                 _gridHeight = grid.Height;
             }
 
-            int totalTiles = _gridWidth * _gridHeight;
+            int totalTiles = Mathf.Max(1, _gridWidth * _gridHeight);
             _p1Explored = new bool[_gridWidth, _gridHeight];
             _p2Explored = new bool[_gridWidth, _gridHeight];
             _p1ExploredFlat = new bool[totalTiles];
             _p2ExploredFlat = new bool[totalTiles];
+            _visibleFlat = new bool[totalTiles];
+            _lastVisibleTiles.Clear();
+            _entityVisibilityCache.Clear();
+            _hasPerformedInitialRefresh = false;
         }
 
         public void SyncExploredToGameData()
         {
             var gdm = GameDataManager.Instance;
-            if (gdm == null || _p1Explored == null || _p2Explored == null) return;
+            if (gdm == null || _p1ExploredFlat == null || _p2ExploredFlat == null) return;
             gdm.p1ExploredFog = GetExploredString(1);
             gdm.p2ExploredFog = GetExploredString(2);
         }
@@ -211,36 +243,13 @@ namespace HommClone.World
         {
             var gdm = GameDataManager.Instance;
             if (gdm == null) return;
-            int expectedLength = _gridWidth * _gridHeight;
-            if (!string.IsNullOrEmpty(gdm.p1ExploredFog) && gdm.p1ExploredFog.Length == expectedLength)
+            if (!string.IsNullOrEmpty(gdm.p1ExploredFog))
             {
-                ApplyExploredString(_p1Explored, _p1ExploredFlat, gdm.p1ExploredFog);
+                WorldMapBlueprint.DecodeFogExplored(gdm.p1ExploredFog, _p1Explored, _p1ExploredFlat, _gridWidth, _gridHeight);
             }
-            if (!string.IsNullOrEmpty(gdm.p2ExploredFog) && gdm.p2ExploredFog.Length == expectedLength)
+            if (!string.IsNullOrEmpty(gdm.p2ExploredFog))
             {
-                ApplyExploredString(_p2Explored, _p2ExploredFlat, gdm.p2ExploredFog);
-            }
-        }
-
-        private void ApplyExploredString(bool[,] grid, bool[] flatGrid, string data)
-        {
-            if (grid == null || string.IsNullOrEmpty(data)) return;
-            int idx = 0;
-            for (int x = 0; x < _gridWidth; x++)
-            {
-                for (int y = 0; y < _gridHeight; y++)
-                {
-                    if (idx < data.Length)
-                    {
-                        bool isExplored = (data[idx] == '1');
-                        grid[x, y] = isExplored;
-                        if (flatGrid != null)
-                        {
-                            flatGrid[y * _gridWidth + x] = isExplored;
-                        }
-                        idx++;
-                    }
-                }
+                WorldMapBlueprint.DecodeFogExplored(gdm.p2ExploredFog, _p2Explored, _p2ExploredFlat, _gridWidth, _gridHeight);
             }
         }
 
@@ -251,8 +260,8 @@ namespace HommClone.World
         public void RevealInitialVisionForAllPlayers()
         {
             InitializeFogData();
-            RevealVisionIntoExplored(1, _p1Explored);
-            RevealVisionIntoExplored(2, _p2Explored);
+            RevealVisionIntoExplored(1, _p1Explored, _p1ExploredFlat, markVisible: false, out _, out _, out _, out _);
+            RevealVisionIntoExplored(2, _p2Explored, _p2ExploredFlat, markVisible: false, out _, out _, out _, out _);
             SyncExploredToGameData();
         }
 
@@ -270,11 +279,6 @@ namespace HommClone.World
             return null;
         }
 
-        /// <summary>
-        /// Returns the active/local player's flat 1D explored grid (indexed by y * width + x)
-        /// for zero-allocation O(1) fog checks inside WorldGridManager.FindPath.
-        /// Returns null if Fog of War is disabled or not yet sized to match expectedWidth x expectedHeight.
-        /// </summary>
         public bool[] GetActiveExploredFlatGrid(int expectedWidth, int expectedHeight)
         {
             if (!enableFogOfWar || expectedWidth <= 0 || expectedHeight <= 0) return null;
@@ -293,42 +297,61 @@ namespace HommClone.World
             return (flat != null && flat.Length == expectedLen) ? flat : null;
         }
 
+        private int ComputeHeroSightRadius(WorldHero hero)
+        {
+            int sightRadius = baseHeroSightRadius;
+            var heroData = hero != null ? hero.Data : null;
+            if (heroData != null && heroData.secondarySkills != null)
+            {
+                for (int i = 0; i < heroData.secondarySkills.Count; i++)
+                {
+                    var s = heroData.secondarySkills[i];
+                    if (s != null && s.type == Heroes.SecondarySkillType.Logistics)
+                    {
+                        sightRadius += (int)s.rank + 1;
+                        break;
+                    }
+                }
+            }
+            if (heroData != null && heroData.HasScouting())
+            {
+                sightRadius += 2;
+            }
+            return sightRadius;
+        }
+
         private List<(Vector2Int pos, int radius)> GatherVisionSources(int playerIndex)
         {
-            List<(Vector2Int pos, int radius)> visionSources = new List<(Vector2Int, int)>();
+            List<(Vector2Int pos, int radius)> visionSources = new List<(Vector2Int, int)>(16);
             if (playerIndex != 1 && playerIndex != 2) return visionSources;
 
-            var heroes = FindObjectsByType<WorldHero>(FindObjectsSortMode.None);
-            foreach (var h in heroes)
+            var reg = WorldEntityRegistry.GetOrCreateInstance();
+            reg.EnsureSceneSyncedOnce();
+
+            var heroes = reg.Heroes;
+            for (int i = 0; i < heroes.Count; i++)
             {
+                var h = heroes[i];
                 if (h != null && h.PlayerIndex == playerIndex && h.gameObject.activeInHierarchy)
                 {
-                    int sightRadius = baseHeroSightRadius;
-                    var heroData = h.Data;
-                    if (heroData != null && heroData.secondarySkills != null)
-                    {
-                        var logistics = heroData.secondarySkills.Find(s => s != null && s.type == Heroes.SecondarySkillType.Logistics);
-                        if (logistics != null)
-                        {
-                            sightRadius += (int)logistics.rank + 1;
-                        }
-                    }
-                    visionSources.Add((h.GridPosition, sightRadius));
+                    visionSources.Add((h.GridPosition, ComputeHeroSightRadius(h)));
                 }
             }
 
-            var towns = FindObjectsByType<WorldTown>(FindObjectsSortMode.None);
-            foreach (var t in towns)
+            var towns = reg.Towns;
+            for (int i = 0; i < towns.Count; i++)
             {
+                var t = towns[i];
                 if (t != null && t.OwnerPlayerIndex == playerIndex && t.gameObject.activeInHierarchy)
                 {
                     visionSources.Add((t.GridPosition, townSightRadius));
                 }
             }
 
-            var mines = FindObjectsByType<WorldMine>(FindObjectsSortMode.None);
-            foreach (var m in mines)
+            var mines = reg.Mines;
+            for (int i = 0; i < mines.Count; i++)
             {
+                var m = mines[i];
                 if (m != null && m.OwnerPlayerIndex == playerIndex && m.gameObject.activeInHierarchy)
                 {
                     visionSources.Add((m.GridPosition, mineSightRadius));
@@ -338,368 +361,356 @@ namespace HommClone.World
             return visionSources;
         }
 
-        private HashSet<Vector2Int> RevealVisionIntoExplored(int playerIndex, bool[,] explored)
+        private bool RevealVisionIntoExplored(
+            int playerIndex,
+            bool[,] explored,
+            bool[] exploredFlat,
+            bool markVisible,
+            out int dirtyMinX,
+            out int dirtyMinY,
+            out int dirtyMaxX,
+            out int dirtyMaxY)
         {
-            HashSet<Vector2Int> visibleTiles = new HashSet<Vector2Int>();
-            if (explored == null) return visibleTiles;
+            dirtyMinX = int.MaxValue;
+            dirtyMinY = int.MaxValue;
+            dirtyMaxX = int.MinValue;
+            dirtyMaxY = int.MinValue;
 
-            bool[] exploredFlat = GetExploredFlatGrid(playerIndex);
-            var visionSources = GatherVisionSources(playerIndex);
-            foreach (var src in visionSources)
+            if (explored == null || exploredFlat == null) return false;
+
+            if (markVisible)
             {
-                int r = src.radius;
-                for (int dx = -r; dx <= r; dx++)
+                if (_visibleFlat != null) System.Array.Clear(_visibleFlat, 0, _visibleFlat.Length);
+                _lastVisibleTiles.Clear();
+            }
+
+            bool anyNewlyExplored = false;
+            var visionSources = GatherVisionSources(playerIndex);
+
+            for (int s = 0; s < visionSources.Count; s++)
+            {
+                Vector2Int origin = visionSources[s].pos;
+                int r = visionSources[s].radius;
+                int rSq = r * r;
+
+                int minX = Mathf.Max(0, origin.x - r);
+                int maxX = Mathf.Min(_gridWidth - 1, origin.x + r);
+                int minY = Mathf.Max(0, origin.y - r);
+                int maxY = Mathf.Min(_gridHeight - 1, origin.y + r);
+
+                for (int y = minY; y <= maxY; y++)
                 {
-                    for (int dy = -r; dy <= r; dy++)
+                    int dy = y - origin.y;
+                    int dySq = dy * dy;
+                    int rowOffset = y * _gridWidth;
+
+                    for (int x = minX; x <= maxX; x++)
                     {
-                        if (dx * dx + dy * dy <= r * r)
+                        int dx = x - origin.x;
+                        if (dx * dx + dySq > rSq) continue;
+
+                        int idx = rowOffset + x;
+                        if (markVisible)
                         {
-                            Vector2Int checkPos = new Vector2Int(src.pos.x + dx, src.pos.y + dy);
-                            if (checkPos.x >= 0 && checkPos.x < _gridWidth && checkPos.y >= 0 && checkPos.y < _gridHeight)
-                            {
-                                visibleTiles.Add(checkPos);
-                                explored[checkPos.x, checkPos.y] = true;
-                                if (exploredFlat != null)
-                                {
-                                    exploredFlat[checkPos.y * _gridWidth + checkPos.x] = true;
-                                }
-                            }
+                            _visibleFlat[idx] = true;
+                            _lastVisibleTiles.Add(new Vector2Int(x, y));
+                        }
+
+                        if (!exploredFlat[idx])
+                        {
+                            exploredFlat[idx] = true;
+                            explored[x, y] = true;
+                            anyNewlyExplored = true;
+                            if (x < dirtyMinX) dirtyMinX = x;
+                            if (y < dirtyMinY) dirtyMinY = y;
+                            if (x > dirtyMaxX) dirtyMaxX = x;
+                            if (y > dirtyMaxY) dirtyMaxY = y;
                         }
                     }
                 }
             }
 
-            return visibleTiles;
+            return anyNewlyExplored;
         }
 
         /// <summary>
-        /// Recalculates field of view and updates tile and entity visibility
-        /// for the local player.
+        /// Fast incremental Fog of War update invoked per hero step:
+        /// updates ONLY the newly revealed dirty rect in the fog texture, touched 16x16 terrain chunks,
+        /// minimap dirty rect, and changed entity visibility. Does NOT allocate fog strings on every step.
+        /// </summary>
+        public void RefreshFogOfWarIncremental(WorldHero movingHero)
+        {
+            var grid = ResolveGrid();
+            if (grid == null) return;
+
+            if (!enableFogOfWar)
+            {
+                return;
+            }
+
+            InitializeFogData();
+
+            int localPlayer = GetLocalPlayerIndex();
+            if (_lastPlayerIndex != localPlayer || _fogPlaneObj == null || _fogTexGridWidth != grid.Width || _fogTexGridHeight != grid.Height)
+            {
+                RefreshFogOfWar();
+                return;
+            }
+
+            bool[,] explored = GetExploredGrid(localPlayer);
+            bool[] exploredFlat = GetExploredFlatGrid(localPlayer);
+            if (explored == null || exploredFlat == null) return;
+
+            bool anyNewlyExplored = RevealVisionIntoExplored(
+                localPlayer,
+                explored,
+                exploredFlat,
+                markVisible: true,
+                out int dirtyMinX,
+                out int dirtyMinY,
+                out int dirtyMaxX,
+                out int dirtyMaxY
+            );
+
+            if (anyNewlyExplored)
+            {
+                UpdateFogOverlayTextureRect(grid, exploredFlat, dirtyMinX, dirtyMinY, dirtyMaxX, dirtyMaxY);
+                WorldTerrainVisuals.Instance?.MarkDirtyRect(dirtyMinX, dirtyMinY, dirtyMaxX, dirtyMaxY, exploredFlat, revealAll: false);
+                UpdateEntitiesVisibility(exploredFlat, localPlayer, forceAll: false);
+                OnFogOfWarDirtyRect?.Invoke(dirtyMinX, dirtyMinY, dirtyMaxX, dirtyMaxY);
+            }
+            else
+            {
+                // Even if no new tile was explored, enemy hero direct line-of-sight can change as our hero steps
+                UpdateOpponentHeroesVisibilityOnly(localPlayer);
+            }
+        }
+
+        /// <summary>
+        /// Full Fog of War recalculation used on scene start, turn switch, save load, or FoW toggle.
         /// </summary>
         public void RefreshFogOfWar()
         {
-            var grid = FindFirstObjectByType<WorldGridManager>();
+            var grid = ResolveGrid();
             if (grid == null) return;
 
             InitializeFogData();
 
             int localPlayer = GetLocalPlayerIndex();
             _lastPlayerIndex = localPlayer;
+            _hasPerformedInitialRefresh = true;
 
             bool[,] explored = GetExploredGrid(localPlayer);
-            if (explored == null) return;
+            bool[] exploredFlat = GetExploredFlatGrid(localPlayer);
+            if (explored == null || exploredFlat == null) return;
 
-            // If Fog of War is disabled, reveal entire map
             if (!enableFogOfWar)
             {
-                RevealAllMap(grid);
+                RevealAllMap();
                 return;
             }
 
-            // 1 & 2. Gather vision sources, mark directly visible tiles, and update explored status
-            HashSet<Vector2Int> visibleTiles = RevealVisionIntoExplored(localPlayer, explored);
-            _lastVisibleTiles.Clear();
-            foreach (var vt in visibleTiles) _lastVisibleTiles.Add(vt);
+            RevealVisionIntoExplored(localPlayer, explored, exploredFlat, markVisible: true, out _, out _, out _, out _);
 
-            // 3. Apply Fog state to all grid tiles
-            for (int x = 0; x < _gridWidth; x++)
-            {
-                for (int y = 0; y < _gridHeight; y++)
-                {
-                    Vector2Int pos = new Vector2Int(x, y);
-                    WorldTile tile = grid.GetTileAt(pos);
-                    if (tile != null)
-                    {
-                        if (visibleTiles.Contains(pos))
-                        {
-                            tile.SetFogState(TileFogState.Visible);
-                        }
-                        else if (explored[x, y])
-                        {
-                            tile.SetFogState(TileFogState.Explored);
-                        }
-                        else
-                        {
-                            tile.SetFogState(TileFogState.Unexplored);
-                        }
-                    }
-                }
-            }
-
-            // 4. Update feathered bilinear Fog of War overlay plane
-            UpdateFogOverlayTexture(grid, visibleTiles, explored);
-
-            // 5. Update visibility of Dynamic Map Objects & Obstacle Props
-            UpdateEntitiesVisibility(visibleTiles, explored, localPlayer);
-
-            // 6. Persist explored fog to GameDataManager across scene transitions
-            SyncExploredToGameData();
+            UpdateFogOverlayTextureRect(grid, exploredFlat, 0, 0, _gridWidth - 1, _gridHeight - 1);
+            WorldTerrainVisuals.Instance?.UpdateObstacleFogVisibilityFlat(exploredFlat, _gridWidth, _gridHeight);
+            UpdateEntitiesVisibility(exploredFlat, localPlayer, forceAll: true);
 
             OnFogOfWarRefreshed?.Invoke();
         }
 
-        /// <summary>
-        /// Updates ONLY a remote opponent hero's visibility under the local player's current line-of-sight
-        /// without revealing or mutating any local Fog of War tiles around the remote hero.
-        /// </summary>
         public void RefreshRemoteHeroVisibility(WorldHero remoteHero)
         {
             if (remoteHero == null) return;
 
             if (!enableFogOfWar)
             {
-                SetObjectRenderersEnabled(remoteHero.gameObject, true);
+                SetObjectRenderersEnabledCached(remoteHero.gameObject, true, force: false);
                 return;
             }
 
-            var net = Network.GameNetManager.Instance;
-            var gdm = GameDataManager.GetOrCreateInstance();
-            int localPlayer = (net != null && net.CurrentMode != Network.NetGameMode.Hotseat)
-                ? net.LocalPlayerIndex
-                : (gdm != null ? gdm.activePlayerIndex : 1);
-            if (localPlayer <= 0) localPlayer = 1;
-
+            int localPlayer = GetLocalPlayerIndex();
             if (remoteHero.PlayerIndex == localPlayer)
             {
-                SetObjectRenderersEnabled(remoteHero.gameObject, true);
+                SetObjectRenderersEnabledCached(remoteHero.gameObject, true, force: false);
                 return;
             }
 
             Vector2Int targetPos = remoteHero.GridPosition;
             bool isInLocalSight = false;
 
-            var heroes = FindObjectsByType<WorldHero>(FindObjectsSortMode.None);
-            foreach (var h in heroes)
+            var visionSources = GatherVisionSources(localPlayer);
+            for (int i = 0; i < visionSources.Count; i++)
             {
-                if (h == null || h.PlayerIndex != localPlayer || !h.gameObject.activeInHierarchy) continue;
-                int sightRadius = baseHeroSightRadius;
-                var heroData = h.Data;
-                if (heroData != null && heroData.secondarySkills != null)
-                {
-                    var logistics = heroData.secondarySkills.Find(s => s != null && s.type == Heroes.SecondarySkillType.Logistics);
-                    if (logistics != null)
-                    {
-                        sightRadius += (int)logistics.rank + 1;
-                    }
-                }
-
-                int dx = targetPos.x - h.GridPosition.x;
-                int dy = targetPos.y - h.GridPosition.y;
-                if (dx * dx + dy * dy <= sightRadius * sightRadius)
+                int dx = targetPos.x - visionSources[i].pos.x;
+                int dy = targetPos.y - visionSources[i].pos.y;
+                int r = visionSources[i].radius;
+                if (dx * dx + dy * dy <= r * r)
                 {
                     isInLocalSight = true;
                     break;
                 }
             }
 
-            if (!isInLocalSight)
-            {
-                var towns = FindObjectsByType<WorldTown>(FindObjectsSortMode.None);
-                foreach (var t in towns)
-                {
-                    if (t == null || t.OwnerPlayerIndex != localPlayer) continue;
-                    int dx = targetPos.x - t.GridPosition.x;
-                    int dy = targetPos.y - t.GridPosition.y;
-                    if (dx * dx + dy * dy <= townSightRadius * townSightRadius)
-                    {
-                        isInLocalSight = true;
-                        break;
-                    }
-                }
-            }
-
-            if (!isInLocalSight)
-            {
-                var mines = FindObjectsByType<WorldMine>(FindObjectsSortMode.None);
-                foreach (var m in mines)
-                {
-                    if (m == null || m.OwnerPlayerIndex != localPlayer) continue;
-                    int dx = targetPos.x - m.GridPosition.x;
-                    int dy = targetPos.y - m.GridPosition.y;
-                    if (dx * dx + dy * dy <= mineSightRadius * mineSightRadius)
-                    {
-                        isInLocalSight = true;
-                        break;
-                    }
-                }
-            }
-
-            SetObjectRenderersEnabled(remoteHero.gameObject, isInLocalSight);
+            SetObjectRenderersEnabledCached(remoteHero.gameObject, isInLocalSight, force: false);
         }
 
-        private void UpdateEntitiesVisibility(HashSet<Vector2Int> visibleTiles, bool[,] explored, int localPlayer)
+        private void UpdateOpponentHeroesVisibilityOnly(int localPlayer)
         {
-            // Opponent heroes: ONLY visible in direct line-of-sight (visibleTiles)
-            var heroes = FindObjectsByType<WorldHero>(FindObjectsSortMode.None);
-            foreach (var h in heroes)
+            var reg = WorldEntityRegistry.GetOrCreateInstance();
+            reg.EnsureSceneSyncedOnce();
+            var heroes = reg.Heroes;
+            for (int i = 0; i < heroes.Count; i++)
             {
-                if (h != null && h.PlayerIndex != localPlayer)
+                var h = heroes[i];
+                if (h == null) continue;
+                if (h.PlayerIndex != localPlayer)
                 {
-                    bool isVisible = visibleTiles.Contains(h.GridPosition);
-                    SetObjectRenderersEnabled(h.gameObject, isVisible);
-                }
-                else if (h != null && h.PlayerIndex == localPlayer)
-                {
-                    SetObjectRenderersEnabled(h.gameObject, true);
-                }
-            }
-
-            // Monster Stacks: Visible if explored or currently in sight
-            var monsters = FindObjectsByType<WorldMonsterStack>(FindObjectsSortMode.None);
-            foreach (var m in monsters)
-            {
-                if (m != null)
-                {
-                    bool isDiscovered = IsPosExplored(m.GridPosition, explored);
-                    SetObjectRenderersEnabled(m.gameObject, isDiscovered);
+                    bool isVis = IsPosVisibleFlat(h.GridPosition);
+                    SetObjectRenderersEnabledCached(h.gameObject, isVis, force: false);
                 }
             }
+        }
 
-            // Pickable Resources: Visible if explored
-            var pickables = FindObjectsByType<WorldResourcePickable>(FindObjectsSortMode.None);
-            foreach (var p in pickables)
+        private void UpdateEntitiesVisibility(bool[] exploredFlat, int localPlayer, bool forceAll)
+        {
+            var reg = WorldEntityRegistry.GetOrCreateInstance();
+            reg.EnsureSceneSyncedOnce();
+
+            // Opponent heroes: ONLY visible in direct line-of-sight
+            var heroes = reg.Heroes;
+            for (int i = 0; i < heroes.Count; i++)
             {
-                if (p != null)
-                {
-                    bool isDiscovered = IsPosExplored(p.GridPosition, explored);
-                    SetObjectRenderersEnabled(p.gameObject, isDiscovered);
-                }
+                var h = heroes[i];
+                if (h == null) continue;
+                bool visible = h.PlayerIndex == localPlayer || IsPosVisibleFlat(h.GridPosition);
+                SetObjectRenderersEnabledCached(h.gameObject, visible, forceAll);
             }
 
-            // Treasure Chests: Visible if explored
-            var chests = FindObjectsByType<WorldTreasureChest>(FindObjectsSortMode.None);
-            foreach (var c in chests)
+            var monsters = reg.Monsters;
+            for (int i = 0; i < monsters.Count; i++)
             {
-                if (c != null)
-                {
-                    bool isDiscovered = IsPosExplored(c.GridPosition, explored);
-                    SetObjectRenderersEnabled(c.gameObject, isDiscovered);
-                }
+                var m = monsters[i];
+                if (m != null) SetObjectRenderersEnabledCached(m.gameObject, IsPosExploredFlat(m.GridPosition, exploredFlat), forceAll);
             }
 
-            // Adventure Dwellings: Visible if explored
-            var dwellings = FindObjectsByType<WorldAdventureDwelling>(FindObjectsSortMode.None);
-            foreach (var d in dwellings)
+            var pickables = reg.Pickables;
+            for (int i = 0; i < pickables.Count; i++)
             {
-                if (d != null)
-                {
-                    bool isDiscovered = IsPosExplored(d.GridPosition, explored);
-                    SetObjectRenderersEnabled(d.gameObject, isDiscovered);
-                }
+                var p = pickables[i];
+                if (p != null) SetObjectRenderersEnabledCached(p.gameObject, IsPosExploredFlat(p.GridPosition, exploredFlat), forceAll);
             }
 
-            // Magic Shrines: Visible if explored
-            var shrines = FindObjectsByType<WorldSpellShrine>(FindObjectsSortMode.None);
-            foreach (var s in shrines)
+            var chests = reg.Chests;
+            for (int i = 0; i < chests.Count; i++)
             {
-                if (s != null)
-                {
-                    bool isDiscovered = IsPosExplored(s.GridPosition, explored);
-                    SetObjectRenderersEnabled(s.gameObject, isDiscovered);
-                }
+                var c = chests[i];
+                if (c != null) SetObjectRenderersEnabledCached(c.gameObject, IsPosExploredFlat(c.GridPosition, exploredFlat), forceAll);
             }
 
-            // Mines: Visible if explored or currently in direct sight
-            var mines = FindObjectsByType<WorldMine>(FindObjectsSortMode.None);
-            foreach (var m in mines)
+            var dwellings = reg.Dwellings;
+            for (int i = 0; i < dwellings.Count; i++)
             {
-                if (m != null)
-                {
-                    bool isDiscovered = IsPosExplored(m.GridPosition, explored);
-                    SetObjectRenderersEnabled(m.gameObject, isDiscovered);
-                }
+                var d = dwellings[i];
+                if (d != null) SetObjectRenderersEnabledCached(d.gameObject, IsPosExploredFlat(d.GridPosition, exploredFlat), forceAll);
             }
 
-            // Towns: Visible if explored, owned, or in direct sight
-            var towns = FindObjectsByType<WorldTown>(FindObjectsSortMode.None);
-            foreach (var t in towns)
+            var shrines = reg.Shrines;
+            for (int i = 0; i < shrines.Count; i++)
             {
+                var s = shrines[i];
+                if (s != null) SetObjectRenderersEnabledCached(s.gameObject, IsPosExploredFlat(s.GridPosition, exploredFlat), forceAll);
+            }
+
+            var mines = reg.Mines;
+            for (int i = 0; i < mines.Count; i++)
+            {
+                var m = mines[i];
+                if (m != null) SetObjectRenderersEnabledCached(m.gameObject, IsPosExploredFlat(m.GridPosition, exploredFlat), forceAll);
+            }
+
+            var towns = reg.Towns;
+            for (int i = 0; i < towns.Count; i++)
+            {
+                var t = towns[i];
                 if (t != null)
                 {
-                    bool isDiscovered = (t.OwnerPlayerIndex == localPlayer) || IsPosExplored(t.GridPosition, explored);
-                    SetObjectRenderersEnabled(t.gameObject, isDiscovered);
+                    bool isDiscovered = (t.OwnerPlayerIndex == localPlayer) || IsPosExploredFlat(t.GridPosition, exploredFlat);
+                    SetObjectRenderersEnabledCached(t.gameObject, isDiscovered, forceAll);
                 }
             }
-
-            // Stylized Terrain Obstacles (Trees & Boulders): Hidden when unexplored
-            WorldTerrainVisuals.Instance?.UpdateObstacleFogVisibility(explored, _gridWidth, _gridHeight);
         }
 
-        private bool IsPosExplored(Vector2Int pos, bool[,] explored)
+        private bool IsPosVisibleFlat(Vector2Int pos)
         {
-            if (pos.x >= 0 && pos.x < _gridWidth && pos.y >= 0 && pos.y < _gridHeight)
-            {
-                return explored[pos.x, pos.y];
-            }
-            return false;
+            if (_visibleFlat == null || pos.x < 0 || pos.x >= _gridWidth || pos.y < 0 || pos.y >= _gridHeight) return false;
+            return _visibleFlat[pos.y * _gridWidth + pos.x];
         }
 
-        private void SetObjectRenderersEnabled(GameObject obj, bool enabled)
+        private bool IsPosExploredFlat(Vector2Int pos, bool[] exploredFlat)
+        {
+            if (exploredFlat == null || pos.x < 0 || pos.x >= _gridWidth || pos.y < 0 || pos.y >= _gridHeight) return false;
+            return exploredFlat[pos.y * _gridWidth + pos.x];
+        }
+
+        private void SetObjectRenderersEnabledCached(GameObject obj, bool enabled, bool force)
         {
             if (obj == null) return;
-            var renderers = obj.GetComponentsInChildren<Renderer>(true);
-            foreach (var r in renderers)
+            int id = obj.GetInstanceID();
+            if (!force && _entityVisibilityCache.TryGetValue(id, out bool prev) && prev == enabled)
             {
-                if (r != null) r.enabled = enabled;
+                return;
+            }
+            _entityVisibilityCache[id] = enabled;
+
+            var renderers = obj.GetComponentsInChildren<Renderer>(true);
+            for (int i = 0; i < renderers.Length; i++)
+            {
+                if (renderers[i] != null) renderers[i].enabled = enabled;
             }
             var colliders = obj.GetComponentsInChildren<Collider>(true);
-            foreach (var col in colliders)
+            for (int i = 0; i < colliders.Length; i++)
             {
-                if (col != null) col.enabled = enabled;
+                if (colliders[i] != null) colliders[i].enabled = enabled;
             }
             var canvases = obj.GetComponentsInChildren<Canvas>(true);
-            foreach (var canvas in canvases)
+            for (int i = 0; i < canvases.Length; i++)
             {
-                if (canvas != null) canvas.enabled = enabled;
+                if (canvases[i] != null) canvases[i].enabled = enabled;
             }
         }
 
-        private void RevealAllMap(WorldGridManager grid)
+        private void RevealAllMap()
         {
-            for (int x = 0; x < _gridWidth; x++)
-            {
-                for (int y = 0; y < _gridHeight; y++)
-                {
-                    var tile = grid.GetTileAt(new Vector2Int(x, y));
-                    if (tile != null) tile.SetFogState(TileFogState.Visible);
-                }
-            }
-
             if (_fogPlaneRenderer != null)
             {
                 _fogPlaneRenderer.enabled = false;
             }
 
-            // Show all gameplay entities & terrain props without touching hidden base tile cube renderers
-            foreach (var h in FindObjectsByType<WorldHero>(FindObjectsSortMode.None))
-                if (h != null) SetObjectRenderersEnabled(h.gameObject, true);
-            foreach (var m in FindObjectsByType<WorldMonsterStack>(FindObjectsSortMode.None))
-                if (m != null) SetObjectRenderersEnabled(m.gameObject, true);
-            foreach (var p in FindObjectsByType<WorldResourcePickable>(FindObjectsSortMode.None))
-                if (p != null) SetObjectRenderersEnabled(p.gameObject, true);
-            foreach (var c in FindObjectsByType<WorldTreasureChest>(FindObjectsSortMode.None))
-                if (c != null) SetObjectRenderersEnabled(c.gameObject, true);
-            foreach (var d in FindObjectsByType<WorldAdventureDwelling>(FindObjectsSortMode.None))
-                if (d != null) SetObjectRenderersEnabled(d.gameObject, true);
-            foreach (var s in FindObjectsByType<WorldSpellShrine>(FindObjectsSortMode.None))
-                if (s != null) SetObjectRenderersEnabled(s.gameObject, true);
-            foreach (var mine in FindObjectsByType<WorldMine>(FindObjectsSortMode.None))
-                if (mine != null) SetObjectRenderersEnabled(mine.gameObject, true);
-            foreach (var t in FindObjectsByType<WorldTown>(FindObjectsSortMode.None))
-                if (t != null) SetObjectRenderersEnabled(t.gameObject, true);
+            var reg = WorldEntityRegistry.GetOrCreateInstance();
+            reg.EnsureSceneSyncedOnce();
+
+            for (int i = 0; i < reg.Heroes.Count; i++) if (reg.Heroes[i] != null) SetObjectRenderersEnabledCached(reg.Heroes[i].gameObject, true, force: true);
+            for (int i = 0; i < reg.Monsters.Count; i++) if (reg.Monsters[i] != null) SetObjectRenderersEnabledCached(reg.Monsters[i].gameObject, true, force: true);
+            for (int i = 0; i < reg.Pickables.Count; i++) if (reg.Pickables[i] != null) SetObjectRenderersEnabledCached(reg.Pickables[i].gameObject, true, force: true);
+            for (int i = 0; i < reg.Chests.Count; i++) if (reg.Chests[i] != null) SetObjectRenderersEnabledCached(reg.Chests[i].gameObject, true, force: true);
+            for (int i = 0; i < reg.Dwellings.Count; i++) if (reg.Dwellings[i] != null) SetObjectRenderersEnabledCached(reg.Dwellings[i].gameObject, true, force: true);
+            for (int i = 0; i < reg.Shrines.Count; i++) if (reg.Shrines[i] != null) SetObjectRenderersEnabledCached(reg.Shrines[i].gameObject, true, force: true);
+            for (int i = 0; i < reg.Mines.Count; i++) if (reg.Mines[i] != null) SetObjectRenderersEnabledCached(reg.Mines[i].gameObject, true, force: true);
+            for (int i = 0; i < reg.Towns.Count; i++) if (reg.Towns[i] != null) SetObjectRenderersEnabledCached(reg.Towns[i].gameObject, true, force: true);
 
             WorldTerrainVisuals.Instance?.RevealAllObstacles();
             OnFogOfWarRefreshed?.Invoke();
         }
 
-        #region Feathered Bilinear Fog Overlay
-        private void EnsureFogOverlay(WorldGridManager grid)
+        #region Feathered Bilinear Fog Overlay (Dirty-Rect Partial Updates)
+        private bool EnsureFogOverlay(WorldGridManager grid)
         {
-            if (grid == null) return;
+            if (grid == null) return false;
             int w = grid.Width;
             int h = grid.Height;
             float tileSize = grid.TileSize;
-            if (w <= 0 || h <= 0 || tileSize <= 0f) return;
+            if (w <= 0 || h <= 0 || tileSize <= 0f) return false;
 
             if (_fogPlaneObj != null
                 && _fogTexture != null
@@ -708,7 +719,7 @@ namespace HommClone.World
                 && _fogTexGridHeight == h
                 && Mathf.Approximately(_fogPlaneTileSize, tileSize))
             {
-                return;
+                return false;
             }
 
             CleanupFogOverlay();
@@ -731,6 +742,13 @@ namespace HommClone.World
             _fogAlphaTemp = new float[paddedW * paddedH];
             _fogPixels = new Color32[paddedW * paddedH];
 
+            for (int i = 0; i < _fogAlphaRaw.Length; i++)
+            {
+                _fogAlphaRaw[i] = 1.0f;
+                _fogAlphaTemp[i] = 1.0f;
+                _fogPixels[i] = new Color32(6, 6, 8, 255);
+            }
+
             _fogMaterial = MaterialUtils.CreateURPTransparentUnlitMaterial(
                 "Mat_WorldFogOfWar_Overlay",
                 Color.white,
@@ -743,10 +761,7 @@ namespace HommClone.World
             float minZ = (-0.5f - FogBorderPaddingTiles) * tileSize;
             float maxZ = (h - 0.5f + FogBorderPaddingTiles) * tileSize;
 
-            _fogMesh = new Mesh
-            {
-                name = "Mesh_WorldFogOfWar_Overlay"
-            };
+            _fogMesh = new Mesh { name = "Mesh_WorldFogOfWar_Overlay" };
             _fogMesh.vertices = new Vector3[]
             {
                 new Vector3(minX, FogPlaneWorldY, minZ),
@@ -754,10 +769,7 @@ namespace HommClone.World
                 new Vector3(maxX, FogPlaneWorldY, maxZ),
                 new Vector3(maxX, FogPlaneWorldY, minZ)
             };
-            _fogMesh.normals = new Vector3[]
-            {
-                Vector3.up, Vector3.up, Vector3.up, Vector3.up
-            };
+            _fogMesh.normals = new Vector3[] { Vector3.up, Vector3.up, Vector3.up, Vector3.up };
             _fogMesh.uv = new Vector2[]
             {
                 new Vector2(0f, 0f),
@@ -778,11 +790,12 @@ namespace HommClone.World
             _fogPlaneRenderer.sharedMaterial = _fogMaterial;
             _fogPlaneRenderer.shadowCastingMode = ShadowCastingMode.Off;
             _fogPlaneRenderer.receiveShadows = false;
+            return true;
         }
 
-        private void UpdateFogOverlayTexture(WorldGridManager grid, HashSet<Vector2Int> visibleTiles, bool[,] explored)
+        private void UpdateFogOverlayTextureRect(WorldGridManager grid, bool[] exploredFlat, int dirtyMinX, int dirtyMinY, int dirtyMaxX, int dirtyMaxY)
         {
-            EnsureFogOverlay(grid);
+            bool newlyAllocated = EnsureFogOverlay(grid);
             if (_fogTexture == null || _fogPixels == null || _fogPlaneRenderer == null) return;
 
             _fogPlaneRenderer.enabled = true;
@@ -791,98 +804,158 @@ namespace HommClone.World
             int texH = _fogTexture.height;
             int padTexels = FogBorderPaddingTiles * FogTexelsPerTile;
 
-            // Fill entire padded canvas with solid black fog (alpha = 1.0)
-            for (int i = 0; i < _fogAlphaRaw.Length; i++)
+            bool isFullUpdate = newlyAllocated ||
+                                (dirtyMinX <= 0 && dirtyMinY <= 0 && dirtyMaxX >= _gridWidth - 1 && dirtyMaxY >= _gridHeight - 1);
+
+            if (isFullUpdate)
             {
-                _fogAlphaRaw[i] = 1.0f;
+                dirtyMinX = 0;
+                dirtyMinY = 0;
+                dirtyMaxX = _gridWidth - 1;
+                dirtyMaxY = _gridHeight - 1;
+                for (int i = 0; i < _fogAlphaRaw.Length; i++) _fogAlphaRaw[i] = 1.0f;
+            }
+            else
+            {
+                dirtyMinX = Mathf.Clamp(dirtyMinX, 0, _gridWidth - 1);
+                dirtyMinY = Mathf.Clamp(dirtyMinY, 0, _gridHeight - 1);
+                dirtyMaxX = Mathf.Clamp(dirtyMaxX, 0, _gridWidth - 1);
+                dirtyMaxY = Mathf.Clamp(dirtyMaxY, 0, _gridHeight - 1);
             }
 
-            // Stamp interior tile visibility into the 2x2 sub-texels per tile
-            for (int x = 0; x < _gridWidth; x++)
+            // Stamp dirty tile region into 2x2 sub-texels
+            for (int y = dirtyMinY; y <= dirtyMaxY; y++)
             {
-                int baseTx = padTexels + x * FogTexelsPerTile;
-                for (int y = 0; y < _gridHeight; y++)
+                int gridRow = y * _gridWidth;
+                int baseTy = padTexels + y * FogTexelsPerTile;
+                for (int x = dirtyMinX; x <= dirtyMaxX; x++)
                 {
-                    Vector2Int pos = new Vector2Int(x, y);
-                    float alpha;
-                    if (visibleTiles != null && visibleTiles.Contains(pos))
-                    {
-                        alpha = 0.0f;
-                    }
-                    else if (explored != null && explored[x, y])
-                    {
-                        alpha = ExploredShroudAlpha;
-                    }
-                    else
-                    {
-                        alpha = 1.0f;
-                    }
-
-                    int baseTy = padTexels + y * FogTexelsPerTile;
+                    float alpha = (exploredFlat != null && exploredFlat[gridRow + x]) ? ExploredShroudAlpha : 1.0f;
+                    int baseTx = padTexels + x * FogTexelsPerTile;
                     for (int oy = 0; oy < FogTexelsPerTile; oy++)
                     {
-                        int rowOffset = (baseTy + oy) * texW;
+                        int rowOffset = (baseTy + oy) * texW + baseTx;
                         for (int ox = 0; ox < FogTexelsPerTile; ox++)
                         {
-                            _fogAlphaRaw[rowOffset + baseTx + ox] = alpha;
+                            _fogAlphaRaw[rowOffset + ox] = alpha;
                         }
                     }
                 }
             }
 
-            // Separable 1-pass feather blur [0.25, 0.50, 0.25] for soft organic HoMM V fog edges
-            // Horizontal pass -> _fogAlphaTemp
-            for (int ty = 0; ty < texH; ty++)
+            // Separable 1-pass feather blur [0.25, 0.50, 0.25] ONLY across dirty texel rect (+2 texel blur halo)
+            int txMin = isFullUpdate ? 0 : Mathf.Max(0, padTexels + dirtyMinX * FogTexelsPerTile - 2);
+            int txMax = isFullUpdate ? texW - 1 : Mathf.Min(texW - 1, padTexels + (dirtyMaxX + 1) * FogTexelsPerTile + 1);
+            int tyMin = isFullUpdate ? 0 : Mathf.Max(0, padTexels + dirtyMinY * FogTexelsPerTile - 2);
+            int tyMax = isFullUpdate ? texH - 1 : Mathf.Min(texH - 1, padTexels + (dirtyMaxY + 1) * FogTexelsPerTile + 1);
+
+            int hTyMin = Mathf.Max(0, tyMin - 1);
+            int hTyMax = Mathf.Min(texH - 1, tyMax + 1);
+
+            for (int ty = hTyMin; ty <= hTyMax; ty++)
             {
                 int row = ty * texW;
-                _fogAlphaTemp[row] = 1.0f;
-                _fogAlphaTemp[row + texW - 1] = 1.0f;
-                for (int tx = 1; tx < texW - 1; tx++)
+                for (int tx = txMin; tx <= txMax; tx++)
                 {
-                    _fogAlphaTemp[row + tx] =
-                        _fogAlphaRaw[row + tx - 1] * 0.25f +
-                        _fogAlphaRaw[row + tx] * 0.50f +
-                        _fogAlphaRaw[row + tx + 1] * 0.25f;
+                    if (tx == 0 || tx == texW - 1)
+                    {
+                        _fogAlphaTemp[row + tx] = 1.0f;
+                    }
+                    else
+                    {
+                        _fogAlphaTemp[row + tx] =
+                            _fogAlphaRaw[row + tx - 1] * 0.25f +
+                            _fogAlphaRaw[row + tx] * 0.50f +
+                            _fogAlphaRaw[row + tx + 1] * 0.25f;
+                    }
                 }
             }
 
-            // Vertical pass + pack RGBA32 (#060608 obsidian RGB + feathered alpha)
             const byte fogR = 6;
             const byte fogG = 6;
             const byte fogB = 8;
 
-            for (int ty = 0; ty < texH; ty++)
+            if (isFullUpdate)
             {
-                int row = ty * texW;
-                bool isOuterY = ty == 0 || ty == texH - 1;
-                for (int tx = 0; tx < texW; tx++)
+                for (int ty = 0; ty < texH; ty++)
                 {
-                    float smoothedAlpha;
-                    if (isOuterY || tx == 0 || tx == texW - 1)
+                    int row = ty * texW;
+                    bool isOuterY = ty == 0 || ty == texH - 1;
+                    for (int tx = 0; tx < texW; tx++)
                     {
-                        smoothedAlpha = 1.0f;
-                    }
-                    else
-                    {
-                        smoothedAlpha =
-                            _fogAlphaTemp[(ty - 1) * texW + tx] * 0.25f +
-                            _fogAlphaTemp[row + tx] * 0.50f +
-                            _fogAlphaTemp[(ty + 1) * texW + tx] * 0.25f;
-                    }
+                        float smoothedAlpha;
+                        if (isOuterY || tx == 0 || tx == texW - 1)
+                        {
+                            smoothedAlpha = 1.0f;
+                        }
+                        else
+                        {
+                            smoothedAlpha =
+                                _fogAlphaTemp[(ty - 1) * texW + tx] * 0.25f +
+                                _fogAlphaTemp[row + tx] * 0.50f +
+                                _fogAlphaTemp[(ty + 1) * texW + tx] * 0.25f;
+                        }
 
-                    // Keep outer perimeter margin firmly black so map borders melt smoothly into #060608 void
-                    if (tx < padTexels - 1 || tx >= texW - padTexels + 1 || ty < padTexels - 1 || ty >= texH - padTexels + 1)
-                    {
-                        smoothedAlpha = 1.0f;
-                    }
+                        if (tx < padTexels - 1 || tx >= texW - padTexels + 1 || ty < padTexels - 1 || ty >= texH - padTexels + 1)
+                        {
+                            smoothedAlpha = 1.0f;
+                        }
 
-                    byte a = (byte)Mathf.Clamp(Mathf.RoundToInt(smoothedAlpha * 255f), 0, 255);
-                    _fogPixels[row + tx] = new Color32(fogR, fogG, fogB, a);
+                        byte a = (byte)Mathf.Clamp(Mathf.RoundToInt(smoothedAlpha * 255f), 0, 255);
+                        _fogPixels[row + tx] = new Color32(fogR, fogG, fogB, a);
+                    }
                 }
-            }
 
-            _fogTexture.SetPixels32(_fogPixels);
-            _fogTexture.Apply(updateMipmaps: false, makeNoLongerReadable: false);
+                _fogTexture.SetPixels32(_fogPixels);
+                _fogTexture.Apply(updateMipmaps: false, makeNoLongerReadable: false);
+            }
+            else
+            {
+                int blockW = txMax - txMin + 1;
+                int blockH = tyMax - tyMin + 1;
+                int blockLen = blockW * blockH;
+                if (_fogDirtyBlockScratch == null || _fogDirtyBlockScratch.Length != blockLen)
+                {
+                    _fogDirtyBlockScratch = new Color32[blockLen];
+                }
+
+                for (int by = 0; by < blockH; by++)
+                {
+                    int ty = tyMin + by;
+                    int row = ty * texW;
+                    int outRow = by * blockW;
+                    bool isOuterY = ty == 0 || ty == texH - 1;
+                    for (int bx = 0; bx < blockW; bx++)
+                    {
+                        int tx = txMin + bx;
+                        float smoothedAlpha;
+                        if (isOuterY || tx == 0 || tx == texW - 1)
+                        {
+                            smoothedAlpha = 1.0f;
+                        }
+                        else
+                        {
+                            smoothedAlpha =
+                                _fogAlphaTemp[(ty - 1) * texW + tx] * 0.25f +
+                                _fogAlphaTemp[row + tx] * 0.50f +
+                                _fogAlphaTemp[(ty + 1) * texW + tx] * 0.25f;
+                        }
+
+                        if (tx < padTexels - 1 || tx >= texW - padTexels + 1 || ty < padTexels - 1 || ty >= texH - padTexels + 1)
+                        {
+                            smoothedAlpha = 1.0f;
+                        }
+
+                        byte a = (byte)Mathf.Clamp(Mathf.RoundToInt(smoothedAlpha * 255f), 0, 255);
+                        Color32 pxCol = new Color32(fogR, fogG, fogB, a);
+                        _fogPixels[row + tx] = pxCol;
+                        _fogDirtyBlockScratch[outRow + bx] = pxCol;
+                    }
+                }
+
+                _fogTexture.SetPixels32(txMin, tyMin, blockW, blockH, _fogDirtyBlockScratch);
+                _fogTexture.Apply(updateMipmaps: false, makeNoLongerReadable: false);
+            }
         }
 
         private void CleanupFogOverlay()
@@ -918,31 +991,26 @@ namespace HommClone.World
             _fogAlphaRaw = null;
             _fogAlphaTemp = null;
             _fogPixels = null;
+            _fogDirtyBlockScratch = null;
         }
         #endregion
 
         public string GetExploredString(int playerIndex)
         {
-            bool[,] grid = GetExploredGrid(playerIndex);
-            if (grid == null) return "";
-            var sb = new System.Text.StringBuilder(_gridWidth * _gridHeight);
-            for (int x = 0; x < _gridWidth; x++)
-            {
-                for (int y = 0; y < _gridHeight; y++)
-                {
-                    sb.Append(grid[x, y] ? '1' : '0');
-                }
-            }
-            return sb.ToString();
+            bool[] flat = GetExploredFlatGrid(playerIndex);
+            if (flat == null || _gridWidth <= 0 || _gridHeight <= 0) return "";
+            return WorldMapBlueprint.EncodeFogExplored(flat, _gridWidth, _gridHeight);
         }
 
         public void LoadExploredString(int playerIndex, string data)
         {
             if (string.IsNullOrEmpty(data)) return;
             InitializeFogData();
-            bool[,] grid = GetExploredGrid(playerIndex);
-            if (grid == null) return;
-            ApplyExploredString(grid, GetExploredFlatGrid(playerIndex), data);
+            bool[,] grid2D = GetExploredGrid(playerIndex);
+            bool[] flat = GetExploredFlatGrid(playerIndex);
+            if (grid2D == null || flat == null) return;
+
+            WorldMapBlueprint.DecodeFogExplored(data, grid2D, flat, _gridWidth, _gridHeight);
             SyncExploredToGameData();
             RefreshFogOfWar();
         }
