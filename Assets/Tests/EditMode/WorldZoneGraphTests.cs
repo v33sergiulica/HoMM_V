@@ -454,9 +454,17 @@ namespace HommClone.Tests.EditMode
             float townDist = Vector2.Distance(new Vector2(p1Town.X, p1Town.Y), new Vector2(p2Town.X, p2Town.Y));
             Assert.GreaterOrEqual(townDist, sizeTier * 0.65f, "Town separation distance is too small.");
 
-            float starterMaxDist = sizeTier * 0.35f;
+            // Verify BOTH P1 Homeland (zoneId == 1) and P2 Homeland (zoneId == 2) independently have starter Sawmill + Ore Pit + symmetric economy
+            int w = bp.Width;
+            byte p1ZoneId = bp.Zones[p1Town.Y * w + p1Town.X];
+            byte p2ZoneId = bp.Zones[p2Town.Y * w + p2Town.X];
+            Assert.AreEqual(1, p1ZoneId, "P1 Town must reside in Zone 1.");
+            Assert.AreEqual(2, p2ZoneId, "P2 Town must reside in Zone 2.");
+
+            float starterMaxDist = Mathf.Max(18f, sizeTier * 0.25f);
             bool p1Wood = false, p1Ore = false, p2Wood = false, p2Ore = false;
             bool hasGemsMine = false, hasGoldMine = false;
+            int p1Chests = 0, p2Chests = 0, p1Dwellings = 0, p2Dwellings = 0, p1Shrines = 0, p2Shrines = 0;
 
             for (int i = 0; i < mines.Count; i++)
             {
@@ -464,21 +472,58 @@ namespace HommClone.Tests.EditMode
                 if (m.ResourceType == ResGems) hasGemsMine = true;
                 if (m.ResourceType == ResGold) hasGoldMine = true;
 
-                float d1 = Vector2.Distance(new Vector2(m.X, m.Y), new Vector2(p1Town.X, p1Town.Y));
-                float d2 = Vector2.Distance(new Vector2(m.X, m.Y), new Vector2(p2Town.X, p2Town.Y));
+                byte mZone = bp.Zones[m.Y * w + m.X];
+                float d1 = Vector2.Distance(new Vector2(m.X, m.Y), new Vector2(bp.P1SpawnX, bp.P1SpawnY));
+                float d2 = Vector2.Distance(new Vector2(m.X, m.Y), new Vector2(bp.P2SpawnX, bp.P2SpawnY));
 
-                if (m.ResourceType == ResWood && d1 <= starterMaxDist) p1Wood = true;
-                if (m.ResourceType == ResOre && d1 <= starterMaxDist) p1Ore = true;
-                if (m.ResourceType == ResWood && d2 <= starterMaxDist) p2Wood = true;
-                if (m.ResourceType == ResOre && d2 <= starterMaxDist) p2Ore = true;
+                if (m.ResourceType == ResWood && mZone == p1ZoneId && d1 <= starterMaxDist) p1Wood = true;
+                if (m.ResourceType == ResOre && mZone == p1ZoneId && d1 <= starterMaxDist) p1Ore = true;
+                if (m.ResourceType == ResWood && mZone == p2ZoneId && d2 <= starterMaxDist) p2Wood = true;
+                if (m.ResourceType == ResOre && mZone == p2ZoneId && d2 <= starterMaxDist) p2Ore = true;
             }
 
-            Assert.IsTrue(p1Wood, "Player 1 missing starter Sawmill near home Town.");
-            Assert.IsTrue(p1Ore, "Player 1 missing starter Ore Pit near home Town.");
-            Assert.IsTrue(p2Wood, "Player 2 missing starter Sawmill near home Town.");
-            Assert.IsTrue(p2Ore, "Player 2 missing starter Ore Pit near home Town.");
+            for (int i = 0; i < bp.Entities.Count; i++)
+            {
+                EntitySnapshot e = bp.Entities[i];
+                byte ez = bp.Zones[e.Y * w + e.X];
+                if (e.Kind == KindTreasureChest)
+                {
+                    if (ez == p1ZoneId) p1Chests++;
+                    else if (ez == p2ZoneId) p2Chests++;
+                }
+                else if (e.Kind == KindAdventureDwelling)
+                {
+                    if (ez == p1ZoneId) p1Dwellings++;
+                    else if (ez == p2ZoneId) p2Dwellings++;
+                }
+                else if (e.Kind == KindSpellShrine)
+                {
+                    if (ez == p1ZoneId) p1Shrines++;
+                    else if (ez == p2ZoneId) p2Shrines++;
+                }
+            }
+
+            Assert.IsTrue(p1Wood, "Player 1 Homeland missing starter Sawmill within homeland distance.");
+            Assert.IsTrue(p1Ore, "Player 1 Homeland missing starter Ore Pit within homeland distance.");
+            Assert.IsTrue(p2Wood, "Player 2 Homeland missing starter Sawmill within homeland distance.");
+            Assert.IsTrue(p2Ore, "Player 2 Homeland missing starter Ore Pit within homeland distance.");
+            Assert.GreaterOrEqual(p1Chests, 2, "Player 1 Homeland missing starter treasure alcoves.");
+            Assert.AreEqual(p1Chests, p2Chests, "P1 and P2 Homelands must have equal starter treasure chest counts.");
+            Assert.GreaterOrEqual(p1Dwellings, 1, "Player 1 Homeland missing Tier 1-2 Dwelling.");
+            Assert.AreEqual(p1Dwellings, p2Dwellings, "P1 and P2 Homelands must have equal Dwelling counts.");
+            Assert.GreaterOrEqual(p1Shrines, 1, "Player 1 Homeland missing Spell Shrine.");
+            Assert.AreEqual(p1Shrines, p2Shrines, "P1 and P2 Homelands must have equal Shrine counts.");
             Assert.IsTrue(hasGemsMine, "Map missing rare Gems mine.");
             Assert.IsTrue(hasGoldMine, "Map missing Gold mine.");
+
+            int mountainTiles = 0;
+            for (int i = 0; i < bp.Terrain.Length; i++)
+            {
+                if (bp.Terrain[i] == TileMountain) mountainTiles++;
+            }
+            float obstacleRatio = mountainTiles / (float)bp.Terrain.Length;
+            Assert.GreaterOrEqual(obstacleRatio, 0.25f, "Interior groves + borders obstacle ratio too low: " + obstacleRatio);
+            Assert.LessOrEqual(obstacleRatio, 0.45f, "Interior groves + borders obstacle ratio too high: " + obstacleRatio);
         }
 
         [TestCase(SizeTiny, TemplateBorderedLands, 1401)]

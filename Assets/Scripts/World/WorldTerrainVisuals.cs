@@ -23,6 +23,8 @@ namespace HommClone.World
         private int _chunkCountY;
 
         private WorldTileType[] _cachedTileTypes;
+        private byte[] _cachedZoneIds;
+        private byte _centralZoneId;
         private int _mapWidth;
         private int _mapHeight;
         private float _tileSize;
@@ -117,14 +119,18 @@ namespace HommClone.World
 
             int totalTiles = width * height;
             _cachedTileTypes = new WorldTileType[totalTiles];
+            _cachedZoneIds = new byte[totalTiles];
             for (int y = 0; y < height; y++)
             {
                 int rowOffset = y * width;
                 for (int x = 0; x < width; x++)
                 {
-                    _cachedTileTypes[rowOffset + x] = gridManager.GetTileType(x, y);
+                    int idx = rowOffset + x;
+                    _cachedTileTypes[idx] = gridManager.GetTileType(x, y);
+                    _cachedZoneIds[idx] = gridManager.GetZoneId(x, y);
                 }
             }
+            _centralZoneId = DetectCentralZoneId(_cachedZoneIds, width, height);
 
             // Hide any legacy per-tile renderers if present in Editor/fallback scenes
             WorldTile[] legacyTiles = gridManager.GetComponentsInChildren<WorldTile>(true);
@@ -188,6 +194,8 @@ namespace HommClone.World
             _chunkCountX = 0;
             _chunkCountY = 0;
             _cachedTileTypes = null;
+            _cachedZoneIds = null;
+            _centralZoneId = 0;
             _mapWidth = 0;
             _mapHeight = 0;
 
@@ -266,10 +274,46 @@ namespace HommClone.World
                         _broadleafGeom,
                         _boulderAGeom,
                         _boulderBGeom,
-                        _sharedObstacleMaterials
+                        _sharedObstacleMaterials,
+                        _cachedZoneIds,
+                        _centralZoneId
                     );
                 }
             }
+        }
+
+        private static byte DetectCentralZoneId(byte[] zoneIds, int width, int height)
+        {
+            if (zoneIds == null || zoneIds.Length < width * height || width <= 0 || height <= 0) return 0;
+
+            int midX = width / 2;
+            int midY = height / 2;
+            int minX = Mathf.Max(0, midX - 3);
+            int maxX = Mathf.Min(width - 1, midX + 3);
+            int minY = Mathf.Max(0, midY - 3);
+            int maxY = Mathf.Min(height - 1, midY + 3);
+
+            int[] counts = new int[256];
+            byte bestId = 0;
+            int bestCount = 0;
+
+            for (int y = minY; y <= maxY; y++)
+            {
+                int row = y * width;
+                for (int x = minX; x <= maxX; x++)
+                {
+                    byte zid = zoneIds[row + x];
+                    if (zid <= 2) continue;
+                    int c = ++counts[zid];
+                    if (c > bestCount)
+                    {
+                        bestCount = c;
+                        bestId = zid;
+                    }
+                }
+            }
+
+            return bestId;
         }
 
         /// <summary>

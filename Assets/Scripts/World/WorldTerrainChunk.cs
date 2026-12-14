@@ -186,7 +186,9 @@ namespace HommClone.World
             CachedPropGeometry broadleafGeom,
             CachedPropGeometry boulderAGeom,
             CachedPropGeometry boulderBGeom,
-            Material[] sharedMaterials)
+            Material[] sharedMaterials,
+            byte[] zoneIds = null,
+            byte centralZoneId = 0)
         {
             if (tileTypes == null || mapWidth <= 0 || mapHeight <= 0) return;
 
@@ -215,7 +217,7 @@ namespace HommClone.World
 
             if (anyExploredNearChunk && !_hasGroundTexture)
             {
-                BuildGroundTexture(tileTypes, mapWidth, mapHeight, mapSeed);
+                BuildGroundTexture(tileTypes, mapWidth, mapHeight, mapSeed, zoneIds, centralZoneId);
             }
 
             // Compute fast visibility signature for mountain tiles in this chunk to skip redundant mesh rebuilds
@@ -271,7 +273,7 @@ namespace HommClone.World
             );
         }
 
-        private void BuildGroundTexture(WorldTileType[] tileTypes, int mapWidth, int mapHeight, int mapSeed)
+        private void BuildGroundTexture(WorldTileType[] tileTypes, int mapWidth, int mapHeight, int mapSeed, byte[] zoneIds = null, byte centralZoneId = 0)
         {
             int texW = TileWidth * PixelsPerTile + 2;
             int texH = TileHeight * PixelsPerTile + 2;
@@ -297,22 +299,52 @@ namespace HommClone.World
             int maxYIdx = mapHeight - 1;
             int worldPixelBaseX = StartX * PixelsPerTile - 1;
             int worldPixelBaseY = StartY * PixelsPerTile - 1;
+            bool hasZones = zoneIds != null && zoneIds.Length >= mapWidth * mapHeight;
 
-            // Rich HoMM V-inspired earthy color anchors
-            const float gDeepR = 0.16f, gDeepG = 0.27f, gDeepB = 0.11f;
-            const float gOliveR = 0.27f, gOliveG = 0.39f, gOliveB = 0.15f;
-            const float gSunR = 0.40f, gSunG = 0.46f, gSunB = 0.19f;
+            // Biome 0 (P1 Haven Homeland): Lush emerald meadow grass with warm dirt patches
+            const float hGrassDeepR = 0.11f, hGrassDeepG = 0.29f, hGrassDeepB = 0.10f;
+            const float hGrassMidR  = 0.21f, hGrassMidG  = 0.44f, hGrassMidB  = 0.14f;
+            const float hGrassSunR  = 0.37f, hGrassSunG  = 0.52f, hGrassSunB  = 0.18f;
+            const float hDirtDarkR  = 0.24f, hDirtDarkG  = 0.19f, hDirtDarkB  = 0.13f;
+            const float hDirtMidR   = 0.37f, hDirtMidG   = 0.29f, hDirtMidB   = 0.19f;
+            const float hDirtWarmR  = 0.48f, hDirtWarmG  = 0.39f, hDirtWarmB  = 0.26f;
+            const float hForDarkR   = 0.09f, hForDarkG   = 0.20f, hForDarkB   = 0.09f;
+            const float hForMossR   = 0.19f, hForMossG   = 0.30f, hForMossB   = 0.14f;
 
-            const float dDarkR = 0.21f, dDarkG = 0.17f, dDarkB = 0.13f;
-            const float dMidR = 0.33f, dMidG = 0.27f, dMidB = 0.20f;
-            const float dWarmR = 0.43f, dWarmG = 0.36f, dWarmB = 0.26f;
+            // Biome 1 (P2 Necropolis Homeland): Dark blighted ashen soil with sickly mossy olive/slate patches
+            const float nGrassDeepR = 0.14f, nGrassDeepG = 0.18f, nGrassDeepB = 0.13f;
+            const float nGrassMidR  = 0.21f, nGrassMidG  = 0.26f, nGrassMidB  = 0.17f;
+            const float nGrassSunR  = 0.24f, nGrassSunG  = 0.28f, nGrassSunB  = 0.22f;
+            const float nDirtDarkR  = 0.12f, nDirtDarkG  = 0.12f, nDirtDarkB  = 0.13f;
+            const float nDirtMidR   = 0.20f, nDirtMidG   = 0.20f, nDirtMidB   = 0.20f;
+            const float nDirtWarmR  = 0.28f, nDirtWarmG  = 0.28f, nDirtWarmB  = 0.26f;
+            const float nForDarkR   = 0.09f, nForDarkG   = 0.10f, nForDarkB   = 0.11f;
+            const float nForMossR   = 0.16f, nForMossG   = 0.19f, nForMossB   = 0.16f;
 
-            const float rStoneDarkR = 0.46f, rStoneDarkG = 0.41f, rStoneDarkB = 0.34f;
-            const float rStoneLightR = 0.63f, rStoneLightG = 0.57f, rStoneLightB = 0.46f;
-            const float rMortarR = 0.31f, rMortarG = 0.27f, rMortarB = 0.21f;
+            // Biome 2 (Central Treasure Zone): Rich dark volcanic/slate highland earth with warm golden-brown rock veins
+            const float cGrassDeepR = 0.14f, cGrassDeepG = 0.13f, cGrassDeepB = 0.16f;
+            const float cGrassMidR  = 0.22f, cGrassMidG  = 0.20f, cGrassMidB  = 0.22f;
+            const float cGrassVeinR = 0.44f, cGrassVeinG = 0.31f, cGrassVeinB = 0.16f;
+            const float cDirtDarkR  = 0.15f, cDirtDarkG  = 0.12f, cDirtDarkB  = 0.13f;
+            const float cDirtMidR   = 0.25f, cDirtMidG   = 0.19f, cDirtMidB   = 0.16f;
+            const float cDirtWarmR  = 0.45f, cDirtWarmG  = 0.32f, cDirtWarmB  = 0.17f;
+            const float cForDarkR   = 0.10f, cForDarkG   = 0.09f, cForDarkB   = 0.12f;
+            const float cForMossR   = 0.27f, cForMossG   = 0.20f, cForMossB   = 0.15f;
 
-            const float fDarkR = 0.12f, fDarkG = 0.19f, fDarkB = 0.10f;
-            const float fMossR = 0.22f, fMossG = 0.27f, fMossB = 0.16f;
+            // Biome 3 (Flank / Expansion Zones): Rugged autumn highland ochre & mossy grass
+            const float fGrassDeepR = 0.23f, fGrassDeepG = 0.27f, fGrassDeepB = 0.11f;
+            const float fGrassMidR  = 0.39f, fGrassMidG  = 0.36f, fGrassMidB  = 0.15f;
+            const float fGrassSunR  = 0.52f, fGrassSunG  = 0.39f, fGrassSunB  = 0.16f;
+            const float fDirtDarkR  = 0.24f, fDirtDarkG  = 0.17f, fDirtDarkB  = 0.11f;
+            const float fDirtMidR   = 0.36f, fDirtMidG   = 0.26f, fDirtMidB   = 0.15f;
+            const float fDirtWarmR  = 0.48f, fDirtWarmG  = 0.35f, fDirtWarmB  = 0.19f;
+            const float fForDarkR   = 0.17f, fForDarkG   = 0.19f, fForDarkB   = 0.09f;
+            const float fForMossR   = 0.31f, fForMossG   = 0.26f, fForMossB   = 0.13f;
+
+            // Crisp cobblestone Road palette (readable across every biome)
+            const float rStoneDarkR = 0.48f, rStoneDarkG = 0.43f, rStoneDarkB = 0.36f;
+            const float rStoneLightR = 0.66f, rStoneLightG = 0.60f, rStoneLightB = 0.49f;
+            const float rMortarR = 0.31f, rMortarG = 0.27f, rMortarB = 0.22f;
 
             const float wBankR = 0.35f, wBankG = 0.33f, wBankB = 0.23f;
             const float wShallowR = 0.14f, wShallowG = 0.34f, wShallowB = 0.39f;
@@ -363,6 +395,45 @@ namespace HommClone.World
                     AccumulateTerrainWeight(tileTypes[cy1 * mapWidth + cx0], b01, ref wGrass, ref wDirt, ref wWater, ref wMountain);
                     AccumulateTerrainWeight(tileTypes[cy1 * mapWidth + cx1], b11, ref wGrass, ref wDirt, ref wWater, ref wMountain);
 
+                    // Seamless world-space smooth biome kernel (noise-dithered across zone edges & chunk gutters)
+                    float bw0 = 0f, bw1 = 0f, bw2 = 0f, bw3 = 0f;
+                    if (hasZones)
+                    {
+                        float bwx = gx + nWarpX * 0.78f;
+                        float bwy = gy + nWarpY * 0.78f;
+                        int bx0 = Mathf.FloorToInt(bwx);
+                        int by0 = Mathf.FloorToInt(bwy);
+                        float bfx = SmoothStep01(bwx - bx0);
+                        float bfy = SmoothStep01(bwy - by0);
+
+                        int bcx0 = bx0 < 0 ? 0 : (bx0 > maxXIdx ? maxXIdx : bx0);
+                        int bcy0 = by0 < 0 ? 0 : (by0 > maxYIdx ? maxYIdx : by0);
+                        int bcx1 = (bx0 + 1) < 0 ? 0 : ((bx0 + 1) > maxXIdx ? maxXIdx : (bx0 + 1));
+                        int bcy1 = (by0 + 1) < 0 ? 0 : ((by0 + 1) > maxYIdx ? maxYIdx : (by0 + 1));
+
+                        AccumulateBiomeWeight(zoneIds[bcy0 * mapWidth + bcx0], centralZoneId, (1f - bfx) * (1f - bfy) * 0.56f, ref bw0, ref bw1, ref bw2, ref bw3);
+                        AccumulateBiomeWeight(zoneIds[bcy0 * mapWidth + bcx1], centralZoneId, bfx * (1f - bfy) * 0.56f, ref bw0, ref bw1, ref bw2, ref bw3);
+                        AccumulateBiomeWeight(zoneIds[bcy1 * mapWidth + bcx0], centralZoneId, (1f - bfx) * bfy * 0.56f, ref bw0, ref bw1, ref bw2, ref bw3);
+                        AccumulateBiomeWeight(zoneIds[bcy1 * mapWidth + bcx1], centralZoneId, bfx * bfy * 0.56f, ref bw0, ref bw1, ref bw2, ref bw3);
+
+                        // Outer 4-tap cardinal feather (+/-0.95 tiles in world space) for smooth cross-border transitions
+                        int kMidX = Mathf.Clamp(Mathf.RoundToInt(bwx), 0, maxXIdx);
+                        int kMidY = Mathf.Clamp(Mathf.RoundToInt(bwy), 0, maxYIdx);
+                        int kMinX = Mathf.Clamp(Mathf.RoundToInt(bwx - 0.95f), 0, maxXIdx);
+                        int kMaxX = Mathf.Clamp(Mathf.RoundToInt(bwx + 0.95f), 0, maxXIdx);
+                        int kMinY = Mathf.Clamp(Mathf.RoundToInt(bwy - 0.95f), 0, maxYIdx);
+                        int kMaxY = Mathf.Clamp(Mathf.RoundToInt(bwy + 0.95f), 0, maxYIdx);
+
+                        AccumulateBiomeWeight(zoneIds[kMidY * mapWidth + kMinX], centralZoneId, 0.11f, ref bw0, ref bw1, ref bw2, ref bw3);
+                        AccumulateBiomeWeight(zoneIds[kMidY * mapWidth + kMaxX], centralZoneId, 0.11f, ref bw0, ref bw1, ref bw2, ref bw3);
+                        AccumulateBiomeWeight(zoneIds[kMinY * mapWidth + kMidX], centralZoneId, 0.11f, ref bw0, ref bw1, ref bw2, ref bw3);
+                        AccumulateBiomeWeight(zoneIds[kMaxY * mapWidth + kMidX], centralZoneId, 0.11f, ref bw0, ref bw1, ref bw2, ref bw3);
+                    }
+                    else
+                    {
+                        bw0 = 1f;
+                    }
+
                     float rwx = gx + nWarpX * 0.24f;
                     float rwy = gy + nWarpY * 0.24f;
                     int rx0 = Mathf.FloorToInt(rwx);
@@ -382,23 +453,85 @@ namespace HommClone.World
 
                     float grassBlend1 = Mathf.Clamp01(nLow * 0.72f + nMid * 0.28f);
                     float grassSunMask = SmoothStepRange(0.56f, 0.86f, nLow * 0.65f + nMid * 0.35f);
-                    float grR = Mathf.Lerp(gDeepR, gOliveR, grassBlend1);
-                    float grG = Mathf.Lerp(gDeepG, gOliveG, grassBlend1);
-                    float grB = Mathf.Lerp(gDeepB, gOliveB, grassBlend1);
-                    grR = Mathf.Lerp(grR, gSunR, grassSunMask * 0.65f) + (nFine - 0.5f) * 0.06f;
-                    grG = Mathf.Lerp(grG, gSunG, grassSunMask * 0.65f) + (nFine - 0.5f) * 0.07f;
-                    grB = Mathf.Lerp(grB, gSunB, grassSunMask * 0.65f) + (nFine - 0.5f) * 0.04f;
-
                     float dirtMix = Mathf.Clamp01(nLow * 0.55f + nMid * 0.45f);
                     float dirtWarm = SmoothStepRange(0.55f, 0.85f, nFine * 0.5f + nMid * 0.5f);
-                    float diR = Mathf.Lerp(Mathf.Lerp(dDarkR, dMidR, dirtMix), dWarmR, dirtWarm * 0.45f);
-                    float diG = Mathf.Lerp(Mathf.Lerp(dDarkG, dMidG, dirtMix), dWarmG, dirtWarm * 0.45f);
-                    float diB = Mathf.Lerp(Mathf.Lerp(dDarkB, dMidB, dirtMix), dWarmB, dirtWarm * 0.45f);
-
                     float fMix = Mathf.Clamp01(nMid * 0.6f + nFine * 0.4f);
-                    float foR = Mathf.Lerp(fDarkR, fMossR, fMix);
-                    float foG = Mathf.Lerp(fDarkG, fMossG, fMix);
-                    float foB = Mathf.Lerp(fDarkB, fMossB, fMix);
+
+                    // Ridge-style vein mask for Central Treasure volcanic golden-brown mineral seams
+                    float veinRaw = 1f - Mathf.Abs(nMid * 2f - 1f);
+                    float veinMask = SmoothStepRange(0.70f, 0.96f, veinRaw * 0.75f + nFine * 0.25f);
+
+                    float grR = 0f, grG = 0f, grB = 0f;
+                    float diR = 0f, diG = 0f, diB = 0f;
+                    float foR = 0f, foG = 0f, foB = 0f;
+
+                    if (bw0 > 0.001f)
+                    {
+                        float tR = Mathf.Lerp(Mathf.Lerp(hGrassDeepR, hGrassMidR, grassBlend1), hGrassSunR, grassSunMask * 0.65f);
+                        float tG = Mathf.Lerp(Mathf.Lerp(hGrassDeepG, hGrassMidG, grassBlend1), hGrassSunG, grassSunMask * 0.65f);
+                        float tB = Mathf.Lerp(Mathf.Lerp(hGrassDeepB, hGrassMidB, grassBlend1), hGrassSunB, grassSunMask * 0.65f);
+                        grR += tR * bw0; grG += tG * bw0; grB += tB * bw0;
+
+                        diR += Mathf.Lerp(Mathf.Lerp(hDirtDarkR, hDirtMidR, dirtMix), hDirtWarmR, dirtWarm * 0.45f) * bw0;
+                        diG += Mathf.Lerp(Mathf.Lerp(hDirtDarkG, hDirtMidG, dirtMix), hDirtWarmG, dirtWarm * 0.45f) * bw0;
+                        diB += Mathf.Lerp(Mathf.Lerp(hDirtDarkB, hDirtMidB, dirtMix), hDirtWarmB, dirtWarm * 0.45f) * bw0;
+
+                        foR += Mathf.Lerp(hForDarkR, hForMossR, fMix) * bw0;
+                        foG += Mathf.Lerp(hForDarkG, hForMossG, fMix) * bw0;
+                        foB += Mathf.Lerp(hForDarkB, hForMossB, fMix) * bw0;
+                    }
+
+                    if (bw1 > 0.001f)
+                    {
+                        float tR = Mathf.Lerp(Mathf.Lerp(nGrassDeepR, nGrassMidR, grassBlend1), nGrassSunR, grassSunMask * 0.55f);
+                        float tG = Mathf.Lerp(Mathf.Lerp(nGrassDeepG, nGrassMidG, grassBlend1), nGrassSunG, grassSunMask * 0.55f);
+                        float tB = Mathf.Lerp(Mathf.Lerp(nGrassDeepB, nGrassMidB, grassBlend1), nGrassSunB, grassSunMask * 0.55f);
+                        grR += tR * bw1; grG += tG * bw1; grB += tB * bw1;
+
+                        diR += Mathf.Lerp(Mathf.Lerp(nDirtDarkR, nDirtMidR, dirtMix), nDirtWarmR, dirtWarm * 0.45f) * bw1;
+                        diG += Mathf.Lerp(Mathf.Lerp(nDirtDarkG, nDirtMidG, dirtMix), nDirtWarmG, dirtWarm * 0.45f) * bw1;
+                        diB += Mathf.Lerp(Mathf.Lerp(nDirtDarkB, nDirtMidB, dirtMix), nDirtWarmB, dirtWarm * 0.45f) * bw1;
+
+                        foR += Mathf.Lerp(nForDarkR, nForMossR, fMix) * bw1;
+                        foG += Mathf.Lerp(nForDarkG, nForMossG, fMix) * bw1;
+                        foB += Mathf.Lerp(nForDarkB, nForMossB, fMix) * bw1;
+                    }
+
+                    if (bw2 > 0.001f)
+                    {
+                        float tR = Mathf.Lerp(Mathf.Lerp(cGrassDeepR, cGrassMidR, grassBlend1), cGrassVeinR, veinMask * 0.72f);
+                        float tG = Mathf.Lerp(Mathf.Lerp(cGrassDeepG, cGrassMidG, grassBlend1), cGrassVeinG, veinMask * 0.72f);
+                        float tB = Mathf.Lerp(Mathf.Lerp(cGrassDeepB, cGrassMidB, grassBlend1), cGrassVeinB, veinMask * 0.72f);
+                        grR += tR * bw2; grG += tG * bw2; grB += tB * bw2;
+
+                        diR += Mathf.Lerp(Mathf.Lerp(cDirtDarkR, cDirtMidR, dirtMix), cDirtWarmR, Mathf.Max(dirtWarm * 0.45f, veinMask * 0.65f)) * bw2;
+                        diG += Mathf.Lerp(Mathf.Lerp(cDirtDarkG, cDirtMidG, dirtMix), cDirtWarmG, Mathf.Max(dirtWarm * 0.45f, veinMask * 0.65f)) * bw2;
+                        diB += Mathf.Lerp(Mathf.Lerp(cDirtDarkB, cDirtMidB, dirtMix), cDirtWarmB, Mathf.Max(dirtWarm * 0.45f, veinMask * 0.65f)) * bw2;
+
+                        foR += Mathf.Lerp(cForDarkR, cForMossR, fMix) * bw2;
+                        foG += Mathf.Lerp(cForDarkG, cForMossG, fMix) * bw2;
+                        foB += Mathf.Lerp(cForDarkB, cForMossB, fMix) * bw2;
+                    }
+
+                    if (bw3 > 0.001f)
+                    {
+                        float tR = Mathf.Lerp(Mathf.Lerp(fGrassDeepR, fGrassMidR, grassBlend1), fGrassSunR, grassSunMask * 0.68f);
+                        float tG = Mathf.Lerp(Mathf.Lerp(fGrassDeepG, fGrassMidG, grassBlend1), fGrassSunG, grassSunMask * 0.68f);
+                        float tB = Mathf.Lerp(Mathf.Lerp(fGrassDeepB, fGrassMidB, grassBlend1), fGrassSunB, grassSunMask * 0.68f);
+                        grR += tR * bw3; grG += tG * bw3; grB += tB * bw3;
+
+                        diR += Mathf.Lerp(Mathf.Lerp(fDirtDarkR, fDirtMidR, dirtMix), fDirtWarmR, dirtWarm * 0.50f) * bw3;
+                        diG += Mathf.Lerp(Mathf.Lerp(fDirtDarkG, fDirtMidG, dirtMix), fDirtWarmG, dirtWarm * 0.50f) * bw3;
+                        diB += Mathf.Lerp(Mathf.Lerp(fDirtDarkB, fDirtMidB, dirtMix), fDirtWarmB, dirtWarm * 0.50f) * bw3;
+
+                        foR += Mathf.Lerp(fForDarkR, fForMossR, fMix) * bw3;
+                        foG += Mathf.Lerp(fForDarkG, fForMossG, fMix) * bw3;
+                        foB += Mathf.Lerp(fForDarkB, fForMossB, fMix) * bw3;
+                    }
+
+                    grR += (nFine - 0.5f) * 0.055f;
+                    grG += (nFine - 0.5f) * 0.065f;
+                    grB += (nFine - 0.5f) * 0.040f;
 
                     float baseSum = wGrass + wDirt + wMountain;
                     float outR, outG, outB;
@@ -717,6 +850,26 @@ namespace HommClone.World
                 default:
                     wGrass += w;
                     break;
+            }
+        }
+
+        private static void AccumulateBiomeWeight(byte zoneId, byte centralZoneId, float w, ref float bw0, ref float bw1, ref float bw2, ref float bw3)
+        {
+            if (zoneId <= 1)
+            {
+                bw0 += w; // Zone 0/1: P1 Haven Homeland (lush emerald meadow)
+            }
+            else if (zoneId == 2)
+            {
+                bw1 += w; // Zone 2: P2 Necropolis Homeland (blighted ashen soil + sickly moss)
+            }
+            else if (centralZoneId > 2 && zoneId == centralZoneId)
+            {
+                bw2 += w; // Central Treasure Zone (volcanic slate highland + golden-brown rock veins)
+            }
+            else
+            {
+                bw3 += w; // Flank / Expansion Zones (rugged autumn ochre & mossy highland)
             }
         }
 

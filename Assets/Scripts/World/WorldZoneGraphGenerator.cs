@@ -297,6 +297,7 @@ namespace HommClone.World
                 ZoneSpec z = zones[i];
                 PopulateZoneClusters(
                     size,
+                    sizeTier,
                     seed,
                     z,
                     includeHomelandRareMine,
@@ -318,6 +319,10 @@ namespace HommClone.World
                     rng
                 );
             }
+
+            // 6b. Stamp organic interior tree copses & rocky outcrops (targeting ~28-38% total obstacle coverage)
+            // Strictly preserves 2-tile clear buffers around roads, Town entrances, and alcove mouths.
+            StampInteriorGroves(size, seed, zones, terrain, flags, FlagRoad, FlagPassWall, FlagOccupied, rng);
 
             // 7. Verify 100% BFS Reachability from P1 Town Entrance to P2 Town Entrance and every Entity; auto-repair any pinch
             EnsureFullReachability(size, blueprint.Player1Spawn, blueprint, terrain, flags, FlagPassWall);
@@ -554,11 +559,19 @@ namespace HommClone.World
                             ? WorldTileType.Dirt
                             : WorldTileType.Grass;
 
-                        // Subtle organic soil variation inside neutral/central lands (strictly land-only)
-                        if (ownerZone.Role == ZoneRole.CentralTreasure || ownerZone.Role == ZoneRole.FlankResource)
+                        // Subtle organic soil/moss variation per biome (strictly land-only)
+                        float patch = ValueNoise2D(x * 0.14f, y * 0.14f, seed ^ 0x5519);
+                        if (ownerZone.Role == ZoneRole.Player1Home)
                         {
-                            float patch = ValueNoise2D(x * 0.14f, y * 0.14f, seed ^ 0x5519);
-                            if (patch > 0.72f) baseTile = WorldTileType.Dirt;
+                            if (patch > 0.77f) baseTile = WorldTileType.Dirt;
+                        }
+                        else if (ownerZone.Role == ZoneRole.Player2Home)
+                        {
+                            if (patch > 0.73f) baseTile = WorldTileType.Grass;
+                        }
+                        else if (ownerZone.Role == ZoneRole.CentralTreasure || ownerZone.Role == ZoneRole.FlankResource || ownerZone.Role == ZoneRole.ContestedTown)
+                        {
+                            if (patch > 0.68f) baseTile = WorldTileType.Dirt;
                         }
 
                         terrain[idx] = baseTile;
@@ -968,6 +981,7 @@ namespace HommClone.World
         #region Stage 5 & 6: Guaranteed Homeland Economy & Atomic Guarded Clusters
         private static void PopulateZoneClusters(
             int size,
+            WorldMapSizeTier sizeTier,
             int seed,
             ZoneSpec zone,
             bool includeHomelandRareMine,
@@ -988,159 +1002,276 @@ namespace HommClone.World
             ref int nextClusterId,
             System.Random rng)
         {
+            int tierRank = sizeTier == WorldMapSizeTier.Tiny ? 0
+                : (sizeTier == WorldMapSizeTier.Small ? 1
+                : (sizeTier == WorldMapSizeTier.Medium ? 2 : 3));
+
             if (zone.Role == ZoneRole.Player1Home || zone.Role == ZoneRole.Player2Home)
             {
-                // 1. GUARANTEED Starter Sawmill (Wood) very close to Home Town + road spur
+                // 1. GUARANTEED Starter Sawmill (Wood) + 2 Wood piles within 5..14 tiles of Home Town + road spur
                 TryPlaceMineCluster(
                     size, seed, zone, ResourceType.Wood, dailyIncome: 2, loosePileQty: 5,
-                    minDist: 4, maxDist: 16, connectRoadSpur: true,
+                    minDist: 5, maxDist: 14, connectRoadSpur: true,
                     terrain, zoneIds, flags, flagProtected, flagRoad, flagPassWall, flagOccupied,
                     blueprint, roster, ref nextClusterId, rng, forceFallback: true
                 );
 
-                // 2. GUARANTEED Starter Ore Pit (Ore) very close to Home Town + road spur
+                // 2. GUARANTEED Starter Ore Pit (Ore) + 2 Ore piles within 5..14 tiles of Home Town + road spur
                 TryPlaceMineCluster(
                     size, seed, zone, ResourceType.Ore, dailyIncome: 2, loosePileQty: 5,
-                    minDist: 4, maxDist: 16, connectRoadSpur: true,
+                    minDist: 5, maxDist: 14, connectRoadSpur: true,
                     terrain, zoneIds, flags, flagProtected, flagRoad, flagPassWall, flagOccupied,
                     blueprint, roster, ref nextClusterId, rng, forceFallback: true
                 );
 
-                // 3. Starter Treasure Chests + Gold Alcoves (1-2)
+                // 3. GUARANTEED Symmetric Starter Gold/Chest & Common Artifact Alcoves (2 on T/S, 3 on M/L)
                 TryPlaceTreasureArtifactCluster(
                     size, zone, includeArtifact: false, artifactPool: commonArts,
                     chestGold: 1500, chestXp: 1000, extraRes: ResourceType.Gold, extraResQty: 600,
-                    minDist: 5, maxDist: 22, terrain, zoneIds, flags, flagProtected, flagPassWall, flagOccupied,
-                    blueprint, roster, ref nextClusterId, rng
+                    minDist: 5, maxDist: 18, terrain, zoneIds, flags, flagProtected, flagPassWall, flagOccupied,
+                    blueprint, roster, ref nextClusterId, rng, forceFallback: true
                 );
                 TryPlaceTreasureArtifactCluster(
                     size, zone, includeArtifact: true, artifactPool: commonArts,
                     chestGold: 1500, chestXp: 1000, extraRes: ResourceType.Gold, extraResQty: 500,
-                    minDist: 8, maxDist: 26, terrain, zoneIds, flags, flagProtected, flagPassWall, flagOccupied,
-                    blueprint, roster, ref nextClusterId, rng
+                    minDist: 7, maxDist: 22, terrain, zoneIds, flags, flagProtected, flagPassWall, flagOccupied,
+                    blueprint, roster, ref nextClusterId, rng, forceFallback: true
                 );
+                if (tierRank >= 2)
+                {
+                    TryPlaceTreasureArtifactCluster(
+                        size, zone, includeArtifact: false, artifactPool: commonArts,
+                        chestGold: 1800, chestXp: 1200, extraRes: ResourceType.Wood, extraResQty: 6,
+                        minDist: 8, maxDist: 26, terrain, zoneIds, flags, flagProtected, flagPassWall, flagOccupied,
+                        blueprint, roster, ref nextClusterId, rng, forceFallback: true
+                    );
+                }
 
-                // 4. Homeland Tier 1-2 Faction Dwelling Alcove
+                // 4. GUARANTEED Homeland Tier 1-2 Faction Dwelling Alcove
                 TryPlaceDwellingCluster(
                     size, zone, preferredFaction: zone.BiomeFaction, minTier: 1, maxTier: 2,
-                    minDist: 6, maxDist: 24, terrain, zoneIds, flags, flagProtected, flagPassWall, flagOccupied,
-                    blueprint, roster, ref nextClusterId, rng
+                    minDist: 6, maxDist: 22, terrain, zoneIds, flags, flagProtected, flagPassWall, flagOccupied,
+                    blueprint, roster, ref nextClusterId, rng, forceFallback: true
                 );
 
-                // 5. Homeland Level-1 Spell Shrine Alcove
+                // 5. GUARANTEED Homeland Level-1 Spell Shrine Alcove
                 TryPlaceShrineCluster(
-                    size, zone, minDist: 6, maxDist: 24, terrain, zoneIds, flags, flagProtected, flagPassWall, flagOccupied,
-                    blueprint, roster, spells, ref nextClusterId, rng
+                    size, zone, minDist: 6, maxDist: 22, terrain, zoneIds, flags, flagProtected, flagPassWall, flagOccupied,
+                    blueprint, roster, spells, ref nextClusterId, rng, forceFallback: true
                 );
 
-                // On Tiny maps (no separate InnerExpansion zone), guarantee an outer-homeland Rare Mine too
+                // 6. On Tiny maps (no separate InnerExpansion zone), guarantee an outer-homeland Rare Mine too
                 if (includeHomelandRareMine)
                 {
                     ResourceType rareRes = RareResourcePool[rareMineCursor++ % RareResourcePool.Length];
                     TryPlaceMineCluster(
                         size, seed, zone, rareRes, dailyIncome: 1, loosePileQty: 3,
-                        minDist: 9, maxDist: 28, connectRoadSpur: false,
+                        minDist: 9, maxDist: 24, connectRoadSpur: false,
                         terrain, zoneIds, flags, flagProtected, flagRoad, flagPassWall, flagOccupied,
                         blueprint, roster, ref nextClusterId, rng, forceFallback: true
+                    );
+                }
+
+                // 7. Extra Guarded Resource Pockets inside Homeland (scaled by tier, zero random monsters)
+                int homePockets = 2 + tierRank; // T:2, S:3, M:4, L:5
+                ResourceType[] homePocketRes = { ResourceType.Gold, ResourceType.Wood, ResourceType.Ore, ResourceType.Gems, ResourceType.Gold };
+                for (int p = 0; p < homePockets; p++)
+                {
+                    ResourceType pr = homePocketRes[p % homePocketRes.Length];
+                    int qty = pr == ResourceType.Gold ? 900 : (pr == ResourceType.Gems ? 3 : 6);
+                    TryPlaceResourcePocketCluster(
+                        size, zone, pr, qty, minDist: 6, maxDist: 24 + tierRank * 4,
+                        terrain, zoneIds, flags, flagProtected, flagPassWall, flagOccupied,
+                        blueprint, roster, ref nextClusterId, rng, forceFallback: false
                     );
                 }
             }
             else if (zone.Role == ZoneRole.InnerExpansionP1 || zone.Role == ZoneRole.InnerExpansionP2)
             {
-                // Guaranteed Rare Resource Mine (Gems) + Gold Mine + Dwelling + Shrine + Artifact
+                // Guaranteed Rare Resource Mine (Gems) + Gold Mine + Dwellings + Shrines + Artifacts + Resource Pockets
                 ResourceType rareRes = RareResourcePool[rareMineCursor++ % RareResourcePool.Length];
                 TryPlaceMineCluster(
                     size, seed, zone, rareRes, dailyIncome: 1, loosePileQty: 3,
-                    minDist: 3, maxDist: 24, connectRoadSpur: false,
+                    minDist: 4, maxDist: 22, connectRoadSpur: false,
                     terrain, zoneIds, flags, flagProtected, flagRoad, flagPassWall, flagOccupied,
                     blueprint, roster, ref nextClusterId, rng, forceFallback: true
                 );
                 TryPlaceMineCluster(
                     size, seed, zone, ResourceType.Gold, dailyIncome: 1000, loosePileQty: 750,
-                    minDist: 4, maxDist: 26, connectRoadSpur: false,
+                    minDist: 4, maxDist: 24, connectRoadSpur: false,
                     terrain, zoneIds, flags, flagProtected, flagRoad, flagPassWall, flagOccupied,
                     blueprint, roster, ref nextClusterId, rng, forceFallback: true
                 );
-                TryPlaceDwellingCluster(
-                    size, zone, preferredFaction: zone.BiomeFaction, minTier: 2, maxTier: 3,
-                    minDist: 4, maxDist: 24, terrain, zoneIds, flags, flagProtected, flagPassWall, flagOccupied,
-                    blueprint, roster, ref nextClusterId, rng
-                );
-                TryPlaceShrineCluster(
-                    size, zone, minDist: 4, maxDist: 24, terrain, zoneIds, flags, flagProtected, flagPassWall, flagOccupied,
-                    blueprint, roster, spells, ref nextClusterId, rng
-                );
-                TryPlaceTreasureArtifactCluster(
-                    size, zone, includeArtifact: true, artifactPool: commonArts.Count > 0 ? commonArts : majorArts,
-                    chestGold: 2000, chestXp: 1500, extraRes: rareRes, extraResQty: 3,
-                    minDist: 4, maxDist: 26, terrain, zoneIds, flags, flagProtected, flagPassWall, flagOccupied,
-                    blueprint, roster, ref nextClusterId, rng
-                );
+
+                int expTreasures = tierRank >= 2 ? 3 : 2;
+                for (int t = 0; t < expTreasures; t++)
+                {
+                    TryPlaceTreasureArtifactCluster(
+                        size, zone, includeArtifact: t < 2, artifactPool: t == 0 ? commonArts : majorArts,
+                        chestGold: 2000, chestXp: 1500, extraRes: t % 2 == 0 ? rareRes : ResourceType.Gold, extraResQty: t % 2 == 0 ? 3 : 900,
+                        minDist: 4, maxDist: 24 + tierRank * 3, terrain, zoneIds, flags, flagProtected, flagPassWall, flagOccupied,
+                        blueprint, roster, ref nextClusterId, rng, forceFallback: t == 0
+                    );
+                }
+
+                int expDwellings = tierRank >= 2 ? 2 : 1;
+                for (int d = 0; d < expDwellings; d++)
+                {
+                    TryPlaceDwellingCluster(
+                        size, zone, preferredFaction: zone.BiomeFaction, minTier: 2 + d, maxTier: 3 + d,
+                        minDist: 4, maxDist: 24 + tierRank * 3, terrain, zoneIds, flags, flagProtected, flagPassWall, flagOccupied,
+                        blueprint, roster, ref nextClusterId, rng, forceFallback: d == 0
+                    );
+                }
+
+                int expShrines = tierRank >= 2 ? 2 : 1;
+                for (int s = 0; s < expShrines; s++)
+                {
+                    TryPlaceShrineCluster(
+                        size, zone, minDist: 4, maxDist: 24 + tierRank * 3, terrain, zoneIds, flags, flagProtected, flagPassWall, flagOccupied,
+                        blueprint, roster, spells, ref nextClusterId, rng, forceFallback: s == 0
+                    );
+                }
+
+                int expPockets = 2 + tierRank;
+                for (int p = 0; p < expPockets; p++)
+                {
+                    ResourceType pr = (p % 3 == 0) ? ResourceType.Gems : (p % 3 == 1 ? ResourceType.Gold : ResourceType.Ore);
+                    int qty = pr == ResourceType.Gold ? 1100 : (pr == ResourceType.Gems ? 4 : 7);
+                    TryPlaceResourcePocketCluster(
+                        size, zone, pr, qty, minDist: 4, maxDist: 26 + tierRank * 3,
+                        terrain, zoneIds, flags, flagProtected, flagPassWall, flagOccupied,
+                        blueprint, roster, ref nextClusterId, rng, forceFallback: false
+                    );
+                }
             }
             else if (zone.Role == ZoneRole.FlankResource || zone.Role == ZoneRole.ContestedTown)
             {
                 ResourceType rareRes = RareResourcePool[rareMineCursor++ % RareResourcePool.Length];
                 TryPlaceMineCluster(
                     size, seed, zone, ResourceType.Gold, dailyIncome: 1000, loosePileQty: 1000,
+                    minDist: 4, maxDist: 24, connectRoadSpur: false,
+                    terrain, zoneIds, flags, flagProtected, flagRoad, flagPassWall, flagOccupied,
+                    blueprint, roster, ref nextClusterId, rng, forceFallback: true
+                );
+                TryPlaceMineCluster(
+                    size, seed, zone, rareRes, dailyIncome: 1, loosePileQty: 4,
                     minDist: 4, maxDist: 26, connectRoadSpur: false,
                     terrain, zoneIds, flags, flagProtected, flagRoad, flagPassWall, flagOccupied,
                     blueprint, roster, ref nextClusterId, rng, forceFallback: false
                 );
-                TryPlaceMineCluster(
-                    size, seed, zone, rareRes, dailyIncome: 1, loosePileQty: 4,
-                    minDist: 4, maxDist: 28, connectRoadSpur: false,
-                    terrain, zoneIds, flags, flagProtected, flagRoad, flagPassWall, flagOccupied,
-                    blueprint, roster, ref nextClusterId, rng, forceFallback: false
-                );
-                TryPlaceTreasureArtifactCluster(
-                    size, zone, includeArtifact: true, artifactPool: majorArts,
-                    chestGold: 2500, chestXp: 1500, extraRes: ResourceType.Gold, extraResQty: 1000,
-                    minDist: 4, maxDist: 26, terrain, zoneIds, flags, flagProtected, flagPassWall, flagOccupied,
-                    blueprint, roster, ref nextClusterId, rng
-                );
-                TryPlaceDwellingCluster(
-                    size, zone, preferredFaction: zone.BiomeFaction, minTier: 3, maxTier: 5,
-                    minDist: 5, maxDist: 28, terrain, zoneIds, flags, flagProtected, flagPassWall, flagOccupied,
-                    blueprint, roster, ref nextClusterId, rng
-                );
-                TryPlaceShrineCluster(
-                    size, zone, minDist: 5, maxDist: 28, terrain, zoneIds, flags, flagProtected, flagPassWall, flagOccupied,
-                    blueprint, roster, spells, ref nextClusterId, rng
-                );
+                if (tierRank >= 2)
+                {
+                    ResourceType bonusMine = (zone.Id % 2 == 0) ? ResourceType.Wood : ResourceType.Ore;
+                    TryPlaceMineCluster(
+                        size, seed, zone, bonusMine, dailyIncome: 2, loosePileQty: 6,
+                        minDist: 5, maxDist: 28, connectRoadSpur: false,
+                        terrain, zoneIds, flags, flagProtected, flagRoad, flagPassWall, flagOccupied,
+                        blueprint, roster, ref nextClusterId, rng, forceFallback: false
+                    );
+                }
+
+                int flankTreasures = tierRank >= 2 ? 3 : 2;
+                for (int t = 0; t < flankTreasures; t++)
+                {
+                    TryPlaceTreasureArtifactCluster(
+                        size, zone, includeArtifact: t < 2, artifactPool: majorArts,
+                        chestGold: 2500, chestXp: 1500, extraRes: t % 2 == 0 ? ResourceType.Gold : rareRes, extraResQty: t % 2 == 0 ? 1000 : 4,
+                        minDist: 4, maxDist: 26 + tierRank * 3, terrain, zoneIds, flags, flagProtected, flagPassWall, flagOccupied,
+                        blueprint, roster, ref nextClusterId, rng, forceFallback: false
+                    );
+                }
+
+                int flankDwellings = tierRank >= 2 ? 2 : 1;
+                for (int d = 0; d < flankDwellings; d++)
+                {
+                    TryPlaceDwellingCluster(
+                        size, zone, preferredFaction: zone.BiomeFaction, minTier: 3 + d, maxTier: 5,
+                        minDist: 5, maxDist: 26 + tierRank * 3, terrain, zoneIds, flags, flagProtected, flagPassWall, flagOccupied,
+                        blueprint, roster, ref nextClusterId, rng, forceFallback: false
+                    );
+                }
+
+                int flankShrines = tierRank >= 2 ? 2 : 1;
+                for (int s = 0; s < flankShrines; s++)
+                {
+                    TryPlaceShrineCluster(
+                        size, zone, minDist: 5, maxDist: 26 + tierRank * 3, terrain, zoneIds, flags, flagProtected, flagPassWall, flagOccupied,
+                        blueprint, roster, spells, ref nextClusterId, rng, forceFallback: false
+                    );
+                }
+
+                int flankPockets = 2 + tierRank;
+                for (int p = 0; p < flankPockets; p++)
+                {
+                    ResourceType pr = (p % 2 == 0) ? ResourceType.Gold : ResourceType.Gems;
+                    int qty = pr == ResourceType.Gold ? 1250 : 4;
+                    TryPlaceResourcePocketCluster(
+                        size, zone, pr, qty, minDist: 4, maxDist: 26 + tierRank * 3,
+                        terrain, zoneIds, flags, flagProtected, flagPassWall, flagOccupied,
+                        blueprint, roster, ref nextClusterId, rng, forceFallback: false
+                    );
+                }
             }
             else if (zone.Role == ZoneRole.CentralTreasure)
             {
-                // High-value Central Treasure Vaults: Gold + Gems Mines, Relic/Major Artifacts, High-Tier Dwelling, Shrine
-                TryPlaceMineCluster(
-                    size, seed, zone, ResourceType.Gold, dailyIncome: 1000, loosePileQty: 1200,
-                    minDist: 3, maxDist: 24, connectRoadSpur: false,
-                    terrain, zoneIds, flags, flagProtected, flagRoad, flagPassWall, flagOccupied,
-                    blueprint, roster, ref nextClusterId, rng, forceFallback: true
-                );
-                TryPlaceMineCluster(
-                    size, seed, zone, RareResourcePool[0], dailyIncome: 1, loosePileQty: 5,
-                    minDist: 3, maxDist: 24, connectRoadSpur: false,
-                    terrain, zoneIds, flags, flagProtected, flagRoad, flagPassWall, flagOccupied,
-                    blueprint, roster, ref nextClusterId, rng, forceFallback: true
-                );
-                for (int v = 0; v < 2; v++)
+                // High-value Central Treasure Vaults: Gold + Gems Mines, Relic/Major Artifacts, High-Tier Dwellings, Shrines
+                int goldMines = tierRank >= 1 ? 2 : 1;
+                for (int g = 0; g < goldMines; g++)
+                {
+                    TryPlaceMineCluster(
+                        size, seed, zone, ResourceType.Gold, dailyIncome: 1000, loosePileQty: 1200,
+                        minDist: 3, maxDist: 24 + tierRank * 3, connectRoadSpur: false,
+                        terrain, zoneIds, flags, flagProtected, flagRoad, flagPassWall, flagOccupied,
+                        blueprint, roster, ref nextClusterId, rng, forceFallback: g == 0
+                    );
+                }
+                int rareMines = tierRank >= 2 ? 2 : 1;
+                for (int rm = 0; rm < rareMines; rm++)
+                {
+                    TryPlaceMineCluster(
+                        size, seed, zone, RareResourcePool[rm % RareResourcePool.Length], dailyIncome: 1, loosePileQty: 5,
+                        minDist: 3, maxDist: 24 + tierRank * 3, connectRoadSpur: false,
+                        terrain, zoneIds, flags, flagProtected, flagRoad, flagPassWall, flagOccupied,
+                        blueprint, roster, ref nextClusterId, rng, forceFallback: rm == 0
+                    );
+                }
+
+                int vaults = tierRank >= 2 ? 4 : 3;
+                for (int v = 0; v < vaults; v++)
                 {
                     TryPlaceTreasureArtifactCluster(
                         size, zone, includeArtifact: true, artifactPool: relicArts.Count > 0 ? relicArts : majorArts,
-                        chestGold: 3000, chestXp: 2000, extraRes: v == 0 ? ResourceType.Gold : ResourceType.Gems, extraResQty: v == 0 ? 1500 : 5,
-                        minDist: 3, maxDist: 24, terrain, zoneIds, flags, flagProtected, flagPassWall, flagOccupied,
-                        blueprint, roster, ref nextClusterId, rng
+                        chestGold: 3000, chestXp: 2000, extraRes: v % 2 == 0 ? ResourceType.Gold : ResourceType.Gems, extraResQty: v % 2 == 0 ? 1500 : 5,
+                        minDist: 3, maxDist: 24 + tierRank * 3, terrain, zoneIds, flags, flagProtected, flagPassWall, flagOccupied,
+                        blueprint, roster, ref nextClusterId, rng, forceFallback: v < 2
                     );
                 }
-                TryPlaceDwellingCluster(
-                    size, zone, preferredFaction: Faction.Haven, minTier: 5, maxTier: 6,
-                    minDist: 4, maxDist: 26, terrain, zoneIds, flags, flagProtected, flagPassWall, flagOccupied,
-                    blueprint, roster, ref nextClusterId, rng
-                );
-                TryPlaceShrineCluster(
-                    size, zone, minDist: 4, maxDist: 26, terrain, zoneIds, flags, flagProtected, flagPassWall, flagOccupied,
-                    blueprint, roster, spells, ref nextClusterId, rng
-                );
+                for (int d = 0; d < 2; d++)
+                {
+                    TryPlaceDwellingCluster(
+                        size, zone, preferredFaction: d == 0 ? Faction.Haven : Faction.Necropolis, minTier: 5, maxTier: 7,
+                        minDist: 4, maxDist: 26 + tierRank * 3, terrain, zoneIds, flags, flagProtected, flagPassWall, flagOccupied,
+                        blueprint, roster, ref nextClusterId, rng, forceFallback: d == 0
+                    );
+                }
+                for (int s = 0; s < 2; s++)
+                {
+                    TryPlaceShrineCluster(
+                        size, zone, minDist: 4, maxDist: 26 + tierRank * 3, terrain, zoneIds, flags, flagProtected, flagPassWall, flagOccupied,
+                        blueprint, roster, spells, ref nextClusterId, rng, forceFallback: s == 0
+                    );
+                }
+                int centralPockets = 2 + (tierRank >= 2 ? 1 : 0);
+                for (int p = 0; p < centralPockets; p++)
+                {
+                    ResourceType pr = p % 2 == 0 ? ResourceType.Gold : ResourceType.Gems;
+                    TryPlaceResourcePocketCluster(
+                        size, zone, pr, pr == ResourceType.Gold ? 1800 : 6, minDist: 4, maxDist: 26 + tierRank * 3,
+                        terrain, zoneIds, flags, flagProtected, flagPassWall, flagOccupied,
+                        blueprint, roster, ref nextClusterId, rng, forceFallback: false
+                    );
+                }
             }
         }
 
@@ -1249,10 +1380,11 @@ namespace HommClone.World
             WorldMapBlueprint blueprint,
             IReadOnlyList<CreatureGuardCandidate> roster,
             ref int nextClusterId,
-            System.Random rng)
+            System.Random rng,
+            bool forceFallback = false)
         {
             if (!TryCarveWideAlcove(size, zone, minDist, maxDist, terrain, zoneIds, flags, flagProtected, flagPassWall, flagOccupied, rng,
-                out Vector2Int centerReward, out Vector2Int sideA, out Vector2Int sideB, out Vector2Int guardPos, out _, forceFallback: false))
+                out Vector2Int centerReward, out Vector2Int sideA, out Vector2Int sideB, out Vector2Int guardPos, out _, forceFallback))
             {
                 return false;
             }
@@ -1349,10 +1481,11 @@ namespace HommClone.World
             WorldMapBlueprint blueprint,
             IReadOnlyList<CreatureGuardCandidate> roster,
             ref int nextClusterId,
-            System.Random rng)
+            System.Random rng,
+            bool forceFallback = false)
         {
             if (!TryCarveCompactAlcove(size, zone, minDist, maxDist, terrain, zoneIds, flags, flagProtected, flagPassWall, flagOccupied, rng,
-                out Vector2Int rewardPos, out Vector2Int guardPos))
+                out Vector2Int rewardPos, out Vector2Int guardPos, forceFallback))
             {
                 return false;
             }
@@ -1407,10 +1540,11 @@ namespace HommClone.World
             IReadOnlyList<CreatureGuardCandidate> roster,
             IReadOnlyList<string> spells,
             ref int nextClusterId,
-            System.Random rng)
+            System.Random rng,
+            bool forceFallback = false)
         {
             if (!TryCarveCompactAlcove(size, zone, minDist, maxDist, terrain, zoneIds, flags, flagProtected, flagPassWall, flagOccupied, rng,
-                out Vector2Int rewardPos, out Vector2Int guardPos))
+                out Vector2Int rewardPos, out Vector2Int guardPos, forceFallback))
             {
                 return false;
             }
@@ -1444,6 +1578,85 @@ namespace HommClone.World
             return true;
         }
 
+        private static bool TryPlaceResourcePocketCluster(
+            int size,
+            ZoneSpec zone,
+            ResourceType resType,
+            int quantity,
+            int minDist,
+            int maxDist,
+            WorldTileType[] terrain,
+            byte[] zoneIds,
+            byte[] flags,
+            byte flagProtected,
+            byte flagPassWall,
+            byte flagOccupied,
+            WorldMapBlueprint blueprint,
+            IReadOnlyList<CreatureGuardCandidate> roster,
+            ref int nextClusterId,
+            System.Random rng,
+            bool forceFallback = false)
+        {
+            if (!TryCarveCompactAlcove(size, zone, minDist, maxDist, terrain, zoneIds, flags, flagProtected, flagPassWall, flagOccupied, rng,
+                out Vector2Int rewardPos, out Vector2Int guardPos, forceFallback))
+            {
+                return false;
+            }
+
+            int clusterId = nextClusterId++;
+            blueprint.entities.Add(new BlueprintEntity
+            {
+                kind = BlueprintEntityKind.ResourcePickable,
+                x = rewardPos.x,
+                y = rewardPos.y,
+                resourceType = resType,
+                amount = quantity,
+                clusterId = clusterId
+            });
+
+            int rewardValue = Mathf.RoundToInt((EstimateResourcePileValue(resType, quantity) + 650) * (0.85f + zone.WealthTier * 0.15f));
+            PickGuardStack(rewardValue, roster, rng, out string guardName, out int guardCount);
+
+            blueprint.entities.Add(new BlueprintEntity
+            {
+                kind = BlueprintEntityKind.MonsterStack,
+                x = guardPos.x,
+                y = guardPos.y,
+                creatureId = guardName,
+                count = guardCount,
+                label = $"Guard_Pocket_{resType}",
+                clusterId = clusterId
+            });
+            return true;
+        }
+
+        private static void FillPreferredCardinalDirs(Vector2Int toAnchor, Vector2Int[] dirs)
+        {
+            Vector2Int dx = new Vector2Int(toAnchor.x >= 0 ? 1 : -1, 0);
+            Vector2Int dy = new Vector2Int(0, toAnchor.y >= 0 ? 1 : -1);
+            if (Mathf.Abs(toAnchor.x) >= Mathf.Abs(toAnchor.y))
+            {
+                dirs[0] = dx;
+                dirs[1] = dy;
+                dirs[2] = -dy;
+                dirs[3] = -dx;
+            }
+            else
+            {
+                dirs[0] = dy;
+                dirs[1] = dx;
+                dirs[2] = -dx;
+                dirs[3] = -dy;
+            }
+        }
+
+        private static bool IsNearZoneTownOrAnchor(ZoneSpec zone, Vector2Int c, int minClearRadius)
+        {
+            if (Mathf.Max(Mathf.Abs(c.x - zone.Anchor.x), Mathf.Abs(c.y - zone.Anchor.y)) < minClearRadius) return true;
+            if (zone.HasTown && Mathf.Max(Mathf.Abs(c.x - zone.TownPos.x), Mathf.Abs(c.y - zone.TownPos.y)) < minClearRadius) return true;
+            return false;
+        }
+
         /// <summary>
         /// Stamps a 5x4 U-shaped alcove (3 interior reward tiles + 1 front guard tile framed by Mountain walls)
         /// facing toward the zone hub so the guard strictly controls the only 1-tile entrance.
@@ -1469,9 +1682,11 @@ namespace HommClone.World
         {
             centerReward = sideA = sideB = guardPos = approachPos = Vector2Int.zero;
             WorldTileType floorType = zone.BiomeFaction == Faction.Necropolis ? WorldTileType.Dirt : WorldTileType.Grass;
+            Vector2Int[] dirs = new Vector2Int[4];
+            byte strictForbidden = (byte)(flagProtected | flagPassWall | flagOccupied);
 
-            int searchMax = forceFallback ? Mathf.Max(maxDist, size / 3) : maxDist;
-            int attempts = forceFallback ? 260 : 140;
+            int searchMax = forceFallback ? Mathf.Max(maxDist, 14) : maxDist;
+            int attempts = forceFallback ? 260 : 160;
 
             for (int a = 0; a < attempts; a++)
             {
@@ -1483,50 +1698,60 @@ namespace HommClone.World
                 if (cx < 5 || cy < 5 || cx > size - 6 || cy > size - 6) continue;
                 if (zoneIds[cy * size + cx] != zone.Id) continue;
 
-                // Orient alcove opening toward the zone anchor
-                Vector2Int toAnchor = zone.Anchor - new Vector2Int(cx, cy);
-                Vector2Int frontDir = Mathf.Abs(toAnchor.x) >= Mathf.Abs(toAnchor.y)
-                    ? new Vector2Int(toAnchor.x >= 0 ? 1 : -1, 0)
-                    : new Vector2Int(0, toAnchor.y >= 0 ? 1 : -1);
-                Vector2Int sideDir = new Vector2Int(-frontDir.y, frontDir.x);
-
-                if (!CanPlaceWideAlcove(size, zone.Id, new Vector2Int(cx, cy), frontDir, sideDir, terrain, zoneIds, flags, (byte)(flagProtected | flagPassWall | flagOccupied), allowMountainCarve: a > attempts / 2))
-                {
-                    continue;
-                }
-
                 Vector2Int c = new Vector2Int(cx, cy);
-                StampWideAlcove(size, c, frontDir, sideDir, floorType, terrain, flags, flagProtected, flagOccupied,
-                    out centerReward, out sideA, out sideB, out guardPos, out approachPos);
-                return true;
+                FillPreferredCardinalDirs(zone.Anchor - c, dirs);
+                bool allowMountainCarve = a > attempts / 2;
+
+                for (int d = 0; d < 4; d++)
+                {
+                    Vector2Int frontDir = dirs[d];
+                    Vector2Int sideDir = new Vector2Int(-frontDir.y, frontDir.x);
+                    if (CanPlaceWideAlcove(size, zone.Id, c, frontDir, sideDir, terrain, zoneIds, flags, strictForbidden, allowMountainCarve))
+                    {
+                        StampWideAlcove(size, c, frontDir, sideDir, floorType, terrain, flags, flagProtected, flagOccupied,
+                            out centerReward, out sideA, out sideB, out guardPos, out approachPos);
+                        return true;
+                    }
+                }
             }
 
             if (forceFallback)
             {
-                // Deterministic spiral fallback inside the zone to guarantee starter Sawmill/Ore Pit never fail
-                for (int r = minDist; r <= size / 2; r++)
+                // Pass 2: Deterministic expanding rings (5..14 first, then up to size/2) testing all 4 orientations
+                int maxRing = Mathf.Max(14, size / 2);
+                for (int pass = 0; pass < 2; pass++)
                 {
-                    for (int dx = -r; dx <= r; dx++)
+                    byte forbid = pass == 0 ? strictForbidden : (byte)(flagPassWall | flagOccupied);
+                    int rStart = pass == 0 ? Mathf.Min(minDist, 5) : 5;
+                    int rEnd = pass == 0 ? maxRing : Mathf.Min(22, maxRing);
+
+                    for (int r = rStart; r <= rEnd; r++)
                     {
-                        for (int dy = -r; dy <= r; dy++)
+                        for (int dx = -r; dx <= r; dx++)
                         {
-                            if (Mathf.Abs(dx) != r && Mathf.Abs(dy) != r) continue;
-                            int cx = zone.Anchor.x + dx;
-                            int cy = zone.Anchor.y + dy;
-                            if (cx < 5 || cy < 5 || cx > size - 6 || cy > size - 6) continue;
-                            if (zoneIds[cy * size + cx] != zone.Id) continue;
-
-                            Vector2Int toAnchor = zone.Anchor - new Vector2Int(cx, cy);
-                            Vector2Int frontDir = Mathf.Abs(toAnchor.x) >= Mathf.Abs(toAnchor.y)
-                                ? new Vector2Int(toAnchor.x >= 0 ? 1 : -1, 0)
-                                : new Vector2Int(0, toAnchor.y >= 0 ? 1 : -1);
-                            Vector2Int sideDir = new Vector2Int(-frontDir.y, frontDir.x);
-
-                            if (CanPlaceWideAlcove(size, zone.Id, new Vector2Int(cx, cy), frontDir, sideDir, terrain, zoneIds, flags, (byte)(flagProtected | flagPassWall | flagOccupied), allowMountainCarve: true))
+                            for (int dy = -r; dy <= r; dy++)
                             {
-                                StampWideAlcove(size, new Vector2Int(cx, cy), frontDir, sideDir, floorType, terrain, flags, flagProtected, flagOccupied,
-                                    out centerReward, out sideA, out sideB, out guardPos, out approachPos);
-                                return true;
+                                if (Mathf.Abs(dx) != r && Mathf.Abs(dy) != r) continue;
+                                int cx = zone.Anchor.x + dx;
+                                int cy = zone.Anchor.y + dy;
+                                if (cx < 5 || cy < 5 || cx > size - 6 || cy > size - 6) continue;
+                                if (zoneIds[cy * size + cx] != zone.Id) continue;
+
+                                Vector2Int c = new Vector2Int(cx, cy);
+                                if (pass == 1 && IsNearZoneTownOrAnchor(zone, c, 4)) continue;
+
+                                FillPreferredCardinalDirs(zone.Anchor - c, dirs);
+                                for (int d = 0; d < 4; d++)
+                                {
+                                    Vector2Int frontDir = dirs[d];
+                                    Vector2Int sideDir = new Vector2Int(-frontDir.y, frontDir.x);
+                                    if (CanPlaceWideAlcove(size, zone.Id, c, frontDir, sideDir, terrain, zoneIds, flags, forbid, allowMountainCarve: true))
+                                    {
+                                        StampWideAlcove(size, c, frontDir, sideDir, floorType, terrain, flags, flagProtected, flagOccupied,
+                                            out centerReward, out sideA, out sideB, out guardPos, out approachPos);
+                                        return true;
+                                    }
+                                }
                             }
                         }
                     }
@@ -1663,13 +1888,16 @@ namespace HommClone.World
             byte flagOccupied,
             System.Random rng,
             out Vector2Int rewardPos,
-            out Vector2Int guardPos)
+            out Vector2Int guardPos,
+            bool forceFallback = false)
         {
             rewardPos = guardPos = Vector2Int.zero;
             WorldTileType floorType = zone.BiomeFaction == Faction.Necropolis ? WorldTileType.Dirt : WorldTileType.Grass;
-            byte forbidden = (byte)(flagProtected | flagPassWall | flagOccupied);
+            byte strictForbidden = (byte)(flagProtected | flagPassWall | flagOccupied);
+            Vector2Int[] dirs = new Vector2Int[4];
 
-            for (int a = 0; a < 140; a++)
+            int attempts = forceFallback ? 220 : 150;
+            for (int a = 0; a < attempts; a++)
             {
                 float radius = minDist + (float)rng.NextDouble() * Mathf.Max(2, maxDist - minDist);
                 float angle = (float)(rng.NextDouble() * Math.PI * 2.0);
@@ -1678,70 +1906,331 @@ namespace HommClone.World
                 if (cx < 4 || cy < 4 || cx > size - 5 || cy > size - 5) continue;
                 if (zoneIds[cy * size + cx] != zone.Id) continue;
 
-                Vector2Int toAnchor = zone.Anchor - new Vector2Int(cx, cy);
-                Vector2Int frontDir = Mathf.Abs(toAnchor.x) >= Mathf.Abs(toAnchor.y)
-                    ? new Vector2Int(toAnchor.x >= 0 ? 1 : -1, 0)
-                    : new Vector2Int(0, toAnchor.y >= 0 ? 1 : -1);
-                Vector2Int sideDir = new Vector2Int(-frontDir.y, frontDir.x);
-
                 Vector2Int c = new Vector2Int(cx, cy);
-                bool ok = true;
-                for (int depth = -1; depth <= 2 && ok; depth++)
+                FillPreferredCardinalDirs(zone.Anchor - c, dirs);
+                for (int d = 0; d < 4; d++)
                 {
-                    for (int lat = -1; lat <= 1; lat++)
+                    Vector2Int frontDir = dirs[d];
+                    Vector2Int sideDir = new Vector2Int(-frontDir.y, frontDir.x);
+                    if (CanPlaceCompactAlcove(size, zone.Id, c, frontDir, sideDir, zoneIds, flags, strictForbidden))
                     {
-                        Vector2Int p = c + frontDir * depth + sideDir * lat;
-                        if (p.x <= 2 || p.y <= 2 || p.x >= size - 3 || p.y >= size - 3) { ok = false; break; }
-                        int idx = p.y * size + p.x;
-                        if (zoneIds[idx] != zone.Id) { ok = false; break; }
-                        if (depth < 2 && (flags[idx] & forbidden) != 0) { ok = false; break; }
-                        if (depth == 2 && lat == 0 && (flags[idx] & (8 | 4)) != 0) { ok = false; break; }
+                        StampCompactAlcove(size, c, frontDir, sideDir, floorType, terrain, flags, flagProtected, flagPassWall, flagOccupied, out rewardPos, out guardPos);
+                        return true;
                     }
                 }
-                if (!ok) continue;
+            }
 
-                // Stamp 3x3 U-pocket + open approach (sealed with flagPassWall so roads/repair never puncture alcoves)
-                for (int lat = -1; lat <= 1; lat++)
+            if (forceFallback)
+            {
+                int maxRing = Mathf.Max(14, size / 2);
+                for (int pass = 0; pass < 2; pass++)
                 {
-                    Vector2Int back = c - frontDir + sideDir * lat;
-                    int bIdx = back.y * size + back.x;
-                    terrain[bIdx] = WorldTileType.Mountain;
-                    flags[bIdx] |= (byte)(flagProtected | flagPassWall);
+                    byte forbid = pass == 0 ? strictForbidden : (byte)(flagPassWall | flagOccupied);
+                    int rStart = pass == 0 ? Mathf.Min(minDist, 5) : 5;
+                    int rEnd = pass == 0 ? maxRing : Mathf.Min(22, maxRing);
+
+                    for (int r = rStart; r <= rEnd; r++)
+                    {
+                        for (int dx = -r; dx <= r; dx++)
+                        {
+                            for (int dy = -r; dy <= r; dy++)
+                            {
+                                if (Mathf.Abs(dx) != r && Mathf.Abs(dy) != r) continue;
+                                int cx = zone.Anchor.x + dx;
+                                int cy = zone.Anchor.y + dy;
+                                if (cx < 4 || cy < 4 || cx > size - 5 || cy > size - 5) continue;
+                                if (zoneIds[cy * size + cx] != zone.Id) continue;
+
+                                Vector2Int c = new Vector2Int(cx, cy);
+                                if (pass == 1 && IsNearZoneTownOrAnchor(zone, c, 4)) continue;
+
+                                FillPreferredCardinalDirs(zone.Anchor - c, dirs);
+                                for (int d = 0; d < 4; d++)
+                                {
+                                    Vector2Int frontDir = dirs[d];
+                                    Vector2Int sideDir = new Vector2Int(-frontDir.y, frontDir.x);
+                                    if (CanPlaceCompactAlcove(size, zone.Id, c, frontDir, sideDir, zoneIds, flags, forbid))
+                                    {
+                                        StampCompactAlcove(size, c, frontDir, sideDir, floorType, terrain, flags, flagProtected, flagPassWall, flagOccupied, out rewardPos, out guardPos);
+                                        return true;
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
-
-                Vector2Int wL = c - sideDir;
-                Vector2Int wR = c + sideDir;
-                terrain[wL.y * size + wL.x] = WorldTileType.Mountain;
-                terrain[wR.y * size + wR.x] = WorldTileType.Mountain;
-                flags[wL.y * size + wL.x] |= (byte)(flagProtected | flagPassWall);
-                flags[wR.y * size + wR.x] |= (byte)(flagProtected | flagPassWall);
-
-                rewardPos = c;
-                terrain[c.y * size + c.x] = floorType;
-                flags[c.y * size + c.x] |= (byte)(flagProtected | flagOccupied);
-
-                guardPos = c + frontDir;
-                Vector2Int gL = guardPos - sideDir;
-                Vector2Int gR = guardPos + sideDir;
-                terrain[gL.y * size + gL.x] = WorldTileType.Mountain;
-                terrain[gR.y * size + gR.x] = WorldTileType.Mountain;
-                flags[gL.y * size + gL.x] |= (byte)(flagProtected | flagPassWall);
-                flags[gR.y * size + gR.x] |= (byte)(flagProtected | flagPassWall);
-
-                terrain[guardPos.y * size + guardPos.x] = floorType;
-                flags[guardPos.y * size + guardPos.x] |= (byte)(flagProtected | flagOccupied);
-
-                Vector2Int approach = c + frontDir * 2;
-                int apIdx = approach.y * size + approach.x;
-                if (terrain[apIdx] == WorldTileType.Mountain && (flags[apIdx] & 4) == 0)
-                {
-                    terrain[apIdx] = floorType;
-                }
-                flags[apIdx] |= flagProtected;
-                return true;
             }
 
             return false;
+        }
+
+        private static bool CanPlaceCompactAlcove(
+            int size,
+            byte zoneId,
+            Vector2Int c,
+            Vector2Int frontDir,
+            Vector2Int sideDir,
+            byte[] zoneIds,
+            byte[] flags,
+            byte forbidden)
+        {
+            for (int depth = -1; depth <= 2; depth++)
+            {
+                for (int lat = -1; lat <= 1; lat++)
+                {
+                    Vector2Int p = c + frontDir * depth + sideDir * lat;
+                    if (p.x <= 2 || p.y <= 2 || p.x >= size - 3 || p.y >= size - 3) return false;
+                    int idx = p.y * size + p.x;
+                    if (zoneIds[idx] != zoneId) return false;
+                    if (depth < 2 && (flags[idx] & forbidden) != 0) return false;
+                    if (depth == 2 && lat == 0 && (flags[idx] & (8 | 4)) != 0) return false;
+                }
+            }
+            return true;
+        }
+
+        private static void StampCompactAlcove(
+            int size,
+            Vector2Int c,
+            Vector2Int frontDir,
+            Vector2Int sideDir,
+            WorldTileType floorType,
+            WorldTileType[] terrain,
+            byte[] flags,
+            byte flagProtected,
+            byte flagPassWall,
+            byte flagOccupied,
+            out Vector2Int rewardPos,
+            out Vector2Int guardPos)
+        {
+            // Stamp 3x3 U-pocket + open approach (sealed with flagPassWall so roads/repair never puncture alcoves)
+            for (int lat = -1; lat <= 1; lat++)
+            {
+                Vector2Int back = c - frontDir + sideDir * lat;
+                int bIdx = back.y * size + back.x;
+                terrain[bIdx] = WorldTileType.Mountain;
+                flags[bIdx] |= (byte)(flagProtected | flagPassWall);
+            }
+
+            Vector2Int wL = c - sideDir;
+            Vector2Int wR = c + sideDir;
+            terrain[wL.y * size + wL.x] = WorldTileType.Mountain;
+            terrain[wR.y * size + wR.x] = WorldTileType.Mountain;
+            flags[wL.y * size + wL.x] |= (byte)(flagProtected | flagPassWall);
+            flags[wR.y * size + wR.x] |= (byte)(flagProtected | flagPassWall);
+
+            rewardPos = c;
+            terrain[c.y * size + c.x] = floorType;
+            flags[c.y * size + c.x] |= (byte)(flagProtected | flagOccupied);
+
+            guardPos = c + frontDir;
+            Vector2Int gL = guardPos - sideDir;
+            Vector2Int gR = guardPos + sideDir;
+            terrain[gL.y * size + gL.x] = WorldTileType.Mountain;
+            terrain[gR.y * size + gR.x] = WorldTileType.Mountain;
+            flags[gL.y * size + gL.x] |= (byte)(flagProtected | flagPassWall);
+            flags[gR.y * size + gR.x] |= (byte)(flagProtected | flagPassWall);
+
+            terrain[guardPos.y * size + guardPos.x] = floorType;
+            flags[guardPos.y * size + guardPos.x] |= (byte)(flagProtected | flagOccupied);
+
+            Vector2Int approach = c + frontDir * 2;
+            int apIdx = approach.y * size + approach.x;
+            if (terrain[apIdx] == WorldTileType.Mountain && (flags[apIdx] & 4) == 0)
+            {
+                terrain[apIdx] = floorType;
+            }
+            flags[apIdx] |= flagProtected;
+        }
+
+        /// <summary>
+        /// Stamps organic irregular 2x2..5x4 interior forest copses & rocky outcrops using deterministic value noise,
+        /// preserving a strict 2-tile clearance halo around roads, Town entrances, and alcove mouths.
+        /// Targets ~32-34% total map obstacle coverage (within 28-38%) so open lawns break up into winding clearings.
+        /// </summary>
+        private static void StampInteriorGroves(
+            int size,
+            int seed,
+            List<ZoneSpec> zones,
+            WorldTileType[] terrain,
+            byte[] flags,
+            byte flagRoad,
+            byte flagPassWall,
+            byte flagOccupied,
+            System.Random rng)
+        {
+            int total = size * size;
+            bool[] keepClear = new bool[total];
+            int currentObstacles = 0;
+
+            void MarkBuffer(int cx, int cy, int radius)
+            {
+                int minY = Mathf.Max(0, cy - radius);
+                int maxY = Mathf.Min(size - 1, cy + radius);
+                int minX = Mathf.Max(0, cx - radius);
+                int maxX = Mathf.Min(size - 1, cx + radius);
+                for (int y = minY; y <= maxY; y++)
+                {
+                    int row = y * size;
+                    for (int x = minX; x <= maxX; x++)
+                    {
+                        keepClear[row + x] = true;
+                    }
+                }
+            }
+
+            // Build 2-tile buffer around roads, entities, and alcove mouths, plus 1-tile buffer around pass/alcove seals
+            for (int y = 0; y < size; y++)
+            {
+                int row = y * size;
+                for (int x = 0; x < size; x++)
+                {
+                    int idx = row + x;
+                    if (terrain[idx] == WorldTileType.Mountain)
+                    {
+                        currentObstacles++;
+                    }
+
+                    byte f = flags[idx];
+                    if ((f & (flagRoad | flagOccupied)) != 0)
+                    {
+                        MarkBuffer(x, y, 2);
+                    }
+                    else if ((f & flagPassWall) != 0)
+                    {
+                        MarkBuffer(x, y, 1);
+                    }
+                }
+            }
+
+            // Extra 3-tile clear halo around every Town and Zone Hub Anchor
+            for (int z = 0; z < zones.Count; z++)
+            {
+                ZoneSpec zs = zones[z];
+                MarkBuffer(zs.Anchor.x, zs.Anchor.y, 3);
+                if (zs.HasTown)
+                {
+                    MarkBuffer(zs.TownPos.x, zs.TownPos.y, 3);
+                }
+            }
+
+            int targetObstacles = Mathf.RoundToInt(total * 0.33f);
+            if (currentObstacles >= targetObstacles) return;
+
+            // Gather deterministic noise-favored copse seed positions strictly inside open interior tiles
+            List<int> primarySeeds = new List<int>(total / 8);
+            List<int> secondarySeeds = new List<int>(total / 8);
+            for (int y = 3; y < size - 3; y++)
+            {
+                int row = y * size;
+                for (int x = 3; x < size - 3; x++)
+                {
+                    int idx = row + x;
+                    if (keepClear[idx] || terrain[idx] == WorldTileType.Mountain) continue;
+
+                    float nCoarse = ValueNoise2D(x * 0.17f, y * 0.17f, seed ^ 0x3B71);
+                    float nDetail = ValueNoise2D(x * 0.41f, y * 0.41f, seed ^ 0x91D5);
+                    float score = nCoarse * 0.68f + nDetail * 0.32f;
+                    if (score > 0.56f) primarySeeds.Add(idx);
+                    else if (score > 0.45f) secondarySeeds.Add(idx);
+                }
+            }
+
+            void Shuffle(List<int> list)
+            {
+                for (int i = list.Count - 1; i > 0; i--)
+                {
+                    int j = rng.Next(i + 1);
+                    int tmp = list[i];
+                    list[i] = list[j];
+                    list[j] = tmp;
+                }
+            }
+
+            Shuffle(primarySeeds);
+            Shuffle(secondarySeeds);
+
+            bool[] groveSpaced = new bool[total];
+            int minTargetObstacles = Mathf.RoundToInt(total * 0.30f);
+
+            int StampBlobAt(int seedIdx, bool respectSpacing)
+            {
+                int sy = seedIdx / size;
+                int sx = seedIdx - sy * size;
+                if (keepClear[seedIdx] || terrain[seedIdx] == WorldTileType.Mountain) return 0;
+                if (respectSpacing && groveSpaced[seedIdx]) return 0;
+
+                // Irregular 2x2..5x4 organic grove/outcrop ellipse perturbed by deterministic noise
+                int halfW = rng.Next(1, 3); // radius 1..2 -> width 2..5
+                int halfH = rng.Next(1, 3); // radius 1..2 -> height 2..4
+                float rx = halfW + 0.30f;
+                float ry = halfH + 0.20f;
+                int placed = 0;
+
+                for (int dy = -halfH; dy <= halfH; dy++)
+                {
+                    int ny = sy + dy;
+                    if (ny <= 2 || ny >= size - 3) continue;
+                    int row = ny * size;
+                    for (int dx = -halfW; dx <= halfW; dx++)
+                    {
+                        int nx = sx + dx;
+                        if (nx <= 2 || nx >= size - 3) continue;
+                        int nIdx = row + nx;
+                        if (keepClear[nIdx] || terrain[nIdx] == WorldTileType.Mountain) continue;
+                        if (respectSpacing && groveSpaced[nIdx]) continue;
+
+                        float norm = (dx * dx) / (rx * rx) + (dy * dy) / (ry * ry);
+                        float jitter = (ValueNoise2D(nx * 0.65f, ny * 0.65f, seed ^ 0x4E29) - 0.5f) * 0.55f;
+                        if (norm + jitter <= 1.0f)
+                        {
+                            terrain[nIdx] = WorldTileType.Mountain;
+                            placed++;
+                            currentObstacles++;
+                            if (currentObstacles >= targetObstacles) break;
+                        }
+                    }
+                    if (currentObstacles >= targetObstacles) break;
+                }
+
+                // Mark a 1-tile winding trail halo around the stamped copse so groves form distinct natural clearings
+                if (placed > 0)
+                {
+                    int minY = Mathf.Max(2, sy - halfH - 1);
+                    int maxY = Mathf.Min(size - 3, sy + halfH + 1);
+                    int minX = Mathf.Max(2, sx - halfW - 1);
+                    int maxX = Mathf.Min(size - 3, sx + halfW + 1);
+                    for (int y = minY; y <= maxY; y++)
+                    {
+                        int row = y * size;
+                        for (int x = minX; x <= maxX; x++)
+                        {
+                            groveSpaced[row + x] = true;
+                        }
+                    }
+                }
+                return placed;
+            }
+
+            // Pass 1: Spaced organic copses with natural 1-2 tile winding paths between groves
+            for (int i = 0; i < primarySeeds.Count && currentObstacles < targetObstacles; i++)
+            {
+                StampBlobAt(primarySeeds[i], respectSpacing: true);
+            }
+            for (int i = 0; i < secondarySeeds.Count && currentObstacles < targetObstacles; i++)
+            {
+                StampBlobAt(secondarySeeds[i], respectSpacing: true);
+            }
+
+            // Pass 2: If map is still below 30% obstacle coverage (e.g., wide FreeRoam), fill remaining open clearings
+            for (int i = 0; i < primarySeeds.Count && currentObstacles < minTargetObstacles; i++)
+            {
+                StampBlobAt(primarySeeds[i], respectSpacing: false);
+            }
+            for (int i = 0; i < secondarySeeds.Count && currentObstacles < minTargetObstacles; i++)
+            {
+                StampBlobAt(secondarySeeds[i], respectSpacing: false);
+            }
         }
 
         private static int ComputeMineClusterValue(ResourceType type, int totalLooseQty, int wealthTier)
