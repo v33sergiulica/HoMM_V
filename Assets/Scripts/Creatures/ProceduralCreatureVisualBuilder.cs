@@ -6,13 +6,13 @@ using HommClone.World;
 namespace HommClone.Creatures
 {
     /// <summary>
-    /// Builds cached low-poly stylized 3D silhouettes for Haven and Necropolis creatures
+    /// Builds cached low-poly stylized 3D silhouettes for faction creatures
     /// when CreatureData.Prefab is null. Never overwrites custom assigned prefabs/models.
     /// All generated geometry treats local +Z as forward, rests grounded at local Y = 0
     /// (or hovers cleanly above local Y = 0 for incorporeal/flying spirits), has zero colliders,
     /// casts shadows, and shares static meshes and URP Lit palette materials across instances.
     /// </summary>
-    public static class ProceduralCreatureVisualBuilder
+    public static partial class ProceduralCreatureVisualBuilder
     {
         private static readonly Dictionary<string, Mesh> _meshCache = new Dictionary<string, Mesh>();
         private static readonly Dictionary<string, Material> _matCache = new Dictionary<string, Material>();
@@ -70,47 +70,52 @@ namespace HommClone.Creatures
         private static Material MatRedEyeGlow => GetEmissive("Necro_RedGlow", new Color(0.95f, 0.18f, 0.16f), new Color(1.0f, 0.16f, 0.12f) * 1.35f, 0.50f, 0.0f);
 
         /// <summary>
-        /// Attempts to populate parent with a procedural low-poly silhouette for Haven or Necropolis creatures.
-        /// Returns false for other factions so caller can use its generic fallback.
+        /// Attempts to populate parent with a procedural low-poly silhouette for supported factions.
+        /// Returns false for unsupported factions so caller can use its generic fallback.
         /// </summary>
         public static bool TryBuildVisual(CreatureData data, Transform parent, out float visualHeight)
         {
             visualHeight = 1.15f;
             if (data == null || parent == null) return false;
 
-            if (data.FactionType != Faction.Haven && data.FactionType != Faction.Necropolis)
-            {
-                return false;
-            }
-
             int rank = ResolveUpgradeRank(data);
             int tier = Mathf.Clamp(data.Tier, 1, 7);
 
-            if (data.FactionType == Faction.Haven)
+            switch (data.FactionType)
             {
-                switch (tier)
-                {
-                    case 1: visualHeight = BuildHavenTier1(parent, rank); return true;
-                    case 2: visualHeight = BuildHavenTier2(parent, rank); return true;
-                    case 3: visualHeight = BuildHavenTier3(parent, rank); return true;
-                    case 4: visualHeight = BuildHavenTier4Griffin(parent, rank); return true;
-                    case 5: visualHeight = BuildHavenTier5Priest(parent, rank); return true;
-                    case 6: visualHeight = BuildHavenTier6Cavalier(parent, rank); return true;
-                    case 7: visualHeight = BuildHavenTier7Angel(parent, rank); return true;
-                }
-            }
-            else if (data.FactionType == Faction.Necropolis)
-            {
-                switch (tier)
-                {
-                    case 1: visualHeight = BuildNecroTier1Skeleton(parent, rank); return true;
-                    case 2: visualHeight = BuildNecroTier2Zombie(parent, rank); return true;
-                    case 3: visualHeight = BuildNecroTier3Ghost(parent, rank); return true;
-                    case 4: visualHeight = BuildNecroTier4Vampire(parent, rank); return true;
-                    case 5: visualHeight = BuildNecroTier5Lich(parent, rank); return true;
-                    case 6: visualHeight = BuildNecroTier6Wight(parent, rank); return true;
-                    case 7: visualHeight = BuildNecroTier7Dragon(parent, rank); return true;
-                }
+                case Faction.Haven:
+                    switch (tier)
+                    {
+                        case 1: visualHeight = BuildHavenTier1(parent, rank); return true;
+                        case 2: visualHeight = BuildHavenTier2(parent, rank); return true;
+                        case 3: visualHeight = BuildHavenTier3(parent, rank); return true;
+                        case 4: visualHeight = BuildHavenTier4Griffin(parent, rank); return true;
+                        case 5: visualHeight = BuildHavenTier5Priest(parent, rank); return true;
+                        case 6: visualHeight = BuildHavenTier6Cavalier(parent, rank); return true;
+                        case 7: visualHeight = BuildHavenTier7Angel(parent, rank); return true;
+                    }
+                    break;
+
+                case Faction.Necropolis:
+                    switch (tier)
+                    {
+                        case 1: visualHeight = BuildNecroTier1Skeleton(parent, rank); return true;
+                        case 2: visualHeight = BuildNecroTier2Zombie(parent, rank); return true;
+                        case 3: visualHeight = BuildNecroTier3Ghost(parent, rank); return true;
+                        case 4: visualHeight = BuildNecroTier4Vampire(parent, rank); return true;
+                        case 5: visualHeight = BuildNecroTier5Lich(parent, rank); return true;
+                        case 6: visualHeight = BuildNecroTier6Wight(parent, rank); return true;
+                        case 7: visualHeight = BuildNecroTier7Dragon(parent, rank); return true;
+                    }
+                    break;
+
+                case Faction.Inferno:
+                    visualHeight = BuildInfernoCreature(parent, tier, rank);
+                    return true;
+
+                case Faction.Sylvan:
+                    visualHeight = BuildSylvanCreature(parent, tier, rank);
+                    return true;
             }
 
             return false;
@@ -126,7 +131,12 @@ namespace HommClone.Creatures
                 n.Contains("imperial griffin") || n.Contains("inquisitor") || n.Contains("paladin") ||
                 n.Contains("archangel") || n.Contains("skeleton archer") || n.Contains("plague zombie") ||
                 n.Contains("spectre") || n.Contains("vampire lord") || n.Contains("archlich") ||
-                n.Contains("wraith") || n.Contains("spectral dragon"))
+                n.Contains("wraith") || n.Contains("spectral dragon") ||
+                n.Contains("familiar") || n.Contains("horned overseer") || n.Contains("cerberus") ||
+                n.Contains("succubus mistress") || n.Contains("nightmare") || n.Contains("pit lord") ||
+                n.Contains("arch devil") || n.Contains("sprite") || n.Contains("war dancer") ||
+                n.Contains("master hunter") || n.Contains("druid elder") || n.Contains("silver unicorn") ||
+                n.Contains("ancient treant") || n.Contains("emerald dragon"))
             {
                 return 1;
             }
@@ -134,7 +144,12 @@ namespace HommClone.Creatures
                 n.Contains("battle griffin") || n.Contains("zealot") || n.Contains("champion") ||
                 n.Contains("seraph") || n.Contains("skeleton warrior") || n.Contains("rot zombie") ||
                 n.Contains("poltergeist") || n.Contains("vampire prince") || n.Contains("lich master") ||
-                n.Contains("banshee") || n.Contains("ghost dragon"))
+                n.Contains("banshee") || n.Contains("ghost dragon") ||
+                n.Contains("vermin") || n.Contains("horned grunt") || n.Contains("firehound") ||
+                n.Contains("succubus seducer") || n.Contains("hell stallion") || n.Contains("pit spawn") ||
+                n.Contains("arch demon") || n.Contains("dryad") || n.Contains("wind dancer") ||
+                n.Contains("arcane archer") || n.Contains("high druid") || n.Contains("pristine unicorn") ||
+                n.Contains("savage treant") || n.Contains("crystal dragon"))
             {
                 return 2;
             }
@@ -927,6 +942,280 @@ namespace HommClone.Creatures
             AddPart(p, "SwordTip", GetCone6(), tipBase, eulerRot, new Vector3(bladeWidth, 0.14f, 0.04f), bladeMat);
         }
 
+        /// <summary>
+        /// Builds a grounded 4-legged beast/steed body (+Z forward, hooves/paws strictly at Y = 0)
+        /// and returns the local position at the top of the neck for attaching Head / MountHead.
+        /// </summary>
+        private static Vector3 AddQuadrupedBody(
+            Transform p,
+            float bodyW,
+            float bodyH,
+            float bodyLen,
+            float legH,
+            float legThick,
+            float neckLen,
+            float neckPitchDeg,
+            Material coatMat,
+            Material legMat,
+            Material hoofMat,
+            Material tailMat,
+            bool archedTail = false)
+        {
+            float legX = bodyW * 0.38f;
+            float legZFront = bodyLen * 0.34f;
+            float legZBack = -bodyLen * 0.36f;
+            float hoofH = Mathf.Clamp(legH * 0.16f, 0.06f, 0.12f);
+            float bodyY = legH + bodyH * 0.34f;
+
+            // 4 articulated legs + grounded hooves/paws (min Y == 0)
+            AddPart(p, "LegFL", GetCyl6(), new Vector3(-legX, legH * 0.5f, legZFront), new Vector3(6f, 0f, 0f), new Vector3(legThick, legH, legThick), legMat);
+            AddPart(p, "LegFR", GetCyl6(), new Vector3(legX, legH * 0.5f, legZFront), new Vector3(6f, 0f, 0f), new Vector3(legThick, legH, legThick), legMat);
+            AddPart(p, "LegBL", GetCyl6(), new Vector3(-legX, legH * 0.5f, legZBack), new Vector3(-8f, 0f, 0f), new Vector3(legThick * 1.08f, legH, legThick * 1.08f), legMat);
+            AddPart(p, "LegBR", GetCyl6(), new Vector3(legX, legH * 0.5f, legZBack), new Vector3(-8f, 0f, 0f), new Vector3(legThick * 1.08f, legH, legThick * 1.08f), legMat);
+
+            AddPart(p, "HoofFL", GetCyl6(), new Vector3(-legX, hoofH * 0.5f, legZFront + 0.02f), Vector3.zero, new Vector3(legThick * 1.18f, hoofH, legThick * 1.24f), hoofMat);
+            AddPart(p, "HoofFR", GetCyl6(), new Vector3(legX, hoofH * 0.5f, legZFront + 0.02f), Vector3.zero, new Vector3(legThick * 1.18f, hoofH, legThick * 1.24f), hoofMat);
+            AddPart(p, "HoofBL", GetCyl6(), new Vector3(-legX, hoofH * 0.5f, legZBack - 0.02f), Vector3.zero, new Vector3(legThick * 1.18f, hoofH, legThick * 1.24f), hoofMat);
+            AddPart(p, "HoofBR", GetCyl6(), new Vector3(legX, hoofH * 0.5f, legZBack - 0.02f), Vector3.zero, new Vector3(legThick * 1.18f, hoofH, legThick * 1.24f), hoofMat);
+
+            // Muscular chest, torso barrel, and haunches
+            AddPart(p, "Torso", GetBox(), new Vector3(0f, bodyY, 0f), Vector3.zero, new Vector3(bodyW, bodyH, bodyLen * 0.88f), coatMat);
+            AddPart(p, "Chest", GetLowSphere(), new Vector3(0f, bodyY + bodyH * 0.06f, bodyLen * 0.34f), Vector3.zero, new Vector3(bodyW * 1.06f, bodyH * 1.06f, bodyLen * 0.44f), coatMat);
+            AddPart(p, "Haunch", GetLowSphere(), new Vector3(0f, bodyY, -bodyLen * 0.36f), Vector3.zero, new Vector3(bodyW * 1.04f, bodyH * 1.02f, bodyLen * 0.44f), coatMat);
+
+            // Tail (-Z)
+            if (archedTail)
+            {
+                AddPart(p, "Tail", GetCyl6(), new Vector3(0f, bodyY + bodyH * 0.14f, -bodyLen * 0.62f), new Vector3(-48f, 0f, 0f), new Vector3(bodyW * 0.18f, bodyLen * 0.48f, bodyW * 0.18f), tailMat);
+            }
+            else
+            {
+                AddPart(p, "Tail", GetCone6(), new Vector3(0f, bodyY - bodyH * 0.10f, -bodyLen * 0.56f), new Vector3(-156f, 0f, 0f), new Vector3(bodyW * 0.34f, bodyLen * 0.52f, bodyW * 0.34f), tailMat);
+            }
+
+            // Neck angled forward/up (+Z/+Y)
+            Vector3 neckBase = new Vector3(0f, bodyY + bodyH * 0.24f, bodyLen * 0.42f);
+            float rad = neckPitchDeg * Mathf.Deg2Rad;
+            Vector3 neckDir = new Vector3(0f, Mathf.Cos(rad), Mathf.Sin(rad));
+            Vector3 neckMid = neckBase + neckDir * (neckLen * 0.48f);
+            AddPart(p, "Neck", GetCyl6(), neckMid, new Vector3(neckPitchDeg, 0f, 0f), new Vector3(bodyW * 0.50f, neckLen, bodyW * 0.54f), coatMat);
+
+            return neckBase + neckDir * neckLen;
+        }
+
+        /// <summary>
+        /// Builds an armored/scaled rearing dragon chassis using RuntimePortraitStudio's canonical
+        /// DragonSkull / DragonJaw / DragonHornL / DragonHornR / EyeL / EyeR / Neck2 part names.
+        /// </summary>
+        private static void AddDragonChassis(
+            Transform p,
+            float scale,
+            float hoverY,
+            Material bodyMat,
+            Material bellyMat,
+            Material wingMat,
+            Material hornMat,
+            Material eyeMat,
+            Material crestMat,
+            bool includeWings = true)
+        {
+            float s = Mathf.Clamp(scale, 0.70f, 1.25f);
+
+            // Hind legs & foreclaws
+            AddPart(p, "HindLegL", GetCyl6(), new Vector3(-0.28f * s, 0.28f * s + hoverY * 0.4f, -0.32f * s), new Vector3(-16f, 0f, 0f), new Vector3(0.18f * s, 0.56f * s, 0.19f * s), bodyMat);
+            AddPart(p, "HindLegR", GetCyl6(), new Vector3(0.28f * s, 0.28f * s + hoverY * 0.4f, -0.32f * s), new Vector3(-16f, 0f, 0f), new Vector3(0.18f * s, 0.56f * s, 0.19f * s), bodyMat);
+            AddPart(p, "ForeClawL", GetCyl6(), new Vector3(-0.26f * s, 0.42f * s + hoverY * 0.7f, 0.24f * s), new Vector3(26f, 0f, 10f), new Vector3(0.14f * s, 0.48f * s, 0.14f * s), bodyMat);
+            AddPart(p, "ForeClawR", GetCyl6(), new Vector3(0.26f * s, 0.42f * s + hoverY * 0.7f, 0.24f * s), new Vector3(26f, 0f, -10f), new Vector3(0.14f * s, 0.48f * s, 0.14f * s), bodyMat);
+
+            // Scaled rearing body + armored belly plate
+            AddPart(p, "Haunch", GetLowSphere(), new Vector3(0f, 0.58f * s + hoverY, -0.32f * s), Vector3.zero, new Vector3(0.56f * s, 0.44f * s, 0.52f * s), bodyMat);
+            AddPart(p, "DragonTorso", GetLowSphere(), new Vector3(0f, 0.80f * s + hoverY, 0.04f * s), new Vector3(20f, 0f, 0f), new Vector3(0.58f * s, 0.54f * s, 0.74f * s), bodyMat);
+            AddPart(p, "BellyPlate", GetBox(), new Vector3(0f, 0.72f * s + hoverY, 0.14f * s), new Vector3(24f, 0f, 0f), new Vector3(0.40f * s, 0.36f * s, 0.52f * s), bellyMat);
+
+            // Sweeping segmented dragon tail (-Z)
+            AddPart(p, "Tail1", GetCyl6(), new Vector3(0f, 0.54f * s + hoverY, -0.58f * s), new Vector3(78f, 0f, 0f), new Vector3(0.22f * s, 0.42f * s, 0.22f * s), bodyMat);
+            AddPart(p, "Tail2", GetCone6(), new Vector3(0f, 0.50f * s + hoverY, -0.78f * s), new Vector3(-94f, 0f, 0f), new Vector3(0.18f * s, 0.42f * s, 0.18f * s), bodyMat);
+
+            // Arched armored neck + dorsal spine crests
+            AddPart(p, "Neck1", GetCyl6(), new Vector3(0f, 1.12f * s + hoverY, 0.28f * s), new Vector3(14f, 0f, 0f), new Vector3(0.24f * s, 0.38f * s, 0.25f * s), bodyMat);
+            AddPart(p, "Neck2", GetCyl6(), new Vector3(0f, 1.36f * s + hoverY, 0.38f * s), new Vector3(32f, 0f, 0f), new Vector3(0.21f * s, 0.32f * s, 0.22f * s), bodyMat);
+
+            for (int c = 0; c < 4; c++)
+            {
+                float t = c / 3f;
+                float cy = Mathf.Lerp(0.86f, 1.40f, t) * s + hoverY;
+                float cz = Mathf.Lerp(-0.22f, 0.28f, t) * s;
+                AddPart(p, "DorsalCrest_" + c, GetWedge(), new Vector3(0f, cy, cz), new Vector3(-28f, 0f, 0f), new Vector3(0.08f * s, 0.18f * s, 0.18f * s), crestMat);
+            }
+
+            // Horned dragon skull + jaw + glowing eyes (+Z)
+            AddPart(p, "DragonSkull", GetBox(), new Vector3(0f, 1.48f * s + hoverY, 0.56f * s), new Vector3(14f, 0f, 0f), new Vector3(0.30f * s, 0.22f * s, 0.46f * s), bodyMat);
+            AddPart(p, "DragonJaw", GetBox(), new Vector3(0f, 1.35f * s + hoverY, 0.58f * s), new Vector3(34f, 0f, 0f), new Vector3(0.24f * s, 0.10f * s, 0.36f * s), bellyMat);
+            AddPart(p, "DragonHornL", GetCone6(), new Vector3(-0.14f * s, 1.58f * s + hoverY, 0.40f * s), new Vector3(-44f, 0f, 24f), new Vector3(0.09f * s, 0.36f * s, 0.09f * s), hornMat);
+            AddPart(p, "DragonHornR", GetCone6(), new Vector3(0.14f * s, 1.58f * s + hoverY, 0.40f * s), new Vector3(-44f, 0f, -24f), new Vector3(0.09f * s, 0.36f * s, 0.09f * s), hornMat);
+            AddPart(p, "EyeL", GetOcta(), new Vector3(-0.10f * s, 1.52f * s + hoverY, 0.66f * s), Vector3.zero, new Vector3(0.07f * s, 0.06f * s, 0.06f * s), eyeMat);
+            AddPart(p, "EyeR", GetOcta(), new Vector3(0.10f * s, 1.52f * s + hoverY, 0.66f * s), Vector3.zero, new Vector3(0.07f * s, 0.06f * s, 0.06f * s), eyeMat);
+
+            if (includeWings && wingMat != null)
+            {
+                AddPart(p, "DragonWingL", GetBatWingLeft(), new Vector3(-0.20f * s, 1.02f * s + hoverY, 0.04f * s), new Vector3(8f, 14f, -12f), new Vector3(0.84f * s, 0.90f * s, 0.72f * s), wingMat);
+                AddPart(p, "DragonWingR", GetBatWingRight(), new Vector3(0.20f * s, 1.02f * s + hoverY, 0.04f * s), new Vector3(8f, -14f, 12f), new Vector3(0.84f * s, 0.90f * s, 0.72f * s), wingMat);
+                AddPart(p, "WingSparL", GetCyl6(), new Vector3(-0.50f * s, 1.36f * s + hoverY, -0.02f * s), new Vector3(6f, 12f, 54f), new Vector3(0.075f * s, 0.74f * s, 0.075f * s), bodyMat);
+                AddPart(p, "WingSparR", GetCyl6(), new Vector3(0.50f * s, 1.36f * s + hoverY, -0.02f * s), new Vector3(6f, -12f, -54f), new Vector3(0.075f * s, 0.74f * s, 0.075f * s), bodyMat);
+            }
+        }
+
+        /// <summary>
+        /// Builds a symmetrical pair of sculpted two-segment curved or ram-curled horns.
+        /// </summary>
+        private static void AddHornPair(
+            Transform p,
+            string prefix,
+            Vector3 headCenter,
+            float spreadX,
+            float upY,
+            float forwardZ,
+            float length,
+            float thickness,
+            float tiltX,
+            float splayZ,
+            Material hornMat,
+            bool ramCurl = false)
+        {
+            for (int side = -1; side <= 1; side += 2)
+            {
+                string tag = side < 0 ? "L" : "R";
+                Vector3 basePos = headCenter + new Vector3(side * spreadX, upY, forwardZ);
+                Vector3 baseEuler = new Vector3(tiltX, 0f, -side * splayZ);
+                Quaternion baseRot = Quaternion.Euler(baseEuler);
+
+                float seg1Len = length * 0.55f;
+                AddPart(p, $"{prefix}Base{tag}", GetCyl6(), basePos + baseRot * new Vector3(0f, seg1Len * 0.45f, 0f), baseEuler, new Vector3(thickness, seg1Len, thickness), hornMat);
+
+                Vector3 tipOrigin = basePos + baseRot * new Vector3(0f, seg1Len * 0.88f, 0f);
+                Vector3 tipEuler = ramCurl
+                    ? new Vector3(tiltX + 48f, side * 18f, -side * (splayZ + 22f))
+                    : new Vector3(tiltX - 24f, 0f, -side * (splayZ * 0.45f));
+                AddPart(p, $"{prefix}Tip{tag}", GetCone6(), tipOrigin, tipEuler, new Vector3(thickness * 0.92f, length * 0.62f, thickness * 0.92f), hornMat);
+            }
+        }
+
+        /// <summary>
+        /// Builds layered faceted flame tongues (Inferno B) or billowing dark smoke/fume clusters (Inferno C).
+        /// </summary>
+        private static void AddFlameOrFumePlume(
+            Transform p,
+            string prefix,
+            Vector3 basePos,
+            float scale,
+            int tongues,
+            Material primaryMat,
+            Material coreMat,
+            bool isSmokeFume = false)
+        {
+            int count = Mathf.Clamp(tongues, 1, 5);
+            for (int i = 0; i < count; i++)
+            {
+                float frac = count == 1 ? 0.5f : (i / (float)(count - 1));
+                float angle = (frac - 0.5f) * 44f;
+                float offX = (frac - 0.5f) * 0.16f * scale;
+                float offZ = (i % 2 == 0 ? -0.04f : 0.04f) * scale;
+                float hMult = 1.0f - Mathf.Abs(frac - 0.5f) * 0.45f;
+
+                if (isSmokeFume)
+                {
+                    float puffY = (0.08f + i * 0.06f) * scale;
+                    Vector3 puffPos = basePos + new Vector3(offX * 1.15f, puffY, offZ - 0.05f * i * scale);
+                    float puffSize = (0.15f + 0.06f * hMult) * scale;
+                    AddPart(p, $"{prefix}_Fume{i}", GetLowSphere(), puffPos, new Vector3(12f * i, 24f * i, angle * 0.5f), new Vector3(puffSize, puffSize * 1.12f, puffSize), (i == 0 && coreMat != null) ? coreMat : primaryMat);
+                }
+                else
+                {
+                    Vector3 tonguePos = basePos + new Vector3(offX, 0f, offZ);
+                    Vector3 tongueRot = new Vector3(-12f - (i % 2) * 8f, 0f, -angle);
+                    AddPart(p, $"{prefix}_Flame{i}", GetCone6(), tonguePos, tongueRot, new Vector3(0.11f * scale, 0.30f * scale * hMult, 0.11f * scale), primaryMat);
+                }
+            }
+
+            if (!isSmokeFume && coreMat != null)
+            {
+                AddPart(p, $"{prefix}_Core", GetOcta(), basePos + new Vector3(0f, 0.08f * scale, 0f), Vector3.zero, new Vector3(0.11f * scale, 0.18f * scale, 0.11f * scale), coreMat);
+            }
+        }
+
+        /// <summary>
+        /// Builds a reusable gnarled or ornate caster staff with a glowing arcane focus orb.
+        /// </summary>
+        private static void AddStaffOrOrb(
+            Transform p,
+            string prefix,
+            Vector3 gripPos,
+            Vector3 eulerRot,
+            float shaftLen,
+            float shaftRadius,
+            Material shaftMat,
+            Material headMat,
+            Material orbMat,
+            bool gnarledTop = false)
+        {
+            Quaternion rot = Quaternion.Euler(eulerRot);
+            AddPart(p, $"{prefix}Shaft", GetCyl6(), gripPos, eulerRot, new Vector3(shaftRadius, shaftLen, shaftRadius), shaftMat);
+
+            Vector3 topPos = gripPos + rot * new Vector3(0f, shaftLen * 0.5f, 0f);
+            if (gnarledTop)
+            {
+                AddPart(p, $"{prefix}BranchL", GetCone6(), topPos + rot * new Vector3(-0.04f, -0.02f, 0f), eulerRot + new Vector3(0f, 0f, 28f), new Vector3(shaftRadius * 1.3f, 0.22f, shaftRadius * 1.3f), headMat);
+                AddPart(p, $"{prefix}BranchR", GetCone6(), topPos + rot * new Vector3(0.04f, -0.02f, 0f), eulerRot + new Vector3(0f, 0f, -28f), new Vector3(shaftRadius * 1.3f, 0.22f, shaftRadius * 1.3f), headMat);
+            }
+            else
+            {
+                AddPart(p, $"{prefix}Ring", GetRing(), topPos + rot * new Vector3(0f, 0.08f, 0f), eulerRot + new Vector3(90f, 0f, 0f), new Vector3(0.20f, 0.20f, 0.20f), headMat);
+            }
+
+            if (orbMat != null)
+            {
+                AddPart(p, $"{prefix}Orb", GetOcta(), topPos + rot * new Vector3(0f, 0.10f, 0f), Vector3.zero, new Vector3(0.15f, 0.18f, 0.15f), orbMat);
+            }
+        }
+
+        /// <summary>
+        /// Builds a heavy single/double-bladed battleaxe or warhammer along its local +Y grip axis.
+        /// </summary>
+        private static void AddAxeOrHammer(
+            Transform p,
+            string prefix,
+            Vector3 gripPos,
+            Vector3 eulerRot,
+            float shaftLen,
+            float headScale,
+            Material shaftMat,
+            Material bladeMat,
+            Material trimMat,
+            bool isHammer = false,
+            bool doubleBlade = false)
+        {
+            Quaternion rot = Quaternion.Euler(eulerRot);
+            AddPart(p, $"{prefix}Shaft", GetCyl6(), gripPos, eulerRot, new Vector3(0.052f * headScale, shaftLen, 0.052f * headScale), shaftMat);
+
+            Vector3 headPos = gripPos + rot * new Vector3(0f, shaftLen * 0.42f, 0f);
+            AddPart(p, $"{prefix}Collar", GetBox(), headPos, eulerRot, new Vector3(0.10f * headScale, 0.14f * headScale, 0.12f * headScale), trimMat);
+
+            if (isHammer)
+            {
+                AddPart(p, $"{prefix}HammerHead", GetCyl6(), headPos, eulerRot + new Vector3(0f, 0f, 90f), new Vector3(0.22f * headScale, 0.34f * headScale, 0.22f * headScale), bladeMat);
+                AddPart(p, $"{prefix}HammerSpike", GetCone6(), headPos + rot * new Vector3(0f, 0.10f * headScale, 0f), eulerRot, new Vector3(0.10f * headScale, 0.16f * headScale, 0.10f * headScale), trimMat);
+            }
+            else
+            {
+                AddPart(p, $"{prefix}BladeF", GetWedge(), headPos + rot * new Vector3(0f, 0f, 0.16f * headScale), eulerRot + new Vector3(90f, 0f, 0f), new Vector3(0.06f * headScale, 0.28f * headScale, 0.34f * headScale), bladeMat);
+                if (doubleBlade)
+                {
+                    AddPart(p, $"{prefix}BladeB", GetWedge(), headPos + rot * new Vector3(0f, 0f, -0.16f * headScale), eulerRot + new Vector3(-90f, 0f, 0f), new Vector3(0.06f * headScale, 0.26f * headScale, 0.30f * headScale), bladeMat);
+                }
+                AddPart(p, $"{prefix}TopSpike", GetCone6(), headPos + rot * new Vector3(0f, 0.12f * headScale, 0f), eulerRot, new Vector3(0.08f * headScale, 0.20f * headScale, 0.08f * headScale), trimMat);
+            }
+        }
+
         private static void AddPart(Transform parent, string partName, Mesh mesh, Vector3 localPos, Vector3 localEuler, Vector3 localScale, Material mat)
         {
             if (mesh == null || mat == null) return;
@@ -1223,6 +1512,43 @@ namespace HommClone.Creatures
         private static Mesh GetFeatherWingLeft() => GetOrBuildWing("FeatherWingL", true, isBat: false);
         private static Mesh GetBatWingRight() => GetOrBuildWing("BatWingR", false, isBat: true);
         private static Mesh GetBatWingLeft() => GetOrBuildWing("BatWingL", true, isBat: true);
+        private static Mesh GetButterflyWingRight() => GetOrBuildButterflyWing("ButterflyWingR", mirrorLeft: false);
+        private static Mesh GetButterflyWingLeft() => GetOrBuildButterflyWing("ButterflyWingL", mirrorLeft: true);
+
+        private static Mesh GetOrBuildButterflyWing(string key, bool mirrorLeft)
+        {
+            if (_meshCache.TryGetValue(key, out Mesh cached) && cached != null) return cached;
+
+            // Delicate double-lobed fairy / petal wing rooted at (0,0,0), extending outward (+X right / -X left)
+            Vector2[] outline = new Vector2[]
+            {
+                new Vector2(0.00f,  0.04f),
+                new Vector2(0.32f,  0.48f),
+                new Vector2(0.76f,  0.62f),
+                new Vector2(0.94f,  0.34f),
+                new Vector2(0.68f,  0.04f),
+                new Vector2(0.42f, -0.02f),
+                new Vector2(0.64f, -0.26f),
+                new Vector2(0.46f, -0.52f),
+                new Vector2(0.16f, -0.34f),
+                new Vector2(0.00f, -0.06f)
+            };
+
+            float sign = mirrorLeft ? -1f : 1f;
+            Vector2[] pts = new Vector2[outline.Length];
+            for (int i = 0; i < outline.Length; i++)
+            {
+                pts[i] = new Vector2(outline[i].x * sign, outline[i].y);
+            }
+            if (mirrorLeft)
+            {
+                System.Array.Reverse(pts);
+            }
+
+            Mesh m = BuildExtrudedPolygon("Mesh_ProcUnit_" + key, pts, 0.025f);
+            _meshCache[key] = m;
+            return m;
+        }
 
         private static Mesh GetOrBuildWing(string key, bool mirrorLeft, bool isBat)
         {

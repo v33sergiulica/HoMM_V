@@ -510,6 +510,11 @@ namespace HommClone.UI
                     haloColor = new Color(0.52f, 0.24f, 0.66f, 1f);
                     rimColor = new Color(0.78f, 0.48f, 0.96f, 1f);
                     break;
+                case Faction.Fortress:
+                    bgColor = new Color(0.14f, 0.09f, 0.07f, 1f);
+                    haloColor = new Color(0.84f, 0.44f, 0.16f, 1f);
+                    rimColor = new Color(1.00f, 0.68f, 0.30f, 1f);
+                    break;
                 default:
                     bgColor = new Color(0.11f, 0.11f, 0.13f, 1f);
                     haloColor = new Color(0.58f, 0.52f, 0.42f, 1f);
@@ -558,6 +563,15 @@ namespace HommClone.UI
                 {
                     focusPoint = Vector3.Lerp(griffinBust.center, griffinBeak.center, 0.18f) + new Vector3(0f, -0.06f, -0.02f);
                     bustSpan = Mathf.Clamp(Mathf.Max(griffinBust.size.y * 1.38f, griffinBust.size.z * 1.25f), 0.62f, 0.92f);
+                    return true;
+                }
+
+                // 3b. Steeds / Mounts (Hell Charger, Nightmare, Unicorn, etc.): frame mount head, horns, and mane crest
+                if (TryGetBoundsByNames(renderers, out Bounds mountHeadOnly, "MountHead") &&
+                    TryGetBoundsByNames(renderers, out Bounds mountBust, "MountHead", "EyeL", "EyeR", "EarL", "EarR", "SteedHornBaseL", "SteedHornBaseR", "SteedHornTipL", "SteedHornTipR", "UnicornHorn", "ManeCrest", "EmberMane"))
+                {
+                    focusPoint = Vector3.Lerp(mountBust.center, mountHeadOnly.center, 0.35f) + new Vector3(0f, -0.03f, 0.02f);
+                    bustSpan = Mathf.Clamp(Mathf.Max(mountBust.size.y * 1.30f, Mathf.Max(mountBust.size.x, mountBust.size.z) * 1.15f), 0.64f, 1.05f);
                     return true;
                 }
 
@@ -622,6 +636,7 @@ namespace HommClone.UI
                 if (string.Equals(n, "StaffSkull", StringComparison.OrdinalIgnoreCase)) continue;
 
                 if (string.Equals(n, "Head", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(n, "MountHead", StringComparison.OrdinalIgnoreCase) ||
                     string.Equals(n, "Skull", StringComparison.OrdinalIgnoreCase) ||
                     string.Equals(n, "ShadowFace", StringComparison.OrdinalIgnoreCase) ||
                     string.Equals(n, "VoidFace", StringComparison.OrdinalIgnoreCase) ||
