@@ -549,8 +549,9 @@ namespace HommClone.UI
                     return true;
                 }
 
-                // 2. Cavalier / Paladin / Champion (2x2): frame armored knight rider + warhorse head bust
-                if (TryGetBoundsByNames(renderers, out Bounds riderBust, "RiderHelm", "RiderPlume", "RiderTorso", "RiderPauldronL", "RiderPauldronR", "HorseHead", "HorseCrest", "ChampHornL", "ChampHornR"))
+                // 2. Mounted riders (Cavalier, Dark Raider, Bear Rider, etc.): frame armored rider + mount head bust
+                if (TryGetBoundsByNames(renderers, out _, "RiderHelm") &&
+                    TryGetBoundsByNames(renderers, out Bounds riderBust, "RiderHelm", "RiderPlume", "RiderTorso", "RiderPauldronL", "RiderPauldronR", "HorseHead", "HorseCrest", "MountHead", "MountFrill", "ChampHornL", "ChampHornR"))
                 {
                     focusPoint = riderBust.center + new Vector3(0f, 0.02f, 0.04f);
                     bustSpan = Mathf.Clamp(Mathf.Max(riderBust.size.y * 1.18f, riderBust.size.x * 1.15f), 0.80f, 1.15f);
@@ -593,6 +594,13 @@ namespace HommClone.UI
                             n.IndexOf("Sword", StringComparison.OrdinalIgnoreCase) >= 0 ||
                             n.IndexOf("Spear", StringComparison.OrdinalIgnoreCase) >= 0 ||
                             n.IndexOf("Scythe", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            n.IndexOf("Axe", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            n.IndexOf("Whip", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            n.IndexOf("Scimitar", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            n.IndexOf("Lightning", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            n.IndexOf("Tube", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            n.IndexOf("Crossbow", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            n.IndexOf("Dagger", StringComparison.OrdinalIgnoreCase) >= 0 ||
                             n.IndexOf("Dais", StringComparison.OrdinalIgnoreCase) >= 0)
                         {
                             continue;
@@ -611,7 +619,8 @@ namespace HommClone.UI
                         headBounds.center.x,
                         Mathf.Lerp(upperBust.center.y, headBounds.center.y, 0.45f) - headBounds.size.y * 0.12f,
                         headBounds.center.z);
-                    bustSpan = Mathf.Clamp(Mathf.Max(upperBust.size.y * 1.14f, headBounds.size.y * 2.55f), 0.54f, 0.98f);
+                    float maxBustSpan = (creature.IsLarge) ? 1.18f : 0.98f;
+                    bustSpan = Mathf.Clamp(Mathf.Max(upperBust.size.y * 1.14f, headBounds.size.y * 2.55f), 0.54f, maxBustSpan);
                     return true;
                 }
             }

@@ -116,45 +116,110 @@ namespace HommClone.Creatures
                 case Faction.Sylvan:
                     visualHeight = BuildSylvanCreature(parent, tier, rank);
                     return true;
+
+                case Faction.Dungeon:
+                    visualHeight = BuildDungeonCreature(parent, tier, rank);
+                    return true;
+
+                case Faction.Academy:
+                    visualHeight = BuildAcademyCreature(parent, tier, rank);
+                    return true;
             }
 
             return false;
         }
 
-        private static int ResolveUpgradeRank(CreatureData data)
+        private static readonly HashSet<string> _upgradeRank1ExactNames = new HashSet<string>(System.StringComparer.OrdinalIgnoreCase)
         {
-            if (data.UpgradeRank == 1 || data.UpgradeRank == 2) return data.UpgradeRank;
-            string n = (data.CreatureName ?? "").ToLowerInvariant();
+            // Haven (Upgrade B / Variant A)
+            "conscript", "marksman", "squire", "imperial griffin", "inquisitor", "paladin", "archangel",
+            // Necropolis
+            "skeleton archer", "plague zombie", "spectre", "vampire lord", "archlich", "wraith", "spectral dragon",
+            // Inferno
+            "familiar", "horned overseer", "cerberus", "succubus mistress", "nightmare", "pit lord", "arch devil",
+            // Sylvan
+            "sprite", "war dancer", "master hunter", "druid elder", "silver unicorn", "ancient treant", "emerald dragon",
+            // Dungeon
+            "assassin", "blood fury", "minotaur guard", "grim raider", "deep hydra", "shadow matriarch", "black dragon",
+            // Academy
+            "master gremlin", "obsidian gargoyle", "steel golem", "archmage", "djinn sultan", "rakshasa raja", "titan",
+            // Fortress
+            "shieldguard", "skirmisher", "blackbear rider", "berserker", "rune patriarch", "flame lord", "magma dragon"
+        };
 
-            // Name-based safeguard in case a test asset left UpgradeRank at 0
-            if (n.Contains("conscript") || n.Contains("marksman") || n.Contains("squire") ||
-                n.Contains("imperial griffin") || n.Contains("inquisitor") || n.Contains("paladin") ||
-                n.Contains("archangel") || n.Contains("skeleton archer") || n.Contains("plague zombie") ||
-                n.Contains("spectre") || n.Contains("vampire lord") || n.Contains("archlich") ||
-                n.Contains("wraith") || n.Contains("spectral dragon") ||
-                n.Contains("familiar") || n.Contains("horned overseer") || n.Contains("cerberus") ||
-                n.Contains("succubus mistress") || n.Contains("nightmare") || n.Contains("pit lord") ||
-                n.Contains("arch devil") || n.Contains("sprite") || n.Contains("war dancer") ||
-                n.Contains("master hunter") || n.Contains("druid elder") || n.Contains("silver unicorn") ||
-                n.Contains("ancient treant") || n.Contains("emerald dragon"))
+        private static readonly HashSet<string> _upgradeRank2ExactNames = new HashSet<string>(System.StringComparer.OrdinalIgnoreCase)
+        {
+            // Haven (Upgrade C / Variant B)
+            "brute", "crossbowman", "vindicator", "battle griffin", "zealot", "champion", "seraph",
+            // Necropolis
+            "skeleton warrior", "rot zombie", "poltergeist", "vampire prince", "lich master", "banshee", "ghost dragon",
+            // Inferno
+            "vermin", "horned grunt", "firehound", "succubus seducer", "hell stallion", "pit spawn", "arch demon",
+            // Sylvan
+            "dryad", "wind dancer", "arcane archer", "high druid", "pristine unicorn", "savage treant", "crystal dragon",
+            // Dungeon
+            "stalker", "blood sister", "minotaur taskmaster", "brisk raider", "foul hydra", "shadow mistress", "red dragon",
+            // Academy
+            "gremlin saboteur", "elemental gargoyle", "magnetic golem", "battle mage", "djinn vizier", "rakshasa kshatra", "storm titan",
+            // Fortress
+            "mountain guard", "harpooner", "whitebear rider", "battlerager", "rune keeper", "thunder thane", "lava dragon"
+        };
+
+        /// <summary>
+        /// Reliably resolves a creature's upgrade rank across all factions:
+        /// 0 = Base, 1 = Upgrade B (Variant A), 2 = Upgrade C (Variant B).
+        /// </summary>
+        public static int GetEffectiveUpgradeRank(CreatureData data)
+        {
+            if (data == null) return 0;
+
+            if (data.UpgradeRank == 1 || data.UpgradeRank == 2)
+            {
+                return data.UpgradeRank;
+            }
+
+            if (data.BaseCreature != null)
+            {
+                if (data.BaseCreature.UpgradeVariantB == data) return 2;
+                if (data.BaseCreature.UpgradeVariantA == data) return 1;
+            }
+
+            string displayName = NormalizeCreatureLookupName(data.CreatureName);
+            string assetName = NormalizeCreatureLookupName(data.name);
+
+            if (!string.IsNullOrEmpty(displayName))
+            {
+                if (_upgradeRank2ExactNames.Contains(displayName)) return 2;
+                if (_upgradeRank1ExactNames.Contains(displayName)) return 1;
+            }
+
+            if (!string.IsNullOrEmpty(assetName))
+            {
+                if (_upgradeRank2ExactNames.Contains(assetName)) return 2;
+                if (_upgradeRank1ExactNames.Contains(assetName)) return 1;
+            }
+
+            string combined = (displayName + " " + assetName).ToLowerInvariant().Trim();
+            if (combined.Contains("upg b") || combined.Contains("variant b") || combined.Contains("++")) return 2;
+            if (combined.Contains("upg a") || combined.Contains("variant a") || combined.Contains("upgraded")) return 1;
+
+            if (data.BaseCreature != null)
             {
                 return 1;
             }
-            if (n.Contains("brute") || n.Contains("crossbowman") || n.Contains("vindicator") ||
-                n.Contains("battle griffin") || n.Contains("zealot") || n.Contains("champion") ||
-                n.Contains("seraph") || n.Contains("skeleton warrior") || n.Contains("rot zombie") ||
-                n.Contains("poltergeist") || n.Contains("vampire prince") || n.Contains("lich master") ||
-                n.Contains("banshee") || n.Contains("ghost dragon") ||
-                n.Contains("vermin") || n.Contains("horned grunt") || n.Contains("firehound") ||
-                n.Contains("succubus seducer") || n.Contains("hell stallion") || n.Contains("pit spawn") ||
-                n.Contains("arch demon") || n.Contains("dryad") || n.Contains("wind dancer") ||
-                n.Contains("arcane archer") || n.Contains("high druid") || n.Contains("pristine unicorn") ||
-                n.Contains("savage treant") || n.Contains("crystal dragon"))
-            {
-                return 2;
-            }
 
             return 0;
+        }
+
+        private static string NormalizeCreatureLookupName(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
+            return raw.Replace('_', ' ').Trim();
+        }
+
+        private static int ResolveUpgradeRank(CreatureData data)
+        {
+            return GetEffectiveUpgradeRank(data);
         }
 
         // =========================================================================

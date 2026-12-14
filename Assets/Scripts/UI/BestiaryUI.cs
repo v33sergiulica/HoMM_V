@@ -312,9 +312,7 @@ namespace HommClone.UI
 
         private static int ResolveUpgradeRank(CreatureData data)
         {
-            if (data == null) return 0;
-            if (data.UpgradeRank > 0) return Mathf.Clamp(data.UpgradeRank, 0, 2);
-            return MedievalUITheme.GetUpgradeRank(data);
+            return ProceduralCreatureVisualBuilder.GetEffectiveUpgradeRank(data);
         }
 
         private void SelectFaction(Faction faction, bool preserveSelectedCreature = false)
