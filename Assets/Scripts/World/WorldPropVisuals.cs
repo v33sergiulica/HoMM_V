@@ -20,11 +20,19 @@ namespace HommClone.World
         private static readonly Dictionary<string, Mesh> _meshCache = new Dictionary<string, Mesh>(32);
         private static readonly Dictionary<string, Material> _materialCache = new Dictionary<string, Material>(48);
         private static readonly Dictionary<string, CombinedVisualTemplate> _combinedTemplateCache = new Dictionary<string, CombinedVisualTemplate>(24);
+        private static readonly Dictionary<string, CombinedMonsterTemplate> _monsterTemplateCache = new Dictionary<string, CombinedMonsterTemplate>(64);
 
         private sealed class CombinedVisualTemplate
         {
             public Mesh Mesh;
             public Material[] Materials;
+        }
+
+        private sealed class CombinedMonsterTemplate
+        {
+            public Mesh Mesh;
+            public Material[] Materials;
+            public Bounds CreatureBounds;
         }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
@@ -33,10 +41,17 @@ namespace HommClone.World
             _meshCache.Clear();
             _materialCache.Clear();
             _combinedTemplateCache.Clear();
+            _monsterTemplateCache.Clear();
         }
 
         public static void CleanupRuntimeAssets()
         {
+            foreach (var kvp in _monsterTemplateCache)
+            {
+                if (kvp.Value != null && kvp.Value.Mesh != null) SafeDestroy(kvp.Value.Mesh);
+            }
+            _monsterTemplateCache.Clear();
+
             foreach (var kvp in _combinedTemplateCache)
             {
                 if (kvp.Value != null && kvp.Value.Mesh != null) SafeDestroy(kvp.Value.Mesh);
@@ -738,6 +753,628 @@ namespace HommClone.World
 
             CombineStaticParts(root.transform, $"Landmark_{type}", excludeObj: animatedPart);
             return root;
+        }
+
+        // =====================================================================
+        // 9. WORLD MAP MONSTER STACK CREATURE VISUALS
+        // Priority: Custom Non-Placeholder Prefab -> ProceduralCreatureVisualBuilder -> Styled Medieval Fallback
+        // =====================================================================
+        public static GameObject BuildMonsterVisual(Transform parent, CreatureData creatureData, int count)
+        {
+            return BuildMonsterVisual(parent, creatureData, count, out _, WalkableGroundY, 205f);
+        }
+
+        public static GameObject BuildMonsterVisual(
+            Transform parent,
+            CreatureData creatureData,
+            int count,
+            out Bounds visualBoundsInParentSpace,
+            float groundLocalY = WalkableGroundY,
+            float facingYawDeg = 205f)
+        {
+            visualBoundsInParentSpace = new Bounds(new Vector3(0f, groundLocalY + 0.45f, 0f), new Vector3(0.85f, 0.90f, 0.85f));
+
+            GameObject root = new GameObject("MonsterVisualRoot");
+            root.transform.SetParent(parent, false);
+            root.transform.localPosition = new Vector3(0f, groundLocalY, 0f);
+            root.transform.localRotation = Quaternion.Euler(0f, facingYawDeg, 0f);
+            root.transform.localScale = Vector3.one;
+
+            string templateKey = ResolveMonsterTemplateKey(creatureData);
+            if (_monsterTemplateCache.TryGetValue(templateKey, out CombinedMonsterTemplate cached) &&
+                cached != null && cached.Mesh != null && cached.Materials != null && cached.Materials.Length > 0)
+            {
+                AttachCombinedMonsterMesh(root, cached);
+                visualBoundsInParentSpace = OffsetBounds(cached.CreatureBounds, groundLocalY);
+                return root;
+            }
+
+            // Build source creature hierarchy in an isolated temporary container at origin for exact local bounds & merging
+            GameObject tempSource = new GameObject("TempMonsterSource");
+            tempSource.transform.position = Vector3.zero;
+            tempSource.transform.rotation = Quaternion.identity;
+            tempSource.transform.localScale = Vector3.one;
+
+            bool usedCustomPrefab = false;
+            bool hasCustomPrefab = creatureData != null && IsRealCustomCreaturePrefab(creatureData.Prefab);
+            if (hasCustomPrefab)
+            {
+                GameObject prefabInst = UnityEngine.Object.Instantiate(creatureData.Prefab, tempSource.transform);
+                prefabInst.name = "MonsterCustomModel";
+                prefabInst.transform.localPosition = Vector3.zero;
+                prefabInst.transform.localRotation = Quaternion.identity;
+                prefabInst.transform.localScale = Vector3.one;
+                StripNonVisualComponents(prefabInst);
+                usedCustomPrefab = true;
+            }
+            else if (creatureData != null && ProceduralCreatureVisualBuilder.TryBuildVisual(creatureData, tempSource.transform, out _))
+            {
+                // Built via shared ProceduralCreatureVisualBuilder (Haven, Necropolis, and future factions)
+            }
+            else
+            {
+                BuildStyledWarbandFallback(tempSource.transform, creatureData);
+            }
+
+            float targetHeight = ResolveMonsterTargetHeight(creatureData);
+            float ringScale = ResolveMonsterRingScale(creatureData);
+
+            // Preserve live SkinnedMeshRenderer / Animator hierarchy for Blender rigged prefabs,
+            // or non-readable custom meshes that cannot have vertices read on CPU.
+            bool isRigged = usedCustomPrefab && HasRigOrAnimator(tempSource);
+            bool canCombine = !isRigged && AreAllStaticMeshesReadable(tempSource);
+
+            if (canCombine)
+            {
+                CombinedMonsterTemplate built = BuildCombinedMonsterTemplate(templateKey, tempSource, targetHeight, ringScale);
+                tempSource.SetActive(false);
+                SafeDestroy(tempSource);
+
+                if (built != null && built.Mesh != null && built.Materials != null && built.Materials.Length > 0)
+                {
+                    _monsterTemplateCache[templateKey] = built;
+                    AttachCombinedMonsterMesh(root, built);
+                    visualBoundsInParentSpace = OffsetBounds(built.CreatureBounds, groundLocalY);
+                    return root;
+                }
+            }
+
+            // Live rigged / non-readable custom prefab path: mount directly under MonsterVisualRoot with exact bounds grounding
+            if (tempSource != null)
+            {
+                Bounds rawBounds = MeasureHierarchyBoundsAtOrigin(tempSource);
+                ComputeMonsterFitTransform(rawBounds, targetHeight, out float uniformScale, out Vector3 fitOffset);
+
+                tempSource.name = "MonsterRiggedModel";
+                tempSource.transform.SetParent(root.transform, false);
+                tempSource.transform.localPosition = fitOffset;
+                tempSource.transform.localRotation = Quaternion.identity;
+                tempSource.transform.localScale = Vector3.one * uniformScale;
+
+                ConfigureCreatureRendererShadows(tempSource);
+                AttachNeutralBaseRingChild(root.transform, ringScale);
+
+                Vector3 fittedSize = rawBounds.size * uniformScale;
+                Vector3 fittedCenter = new Vector3(0f, fittedSize.y * 0.5f, 0f);
+                Bounds localCreatureBounds = new Bounds(fittedCenter, new Vector3(
+                    Mathf.Max(0.45f, fittedSize.x),
+                    Mathf.Max(0.65f, fittedSize.y),
+                    Mathf.Max(0.45f, fittedSize.z)));
+                visualBoundsInParentSpace = OffsetBounds(localCreatureBounds, groundLocalY);
+            }
+
+            return root;
+        }
+
+        private static string ResolveMonsterTemplateKey(CreatureData creatureData)
+        {
+            if (creatureData == null) return "Monster_Fallback_Neutral";
+            string safeName = string.IsNullOrEmpty(creatureData.CreatureName) ? "Unit" : creatureData.CreatureName;
+            return $"Monster_{creatureData.GetInstanceID()}_{safeName}_{creatureData.Tier}_{creatureData.UpgradeRank}";
+        }
+
+        private static float ResolveMonsterTargetHeight(CreatureData creatureData)
+        {
+            if (creatureData == null) return 0.90f;
+            if (creatureData.IsLarge)
+            {
+                return creatureData.Tier >= 7 ? 1.20f : 1.14f;
+            }
+
+            switch (Mathf.Clamp(creatureData.Tier, 1, 7))
+            {
+                case 1: return 0.84f;
+                case 2: return 0.88f;
+                case 3: return 0.92f;
+                case 4: return 1.00f;
+                case 5: return 1.04f;
+                case 6: return 1.15f;
+                default: return 1.20f;
+            }
+        }
+
+        private static float ResolveMonsterRingScale(CreatureData creatureData)
+        {
+            if (creatureData != null && (creatureData.IsLarge || creatureData.Tier >= 6))
+            {
+                return 0.84f;
+            }
+            return 0.74f;
+        }
+
+        private static bool IsRealCustomCreaturePrefab(GameObject prefab)
+        {
+            if (prefab == null) return false;
+            string pName = prefab.name ?? "";
+            if (string.Equals(pName, "TroopPrefab", StringComparison.OrdinalIgnoreCase) ||
+                pName.IndexOf("Placeholder", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                return false;
+            }
+
+            SkinnedMeshRenderer[] skinned = prefab.GetComponentsInChildren<SkinnedMeshRenderer>(true);
+            if (skinned != null && skinned.Length > 0) return true;
+
+            MeshRenderer[] meshRenderers = prefab.GetComponentsInChildren<MeshRenderer>(true);
+            if (meshRenderers == null || meshRenderers.Length == 0) return false;
+
+            // Reject single-primitive TroopPrefab / default Cube placeholders
+            if (meshRenderers.Length == 1 && prefab.transform.childCount == 0)
+            {
+                if (prefab.TryGetComponent(out CreatureStack _)) return false;
+                if (prefab.TryGetComponent(out MeshFilter mf) && mf.sharedMesh != null)
+                {
+                    string meshName = mf.sharedMesh.name ?? "";
+                    if (string.Equals(meshName, "Cube", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(meshName, "Capsule", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(meshName, "Sphere", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return false;
+                    }
+                }
+            }
+
+            return true;
+        }
+
+        private static void StripNonVisualComponents(GameObject instanceRoot)
+        {
+            if (instanceRoot == null) return;
+
+            Canvas[] canvases = instanceRoot.GetComponentsInChildren<Canvas>(true);
+            for (int i = 0; i < canvases.Length; i++)
+            {
+                if (canvases[i] == null) continue;
+                canvases[i].enabled = false;
+                if (canvases[i].gameObject != instanceRoot)
+                {
+                    canvases[i].gameObject.SetActive(false);
+                    SafeDestroy(canvases[i].gameObject);
+                }
+                else
+                {
+                    SafeDestroy(canvases[i]);
+                }
+            }
+
+            MonoBehaviour[] scripts = instanceRoot.GetComponentsInChildren<MonoBehaviour>(true);
+            for (int i = 0; i < scripts.Length; i++)
+            {
+                if (scripts[i] == null) continue;
+                scripts[i].enabled = false;
+                SafeDestroy(scripts[i]);
+            }
+
+            Collider[] cols = instanceRoot.GetComponentsInChildren<Collider>(true);
+            for (int i = 0; i < cols.Length; i++)
+            {
+                if (cols[i] == null) continue;
+                cols[i].enabled = false;
+                SafeDestroy(cols[i]);
+            }
+
+            Rigidbody[] bodies = instanceRoot.GetComponentsInChildren<Rigidbody>(true);
+            for (int i = 0; i < bodies.Length; i++)
+            {
+                if (bodies[i] != null) SafeDestroy(bodies[i]);
+            }
+
+            Camera[] cams = instanceRoot.GetComponentsInChildren<Camera>(true);
+            for (int i = 0; i < cams.Length; i++)
+            {
+                if (cams[i] != null) SafeDestroy(cams[i]);
+            }
+
+            AudioListener[] listeners = instanceRoot.GetComponentsInChildren<AudioListener>(true);
+            for (int i = 0; i < listeners.Length; i++)
+            {
+                if (listeners[i] != null) SafeDestroy(listeners[i]);
+            }
+
+            AudioSource[] sources = instanceRoot.GetComponentsInChildren<AudioSource>(true);
+            for (int i = 0; i < sources.Length; i++)
+            {
+                if (sources[i] != null) SafeDestroy(sources[i]);
+            }
+
+            Light[] lights = instanceRoot.GetComponentsInChildren<Light>(true);
+            for (int i = 0; i < lights.Length; i++)
+            {
+                if (lights[i] != null) SafeDestroy(lights[i]);
+            }
+        }
+
+        private static bool HasRigOrAnimator(GameObject root)
+        {
+            if (root == null) return false;
+            SkinnedMeshRenderer[] skinned = root.GetComponentsInChildren<SkinnedMeshRenderer>(true);
+            if (skinned != null && skinned.Length > 0) return true;
+            Animator[] animators = root.GetComponentsInChildren<Animator>(true);
+            return animators != null && animators.Length > 0;
+        }
+
+        private static bool AreAllStaticMeshesReadable(GameObject root)
+        {
+            if (root == null) return false;
+            MeshFilter[] filters = root.GetComponentsInChildren<MeshFilter>(true);
+            if (filters == null || filters.Length == 0) return false;
+
+            int validCount = 0;
+            for (int i = 0; i < filters.Length; i++)
+            {
+                MeshFilter mf = filters[i];
+                if (mf == null || !mf.gameObject.activeInHierarchy) continue;
+                if (!mf.TryGetComponent(out MeshRenderer mr) || !mr.enabled) continue;
+                if (mf.sharedMesh == null) continue;
+                if (!mf.sharedMesh.isReadable) return false;
+                validCount++;
+            }
+            return validCount > 0;
+        }
+
+        private static void ComputeMonsterFitTransform(Bounds rawBounds, float targetHeight, out float uniformScale, out Vector3 fitOffset)
+        {
+            float rawH = Mathf.Max(0.05f, rawBounds.size.y);
+            float scale = targetHeight / rawH;
+
+            float maxHoriz = Mathf.Max(rawBounds.size.x, rawBounds.size.z);
+            if (maxHoriz > 0.001f && maxHoriz * scale > 1.02f)
+            {
+                scale = 1.02f / maxHoriz;
+            }
+
+            uniformScale = Mathf.Clamp(scale, 0.05f, 8.0f);
+            fitOffset = new Vector3(
+                -rawBounds.center.x * uniformScale,
+                -rawBounds.min.y * uniformScale,
+                -rawBounds.center.z * uniformScale
+            );
+        }
+
+        private static CombinedMonsterTemplate BuildCombinedMonsterTemplate(string cacheKey, GameObject sourceRoot, float targetHeight, float ringScale)
+        {
+            MeshFilter[] filters = sourceRoot.GetComponentsInChildren<MeshFilter>(true);
+            if (filters == null || filters.Length == 0) return null;
+
+            Matrix4x4 worldToSource = sourceRoot.transform.worldToLocalMatrix;
+
+            // Pass 1: Measure exact vertex bounds in sourceRoot local space
+            Bounds rawBounds = new Bounds();
+            bool hasBounds = false;
+            for (int i = 0; i < filters.Length; i++)
+            {
+                MeshFilter mf = filters[i];
+                if (mf == null || !mf.gameObject.activeInHierarchy) continue;
+                if (!mf.TryGetComponent(out MeshRenderer mr) || !mr.enabled) continue;
+                Mesh src = mf.sharedMesh;
+                if (src == null || !src.isReadable) continue;
+
+                Matrix4x4 m = worldToSource * mf.transform.localToWorldMatrix;
+                Vector3[] sv = src.vertices;
+                for (int v = 0; v < sv.Length; v++)
+                {
+                    Vector3 pt = m.MultiplyPoint3x4(sv[v]);
+                    if (!hasBounds)
+                    {
+                        rawBounds = new Bounds(pt, Vector3.zero);
+                        hasBounds = true;
+                    }
+                    else
+                    {
+                        rawBounds.Encapsulate(pt);
+                    }
+                }
+            }
+
+            if (!hasBounds) return null;
+
+            ComputeMonsterFitTransform(rawBounds, targetHeight, out float uniformScale, out Vector3 fitOffset);
+            Matrix4x4 fitMatrix = Matrix4x4.TRS(fitOffset, Quaternion.identity, Vector3.one * uniformScale);
+
+            List<Material> materials = new List<Material>(12);
+            List<List<int>> subTris = new List<List<int>>(12);
+            List<Vector3> verts = new List<Vector3>(512);
+            List<Vector3> norms = new List<Vector3>(512);
+            List<Vector2> uvs = new List<Vector2>(512);
+
+            Bounds creatureBounds = new Bounds();
+            bool hasCreatureBounds = false;
+
+            // Pass 2: Bake all static creature submeshes into one scaled, ground-flush multi-submesh Mesh
+            for (int i = 0; i < filters.Length; i++)
+            {
+                MeshFilter mf = filters[i];
+                if (mf == null || !mf.gameObject.activeInHierarchy) continue;
+                if (!mf.TryGetComponent(out MeshRenderer mr) || !mr.enabled) continue;
+                Mesh src = mf.sharedMesh;
+                if (src == null || !src.isReadable) continue;
+
+                Material[] partMats = mr.sharedMaterials;
+                if (partMats == null || partMats.Length == 0) continue;
+
+                Matrix4x4 matLocal = fitMatrix * (worldToSource * mf.transform.localToWorldMatrix);
+                Matrix4x4 normMatrix = matLocal.inverse.transpose;
+                bool flipWinding = matLocal.determinant < 0f;
+
+                Vector3[] srcVerts = src.vertices;
+                Vector3[] srcNorms = src.normals;
+                Vector2[] srcUvs = src.uv;
+                int baseVert = verts.Count;
+
+                for (int v = 0; v < srcVerts.Length; v++)
+                {
+                    Vector3 pt = matLocal.MultiplyPoint3x4(srcVerts[v]);
+                    verts.Add(pt);
+                    if (!hasCreatureBounds)
+                    {
+                        creatureBounds = new Bounds(pt, Vector3.zero);
+                        hasCreatureBounds = true;
+                    }
+                    else
+                    {
+                        creatureBounds.Encapsulate(pt);
+                    }
+
+                    Vector3 n = (srcNorms != null && v < srcNorms.Length) ? srcNorms[v] : Vector3.up;
+                    norms.Add(normMatrix.MultiplyVector(n).normalized);
+
+                    Vector2 uv = (srcUvs != null && v < srcUvs.Length) ? srcUvs[v] : Vector2.zero;
+                    uvs.Add(uv);
+                }
+
+                int subCount = Mathf.Max(1, src.subMeshCount);
+                for (int s = 0; s < subCount; s++)
+                {
+                    Material subMat = partMats[Mathf.Min(s, partMats.Length - 1)];
+                    if (subMat == null) continue;
+
+                    int matIdx = FindOrAddMaterialSlot(materials, subTris, subMat);
+                    int[] tris = src.GetTriangles(s);
+                    List<int> dstTris = subTris[matIdx];
+                    if (flipWinding)
+                    {
+                        for (int t = 0; t + 2 < tris.Length; t += 3)
+                        {
+                            dstTris.Add(baseVert + tris[t]);
+                            dstTris.Add(baseVert + tris[t + 2]);
+                            dstTris.Add(baseVert + tris[t + 1]);
+                        }
+                    }
+                    else
+                    {
+                        for (int t = 0; t < tris.Length; t++)
+                        {
+                            dstTris.Add(baseVert + tris[t]);
+                        }
+                    }
+                }
+            }
+
+            if (verts.Count == 0 || materials.Count == 0 || !hasCreatureBounds) return null;
+
+            // Pass 3: Append subtle crimson neutral ground ring at y = +0.02f into the same single MeshRenderer
+            Mesh ringMesh = WorldHero.GetSharedHollowTeamRingMesh();
+            if (ringMesh != null && ringMesh.isReadable)
+            {
+                Material neutralRingMat = GetNeutralMonsterRingMaterial();
+                int ringMatIdx = FindOrAddMaterialSlot(materials, subTris, neutralRingMat);
+
+                Matrix4x4 ringMat = Matrix4x4.TRS(
+                    new Vector3(0f, 0.02f, 0f),
+                    Quaternion.identity,
+                    new Vector3(ringScale, 0.70f, ringScale));
+
+                Vector3[] rv = ringMesh.vertices;
+                Vector3[] rn = ringMesh.normals;
+                int[] rt = ringMesh.triangles;
+                int ringBase = verts.Count;
+
+                for (int v = 0; v < rv.Length; v++)
+                {
+                    verts.Add(ringMat.MultiplyPoint3x4(rv[v]));
+                    norms.Add((rn != null && v < rn.Length) ? rn[v] : Vector3.up);
+                    uvs.Add(Vector2.zero);
+                }
+
+                List<int> dstRing = subTris[ringMatIdx];
+                for (int t = 0; t < rt.Length; t++)
+                {
+                    dstRing.Add(ringBase + rt[t]);
+                }
+            }
+
+            Mesh combined = new Mesh { name = $"Mesh_CombinedMonster_{cacheKey}" };
+            if (verts.Count > 65535)
+            {
+                combined.indexFormat = IndexFormat.UInt32;
+            }
+            combined.SetVertices(verts);
+            combined.SetNormals(norms);
+            combined.SetUVs(0, uvs);
+            combined.subMeshCount = materials.Count;
+            for (int m = 0; m < materials.Count; m++)
+            {
+                combined.SetTriangles(subTris[m], m);
+            }
+            combined.RecalculateBounds();
+
+            return new CombinedMonsterTemplate
+            {
+                Mesh = combined,
+                Materials = materials.ToArray(),
+                CreatureBounds = creatureBounds
+            };
+        }
+
+        private static int FindOrAddMaterialSlot(List<Material> materials, List<List<int>> subTris, Material mat)
+        {
+            for (int m = 0; m < materials.Count; m++)
+            {
+                if (ReferenceEquals(materials[m], mat)) return m;
+            }
+            materials.Add(mat);
+            subTris.Add(new List<int>(128));
+            return materials.Count - 1;
+        }
+
+        private static Material GetNeutralMonsterRingMaterial()
+        {
+            return GetMaterial(
+                "Monster_NeutralCrimsonRing",
+                new Color(0.86f, 0.16f, 0.14f, 1f),
+                smoothness: 0.25f,
+                metallic: 0.05f,
+                emission: new Color(0.68f, 0.10f, 0.09f));
+        }
+
+        private static void AttachCombinedMonsterMesh(GameObject root, CombinedMonsterTemplate template)
+        {
+            if (!root.TryGetComponent(out MeshFilter rootMf))
+            {
+                rootMf = root.AddComponent<MeshFilter>();
+            }
+            rootMf.sharedMesh = template.Mesh;
+
+            if (!root.TryGetComponent(out MeshRenderer rootMr))
+            {
+                rootMr = root.AddComponent<MeshRenderer>();
+            }
+            rootMr.sharedMaterials = template.Materials;
+            rootMr.shadowCastingMode = ShadowCastingMode.On;
+            rootMr.receiveShadows = true;
+        }
+
+        private static void AttachNeutralBaseRingChild(Transform parent, float ringScale)
+        {
+            GameObject ringObj = new GameObject("NeutralBaseRing");
+            ringObj.transform.SetParent(parent, false);
+            ringObj.transform.localPosition = new Vector3(0f, 0.02f, 0f);
+            ringObj.transform.localRotation = Quaternion.identity;
+            ringObj.transform.localScale = new Vector3(ringScale, 0.70f, ringScale);
+
+            MeshFilter mf = ringObj.AddComponent<MeshFilter>();
+            mf.sharedMesh = WorldHero.GetSharedHollowTeamRingMesh();
+
+            MeshRenderer mr = ringObj.AddComponent<MeshRenderer>();
+            mr.sharedMaterial = GetNeutralMonsterRingMaterial();
+            mr.shadowCastingMode = ShadowCastingMode.Off;
+            mr.receiveShadows = false;
+        }
+
+        private static void ConfigureCreatureRendererShadows(GameObject root)
+        {
+            Renderer[] renderers = root.GetComponentsInChildren<Renderer>(true);
+            for (int i = 0; i < renderers.Length; i++)
+            {
+                if (renderers[i] == null) continue;
+                renderers[i].shadowCastingMode = ShadowCastingMode.On;
+                renderers[i].receiveShadows = true;
+            }
+        }
+
+        private static Bounds MeasureHierarchyBoundsAtOrigin(GameObject root)
+        {
+            Renderer[] renderers = root.GetComponentsInChildren<Renderer>(true);
+            Bounds combined = new Bounds();
+            bool hasBounds = false;
+
+            for (int i = 0; i < renderers.Length; i++)
+            {
+                Renderer r = renderers[i];
+                if (r == null || !r.enabled || r is ParticleSystemRenderer) continue;
+
+                if (r is SkinnedMeshRenderer smr)
+                {
+                    bool prevOffscreen = smr.updateWhenOffscreen;
+                    smr.updateWhenOffscreen = true;
+                    Bounds rb = smr.bounds;
+                    smr.updateWhenOffscreen = prevOffscreen;
+                    if (!hasBounds) { combined = rb; hasBounds = true; }
+                    else combined.Encapsulate(rb);
+                }
+                else
+                {
+                    Bounds rb = r.bounds;
+                    if (!hasBounds) { combined = rb; hasBounds = true; }
+                    else combined.Encapsulate(rb);
+                }
+            }
+
+            if (!hasBounds)
+            {
+                return new Bounds(new Vector3(0f, 0.5f, 0f), new Vector3(0.6f, 1.0f, 0.6f));
+            }
+            return combined;
+        }
+
+        private static Bounds OffsetBounds(Bounds localBounds, float groundLocalY)
+        {
+            return new Bounds(
+                new Vector3(0f, localBounds.center.y + groundLocalY, 0f),
+                localBounds.size);
+        }
+
+        /// <summary>
+        /// Clean dark-medieval guarded warband statue & banner fallback for factions
+        /// without a custom prefab or ProceduralCreatureVisualBuilder silhouette yet.
+        /// </summary>
+        private static void BuildStyledWarbandFallback(Transform root, CreatureData creatureData)
+        {
+            Color accent = new Color(0.76f, 0.16f, 0.16f, 1f);
+            string facKey = "Neutral";
+            if (creatureData != null)
+            {
+                facKey = creatureData.FactionType.ToString();
+                switch (creatureData.FactionType)
+                {
+                    case Faction.Haven: accent = new Color(0.88f, 0.72f, 0.24f, 1f); break;
+                    case Faction.Inferno: accent = new Color(0.90f, 0.24f, 0.12f, 1f); break;
+                    case Faction.Necropolis: accent = new Color(0.26f, 0.80f, 0.44f, 1f); break;
+                    case Faction.Academy: accent = new Color(0.24f, 0.68f, 0.90f, 1f); break;
+                    case Faction.Sylvan: accent = new Color(0.26f, 0.74f, 0.30f, 1f); break;
+                    case Faction.Dungeon: accent = new Color(0.56f, 0.24f, 0.76f, 1f); break;
+                    case Faction.Fortress: accent = new Color(0.84f, 0.44f, 0.16f, 1f); break;
+                    case Faction.Stronghold: accent = new Color(0.76f, 0.38f, 0.18f, 1f); break;
+                }
+            }
+
+            Material stoneBase = GetMaterial("Warband_Stone", new Color(0.26f, 0.26f, 0.29f, 1f), 0.18f, 0.05f);
+            Material darkIron = GetMaterial("Warband_DarkIron", new Color(0.22f, 0.23f, 0.27f, 1f), 0.48f, 0.62f);
+            Material steelMat = GetMaterial("Warband_Steel", new Color(0.62f, 0.66f, 0.72f, 1f), 0.56f, 0.64f);
+            Material accentMat = GetMaterial($"Warband_Accent_{facKey}", accent, 0.32f, 0.14f);
+
+            // Sculpted dark-iron guardian bust + shield + war standard (bottom anchored at y = 0)
+            AddPart(root, "Pedestal", GetCylinder8Mesh(), stoneBase, new Vector3(0f, 0f, 0f), new Vector3(0.54f, 0.10f, 0.54f));
+            AddPart(root, "Greaves", GetCylinder8Mesh(), darkIron, new Vector3(0f, 0.10f, 0f), new Vector3(0.30f, 0.30f, 0.26f));
+            AddPart(root, "Cuirass", GetUnitBoxMesh(), darkIron, new Vector3(0f, 0.40f, 0f), new Vector3(0.38f, 0.34f, 0.24f));
+            AddPart(root, "PauldronL", GetCylinder8Mesh(), steelMat, new Vector3(-0.22f, 0.62f, 0f), new Vector3(0.16f, 0.14f, 0.16f));
+            AddPart(root, "PauldronR", GetCylinder8Mesh(), steelMat, new Vector3(0.22f, 0.62f, 0f), new Vector3(0.16f, 0.14f, 0.16f));
+            AddPart(root, "Helm", GetCylinder8Mesh(), steelMat, new Vector3(0f, 0.74f, 0f), new Vector3(0.20f, 0.20f, 0.20f));
+            AddPart(root, "HelmCrest", GetCone8Mesh(), accentMat, new Vector3(0f, 0.92f, 0f), new Vector3(0.12f, 0.16f, 0.22f));
+            AddPart(root, "Shield", GetUnitBoxMesh(), accentMat, new Vector3(-0.22f, 0.36f, 0.14f), new Vector3(0.24f, 0.36f, 0.06f), Quaternion.Euler(0f, -18f, 0f));
+            AddPart(root, "HalberdShaft", GetCylinder8Mesh(), darkIron, new Vector3(0.24f, 0.12f, 0.08f), new Vector3(0.04f, 0.98f, 0.04f));
+            AddPart(root, "HalberdBlade", GetCone8Mesh(), steelMat, new Vector3(0.24f, 1.06f, 0.12f), new Vector3(0.12f, 0.24f, 0.12f));
+            AddPart(root, "WarPennant", GetSwallowtailFlagMesh(), accentMat, new Vector3(0.24f, 0.90f, 0.06f), new Vector3(0.34f, 0.20f, 0.03f));
         }
 
         /// <summary>

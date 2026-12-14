@@ -695,6 +695,29 @@ namespace HommClone.World
             }
         }
 
+        /// <summary>
+        /// Invalidates cached visibility state for an entity whose visual children were just built or rebuilt
+        /// (e.g., WorldMonsterStack 3D creature visuals) and immediately applies current Fog of War visibility.
+        /// </summary>
+        public void RefreshEntityVisibility(GameObject obj, Vector2Int gridPos)
+        {
+            if (obj == null) return;
+            _entityVisibilityCache.Remove(obj.GetInstanceID());
+
+            if (!enableFogOfWar)
+            {
+                SetObjectRenderersEnabledCached(obj, true, force: true);
+                return;
+            }
+
+            if (!_hasPerformedInitialRefresh) return;
+
+            int localPlayer = GetLocalPlayerIndex();
+            bool[] exploredFlat = GetExploredFlatGrid(localPlayer);
+            bool visible = IsPosExploredFlat(gridPos, exploredFlat);
+            SetObjectRenderersEnabledCached(obj, visible, force: true);
+        }
+
         private void RevealAllMap()
         {
             if (_fogPlaneRenderer != null)

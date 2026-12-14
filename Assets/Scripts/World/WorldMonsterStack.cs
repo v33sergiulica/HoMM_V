@@ -19,6 +19,8 @@ namespace HommClone.World
         [SerializeField] private float heightOffset = 0.4f;
 
         private WorldGridManager _gridManager;
+        private bool _hasBuiltVisual;
+        private CreatureData _builtVisualCreature;
 
         public CreatureData CreatureData => creatureData;
         public int Count => count;
@@ -26,33 +28,57 @@ namespace HommClone.World
 
         private void OnEnable()
         {
-            WorldEntityRegistry.Instance?.RegisterMonster(this);
+            if (WorldEntityRegistry.Instance != null)
+            {
+                WorldEntityRegistry.Instance.RegisterMonster(this);
+            }
         }
 
         private void OnDisable()
         {
-            WorldEntityRegistry.Instance?.UnregisterMonster(this);
+            if (WorldEntityRegistry.Instance != null)
+            {
+                WorldEntityRegistry.Instance.UnregisterMonster(this);
+            }
         }
 
         private void OnDestroy()
         {
-            WorldEntityRegistry.Instance?.UnregisterMonster(this);
+            if (WorldEntityRegistry.Instance != null)
+            {
+                WorldEntityRegistry.Instance.UnregisterMonster(this);
+            }
         }
 
         private void Start()
         {
-            WorldEntityRegistry.GetOrCreateInstance()?.RegisterMonster(this);
+            var reg = WorldEntityRegistry.GetOrCreateInstance();
+            if (reg != null) reg.RegisterMonster(this);
+
             var manager = GameDataManager.GetOrCreateInstance();
             if (manager != null && manager.IsMonsterDefeated(gridPosition))
             {
+                gameObject.SetActive(false);
                 if (Application.isPlaying) Destroy(gameObject);
                 else DestroyImmediate(gameObject);
                 return;
             }
 
-            _gridManager = FindFirstObjectByType<WorldGridManager>();
+            if (_gridManager == null) _gridManager = FindFirstObjectByType<WorldGridManager>();
             SnapToGridPosition(gridPosition);
-            CreateMonsterVisuals();
+
+            if (!_hasBuiltVisual || _builtVisualCreature != creatureData || transform.Find("MonsterVisualRoot") == null)
+            {
+                CreateMonsterVisuals();
+            }
+            else
+            {
+                SetupFloatingBanner(ResolveCurrentLabelY());
+                if (WorldFogOfWarManager.Instance != null)
+                {
+                    WorldFogOfWarManager.Instance.RefreshEntityVisibility(gameObject, gridPosition);
+                }
+            }
         }
 
         public void Initialize(CreatureData data, int count, Vector2Int pos)
@@ -64,6 +90,7 @@ namespace HommClone.World
             var manager = GameDataManager.GetOrCreateInstance();
             if (manager != null && manager.IsMonsterDefeated(pos))
             {
+                gameObject.SetActive(false);
                 if (Application.isPlaying) Destroy(gameObject);
                 else DestroyImmediate(gameObject);
                 return;
@@ -88,91 +115,106 @@ namespace HommClone.World
         [ContextMenu("Generate Monster Stack Visuals")]
         public void CreateMonsterVisuals()
         {
-            // Ensure BoxCollider exists for interaction
-            if (GetComponent<Collider>() == null && GetComponentInChildren<Collider>() == null)
+            // Clear old visual children (preserving floating banner so TMP component can be updated cleanly)
+            List<GameObject> childrenToDestroy = new List<GameObject>(transform.childCount);
+            for (int i = 0; i < transform.childCount; i++)
             {
-                BoxCollider col = gameObject.AddComponent<BoxCollider>();
-                col.size = new Vector3(1f, 1.5f, 1f);
-                col.center = new Vector3(0f, 0.75f, 0f);
-            }
-
-            // Clear old visual children
-            List<GameObject> childrenToDestroy = new List<GameObject>();
-            foreach (Transform child in transform)
-            {
-                childrenToDestroy.Add(child.gameObject);
-            }
-            foreach (var child in childrenToDestroy)
-            {
-                if (Application.isPlaying) Destroy(child);
-                else DestroyImmediate(child);
-            }
-
-            // 1. If custom 3D Prefab exists on creatureData, instantiate it!
-            if (creatureData != null && creatureData.Prefab != null)
-            {
-                GameObject prefabInstance = Instantiate(creatureData.Prefab, transform);
-                prefabInstance.name = "MonsterPrefabModel";
-                prefabInstance.transform.localPosition = Vector3.zero;
-                prefabInstance.transform.localRotation = Quaternion.identity;
-                SetupFloatingBanner();
-                return;
-            }
-
-            // 2. Fallback: Dynamic 3D model shaped by Tier & Faction Color
-            PrimitiveType primitive = PrimitiveType.Capsule;
-            Vector3 modelScale = new Vector3(0.7f, 0.7f, 0.7f);
-            Color factionColor = new Color(0.9f, 0.15f, 0.15f, 1f); // Default Neutral Crimson
-
-            if (creatureData != null)
-            {
-                switch (creatureData.Tier)
+                Transform child = transform.GetChild(i);
+                if (child != null && child.name != "MonsterFloatingBanner")
                 {
-                    case 1: primitive = PrimitiveType.Cube; modelScale = new Vector3(0.6f, 0.6f, 0.6f); break;
-                    case 2: primitive = PrimitiveType.Cylinder; modelScale = new Vector3(0.6f, 0.5f, 0.6f); break;
-                    case 3: primitive = PrimitiveType.Capsule; modelScale = new Vector3(0.6f, 0.6f, 0.6f); break;
-                    case 4: primitive = PrimitiveType.Sphere; modelScale = new Vector3(0.7f, 0.7f, 0.7f); break;
-                    case 5: primitive = PrimitiveType.Cube; modelScale = new Vector3(0.8f, 0.8f, 0.8f); break;
-                    case 6: primitive = PrimitiveType.Cylinder; modelScale = new Vector3(0.8f, 0.7f, 0.8f); break;
-                    case 7:
-                    default: primitive = PrimitiveType.Capsule; modelScale = new Vector3(1.0f, 0.9f, 1.0f); break;
-                }
-
-                switch (creatureData.FactionType)
-                {
-                    case Faction.Haven: factionColor = new Color(0.95f, 0.8f, 0.2f); break;
-                    case Faction.Inferno: factionColor = new Color(0.95f, 0.2f, 0.1f); break;
-                    case Faction.Necropolis: factionColor = new Color(0.5f, 0.15f, 0.7f); break;
-                    case Faction.Academy: factionColor = new Color(0.2f, 0.7f, 0.95f); break;
-                    case Faction.Dungeon: factionColor = new Color(0.2f, 0.2f, 0.25f); break;
-                    case Faction.Sylvan: factionColor = new Color(0.2f, 0.85f, 0.3f); break;
-                    case Faction.Fortress: factionColor = new Color(0.85f, 0.45f, 0.15f); break;
+                    childrenToDestroy.Add(child.gameObject);
                 }
             }
-
-            GameObject body = GameObject.CreatePrimitive(primitive);
-            body.name = "MonsterDynamicVisual";
-            body.transform.SetParent(transform, false);
-            body.transform.localScale = modelScale;
-            body.transform.localPosition = new Vector3(0f, 0.4f, 0f);
-
-            var primCollider = body.GetComponent<Collider>();
-            if (primCollider != null)
+            for (int i = 0; i < childrenToDestroy.Count; i++)
             {
-                if (Application.isPlaying) Destroy(primCollider);
-                else DestroyImmediate(primCollider);
+                GameObject oldObj = childrenToDestroy[i];
+                if (oldObj == null) continue;
+                oldObj.SetActive(false);
+                oldObj.transform.SetParent(null, false);
+                if (Application.isPlaying) Destroy(oldObj);
+                else DestroyImmediate(oldObj);
             }
 
-            Renderer r = body.GetComponent<Renderer>();
-            if (r != null)
-            {
-                MaterialUtils.SetRendererColor(r, factionColor);
-            }
+            // Build real 3D creature visual (Custom Prefab -> ProceduralCreatureVisualBuilder -> Styled Fallback)
+            // Seated flush on WalkableGroundY (+0.10f) by compensating for root heightOffset.
+            float groundLocalY = WorldPropVisuals.WalkableGroundY - heightOffset;
+            float facingYaw = ResolveFacingYaw();
 
-            SetupFloatingBanner();
+            WorldPropVisuals.BuildMonsterVisual(
+                transform,
+                creatureData,
+                count,
+                out Bounds localVisualBounds,
+                groundLocalY: groundLocalY,
+                facingYawDeg: facingYaw);
+
+            // Size root BoxCollider cleanly to fitted creature bounds for crisp left-click & right-click picking
+            if (!TryGetComponent(out BoxCollider rootBox))
+            {
+                rootBox = gameObject.AddComponent<BoxCollider>();
+            }
+            float colW = Mathf.Clamp(localVisualBounds.size.x, 0.78f, 1.08f);
+            float colH = Mathf.Clamp(localVisualBounds.size.y, 0.85f, 1.35f);
+            float colD = Mathf.Clamp(localVisualBounds.size.z, 0.78f, 1.08f);
+            rootBox.size = new Vector3(colW, colH, colD);
+            rootBox.center = new Vector3(0f, groundLocalY + colH * 0.5f, 0f);
+
+            // Anchor floating label cleanly above the creature's actual top bound (+0.20f clearance)
+            float labelY = localVisualBounds.max.y + 0.20f;
+            SetupFloatingBanner(labelY);
+
+            _hasBuiltVisual = true;
+            _builtVisualCreature = creatureData;
+
+            if (WorldFogOfWarManager.Instance != null)
+            {
+                WorldFogOfWarManager.Instance.RefreshEntityVisibility(gameObject, gridPosition);
+            }
         }
 
-        private void SetupFloatingBanner()
+        private float ResolveFacingYaw()
+        {
+            // Default heroic 3/4 South-West diagonal facing the elevated camera
+            const float defaultSwYaw = 205f;
+            if (_gridManager == null) _gridManager = FindFirstObjectByType<WorldGridManager>();
+            if (_gridManager == null) return defaultSwYaw;
+
+            bool openN = _gridManager.IsPassable(new Vector2Int(gridPosition.x, gridPosition.y + 1));
+            bool openS = _gridManager.IsPassable(new Vector2Int(gridPosition.x, gridPosition.y - 1));
+            bool openE = _gridManager.IsPassable(new Vector2Int(gridPosition.x + 1, gridPosition.y));
+            bool openW = _gridManager.IsPassable(new Vector2Int(gridPosition.x - 1, gridPosition.y));
+
+            // Alcove throat framed on East & West -> check 2 tiles out to distinguish back wall from open approach
+            if (!openE && !openW)
+            {
+                bool approachS = openS && _gridManager.IsPassable(new Vector2Int(gridPosition.x, gridPosition.y - 2));
+                bool approachN = openN && _gridManager.IsPassable(new Vector2Int(gridPosition.x, gridPosition.y + 2));
+                if (approachS && !approachN) return 198f;
+                if (approachN && !approachS) return 22f;
+                return defaultSwYaw;
+            }
+
+            // Alcove throat framed on North & South -> check 2 tiles out to distinguish back wall from open approach
+            if (!openN && !openS)
+            {
+                bool approachW = openW && _gridManager.IsPassable(new Vector2Int(gridPosition.x - 2, gridPosition.y));
+                bool approachE = openE && _gridManager.IsPassable(new Vector2Int(gridPosition.x + 2, gridPosition.y));
+                if (approachW && !approachE) return 252f;
+                if (approachE && !approachW) return 112f;
+                return defaultSwYaw;
+            }
+
+            return defaultSwYaw;
+        }
+
+        private float ResolveCurrentLabelY()
+        {
+            Transform bannerTrans = transform.Find("MonsterFloatingBanner");
+            if (bannerTrans != null) return bannerTrans.localPosition.y;
+            return (WorldPropVisuals.WalkableGroundY - heightOffset) + 1.15f;
+        }
+
+        private void SetupFloatingBanner(float labelLocalY)
         {
             Transform bannerTrans = transform.Find("MonsterFloatingBanner");
             TMPro.TextMeshPro text = null;
@@ -180,14 +222,15 @@ namespace HommClone.World
             {
                 GameObject bannerObj = new GameObject("MonsterFloatingBanner");
                 bannerObj.transform.SetParent(transform, false);
-                bannerObj.transform.localPosition = new Vector3(0f, 1.35f, 0f);
+                bannerObj.transform.localPosition = new Vector3(0f, labelLocalY, 0f);
                 text = bannerObj.AddComponent<TMPro.TextMeshPro>();
-                text.fontSize = 2.2f;
+                text.fontSize = 2.0f;
                 text.alignment = TMPro.TextAlignmentOptions.Center;
                 text.color = Color.white;
             }
             else
             {
+                bannerTrans.localPosition = new Vector3(0f, labelLocalY, 0f);
                 text = bannerTrans.GetComponent<TMPro.TextMeshPro>();
             }
 
