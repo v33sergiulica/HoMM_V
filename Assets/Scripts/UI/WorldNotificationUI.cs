@@ -1,4 +1,4 @@
-using System.Collections;
+using System;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
@@ -8,9 +8,10 @@ using HommClone.Audio;
 namespace HommClone.UI
 {
     /// <summary>
-    /// Top-Center Toast Notification Banner UI.
-    /// Displays animated popups for world pickups (resources, spells, XP, mines, chests)
-    /// with smooth slide & fade animation and sound effects.
+    /// Top-Center HoMM V Medieval Toast Notification Banner UI.
+    /// Renders compact beveled dark-iron banners cleanly below the top Resource Bar
+    /// with semantic gold/emerald/amber accent stripes, zero click blocking, smooth fade/slide
+    /// transitions, and a clean non-overlapping multi-toast stack.
     /// </summary>
     public class WorldNotificationUI : MonoBehaviour
     {
@@ -19,36 +20,60 @@ namespace HommClone.UI
         [Header("Audio Settings")]
         [SerializeField] private AudioClip defaultNotificationSound;
 
-        private GameObject _canvasObj;
-        private RectTransform _bannerRect;
-        private CanvasGroup _canvasGroup;
-        private Image _bannerBg;
-        private Outline _bannerOutline;
-        private Image _iconImg;
-        private Outline _iconOutline;
-        private TextMeshProUGUI _titleText;
-        private TextMeshProUGUI _detailsText;
+        private const int MaxVisibleBanners = 3;
+        private const float BannerWidth = 460f;
+        private const float TopAnchorY = -58f; // Clears 46px ResourceBarUI cleanly with 12px breathing room
+        private const float StackGap = 8f;
+        private const float FadeInDuration = 0.22f;
+        private const float FadeOutDuration = 0.30f;
 
-        private class NotificationItem
+        private sealed class NotificationItem
         {
-            public string title;
-            public string details;
-            public Sprite icon;
-            public AudioClip sound;
-            public Color accentColor;
-
-            public NotificationItem(string title, string details, Sprite icon, AudioClip sound, Color accentColor)
-            {
-                this.title = title;
-                this.details = details;
-                this.icon = icon;
-                this.sound = sound;
-                this.accentColor = accentColor;
-            }
+            public string Title;
+            public string Details;
+            public Sprite Icon;
+            public AudioClip Sound;
+            public Color AccentColor;
         }
 
-        private Queue<NotificationItem> _notificationQueue = new Queue<NotificationItem>();
-        private bool _isDisplaying = false;
+        private sealed class BannerSlot
+        {
+            public GameObject RootObj;
+            public RectTransform Rect;
+            public CanvasGroup Group;
+            public Outline OuterOutline;
+            public Image LeftStripe;
+            public Image TopHairline;
+            public GameObject IconFrameObj;
+            public Image IconImg;
+            public Outline IconOutline;
+            public RectTransform TextContainerRect;
+            public TextMeshProUGUI TitleText;
+            public RectTransform TitleRect;
+            public RectTransform RuleRect;
+            public TextMeshProUGUI DetailsText;
+            public RectTransform DetailsRect;
+
+            public bool Active;
+            public float Height;
+            public float Age;
+            public float HoldDuration;
+            public float CurrentY;
+            public float TargetY;
+        }
+
+        private GameObject _canvasObj;
+        private readonly List<BannerSlot> _slots = new List<BannerSlot>(MaxVisibleBanners);
+        private readonly List<BannerSlot> _activeOrder = new List<BannerSlot>(MaxVisibleBanners);
+        private readonly Queue<NotificationItem> _pendingQueue = new Queue<NotificationItem>();
+
+        private string _lastQueuedKey = "";
+        private float _lastQueuedTime = -10f;
+
+        private static readonly Color SemanticGold = new Color(0.95f, 0.80f, 0.36f, 1f);
+        private static readonly Color SemanticEmerald = new Color(0.26f, 0.82f, 0.46f, 1f);
+        private static readonly Color SemanticAmber = new Color(0.92f, 0.64f, 0.24f, 1f);
+        private static readonly Color SemanticCrimson = new Color(0.88f, 0.30f, 0.26f, 1f);
 
         private void Awake()
         {
@@ -60,6 +85,14 @@ namespace HommClone.UI
             Instance = this;
             DontDestroyOnLoad(gameObject);
             CreateBannerHUD();
+        }
+
+        private void OnDestroy()
+        {
+            if (Instance == this)
+            {
+                Instance = null;
+            }
         }
 
         public static WorldNotificationUI GetOrCreateInstance()
@@ -81,107 +114,251 @@ namespace HommClone.UI
         }
 
         /// <summary>
-        /// Displays a top-center banner notification for world map events (pickups, spells, chests, XP).
+        /// Displays a top-center HoMM V medieval notification banner for world map events
+        /// (resource pickups, landmarks, spells, chests, XP, captures, turn alerts).
         /// </summary>
         public static void ShowNotification(string title, string details, Sprite icon = null, AudioClip sound = null, Color? accentColor = null)
         {
             var manager = GetOrCreateInstance();
             if (manager == null) return;
 
-            Color accent = accentColor.HasValue ? accentColor.Value : new Color(1f, 0.85f, 0.3f);
-            manager._notificationQueue.Enqueue(new NotificationItem(title, details, icon, sound, accent));
-
-            if (!manager._isDisplaying)
+            string safeTitle = MedievalUITheme.SanitizeAscii(title ?? "");
+            string safeDetails = MedievalUITheme.SanitizeAscii(details ?? "");
+            string dedupeKey = safeTitle + "|" + safeDetails;
+            float now = Time.unscaledTime;
+            if (dedupeKey == manager._lastQueuedKey && (now - manager._lastQueuedTime) < 0.35f)
             {
-                manager.StartCoroutine(manager.ProcessNotificationQueue());
+                return;
             }
+            manager._lastQueuedKey = dedupeKey;
+            manager._lastQueuedTime = now;
+
+            Color resolvedAccent = ResolveSemanticAccent(safeTitle, safeDetails, accentColor);
+            manager._pendingQueue.Enqueue(new NotificationItem
+            {
+                Title = safeTitle,
+                Details = safeDetails,
+                Icon = icon,
+                Sound = sound,
+                AccentColor = resolvedAccent
+            });
+
+            manager.TryPumpQueue();
         }
 
-        private IEnumerator ProcessNotificationQueue()
+        private void Update()
         {
-            _isDisplaying = true;
-
-            while (_notificationQueue.Count > 0)
+            if (_activeOrder.Count == 0 && _pendingQueue.Count == 0)
             {
-                NotificationItem item = _notificationQueue.Dequeue();
-                if (item == null) continue;
-
-                if (_canvasObj == null) CreateBannerHUD();
-
-                // Set content
-                _titleText.text = $"<b><color=#{ColorUtility.ToHtmlStringRGB(item.accentColor)}>{item.title.ToUpper()}</color></b>";
-                _detailsText.text = item.details;
-                _bannerOutline.effectColor = item.accentColor * 0.85f;
-                _iconOutline.effectColor = item.accentColor;
-
-                if (item.icon != null)
+                if (_canvasObj != null && _canvasObj.activeSelf)
                 {
-                    _iconImg.sprite = item.icon;
-                    _iconImg.color = Color.white;
+                    _canvasObj.SetActive(false);
+                }
+                return;
+            }
+
+            float dt = Time.unscaledDeltaTime;
+            RecomputeStackTargets();
+
+            bool removedAny = false;
+            for (int i = _activeOrder.Count - 1; i >= 0; i--)
+            {
+                BannerSlot slot = _activeOrder[i];
+                slot.Age += dt;
+
+                float fadeOutStart = FadeInDuration + slot.HoldDuration;
+                float totalDuration = fadeOutStart + FadeOutDuration;
+
+                if (slot.Age >= totalDuration)
+                {
+                    slot.Active = false;
+                    slot.Group.alpha = 0f;
+                    slot.RootObj.SetActive(false);
+                    _activeOrder.RemoveAt(i);
+                    removedAny = true;
+                    continue;
+                }
+
+                float alpha;
+                float slideOffset = 0f;
+                if (slot.Age < FadeInDuration)
+                {
+                    float t = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(slot.Age / FadeInDuration));
+                    alpha = t;
+                    slideOffset = Mathf.Lerp(14f, 0f, t);
+                }
+                else if (slot.Age < fadeOutStart)
+                {
+                    alpha = 1f;
                 }
                 else
                 {
-                    _iconImg.sprite = null;
-                    _iconImg.color = item.accentColor * 0.8f + new Color(0.2f, 0.2f, 0.2f, 0.8f);
+                    float t = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((slot.Age - fadeOutStart) / FadeOutDuration));
+                    alpha = 1f - t;
+                    slideOffset = Mathf.Lerp(0f, 10f, t);
                 }
 
-                // Play Audio SFX
-                if (AudioManager.Instance != null)
-                {
-                    AudioManager.Instance.PlayNotificationSound(item.sound != null ? item.sound : defaultNotificationSound);
-                }
-
-                _canvasObj.SetActive(true);
-
-                // Animation Phase 1: Slide down & Fade in (0.25s)
-                float elapsed = 0f;
-                float animDuration = 0.25f;
-                Vector2 startPos = new Vector2(0f, 20f);
-                Vector2 targetPos = new Vector2(0f, -55f);
-
-                while (elapsed < animDuration)
-                {
-                    elapsed += Time.unscaledDeltaTime;
-                    float t = Mathf.Clamp01(elapsed / animDuration);
-                    float smoothT = Mathf.SmoothStep(0f, 1f, t);
-
-                    _bannerRect.anchoredPosition = Vector2.Lerp(startPos, targetPos, smoothT);
-                    _canvasGroup.alpha = smoothT;
-                    yield return null;
-                }
-                _bannerRect.anchoredPosition = targetPos;
-                _canvasGroup.alpha = 1f;
-
-                // Animation Phase 2: Pause on screen (2.0s)
-                yield return new WaitForSecondsRealtime(2.0f);
-
-                // Animation Phase 3: Slide up & Fade out (0.35s)
-                elapsed = 0f;
-                animDuration = 0.35f;
-                Vector2 fadeTargetPos = new Vector2(0f, -30f);
-
-                while (elapsed < animDuration)
-                {
-                    elapsed += Time.unscaledDeltaTime;
-                    float t = Mathf.Clamp01(elapsed / animDuration);
-                    float smoothT = Mathf.SmoothStep(0f, 1f, t);
-
-                    _bannerRect.anchoredPosition = Vector2.Lerp(targetPos, fadeTargetPos, smoothT);
-                    _canvasGroup.alpha = 1f - smoothT;
-                    yield return null;
-                }
-
-                _canvasGroup.alpha = 0f;
-                _canvasObj.SetActive(false);
-
-                // Short delay before displaying next queued item
-                if (_notificationQueue.Count > 0)
-                {
-                    yield return new WaitForSecondsRealtime(0.15f);
-                }
+                slot.CurrentY = Mathf.Lerp(slot.CurrentY, slot.TargetY, Mathf.Clamp01(dt * 14f));
+                slot.Rect.anchoredPosition = new Vector2(0f, slot.CurrentY + slideOffset);
+                slot.Group.alpha = alpha;
             }
 
-            _isDisplaying = false;
+            if (removedAny || _pendingQueue.Count > 0)
+            {
+                TryPumpQueue();
+            }
+
+            if (_activeOrder.Count == 0 && _pendingQueue.Count == 0 && _canvasObj != null && _canvasObj.activeSelf)
+            {
+                _canvasObj.SetActive(false);
+            }
+        }
+
+        private void TryPumpQueue()
+        {
+            if (_canvasObj == null) CreateBannerHUD();
+
+            // If all 3 slots are occupied and new items are waiting, gently accelerate the oldest toast
+            if (_pendingQueue.Count > 0 && _activeOrder.Count >= MaxVisibleBanners)
+            {
+                BannerSlot oldest = _activeOrder[0];
+                float fadeOutStart = FadeInDuration + oldest.HoldDuration;
+                if (oldest.Age < fadeOutStart - 0.15f)
+                {
+                    oldest.HoldDuration = Mathf.Max(0.45f, oldest.Age - FadeInDuration + 0.12f);
+                }
+                return;
+            }
+
+            while (_pendingQueue.Count > 0 && _activeOrder.Count < MaxVisibleBanners)
+            {
+                BannerSlot freeSlot = FindFreeSlot();
+                if (freeSlot == null) break;
+
+                NotificationItem item = _pendingQueue.Dequeue();
+                if (item == null) continue;
+
+                ActivateSlot(freeSlot, item);
+            }
+        }
+
+        private BannerSlot FindFreeSlot()
+        {
+            for (int i = 0; i < _slots.Count; i++)
+            {
+                if (!_slots[i].Active) return _slots[i];
+            }
+            return null;
+        }
+
+        private void ActivateSlot(BannerSlot slot, NotificationItem item)
+        {
+            if (_canvasObj != null && !_canvasObj.activeSelf)
+            {
+                _canvasObj.SetActive(true);
+            }
+
+            // Activate slot while transparent so TMP OnEnable/font metrics are ready before measuring
+            slot.Group.alpha = 0f;
+            slot.RootObj.SetActive(true);
+
+            string titleDisplay = string.IsNullOrEmpty(item.Title) ? "NOTIFICATION" : item.Title.ToUpperInvariant();
+            slot.TitleText.text = $"<b>{titleDisplay}</b>";
+            slot.TitleText.color = Color.Lerp(MedievalUITheme.GoldHighlight, item.AccentColor, 0.45f);
+            slot.DetailsText.text = item.Details;
+
+            slot.LeftStripe.color = item.AccentColor;
+            slot.TopHairline.color = new Color(item.AccentColor.r, item.AccentColor.g, item.AccentColor.b, 0.72f);
+            slot.OuterOutline.effectColor = Color.Lerp(MedievalUITheme.GoldHighlight, item.AccentColor, 0.35f);
+
+            bool hasIcon = item.Icon != null;
+            slot.IconFrameObj.SetActive(hasIcon);
+            if (hasIcon)
+            {
+                slot.IconImg.sprite = item.Icon;
+                slot.IconImg.color = Color.white;
+                slot.IconOutline.effectColor = item.AccentColor;
+            }
+
+            float leftInset = hasIcon ? 68f : 18f;
+            float rightInset = 16f;
+            float textWidth = BannerWidth - leftInset - rightInset;
+
+            slot.TextContainerRect.offsetMin = new Vector2(leftInset, 8f);
+            slot.TextContainerRect.offsetMax = new Vector2(-rightInset, -8f);
+
+            slot.DetailsText.ForceMeshUpdate();
+            Vector2 pref = slot.DetailsText.GetPreferredValues(item.Details, textWidth, 0f);
+            float detailsH = Mathf.Clamp(Mathf.Ceil(pref.y + 4f), 20f, 64f);
+            float bannerH = Mathf.Clamp(10f + 20f + 6f + detailsH + 10f, 66f, 114f);
+
+            slot.Height = bannerH;
+            slot.Rect.sizeDelta = new Vector2(BannerWidth, bannerH);
+            slot.TitleRect.anchoredPosition = new Vector2(0f, -2f);
+            slot.TitleRect.sizeDelta = new Vector2(0f, 20f);
+            slot.RuleRect.anchoredPosition = new Vector2(0f, -23f);
+            slot.RuleRect.sizeDelta = new Vector2(0f, 1.5f);
+            slot.DetailsRect.anchoredPosition = new Vector2(0f, -28f);
+            slot.DetailsRect.sizeDelta = new Vector2(0f, detailsH);
+
+            slot.Active = true;
+            slot.Age = 0f;
+            slot.HoldDuration = (item.Details.Contains("\n") || item.Details.Length > 68) ? 2.9f : 2.3f;
+            slot.Group.alpha = 0f;
+
+            _activeOrder.Add(slot);
+            RecomputeStackTargets();
+            slot.CurrentY = slot.TargetY;
+            slot.Rect.anchoredPosition = new Vector2(0f, slot.CurrentY + 14f);
+            slot.RootObj.SetActive(true);
+
+            if (AudioManager.Instance != null)
+            {
+                AudioManager.Instance.PlayNotificationSound(item.Sound != null ? item.Sound : defaultNotificationSound);
+            }
+        }
+
+        private void RecomputeStackTargets()
+        {
+            float cursorY = TopAnchorY;
+            for (int i = 0; i < _activeOrder.Count; i++)
+            {
+                BannerSlot slot = _activeOrder[i];
+                slot.TargetY = cursorY;
+                cursorY -= (slot.Height + StackGap);
+            }
+        }
+
+        private static Color ResolveSemanticAccent(string title, string details, Color? requested)
+        {
+            string upperTitle = (title ?? "").ToUpperInvariant();
+            string lowerDetails = (details ?? "").ToLowerInvariant();
+
+            if (upperTitle.Contains("FAIL") || upperTitle.Contains("ERROR") || upperTitle.Contains("DEFEAT"))
+            {
+                return SemanticCrimson;
+            }
+            if (lowerDetails.Contains("already visited") || lowerDetails.Contains("already masters") ||
+                upperTitle.Contains("EMPTY") || upperTitle.Contains("RETRY") || upperTitle.Contains("WARNING"))
+            {
+                return SemanticAmber;
+            }
+            if (upperTitle.Contains("CAPTURED") || upperTitle.Contains("RECRUIT") || upperTitle.Contains("CONNECTED") ||
+                upperTitle.Contains("STABLES") || upperTitle.Contains("GARDEN") || upperTitle.Contains("QUICK SAVE"))
+            {
+                return SemanticEmerald;
+            }
+            if (upperTitle.Contains("CAMPFIRE") || upperTitle.Contains("GOLD") || upperTitle.Contains("RESOURCE") ||
+                upperTitle.Contains("TREASURE") || upperTitle.Contains("LEARNING") || upperTitle.Contains("ARTIFACT"))
+            {
+                return requested.HasValue ? Color.Lerp(requested.Value, SemanticGold, 0.30f) : SemanticGold;
+            }
+
+            if (requested.HasValue)
+            {
+                return Color.Lerp(requested.Value, SemanticGold, 0.18f);
+            }
+            return SemanticGold;
         }
 
         private void CreateBannerHUD()
@@ -193,96 +370,202 @@ namespace HommClone.UI
 
             Canvas canvas = _canvasObj.AddComponent<Canvas>();
             canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-            canvas.sortingOrder = 100; // Higher than HUD resource bar
-            _canvasObj.AddComponent<CanvasScaler>();
-            _canvasObj.AddComponent<GraphicRaycaster>();
+            canvas.sortingOrder = 105; // Above top ResourceBarUI, below right-click modals
 
-            _canvasGroup = _canvasObj.AddComponent<CanvasGroup>();
-            _canvasGroup.alpha = 0f;
+            CanvasScaler scaler = _canvasObj.AddComponent<CanvasScaler>();
+            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+            scaler.referenceResolution = new Vector2(1920f, 1080f);
+            scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.MatchWidthOrHeight;
+            scaler.matchWidthOrHeight = 0.5f;
 
-            // Banner Panel Container
-            GameObject panelObj = new GameObject("NotificationBanner");
+            // Non-blocking root CanvasGroup (no GraphicRaycaster so clicks always pass through to the World Map)
+            CanvasGroup rootGroup = _canvasObj.AddComponent<CanvasGroup>();
+            rootGroup.blocksRaycasts = false;
+            rootGroup.interactable = false;
+
+            _slots.Clear();
+            for (int i = 0; i < MaxVisibleBanners; i++)
+            {
+                _slots.Add(BuildBannerSlot(i));
+            }
+
+            _canvasObj.SetActive(false);
+        }
+
+        private BannerSlot BuildBannerSlot(int index)
+        {
+            BannerSlot slot = new BannerSlot();
+
+            GameObject panelObj = new GameObject($"NotificationBanner_{index}", typeof(RectTransform), typeof(Image), typeof(CanvasGroup));
             panelObj.transform.SetParent(_canvasObj.transform, false);
 
-            _bannerRect = panelObj.AddComponent<RectTransform>();
-            _bannerRect.anchorMin = new Vector2(0.5f, 1f);
-            _bannerRect.anchorMax = new Vector2(0.5f, 1f);
-            _bannerRect.pivot = new Vector2(0.5f, 1f);
-            _bannerRect.anchoredPosition = new Vector2(0f, -55f);
-            _bannerRect.sizeDelta = new Vector2(440f, 65f);
+            slot.RootObj = panelObj;
+            slot.Rect = panelObj.GetComponent<RectTransform>();
+            slot.Rect.anchorMin = new Vector2(0.5f, 1f);
+            slot.Rect.anchorMax = new Vector2(0.5f, 1f);
+            slot.Rect.pivot = new Vector2(0.5f, 1f);
+            slot.Rect.anchoredPosition = new Vector2(0f, TopAnchorY);
+            slot.Rect.sizeDelta = new Vector2(BannerWidth, 68f);
+            slot.Rect.localScale = Vector3.one;
 
-            _bannerBg = panelObj.AddComponent<Image>();
-            _bannerBg.color = new Color(0.08f, 0.08f, 0.12f, 0.95f); // Rich dark metallic obsidian
+            slot.Group = panelObj.GetComponent<CanvasGroup>();
+            slot.Group.alpha = 0f;
+            slot.Group.blocksRaycasts = false;
+            slot.Group.interactable = false;
 
-            _bannerOutline = panelObj.AddComponent<Outline>();
-            _bannerOutline.effectColor = new Color(0.9f, 0.75f, 0.3f, 0.9f); // Gold outline
-            _bannerOutline.effectDistance = new Vector2(2f, 2f);
+            Image outerBg = panelObj.GetComponent<Image>();
+            MedievalUITheme.ApplyIronPanel(outerBg);
+            outerBg.raycastTarget = false;
 
-            // Icon Frame (Left)
-            GameObject iconFrameObj = new GameObject("IconFrame");
-            iconFrameObj.transform.SetParent(panelObj.transform, false);
-            RectTransform iconFrameRect = iconFrameObj.AddComponent<RectTransform>();
+            slot.OuterOutline = panelObj.AddComponent<Outline>();
+            slot.OuterOutline.effectColor = MedievalUITheme.GoldHighlight;
+            slot.OuterOutline.effectDistance = new Vector2(1.6f, -1.6f);
+
+            Shadow shadow = panelObj.AddComponent<Shadow>();
+            shadow.effectColor = new Color(0f, 0f, 0f, 0.68f);
+            shadow.effectDistance = new Vector2(0f, -5f);
+
+            // Recessed Inner Well
+            GameObject wellObj = new GameObject("InnerWell", typeof(RectTransform), typeof(Image));
+            wellObj.transform.SetParent(panelObj.transform, false);
+            RectTransform wellRect = wellObj.GetComponent<RectTransform>();
+            wellRect.anchorMin = Vector2.zero;
+            wellRect.anchorMax = Vector2.one;
+            wellRect.offsetMin = new Vector2(5f, 5f);
+            wellRect.offsetMax = new Vector2(-5f, -5f);
+            wellRect.localScale = Vector3.one;
+
+            Image wellImg = wellObj.GetComponent<Image>();
+            MedievalUITheme.ApplyInnerWell(wellImg);
+            wellImg.raycastTarget = false;
+
+            // Left Semantic Accent Stripe (5 px)
+            GameObject stripeObj = new GameObject("LeftAccentStripe", typeof(RectTransform), typeof(Image));
+            stripeObj.transform.SetParent(panelObj.transform, false);
+            RectTransform stripeRect = stripeObj.GetComponent<RectTransform>();
+            stripeRect.anchorMin = new Vector2(0f, 0f);
+            stripeRect.anchorMax = new Vector2(0f, 1f);
+            stripeRect.pivot = new Vector2(0f, 0.5f);
+            stripeRect.offsetMin = new Vector2(4f, 5f);
+            stripeRect.offsetMax = new Vector2(9f, -5f);
+            stripeRect.localScale = Vector3.one;
+
+            slot.LeftStripe = stripeObj.GetComponent<Image>();
+            slot.LeftStripe.color = SemanticGold;
+            slot.LeftStripe.raycastTarget = false;
+
+            // Subtle Top Accent Hairline (2 px)
+            GameObject hairObj = new GameObject("TopAccentLine", typeof(RectTransform), typeof(Image));
+            hairObj.transform.SetParent(panelObj.transform, false);
+            RectTransform hairRect = hairObj.GetComponent<RectTransform>();
+            hairRect.anchorMin = new Vector2(0f, 1f);
+            hairRect.anchorMax = new Vector2(1f, 1f);
+            hairRect.pivot = new Vector2(0.5f, 1f);
+            hairRect.offsetMin = new Vector2(4f, -6f);
+            hairRect.offsetMax = new Vector2(-4f, -4f);
+            hairRect.localScale = Vector3.one;
+
+            slot.TopHairline = hairObj.GetComponent<Image>();
+            slot.TopHairline.color = SemanticGold;
+            slot.TopHairline.raycastTarget = false;
+
+            // Optional Framed Icon Box (hidden cleanly when icon == null)
+            slot.IconFrameObj = new GameObject("IconFrame", typeof(RectTransform), typeof(Image));
+            slot.IconFrameObj.transform.SetParent(panelObj.transform, false);
+            RectTransform iconFrameRect = slot.IconFrameObj.GetComponent<RectTransform>();
             iconFrameRect.anchorMin = new Vector2(0f, 0.5f);
             iconFrameRect.anchorMax = new Vector2(0f, 0.5f);
             iconFrameRect.pivot = new Vector2(0f, 0.5f);
-            iconFrameRect.anchoredPosition = new Vector2(10f, 0f);
-            iconFrameRect.sizeDelta = new Vector2(46f, 46f);
+            iconFrameRect.anchoredPosition = new Vector2(16f, 0f);
+            iconFrameRect.sizeDelta = new Vector2(42f, 42f);
+            iconFrameRect.localScale = Vector3.one;
 
-            Image iconFrameBg = iconFrameObj.AddComponent<Image>();
-            iconFrameBg.color = new Color(0.05f, 0.05f, 0.08f, 1f);
+            Image iconFrameBg = slot.IconFrameObj.GetComponent<Image>();
+            iconFrameBg.color = new Color(0.06f, 0.06f, 0.08f, 1f);
+            iconFrameBg.raycastTarget = false;
 
-            _iconOutline = iconFrameObj.AddComponent<Outline>();
-            _iconOutline.effectColor = new Color(1f, 0.85f, 0.3f);
-            _iconOutline.effectDistance = new Vector2(1.5f, 1.5f);
+            slot.IconOutline = slot.IconFrameObj.AddComponent<Outline>();
+            slot.IconOutline.effectColor = SemanticGold;
+            slot.IconOutline.effectDistance = new Vector2(1.4f, -1.4f);
 
-            // Icon Image
-            GameObject iconObj = new GameObject("Icon");
-            iconObj.transform.SetParent(iconFrameObj.transform, false);
-            RectTransform iconRect = iconObj.AddComponent<RectTransform>();
+            GameObject iconObj = new GameObject("Icon", typeof(RectTransform), typeof(Image));
+            iconObj.transform.SetParent(slot.IconFrameObj.transform, false);
+            RectTransform iconRect = iconObj.GetComponent<RectTransform>();
             iconRect.anchorMin = Vector2.zero;
             iconRect.anchorMax = Vector2.one;
-            iconRect.sizeDelta = Vector2.zero;
+            iconRect.offsetMin = new Vector2(3f, 3f);
+            iconRect.offsetMax = new Vector2(-3f, -3f);
+            iconRect.localScale = Vector3.one;
 
-            _iconImg = iconObj.AddComponent<Image>();
+            slot.IconImg = iconObj.GetComponent<Image>();
+            slot.IconImg.preserveAspect = true;
+            slot.IconImg.raycastTarget = false;
 
-            // Text Container (Right side)
-            GameObject textContainer = new GameObject("TextContainer");
+            // Text Container
+            GameObject textContainer = new GameObject("TextContainer", typeof(RectTransform));
             textContainer.transform.SetParent(panelObj.transform, false);
-            RectTransform textContainerRect = textContainer.AddComponent<RectTransform>();
-            textContainerRect.anchorMin = Vector2.zero;
-            textContainerRect.anchorMax = Vector2.one;
-            textContainerRect.offsetMin = new Vector2(66f, 4f);
-            textContainerRect.offsetMax = new Vector2(-10f, -4f);
+            slot.TextContainerRect = textContainer.GetComponent<RectTransform>();
+            slot.TextContainerRect.anchorMin = Vector2.zero;
+            slot.TextContainerRect.anchorMax = Vector2.one;
+            slot.TextContainerRect.offsetMin = new Vector2(18f, 8f);
+            slot.TextContainerRect.offsetMax = new Vector2(-16f, -8f);
+            slot.TextContainerRect.localScale = Vector3.one;
 
-            // Title Text
-            GameObject titleObj = new GameObject("TitleText");
+            // Bold Gold/Accent Title
+            GameObject titleObj = new GameObject("TitleText", typeof(RectTransform), typeof(TextMeshProUGUI));
             titleObj.transform.SetParent(textContainer.transform, false);
-            RectTransform titleRect = titleObj.AddComponent<RectTransform>();
-            titleRect.anchorMin = new Vector2(0f, 0.5f);
-            titleRect.anchorMax = new Vector2(1f, 1f);
-            titleRect.pivot = new Vector2(0f, 1f);
-            titleRect.anchoredPosition = Vector2.zero;
+            slot.TitleRect = titleObj.GetComponent<RectTransform>();
+            slot.TitleRect.anchorMin = new Vector2(0f, 1f);
+            slot.TitleRect.anchorMax = new Vector2(1f, 1f);
+            slot.TitleRect.pivot = new Vector2(0f, 1f);
+            slot.TitleRect.anchoredPosition = new Vector2(0f, -2f);
+            slot.TitleRect.sizeDelta = new Vector2(0f, 20f);
+            slot.TitleRect.localScale = Vector3.one;
 
-            _titleText = titleObj.AddComponent<TextMeshProUGUI>();
-            _titleText.fontSize = 13;
-            _titleText.alignment = TextAlignmentOptions.Left;
-            _titleText.color = new Color(1f, 0.85f, 0.3f);
+            slot.TitleText = titleObj.GetComponent<TextMeshProUGUI>();
+            slot.TitleText.fontSize = 13.5f;
+            slot.TitleText.alignment = TextAlignmentOptions.MidlineLeft;
+            slot.TitleText.color = MedievalUITheme.GoldHighlight;
+            slot.TitleText.textWrappingMode = TextWrappingModes.NoWrap;
+            slot.TitleText.overflowMode = TextOverflowModes.Ellipsis;
+            slot.TitleText.raycastTarget = false;
 
-            // Details Text
-            GameObject detailsObj = new GameObject("DetailsText");
+            // Subtle Thin Gold Divider Rule
+            GameObject ruleObj = new GameObject("TitleRule", typeof(RectTransform), typeof(Image));
+            ruleObj.transform.SetParent(textContainer.transform, false);
+            slot.RuleRect = ruleObj.GetComponent<RectTransform>();
+            slot.RuleRect.anchorMin = new Vector2(0f, 1f);
+            slot.RuleRect.anchorMax = new Vector2(1f, 1f);
+            slot.RuleRect.pivot = new Vector2(0f, 1f);
+            slot.RuleRect.anchoredPosition = new Vector2(0f, -23f);
+            slot.RuleRect.sizeDelta = new Vector2(0f, 1.5f);
+            slot.RuleRect.localScale = Vector3.one;
+
+            Image ruleImg = ruleObj.GetComponent<Image>();
+            ruleImg.color = new Color(0.78f, 0.62f, 0.28f, 0.42f);
+            ruleImg.raycastTarget = false;
+
+            // Crisp Warm Ivory Details
+            GameObject detailsObj = new GameObject("DetailsText", typeof(RectTransform), typeof(TextMeshProUGUI));
             detailsObj.transform.SetParent(textContainer.transform, false);
-            RectTransform detailsRect = detailsObj.AddComponent<RectTransform>();
-            detailsRect.anchorMin = new Vector2(0f, 0f);
-            detailsRect.anchorMax = new Vector2(1f, 0.5f);
-            detailsRect.pivot = new Vector2(0f, 0f);
-            detailsRect.anchoredPosition = Vector2.zero;
+            slot.DetailsRect = detailsObj.GetComponent<RectTransform>();
+            slot.DetailsRect.anchorMin = new Vector2(0f, 1f);
+            slot.DetailsRect.anchorMax = new Vector2(1f, 1f);
+            slot.DetailsRect.pivot = new Vector2(0f, 1f);
+            slot.DetailsRect.anchoredPosition = new Vector2(0f, -28f);
+            slot.DetailsRect.sizeDelta = new Vector2(0f, 24f);
+            slot.DetailsRect.localScale = Vector3.one;
 
-            _detailsText = detailsObj.AddComponent<TextMeshProUGUI>();
-            _detailsText.fontSize = 12;
-            _detailsText.alignment = TextAlignmentOptions.Left;
-            _detailsText.color = Color.white;
+            slot.DetailsText = detailsObj.GetComponent<TextMeshProUGUI>();
+            slot.DetailsText.fontSize = 13.5f;
+            slot.DetailsText.lineSpacing = 3f;
+            slot.DetailsText.alignment = TextAlignmentOptions.TopLeft;
+            slot.DetailsText.color = MedievalUITheme.IvoryLight;
+            slot.DetailsText.textWrappingMode = TextWrappingModes.Normal;
+            slot.DetailsText.raycastTarget = false;
 
-            _canvasObj.SetActive(false);
+            panelObj.SetActive(false);
+            return slot;
         }
     }
 }

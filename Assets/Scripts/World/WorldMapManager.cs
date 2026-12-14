@@ -682,9 +682,11 @@ namespace HommClone.World
 
                     if (targetPos != new Vector2Int(-1, -1) && targetPos != _activeHero.GridPosition)
                     {
-                        // Dismiss right-click tooltip if active
+                        // Dismiss right-click inspection popups if active
                         var infoUI = UI.WorldObjectInfoUI.Instance;
                         if (infoUI != null && infoUI.IsShowing) infoUI.HideInfo();
+                        var monUI = MonsterInspectionUI.Instance;
+                        if (monUI != null && monUI.IsOpen) monUI.HideWindow();
 
                         // 2nd Click on SAME target tile -> CONFIRM & EXECUTE MOVEMENT!
                         if (targetPos == _selectedTargetPos && _selectedPath != null && _selectedPath.Count > 1)
@@ -738,6 +740,8 @@ namespace HommClone.World
 
                         var infoUI = UI.WorldObjectInfoUI.Instance;
                         if (infoUI != null && infoUI.IsShowing) infoUI.HideInfo();
+                        var monUI = MonsterInspectionUI.Instance;
+                        if (monUI != null && monUI.IsOpen) monUI.HideWindow();
                     }
                 }
             }
@@ -783,10 +787,14 @@ namespace HommClone.World
             {
                 hasHit = true;
                 hitCollider = rHit.collider;
-                hitTown = hitCollider.GetComponentInParent<WorldTown>() ?? hitCollider.GetComponent<WorldTown>();
-                hero = hitCollider.GetComponentInParent<WorldHero>() ?? hitCollider.GetComponent<WorldHero>();
-                monster = hitCollider.GetComponentInParent<WorldMonsterStack>() ?? hitCollider.GetComponent<WorldMonsterStack>();
-                tile = hitCollider.GetComponentInParent<WorldTile>() ?? hitCollider.GetComponent<WorldTile>();
+                hitTown = hitCollider.GetComponentInParent<WorldTown>();
+                if (hitTown == null) hitCollider.TryGetComponent(out hitTown);
+                hero = hitCollider.GetComponentInParent<WorldHero>();
+                if (hero == null) hitCollider.TryGetComponent(out hero);
+                monster = hitCollider.GetComponentInParent<WorldMonsterStack>();
+                if (monster == null) hitCollider.TryGetComponent(out monster);
+                tile = hitCollider.GetComponentInParent<WorldTile>();
+                if (tile == null) hitCollider.TryGetComponent(out tile);
 
                 rGridPos = hitTown != null ? hitTown.GridPosition
                     : (hero != null ? hero.GridPosition
@@ -880,14 +888,14 @@ namespace HommClone.World
                     var infoUI = UI.WorldObjectInfoUI.GetOrCreateInstance();
                     if (infoUI != null)
                     {
-                        if (infoUI.IsShowing)
+                        if (hitCollider != null && tile == null)
+                        {
+                            var cardData = WorldObjectInfo.GetObjectCardData(hitCollider.gameObject);
+                            infoUI.ShowCard(cardData);
+                        }
+                        else if (infoUI.IsShowing)
                         {
                             infoUI.HideInfo();
-                        }
-                        else if (hitCollider != null && tile == null)
-                        {
-                            WorldObjectInfo.GetObjectInfo(hitCollider.gameObject, out string title, out string desc, out Sprite icon, out Color accentColor);
-                            infoUI.ShowInfo(title, desc, icon, accentColor);
                         }
                     }
                 }
