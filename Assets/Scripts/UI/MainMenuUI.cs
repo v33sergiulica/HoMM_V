@@ -88,9 +88,10 @@ namespace HommClone.UI
         private string _duelLockNotice = "";
         private Transform _saveListContentRoot;
 
-        // Dynamically created Phase 7B Map Template & Saved Maps Library controls (zero .unity scene edits)
+        // Dynamically created Phase 7B Map Template, Saved Maps Library & Bestiary controls (zero .unity scene edits)
         private TMP_Dropdown _mapTemplateDropdown;
         private Button _btnSavedMaps;
+        private Button _btnBestiary;
         private GameObject _savedMapsPanel;
         private Transform _savedMapsListContent;
         private TextMeshProUGUI _noSavedMapsText;
@@ -1295,23 +1296,29 @@ namespace HommClone.UI
         {
             if (mainPanel == null) return;
 
-            // Dock compactly in Bottom-Left (X: 56..446, Y: 48..488) keeping center knight-vs-demon fight unobstructed
+            // Dock compactly in Bottom-Left (X: 56..446, Y: 48..536) keeping center knight-vs-demon fight unobstructed
             RectTransform mpRect = mainPanel.GetComponent<RectTransform>();
             mpRect.anchorMin = new Vector2(0f, 0f);
             mpRect.anchorMax = new Vector2(0f, 0f);
             mpRect.pivot = new Vector2(0f, 0f);
             mpRect.anchoredPosition = new Vector2(56f, 48f);
-            mpRect.sizeDelta = new Vector2(390f, 438f);
+            mpRect.sizeDelta = new Vector2(390f, 488f);
 
             Image mpImg = mainPanel.GetComponent<Image>();
             MedievalUITheme.ApplyParchmentPanel(mpImg, rolledScroll: true);
 
-            Shadow mpShadow = mainPanel.GetComponent<Shadow>() ?? mainPanel.AddComponent<Shadow>();
+            if (!mainPanel.TryGetComponent<Shadow>(out Shadow mpShadow))
+            {
+                mpShadow = mainPanel.AddComponent<Shadow>();
+            }
             mpShadow.effectColor = new Color(0.03f, 0.02f, 0.01f, 0.72f);
             mpShadow.effectDistance = new Vector2(6f, -8f);
 
-            VerticalLayoutGroup vLayout = mainPanel.GetComponent<VerticalLayoutGroup>() ?? mainPanel.AddComponent<VerticalLayoutGroup>();
-            vLayout.padding = new RectOffset(28, 28, 28, 28);
+            if (!mainPanel.TryGetComponent<VerticalLayoutGroup>(out VerticalLayoutGroup vLayout))
+            {
+                vLayout = mainPanel.AddComponent<VerticalLayoutGroup>();
+            }
+            vLayout.padding = new RectOffset(28, 28, 24, 24);
             vLayout.spacing = 4f;
             vLayout.childAlignment = TextAnchor.MiddleCenter;
             vLayout.childControlHeight = true;
@@ -1327,13 +1334,16 @@ namespace HommClone.UI
             }
             for (int i = 0; i < toRemove.Count; i++) Destroy(toRemove[i]);
 
-            Button[] navButtons = { btnCampaign, btnMultiplayer, btnDuel, btnLoad, btnSettings, btnQuit };
+            EnsureBestiaryMenuButton();
+
+            Button[] navButtons = { btnCampaign, btnMultiplayer, btnDuel, btnLoad, _btnBestiary, btnSettings, btnQuit };
             string[] navLabels =
             {
                 "New Campaign (Hotseat)",
                 "Online Multiplayer",
                 "Quick Duel Arena",
                 "Load Saved Game",
+                "Bestiary",
                 "Settings",
                 "Exit Game"
             };
@@ -1345,16 +1355,19 @@ namespace HommClone.UI
                 if (btn == null) continue;
 
                 btn.transform.SetSiblingIndex(siblingCursor++);
-                LayoutElement le = btn.GetComponent<LayoutElement>() ?? btn.gameObject.AddComponent<LayoutElement>();
-                le.minHeight = 45f;
-                le.preferredHeight = 45f;
+                if (!btn.TryGetComponent<LayoutElement>(out LayoutElement le))
+                {
+                    le = btn.gameObject.AddComponent<LayoutElement>();
+                }
+                le.minHeight = 42f;
+                le.preferredHeight = 42f;
                 le.flexibleHeight = 0f;
 
                 var lbl = btn.GetComponentInChildren<TextMeshProUGUI>(true);
                 if (lbl != null)
                 {
                     lbl.text = navLabels[i];
-                    lbl.fontSize = 18.5f;
+                    lbl.fontSize = 18f;
                     lbl.alignment = TextAlignmentOptions.Center;
                 }
 
@@ -1365,6 +1378,52 @@ namespace HommClone.UI
                     GameObject div = MedievalUITheme.CreateOrnateDivider(mainPanel.transform, 8f);
                     div.transform.SetSiblingIndex(siblingCursor++);
                 }
+            }
+        }
+
+        private void EnsureBestiaryMenuButton()
+        {
+            if (mainPanel == null) return;
+
+            if (_btnBestiary == null)
+            {
+                Transform existing = mainPanel.transform.Find("BtnBestiary");
+                if (existing != null)
+                {
+                    existing.TryGetComponent<Button>(out _btnBestiary);
+                }
+            }
+
+            if (_btnBestiary == null)
+            {
+                GameObject btnObj = new GameObject("BtnBestiary", typeof(RectTransform), typeof(Image), typeof(Button));
+                btnObj.transform.SetParent(mainPanel.transform, false);
+                RectTransform bRect = btnObj.GetComponent<RectTransform>();
+                bRect.sizeDelta = new Vector2(334f, 42f);
+                bRect.localScale = Vector3.one;
+
+                GameObject lblObj = new GameObject("Label", typeof(RectTransform), typeof(TextMeshProUGUI));
+                lblObj.transform.SetParent(btnObj.transform, false);
+                RectTransform lRect = lblObj.GetComponent<RectTransform>();
+                lRect.anchorMin = Vector2.zero;
+                lRect.anchorMax = Vector2.one;
+                lRect.offsetMin = Vector2.zero;
+                lRect.offsetMax = Vector2.zero;
+                lRect.localScale = Vector3.one;
+
+                TextMeshProUGUI lbl = lblObj.GetComponent<TextMeshProUGUI>();
+                lbl.text = "Bestiary";
+                lbl.fontSize = 18f;
+                lbl.alignment = TextAlignmentOptions.Center;
+                lbl.raycastTarget = false;
+
+                _btnBestiary = btnObj.GetComponent<Button>();
+            }
+
+            if (_btnBestiary != null)
+            {
+                _btnBestiary.onClick.RemoveAllListeners();
+                _btnBestiary.onClick.AddListener(ShowBestiaryPanel);
             }
         }
 
@@ -1732,6 +1791,16 @@ namespace HommClone.UI
             }
 
             StyleMultiplayerParchmentPanel();
+        }
+
+        public void ShowBestiaryPanel()
+        {
+            HideAllPanels();
+            BestiaryUI bestiary = BestiaryUI.GetOrCreateInstance();
+            if (bestiary != null)
+            {
+                bestiary.Open(onClosed: ShowMainPanel);
+            }
         }
 
         public void ShowSettingsPanel()
