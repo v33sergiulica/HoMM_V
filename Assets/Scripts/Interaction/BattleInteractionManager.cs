@@ -392,7 +392,10 @@ namespace HommClone.Interaction
 
                     if (_uiManager != null)
                     {
-                        string tooltip = $"<b>Hero Strike</b>\nDamage: {finalDamage}\nKills: {casualties}";
+                        string tooltip =
+                            $"<color={UI.MedievalUITheme.HexGold}><b>Hero Strike</b></color>\n" +
+                            $"Kills: <b>{casualties}</b>\n" +
+                            $"Retaliation: <color={UI.MedievalUITheme.HexEmerald}><b>No</b></color>";
                         _uiManager.ShowHoverTooltip(Mouse.current.position.ReadValue(), tooltip);
                     }
 
@@ -508,7 +511,10 @@ namespace HommClone.Interaction
                                 int spellDamage = Mathf.RoundToInt(activeUnit.SpellPower * (cst * cst * 20f));
                                 int kills = hitStack.CalculateCasualties(hitStack, spellDamage);
                                 
-                                tooltip = $"<b>Cast {_selectedSpell.SpellName}</b>\nDamage: {spellDamage}\nKills: {kills}";
+                                tooltip =
+                                    $"<color={UI.MedievalUITheme.HexGold}><b>Cast {_selectedSpell.SpellName}</b></color>\n" +
+                                    $"Damage: <b>{spellDamage}</b>\n" +
+                                    $"Kills: <b>{kills}</b>";
                             }
                             else if (_selectedSpell is Spells.SlowSpell)
                             {
@@ -531,7 +537,10 @@ namespace HommClone.Interaction
                                 }
                                 float initReductionRaw = hitStack.Initiative * reductionPercent;
                                 float initiativeReduction = Mathf.Max(1f, Mathf.Round(initReductionRaw * 10f) / 10f);
-                                tooltip = $"<b>Cast {_selectedSpell.SpellName}</b>\nEffect: -{initiativeReduction:F1} Initiative\nDuration: {activeUnit.SpellPower} rounds";
+                                tooltip =
+                                    $"<color={UI.MedievalUITheme.HexGold}><b>Cast {_selectedSpell.SpellName}</b></color>\n" +
+                                    $"Effect: <color=#C080FF><b>-{initiativeReduction:F1} Initiative</b></color>\n" +
+                                    $"Duration: <b>{activeUnit.SpellPower}</b> rounds";
                             }
                             else if (_selectedSpell is Spells.HasteSpell)
                             {
@@ -554,7 +563,10 @@ namespace HommClone.Interaction
                                 }
                                 float initBoostRaw = hitStack.Initiative * boostPercent;
                                 float initiativeIncrease = Mathf.Max(1f, Mathf.Round(initBoostRaw * 10f) / 10f);
-                                tooltip = $"<b>Cast {_selectedSpell.SpellName}</b>\nEffect: +{initiativeIncrease:F1} Initiative\nDuration: {activeUnit.SpellPower} rounds";
+                                tooltip =
+                                    $"<color={UI.MedievalUITheme.HexGold}><b>Cast {_selectedSpell.SpellName}</b></color>\n" +
+                                    $"Effect: <color={UI.MedievalUITheme.HexEmerald}><b>+{initiativeIncrease:F1} Initiative</b></color>\n" +
+                                    $"Duration: <b>{activeUnit.SpellPower}</b> rounds";
                             }
                             else if (_selectedSpell is Spells.FireballSpell)
                             {
@@ -576,11 +588,17 @@ namespace HommClone.Interaction
                                     case SpellMastery.Expert: multiplier = 35f; break;
                                 }
                                 int spellDamage = Mathf.RoundToInt(activeUnit.SpellPower * multiplier);
-                                tooltip = $"<b>Cast {_selectedSpell.SpellName}</b>\nAoE: 3x3 Grid\nDamage: {spellDamage}";
+                                int centerKills = hitStack.CalculateCasualties(hitStack, spellDamage);
+                                tooltip =
+                                    $"<color={UI.MedievalUITheme.HexGold}><b>Cast {_selectedSpell.SpellName}</b></color>\n" +
+                                    $"AoE: <b>3x3 Grid</b> | Damage: <b>{spellDamage}</b>\n" +
+                                    $"Kills (Center): <b>{centerKills}</b>";
                             }
                             else
                             {
-                                tooltip = $"<b>Cast {_selectedSpell.SpellName}</b>\nCost: {_selectedSpell.ManaCost} Mana";
+                                tooltip =
+                                    $"<color={UI.MedievalUITheme.HexGold}><b>Cast {_selectedSpell.SpellName}</b></color>\n" +
+                                    $"Cost: <color={UI.MedievalUITheme.HexAzure}><b>{_selectedSpell.ManaCost} MP</b></color>";
                             }
 
                             _uiManager.ShowHoverTooltip(Mouse.current.position.ReadValue(), tooltip);
@@ -794,7 +812,14 @@ namespace HommClone.Interaction
                         activeStack.GetDamageEstimation(hitStack, isMelee: false, out int minDmg, out int maxDmg, out int minKills, out int maxKills);
                         if (_uiManager != null)
                         {
-                            string tooltip = $"<b>Ranged Attack</b>\nDamage: {minDmg} - {maxDmg}\nKills: {minKills} - {maxKills}";
+                            int shotDist = Mathf.Max(Mathf.Abs(activeStack.GridPosition.x - hitStack.GridPosition.x), Mathf.Abs(activeStack.GridPosition.y - hitStack.GridPosition.y));
+                            bool isHalfRange = (shotDist > 6) && !activeStack.HasAbility<NoRangePenaltyAbility>();
+                            string rangedHeader = isHalfRange ? "Ranged Attack (Half Range)" : "Ranged Attack";
+                            string killsStr = (minKills == maxKills) ? $"<b>{minKills}</b>" : $"<b>{minKills} - {maxKills}</b>";
+                            string tooltip =
+                                $"<color={UI.MedievalUITheme.HexGold}><b>{rangedHeader}</b></color>\n" +
+                                $"Kills: {killsStr}\n" +
+                                $"Retaliation: <color={UI.MedievalUITheme.HexEmerald}><b>No</b></color>";
                             _uiManager.ShowHoverTooltip(Mouse.current.position.ReadValue(), tooltip);
                         }
 
@@ -906,11 +931,19 @@ namespace HommClone.Interaction
                                 }
                             }
 
-                            // Calculate and display Melee Attack Hover Tooltip
+                            // Calculate and display Melee Attack Hover Tooltip (Kills + live Retaliation eligibility)
                             activeStack.GetDamageEstimation(hitStack, isMelee: true, out int minDmg, out int maxDmg, out int minKills, out int maxKills);
                             if (_uiManager != null)
                             {
-                                string tooltip = $"<b>Melee Attack</b>\nDamage: {minDmg} - {maxDmg}\nKills: {minKills} - {maxKills}";
+                                bool canRetaliate = !hitStack.HasRetaliatedThisRound;
+                                string killsStr = (minKills == maxKills) ? $"<b>{minKills}</b>" : $"<b>{minKills} - {maxKills}</b>";
+                                string retalStr = canRetaliate
+                                    ? $"<color={UI.MedievalUITheme.HexCrimson}><b>Yes</b></color>"
+                                    : $"<color={UI.MedievalUITheme.HexEmerald}><b>No</b></color>";
+                                string tooltip =
+                                    $"<color={UI.MedievalUITheme.HexGold}><b>Melee Attack</b></color>\n" +
+                                    $"Kills: {killsStr}\n" +
+                                    $"Retaliation: {retalStr}";
                                 _uiManager.ShowHoverTooltip(Mouse.current.position.ReadValue(), tooltip);
                             }
 
