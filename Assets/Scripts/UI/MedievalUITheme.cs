@@ -105,13 +105,58 @@ namespace HommClone.UI
         // =====================================================================
         // OVERRIDE HOOK + CACHED SPRITE ACCESSORS
         // =====================================================================
+        private static readonly Dictionary<string, Sprite> _overrideSpriteCache = new Dictionary<string, Sprite>(StringComparer.Ordinal);
+        private static readonly HashSet<string> _missingOverrideKeys = new HashSet<string>(StringComparer.Ordinal);
+
         /// <summary>
-        /// Checks Assets/Resources/UI/&lt;assetName&gt; first so custom painted art automatically overrides procedural assets.
+        /// Checks Assets/Resources/UI/&lt;assetName&gt; and Assets/Resources/UI/Towns/&lt;assetName&gt; first
+        /// so custom painted art automatically overrides procedural assets. Supports both Sprite
+        /// and default Texture2D PNG imports via cached Sprite.Create fallback.
         /// </summary>
         public static Sprite LoadOverrideSprite(string assetName)
         {
             if (string.IsNullOrEmpty(assetName)) return null;
-            return Resources.Load<Sprite>("UI/" + assetName);
+
+            if (_overrideSpriteCache.TryGetValue(assetName, out Sprite cached) && cached != null)
+            {
+                return cached;
+            }
+            if (_missingOverrideKeys.Contains(assetName))
+            {
+                return null;
+            }
+
+            Sprite found = TryLoadSpriteOrTexture("UI/" + assetName);
+            if (found == null)
+            {
+                found = TryLoadSpriteOrTexture("UI/Towns/" + assetName);
+            }
+
+            if (found != null)
+            {
+                _overrideSpriteCache[assetName] = found;
+                return found;
+            }
+
+            _missingOverrideKeys.Add(assetName);
+            return null;
+        }
+
+        private static Sprite TryLoadSpriteOrTexture(string resourcePath)
+        {
+            Sprite sp = Resources.Load<Sprite>(resourcePath);
+            if (sp != null) return sp;
+
+            Texture2D tex = Resources.Load<Texture2D>(resourcePath);
+            if (tex == null) return null;
+
+            Sprite wrapped = Sprite.Create(
+                tex,
+                new Rect(0f, 0f, tex.width, tex.height),
+                new Vector2(0.5f, 0.5f),
+                100f);
+            wrapped.name = "Wrapped_" + tex.name;
+            return wrapped;
         }
 
         private static Sprite GetOrCreateSprite(string assetName, Func<Sprite> generator)
@@ -271,67 +316,25 @@ namespace HommClone.UI
         /// <summary>
         /// Identifies a creature's upgrade tier without modifying CreatureData ScriptableObjects:
         /// 0 = Base, 1 = Upgrade Variant A, 2 = Upgrade Variant B.
+        /// Delegates to ProceduralCreatureVisualBuilder.GetEffectiveUpgradeRank for canonical
+        /// cross-faction accuracy across all 7 playable factions.
         /// </summary>
         public static int GetUpgradeRank(CreatureData creature)
         {
             if (creature == null) return 0;
-            int id = creature.GetInstanceID();
-            if (_knownBaseCreatureInstances.Contains(id) || IsKnownBaseAssetName(creature))
-            {
-                return 0;
-            }
 
+            int id = creature.GetInstanceID();
             if (_fallbackUpgradeRankByInstance.TryGetValue(id, out int registeredRank))
             {
                 return registeredRank;
             }
 
-            string raw = $"{creature.name} {creature.CreatureName}".ToLowerInvariant();
+            int canonical = ProceduralCreatureVisualBuilder.GetEffectiveUpgradeRank(creature);
+            if (canonical > 0) return canonical;
 
-            // Explicit Variant B (Tribes of the East alternate upgrade) naming keywords
-            string[] upgBKeywords =
+            if (_knownBaseCreatureInstances.Contains(id) || IsKnownBaseAssetName(creature))
             {
-                "_upgb", "upg b", "variant b", "++", "alt",
-                "enforcer", "brute", "crossbowman", "vindicator", "battle griffin", "zealot", "champion", "seraph", "fallen angel",
-                "skeleton warrior", "rot zombie", "poltergeist", "vampire prince", "lich master", "banshee", "horror dragon"
-            };
-            for (int i = 0; i < upgBKeywords.Length; i++)
-            {
-                if (raw.Contains(upgBKeywords[i])) return 2;
-            }
-
-            // Explicit Variant A (standard upgrade) naming keywords
-            string[] upgAKeywords =
-            {
-                "_upga", "_upg", "upgraded", "upg a", "variant a",
-                "conscript", "marksman", "squire", "swordsman", "imperial griffin", "inquisitor", "paladin", "archangel",
-                "skeleton archer", "plague zombie", "spectre", "vampire lord", "archlich", "wraith", "spectral dragon", "ghost dragon"
-            };
-            for (int i = 0; i < upgAKeywords.Length; i++)
-            {
-                if (raw.Contains(upgAKeywords[i])) return 1;
-            }
-
-            // Check multi-asset faction+tier siblings in SaveSystem.GetAllCreatures()
-            var all = SaveSystem.GetAllCreatures();
-            if (all != null && all.Count > 1)
-            {
-                var sameSlot = new List<CreatureData>();
-                for (int i = 0; i < all.Count; i++)
-                {
-                    var c = all[i];
-                    if (c != null && c.FactionType == creature.FactionType && c.Tier == creature.Tier && !sameSlot.Contains(c))
-                    {
-                        sameSlot.Add(c);
-                    }
-                }
-                if (sameSlot.Count > 1)
-                {
-                    sameSlot.Sort((a, b) => string.CompareOrdinal(a.name, b.name));
-                    int idx = sameSlot.IndexOf(creature);
-                    if (idx == 1) return 1;
-                    if (idx >= 2) return 2;
-                }
+                return 0;
             }
 
             return 0;
@@ -547,30 +550,47 @@ namespace HommClone.UI
 
         /// <summary>
         /// Returns a distinct, high-contrast 96x96 procedural icon for every TownBuildingType & Faction,
-        /// checking Resources/UI/Icon_Bldg_&lt;Faction&gt;_&lt;Type&gt; and Resources/UI/Icon_Bldg_&lt;Type&gt; first.
+        /// checking Icon_Bldg_&lt;buildingId&gt;, Icon_Bldg_&lt;Faction&gt;_&lt;Type&gt;, and Icon_Bldg_&lt;Type&gt;
+        /// across Resources/UI/ and Resources/UI/Towns/ first.
         /// </summary>
         public static Sprite GetSpecificBuildingIcon(TownBuildingDefinition building, Faction faction)
         {
             if (building == null) return GetBuildingIcon(TownBuildingCategory.Utility);
 
+            string idKey = !string.IsNullOrEmpty(building.buildingId) ? ("Icon_Bldg_" + building.buildingId) : "";
             string factionKey = $"Icon_Bldg_{faction}_{building.buildingType}";
-            if (_spriteCache.TryGetValue(factionKey, out Sprite cached) && cached != null)
+            string cacheKey = !string.IsNullOrEmpty(idKey) ? idKey : factionKey;
+
+            if (_spriteCache.TryGetValue(cacheKey, out Sprite cached) && cached != null)
             {
                 return cached;
             }
 
-            Sprite overrideSpecific = LoadOverrideSprite(factionKey) ?? LoadOverrideSprite($"Icon_Bldg_{building.buildingType}");
+            Sprite overrideSpecific = null;
+            if (!string.IsNullOrEmpty(idKey))
+            {
+                overrideSpecific = LoadOverrideSprite(idKey);
+            }
+            if (overrideSpecific == null)
+            {
+                overrideSpecific = LoadOverrideSprite(factionKey);
+            }
+            if (overrideSpecific == null)
+            {
+                overrideSpecific = LoadOverrideSprite($"Icon_Bldg_{building.buildingType}");
+            }
+
             if (overrideSpecific != null)
             {
-                _spriteCache[factionKey] = overrideSpecific;
+                _spriteCache[cacheKey] = overrideSpecific;
                 return overrideSpecific;
             }
 
             Sprite generated = BuildSpecificBuildingIcon(building, faction);
             if (generated != null)
             {
-                generated.name = factionKey;
-                _spriteCache[factionKey] = generated;
+                generated.name = cacheKey;
+                _spriteCache[cacheKey] = generated;
             }
             return generated;
         }
@@ -745,7 +765,7 @@ namespace HommClone.UI
                 disabledSprite = BtnWaxSealPressed
             };
 
-            // Hide or clear any legacy TMP "✕" text so zero missing-glyph boxes ever appear
+            // Hide or clear any legacy TMP close-glyph text so zero missing-glyph boxes ever appear
             var legacyTexts = btn.GetComponentsInChildren<TextMeshProUGUI>(true);
             for (int i = 0; i < legacyTexts.Length; i++)
             {

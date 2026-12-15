@@ -45,8 +45,12 @@ namespace HommClone.Towns.UI
             public int col;
             public int row;
             public TownBuildingDefinition displayBuilding;
-            public TownBuildingDefinition baseBuilding; // For progressive dwelling tiles (to check prereqs & Base-built badge)
+            public TownBuildingDefinition baseBuilding;
+            public List<TownBuildingDefinition> chain;
             public bool isDwellingSlot;
+            public bool isMageGuildSlot;
+            public int builtSteps;
+            public int totalSteps;
             public bool baseBuilt;
             public bool fullyBuilt;
         }
@@ -108,7 +112,11 @@ namespace HommClone.Towns.UI
                 if (scaler != null) MedievalUITheme.ConfigureCanvasScaler(scaler);
             }
 
-            RectTransform selfRect = GetComponent<RectTransform>() ?? gameObject.AddComponent<RectTransform>();
+            if (!TryGetComponent<RectTransform>(out RectTransform selfRect))
+            {
+                selfRect = gameObject.AddComponent<RectTransform>();
+            }
+            selfRect.localScale = Vector3.one;
             selfRect.anchorMin = Vector2.zero;
             selfRect.anchorMax = Vector2.one;
             selfRect.offsetMin = Vector2.zero;
@@ -375,26 +383,25 @@ namespace HommClone.Towns.UI
             const int cols = 5;
             const int rows = 6;
             float vGap = Mathf.Clamp(wellH * 0.036f, 20f, 34f);
-            float hGap = Mathf.Clamp(wellW * 0.028f, 14f, 26f);
-            float centerExtraGap = Mathf.Clamp(wellW * 0.018f, 8f, 16f); // Subtle divider gap between Col 2 (Magic) and Col 3 (Dwellings)
-            float padX = 14f;
+            float hGap = Mathf.Clamp(wellW * 0.030f, 16f, 28f);
+            float padX = 16f;
             float padY = 14f;
 
-            float maxTileW = (wellW - padX * 2f - hGap * (cols - 1) - centerExtraGap) / cols;
+            float maxTileW = (wellW - padX * 2f - hGap * (cols - 1)) / cols;
             float maxTileH = (wellH - padY * 2f - vGap * (rows - 1)) / rows;
             float tileSize = Mathf.Clamp(Mathf.Min(maxTileW, maxTileH), 58f, 122f);
 
-            float totalGridW = cols * tileSize + (cols - 1) * hGap + centerExtraGap;
+            float totalGridW = cols * tileSize + (cols - 1) * hGap;
             float totalGridH = rows * tileSize + (rows - 1) * vGap;
             float startX = Mathf.Max(padX, (wellW - totalGridW) * 0.5f);
             float startY = Mathf.Max(padY, (wellH - totalGridH) * 0.5f);
 
             _treeContainer.sizeDelta = new Vector2(wellW, Mathf.Max(wellH, totalGridH + padY * 2f));
+            _treeContainer.localScale = Vector3.one;
 
-            // Build the 5x6 slot list (with progressive in-place upgrades for Dwellings T1-T7)
+            // Build the data-driven 5x6 slot list (in-place chains for Mage Guild L1..L5 and Dwellings T1..T7)
             List<GridSlotEntry> slots = Build5x6Slots(buildingTree);
 
-            // Index slots by (col, row) and by base buildingId so we draw chunky downward arrows ONLY for real same-column prerequisites
             var slotByCoord = new Dictionary<Vector2Int, GridSlotEntry>(slots.Count);
             var posByCoord = new Dictionary<Vector2Int, Vector2>(slots.Count);
 
@@ -404,51 +411,80 @@ namespace HommClone.Towns.UI
                 Vector2Int key = new Vector2Int(s.col, s.row);
                 slotByCoord[key] = s;
 
-                float extraX = s.col >= 3 ? centerExtraGap : 0f;
-                float px = startX + s.col * (tileSize + hGap) + extraX;
+                float px = startX + s.col * (tileSize + hGap);
                 float py = -(startY + s.row * (tileSize + vGap));
                 posByCoord[key] = new Vector2(px, py);
             }
 
-            // Subtle vertical tarnished-bronze hairline separating Civic/Magic (Cols 0-2) from Dwellings (Cols 3-4)
-            float dividerX = startX + 3f * tileSize + 2f * hGap + (hGap + centerExtraGap) * 0.5f;
-            SpawnVerticalDivider(new Vector2(dividerX, -startY), new Vector2(2f, totalGridH));
-
-            // 1. Spawn Chunky HoMM V Downward Arrows strictly for real same-column prerequisites
-            float arrowW = Mathf.Clamp(vGap * 0.92f, 20f, 34f);
-            float arrowH = Mathf.Clamp(vGap * 0.96f, 20f, 34f);
+            // 1. Spawn Vertical Downward Prerequisite Connectors (supporting both adjacent and multi-row vertical spans)
+            float arrowW = Mathf.Clamp(vGap * 0.90f, 18f, 32f);
+            float arrowH = Mathf.Clamp(vGap * 0.92f, 18f, 32f);
             foreach (var kv in slotByCoord)
             {
                 GridSlotEntry dst = kv.Value;
                 if (dst.row <= 0) continue;
-                Vector2Int aboveKey = new Vector2Int(dst.col, dst.row - 1);
-                if (!slotByCoord.TryGetValue(aboveKey, out GridSlotEntry src)) continue;
 
-                // Check if dst's base building (or display building) directly requires src's base building (or display building)
-                TownBuildingDefinition dstPrereqOwner = dst.baseBuilding ?? dst.displayBuilding;
-                string srcBaseId = src.baseBuilding != null ? src.baseBuilding.buildingId : src.displayBuilding?.buildingId;
-                bool isDirectPrereq = dstPrereqOwner != null &&
-                                      dstPrereqOwner.prerequisiteBuildingIds != null &&
-                                      !string.IsNullOrEmpty(srcBaseId) &&
-                                      dstPrereqOwner.prerequisiteBuildingIds.Contains(srcBaseId);
-
-                if (isDirectPrereq)
+                TownBuildingDefinition dstPrereqOwner = dst.baseBuilding != null ? dst.baseBuilding : dst.displayBuilding;
+                if (dstPrereqOwner == null || dstPrereqOwner.prerequisiteBuildingIds == null || dstPrereqOwner.prerequisiteBuildingIds.Count == 0)
                 {
-                    Vector2 dstTL = posByCoord[kv.Key];
+                    continue;
+                }
+
+                // Find the closest same-column prerequisite above dst whose path has no blocking tile in between
+                int matchedSrcRow = -1;
+                GridSlotEntry matchedSrc = default;
+                for (int r = dst.row - 1; r >= 0; r--)
+                {
+                    Vector2Int checkKey = new Vector2Int(dst.col, r);
+                    if (!slotByCoord.TryGetValue(checkKey, out GridSlotEntry candidate)) continue;
+
+                    if (SlotSatisfiesAnyPrereq(candidate, dstPrereqOwner.prerequisiteBuildingIds))
+                    {
+                        matchedSrcRow = r;
+                        matchedSrc = candidate;
+                        break;
+                    }
+
+                    // A non-prerequisite tile occupies this intermediate row; do not draw a shaft through it
+                    break;
+                }
+
+                if (matchedSrcRow < 0) continue;
+
+                Vector2 srcTL = posByCoord[new Vector2Int(dst.col, matchedSrcRow)];
+                Vector2 dstTL = posByCoord[kv.Key];
+                bool srcMet = matchedSrc.baseBuilt || matchedSrc.fullyBuilt;
+                int rowSpan = dst.row - matchedSrcRow;
+
+                if (rowSpan == 1)
+                {
                     Vector2 arrowCenter = new Vector2(dstTL.x + tileSize * 0.5f, dstTL.y + vGap * 0.5f);
-                    SpawnChunkyArrow(arrowCenter, MedievalUITheme.ArrowDownChunky, new Vector2(arrowW, arrowH));
+                    SpawnChunkyArrow(arrowCenter, MedievalUITheme.ArrowDownChunky, new Vector2(arrowW, arrowH), srcMet);
+                }
+                else
+                {
+                    // Multi-row vertical connector shaft from src bottom edge down to dst top edge + chunky downward arrowhead
+                    float centerX = dstTL.x + tileSize * 0.5f;
+                    float topY = srcTL.y - tileSize + 2f;
+                    float arrowCenterY = dstTL.y + arrowH * 0.48f;
+                    float shaftBottomY = arrowCenterY + arrowH * 0.25f;
+                    float shaftHeight = Mathf.Max(6f, topY - shaftBottomY);
+
+                    SpawnVerticalConnectorShaft(new Vector2(centerX, topY), shaftHeight, srcMet);
+                    SpawnChunkyArrow(new Vector2(centerX, arrowCenterY), MedievalUITheme.ArrowDownChunky, new Vector2(arrowW, arrowH), srcMet);
                 }
             }
 
-            // 2. Spawn 5x6 Pure Icon-Only Building Tiles
+            // 2. Spawn 5x6 Icon Tiles
             foreach (var kv in slotByCoord)
             {
                 GridSlotEntry slot = kv.Value;
                 if (slot.displayBuilding == null) continue;
 
-                bool isBuilt = slot.isDwellingSlot ? slot.fullyBuilt : _currentTown.HasBuilding(slot.displayBuilding.buildingId);
+                bool isBuilt = slot.fullyBuilt;
                 string failReason = "";
                 bool canBuild = !isBuilt && _currentTown.CanBuildBuilding(slot.displayBuilding, playerRes, out failReason);
+                bool prereqsAndLevelMet = !isBuilt && ArePrereqsAndTownLevelMet(slot.displayBuilding);
 
                 SpawnIconTile(
                     slot,
@@ -456,98 +492,130 @@ namespace HommClone.Towns.UI
                     tileSize,
                     isBuilt,
                     canBuild,
+                    prereqsAndLevelMet,
                     failReason,
                     playerRes
                 );
             }
         }
 
-        private List<GridSlotEntry> Build5x6Slots(List<TownBuildingDefinition> buildingTree)
+        private static bool SlotSatisfiesAnyPrereq(GridSlotEntry candidate, List<string> prereqIds)
         {
-            var result = new List<GridSlotEntry>(26);
-            var dwellingBaseByTier = new Dictionary<int, TownBuildingDefinition>();
-            var dwellingUpgByTier = new Dictionary<int, TownBuildingDefinition>();
+            if (prereqIds == null || prereqIds.Count == 0) return false;
 
-            foreach (var b in buildingTree)
+            if (candidate.chain != null && candidate.chain.Count > 0)
             {
-                if (b == null) continue;
-
-                if (b.category == TownBuildingCategory.Dwelling)
+                for (int i = 0; i < candidate.chain.Count; i++)
                 {
-                    int tier = Mathf.Clamp(b.associatedCreatureTier, 1, 7);
-                    if (b.isUpgradedDwelling) dwellingUpgByTier[tier] = b;
-                    else dwellingBaseByTier[tier] = b;
-                    continue;
+                    var b = candidate.chain[i];
+                    if (b != null && !string.IsNullOrEmpty(b.buildingId) && prereqIds.Contains(b.buildingId))
+                    {
+                        return true;
+                    }
                 }
-
-                // Exact 5x6 placement for non-dwelling buildings:
-                // Col 0: VillageHall(0), TownHall(1), CityHall(2), Capitol(3), Tavern(4), Blacksmith(5)
-                // Col 1: Fort(0), Citadel(1), Castle(2), Marketplace(3), ResourceSilo(4), FactionSpecial1(5)
-                // Col 2: MageGuild1(0) .. MageGuild5(4)
-                int c = 0, r = 0;
-                switch (b.buildingType)
-                {
-                    case TownBuildingType.VillageHall:    c = 0; r = 0; break;
-                    case TownBuildingType.TownHall:       c = 0; r = 1; break;
-                    case TownBuildingType.CityHall:       c = 0; r = 2; break;
-                    case TownBuildingType.Capitol:        c = 0; r = 3; break;
-                    case TownBuildingType.Tavern:         c = 0; r = 4; break;
-                    case TownBuildingType.Blacksmith:     c = 0; r = 5; break;
-
-                    case TownBuildingType.Fort:           c = 1; r = 0; break;
-                    case TownBuildingType.Citadel:        c = 1; r = 1; break;
-                    case TownBuildingType.Castle:         c = 1; r = 2; break;
-                    case TownBuildingType.Marketplace:    c = 1; r = 3; break;
-                    case TownBuildingType.ResourceSilo:   c = 1; r = 4; break;
-                    case TownBuildingType.FactionSpecial1:c = 1; r = 5; break;
-
-                    case TownBuildingType.MageGuild1:     c = 2; r = 0; break;
-                    case TownBuildingType.MageGuild2:     c = 2; r = 1; break;
-                    case TownBuildingType.MageGuild3:     c = 2; r = 2; break;
-                    case TownBuildingType.MageGuild4:     c = 2; r = 3; break;
-                    case TownBuildingType.MageGuild5:     c = 2; r = 4; break;
-                    default:                              c = 2; r = 5; break;
-                }
-
-                bool built = _currentTown.HasBuilding(b.buildingId);
-                result.Add(new GridSlotEntry
-                {
-                    col = c,
-                    row = r,
-                    displayBuilding = b,
-                    baseBuilding = b,
-                    isDwellingSlot = false,
-                    baseBuilt = built,
-                    fullyBuilt = built
-                });
             }
 
-            // Progressive In-Place Creature Dwellings:
-            // Col 3: T1(r0), T2(r1), T3(r2), T4(r3)
-            // Col 4: T5(r0), T6(r1), T7(r2)
-            for (int tier = 1; tier <= 7; tier++)
+            string baseId = candidate.baseBuilding != null ? candidate.baseBuilding.buildingId : candidate.displayBuilding?.buildingId;
+            return !string.IsNullOrEmpty(baseId) && prereqIds.Contains(baseId);
+        }
+
+        private bool ArePrereqsAndTownLevelMet(TownBuildingDefinition def)
+        {
+            if (_currentTown == null || def == null) return false;
+            if (_currentTown.GetTownLevel() < def.townLevelRequired) return false;
+
+            if (def.prerequisiteBuildingIds != null)
             {
-                dwellingBaseByTier.TryGetValue(tier, out var baseDef);
-                dwellingUpgByTier.TryGetValue(tier, out var upgDef);
-                if (baseDef == null && upgDef == null) continue;
+                for (int i = 0; i < def.prerequisiteBuildingIds.Count; i++)
+                {
+                    if (!_currentTown.HasBuilding(def.prerequisiteBuildingIds[i]))
+                    {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        }
 
-                bool hasBase = baseDef != null && _currentTown.HasBuilding(baseDef.buildingId);
-                bool hasUpg  = upgDef != null && _currentTown.HasBuilding(upgDef.buildingId);
+        private static int GetBuildingChainOrder(TownBuildingDefinition def)
+        {
+            if (def == null) return 0;
+            switch (def.buildingType)
+            {
+                case TownBuildingType.MageGuild1: return 1;
+                case TownBuildingType.MageGuild2: return 2;
+                case TownBuildingType.MageGuild3: return 3;
+                case TownBuildingType.MageGuild4: return 4;
+                case TownBuildingType.MageGuild5: return 5;
+            }
+            if (def.category == TownBuildingCategory.Dwelling)
+            {
+                return def.isUpgradedDwelling ? 2 : 1;
+            }
+            return def.townLevelRequired;
+        }
 
-                TownBuildingDefinition activeDisplay = (!hasBase || upgDef == null) ? (baseDef ?? upgDef) : upgDef;
-                bool fullyBuilt = (upgDef != null) ? (hasBase && hasUpg) : hasBase;
+        private List<GridSlotEntry> Build5x6Slots(List<TownBuildingDefinition> buildingTree)
+        {
+            var groupedByCoord = new Dictionary<Vector2Int, List<TownBuildingDefinition>>();
+            var orderedCoords = new List<Vector2Int>();
 
-                int dCol = tier <= 4 ? 3 : 4;
-                int dRow = tier <= 4 ? (tier - 1) : (tier - 5);
+            for (int i = 0; i < buildingTree.Count; i++)
+            {
+                var b = buildingTree[i];
+                if (b == null) continue;
+
+                int c = Mathf.Clamp(b.columnIndex, 0, 4);
+                int r = Mathf.Clamp(b.rowIndex, 0, 5);
+                Vector2Int key = new Vector2Int(c, r);
+                if (!groupedByCoord.TryGetValue(key, out List<TownBuildingDefinition> list))
+                {
+                    list = new List<TownBuildingDefinition>();
+                    groupedByCoord[key] = list;
+                    orderedCoords.Add(key);
+                }
+                list.Add(b);
+            }
+
+            var result = new List<GridSlotEntry>(orderedCoords.Count);
+            for (int i = 0; i < orderedCoords.Count; i++)
+            {
+                Vector2Int coord = orderedCoords[i];
+                List<TownBuildingDefinition> chain = groupedByCoord[coord];
+                chain.Sort((a, b) => GetBuildingChainOrder(a).CompareTo(GetBuildingChainOrder(b)));
+
+                int builtCount = 0;
+                TownBuildingDefinition nextUnbuilt = null;
+                for (int k = 0; k < chain.Count; k++)
+                {
+                    bool isStepBuilt = _currentTown.HasBuilding(chain[k].buildingId);
+                    if (isStepBuilt)
+                    {
+                        builtCount++;
+                    }
+                    else if (nextUnbuilt == null)
+                    {
+                        nextUnbuilt = chain[k];
+                    }
+                }
+
+                TownBuildingDefinition baseDef = chain[0];
+                TownBuildingDefinition displayDef = nextUnbuilt != null ? nextUnbuilt : chain[chain.Count - 1];
+                bool fullyBuilt = builtCount >= chain.Count;
+                bool baseBuilt = builtCount > 0;
 
                 result.Add(new GridSlotEntry
                 {
-                    col = dCol,
-                    row = dRow,
-                    displayBuilding = activeDisplay,
-                    baseBuilding = baseDef ?? upgDef,
-                    isDwellingSlot = true,
-                    baseBuilt = hasBase,
+                    col = coord.x,
+                    row = coord.y,
+                    displayBuilding = displayDef,
+                    baseBuilding = baseDef,
+                    chain = chain,
+                    isDwellingSlot = baseDef.category == TownBuildingCategory.Dwelling,
+                    isMageGuildSlot = baseDef.category == TownBuildingCategory.Magic,
+                    builtSteps = builtCount,
+                    totalSteps = chain.Count,
+                    baseBuilt = baseBuilt,
                     fullyBuilt = fullyBuilt
                 });
             }
@@ -561,6 +629,7 @@ namespace HommClone.Towns.UI
             float tileSize,
             bool isBuilt,
             bool canBuild,
+            bool prereqsAndLevelMet,
             string failReason,
             PlayerResources playerRes)
         {
@@ -570,6 +639,7 @@ namespace HommClone.Towns.UI
             _spawnedNodeObjects.Add(tileObj);
 
             RectTransform nRect = tileObj.GetComponent<RectTransform>();
+            nRect.localScale = Vector3.one;
             nRect.anchorMin = new Vector2(0f, 1f);
             nRect.anchorMax = new Vector2(0f, 1f);
             nRect.pivot = new Vector2(0f, 1f);
@@ -589,12 +659,20 @@ namespace HommClone.Towns.UI
                 glow.effectColor = new Color(0.45f, 0.78f, 1f, 0.85f);
                 glow.effectDistance = new Vector2(2.2f, -2.2f);
             }
+            else if (!isBuilt && prereqsAndLevelMet)
+            {
+                // Unlocked by tech & Town Level, but currently cannot afford or daily construction used
+                Outline amberGlow = tileObj.AddComponent<Outline>();
+                amberGlow.effectColor = new Color(0.86f, 0.62f, 0.22f, 0.75f);
+                amberGlow.effectDistance = new Vector2(1.8f, -1.8f);
+            }
 
-            // Large High-Contrast Procedural Icon filling ~88% of tile (thin 5-6px border)
+            // High-Contrast Building Icon filling ~88% of tile
             float inset = Mathf.Clamp(tileSize * 0.055f, 4f, 6f);
             GameObject iconObj = new GameObject("BuildingArt", typeof(RectTransform), typeof(Image));
             iconObj.transform.SetParent(tileObj.transform, false);
             RectTransform icRect = iconObj.GetComponent<RectTransform>();
+            icRect.localScale = Vector3.one;
             icRect.anchorMin = Vector2.zero;
             icRect.anchorMax = Vector2.one;
             icRect.offsetMin = new Vector2(inset, inset);
@@ -607,42 +685,45 @@ namespace HommClone.Towns.UI
 
             if (isBuilt)
             {
-                icImg.color = new Color(0.84f, 1.00f, 0.84f, 1f);
+                icImg.color = new Color(0.86f, 1.00f, 0.86f, 1f);
             }
             else if (canBuild)
             {
-                icImg.color = new Color(0.94f, 0.97f, 1.00f, 1f);
+                icImg.color = new Color(0.96f, 0.98f, 1.00f, 1f);
+            }
+            else if (prereqsAndLevelMet)
+            {
+                icImg.color = new Color(0.76f, 0.70f, 0.60f, 0.96f);
             }
             else
             {
-                icImg.color = new Color(0.54f, 0.50f, 0.44f, 0.90f);
+                icImg.color = new Color(0.48f, 0.44f, 0.40f, 0.88f);
             }
 
-            // Progressive Dwelling Base-Built indicator (top-right emerald check when Base is built and Upgrade is pending)
-            if (slot.isDwellingSlot && slot.baseBuilt && !slot.fullyBuilt)
+            // In-Place Progress Pill Badge (Mage Guild L1..L5, Dwellings BASE/UPG)
+            if (slot.isMageGuildSlot && slot.totalSteps > 1)
             {
-                float bSize = Mathf.Clamp(tileSize * 0.21f, 18f, 24f);
-                GameObject baseBadge = new GameObject("BaseBuiltBadge", typeof(RectTransform), typeof(Image));
-                baseBadge.transform.SetParent(tileObj.transform, false);
-                RectTransform bbRect = baseBadge.GetComponent<RectTransform>();
-                bbRect.anchorMin = new Vector2(1f, 1f);
-                bbRect.anchorMax = new Vector2(1f, 1f);
-                bbRect.pivot = new Vector2(1f, 1f);
-                bbRect.anchoredPosition = new Vector2(-5f, -5f);
-                bbRect.sizeDelta = new Vector2(bSize, bSize);
-                Image bbImg = baseBadge.GetComponent<Image>();
-                bbImg.sprite = MedievalUITheme.IconCheck;
-                bbImg.preserveAspect = true;
-                bbImg.raycastTarget = false;
+                string pillText = slot.fullyBuilt ? $"L{slot.totalSteps}" : $"L{slot.builtSteps}/{slot.totalSteps}";
+                Color pillColor = slot.fullyBuilt
+                    ? MedievalUITheme.GoldHighlight
+                    : (slot.builtSteps > 0 ? MedievalUITheme.EmeraldBright : MedievalUITheme.IvoryMuted);
+                SpawnCornerProgressPill(tileObj.transform, pillText, pillColor, tileSize);
+            }
+            else if (slot.isDwellingSlot && slot.baseBuilt)
+            {
+                string pillText = slot.fullyBuilt ? "UPG" : "BASE";
+                Color pillColor = slot.fullyBuilt ? MedievalUITheme.GoldHighlight : MedievalUITheme.EmeraldBright;
+                SpawnCornerProgressPill(tileObj.transform, pillText, pillColor, tileSize);
             }
 
-            // Bottom-Right State Badge (Full Built Checkmark or Locked Padlock)
-            if (isBuilt || !canBuild)
+            // Bottom-Right State Badge (Full Built Checkmark or Hard-Locked Padlock)
+            if (isBuilt || (!canBuild && !prereqsAndLevelMet))
             {
                 float badgeSize = Mathf.Clamp(tileSize * 0.22f, 18f, 25f);
                 GameObject badgeObj = new GameObject("StateBadge", typeof(RectTransform), typeof(Image));
                 badgeObj.transform.SetParent(tileObj.transform, false);
                 RectTransform bRect = badgeObj.GetComponent<RectTransform>();
+                bRect.localScale = Vector3.one;
                 bRect.anchorMin = new Vector2(1f, 0f);
                 bRect.anchorMax = new Vector2(1f, 0f);
                 bRect.pivot = new Vector2(1f, 0f);
@@ -677,31 +758,79 @@ namespace HommClone.Towns.UI
             trigger.triggers.Add(exit);
         }
 
-        private void SpawnVerticalDivider(Vector2 topCenterPos, Vector2 size)
+        private static void SpawnCornerProgressPill(Transform tileParent, string label, Color textColor, float tileSize)
         {
-            GameObject div = new GameObject("GridDivider", typeof(RectTransform), typeof(Image));
-            div.transform.SetParent(_treeContainer, false);
-            _spawnedNodeObjects.Add(div);
+            float pillH = Mathf.Clamp(tileSize * 0.21f, 16f, 22f);
+            float pillW = Mathf.Clamp(12f + label.Length * 7.2f, 32f, tileSize * 0.58f);
 
-            RectTransform rt = div.GetComponent<RectTransform>();
+            GameObject pillObj = new GameObject("ProgressPill", typeof(RectTransform), typeof(Image));
+            pillObj.transform.SetParent(tileParent, false);
+            RectTransform pRect = pillObj.GetComponent<RectTransform>();
+            pRect.localScale = Vector3.one;
+            pRect.anchorMin = new Vector2(1f, 1f);
+            pRect.anchorMax = new Vector2(1f, 1f);
+            pRect.pivot = new Vector2(1f, 1f);
+            pRect.anchoredPosition = new Vector2(-4f, -4f);
+            pRect.sizeDelta = new Vector2(pillW, pillH);
+
+            Image pBg = pillObj.GetComponent<Image>();
+            pBg.color = new Color(0.06f, 0.06f, 0.08f, 0.90f);
+            pBg.raycastTarget = false;
+
+            Outline pOut = pillObj.AddComponent<Outline>();
+            pOut.effectColor = new Color(textColor.r, textColor.g, textColor.b, 0.72f);
+            pOut.effectDistance = new Vector2(1f, -1f);
+
+            GameObject txtObj = new GameObject("Label", typeof(RectTransform), typeof(TextMeshProUGUI));
+            txtObj.transform.SetParent(pillObj.transform, false);
+            RectTransform tRect = txtObj.GetComponent<RectTransform>();
+            tRect.localScale = Vector3.one;
+            tRect.anchorMin = Vector2.zero;
+            tRect.anchorMax = Vector2.one;
+            tRect.offsetMin = Vector2.zero;
+            tRect.offsetMax = Vector2.zero;
+
+            TextMeshProUGUI txt = txtObj.GetComponent<TextMeshProUGUI>();
+            txt.text = $"<b>{label}</b>";
+            txt.fontSize = Mathf.Clamp(pillH * 0.56f, 9.5f, 11.5f);
+            txt.color = textColor;
+            txt.alignment = TextAlignmentOptions.Center;
+            txt.raycastTarget = false;
+        }
+
+        private void SpawnVerticalConnectorShaft(Vector2 topCenterPos, float height, bool sourceBuilt)
+        {
+            GameObject shaftObj = new GameObject("VerticalConnectorShaft", typeof(RectTransform), typeof(Image));
+            shaftObj.transform.SetParent(_treeContainer, false);
+            _spawnedNodeObjects.Add(shaftObj);
+
+            RectTransform rt = shaftObj.GetComponent<RectTransform>();
+            rt.localScale = Vector3.one;
             rt.anchorMin = new Vector2(0f, 1f);
             rt.anchorMax = new Vector2(0f, 1f);
             rt.pivot = new Vector2(0.5f, 1f);
             rt.anchoredPosition = topCenterPos;
-            rt.sizeDelta = size;
+            rt.sizeDelta = new Vector2(6f, height);
 
-            Image img = div.GetComponent<Image>();
-            img.color = new Color(0.62f, 0.48f, 0.25f, 0.45f);
+            Image img = shaftObj.GetComponent<Image>();
+            img.color = sourceBuilt
+                ? new Color(0.86f, 0.70f, 0.34f, 0.94f)
+                : new Color(0.52f, 0.44f, 0.32f, 0.78f);
             img.raycastTarget = false;
+
+            Outline outline = shaftObj.AddComponent<Outline>();
+            outline.effectColor = new Color(0.08f, 0.06f, 0.04f, 0.90f);
+            outline.effectDistance = new Vector2(1.2f, -1.2f);
         }
 
-        private void SpawnChunkyArrow(Vector2 centerPos, Sprite arrowSprite, Vector2 size)
+        private void SpawnChunkyArrow(Vector2 centerPos, Sprite arrowSprite, Vector2 size, bool sourceBuilt)
         {
             GameObject arrowObj = new GameObject("ChunkyArrow", typeof(RectTransform), typeof(Image));
             arrowObj.transform.SetParent(_treeContainer, false);
             _spawnedNodeObjects.Add(arrowObj);
 
             RectTransform aRect = arrowObj.GetComponent<RectTransform>();
+            aRect.localScale = Vector3.one;
             aRect.anchorMin = new Vector2(0f, 1f);
             aRect.anchorMax = new Vector2(0f, 1f);
             aRect.pivot = new Vector2(0.5f, 0.5f);
@@ -711,6 +840,9 @@ namespace HommClone.Towns.UI
             Image arrowImg = arrowObj.GetComponent<Image>();
             arrowImg.sprite = arrowSprite;
             arrowImg.preserveAspect = true;
+            arrowImg.color = sourceBuilt
+                ? Color.white
+                : new Color(0.68f, 0.62f, 0.54f, 0.85f);
             arrowImg.raycastTarget = false;
         }
 
@@ -725,9 +857,26 @@ namespace HommClone.Towns.UI
             TownBuildingDefinition building = slot.displayBuilding;
             if (_tooltipObj == null || building == null || tileRect == null) return;
 
-            string titlePrefix = (slot.isDwellingSlot && slot.baseBuilt && !slot.fullyBuilt)
-                ? $"<size=11><color={MedievalUITheme.HexEmerald}>[Base Built] Upgrade:</color></size>\n"
-                : "";
+            string titlePrefix = "";
+            if (slot.isMageGuildSlot && slot.totalSteps > 1)
+            {
+                if (slot.fullyBuilt)
+                {
+                    titlePrefix = $"<size=11><color={MedievalUITheme.HexGold}>[Max Level {slot.totalSteps}/{slot.totalSteps}]</color></size>\n";
+                }
+                else if (slot.builtSteps > 0)
+                {
+                    titlePrefix = $"<size=11><color={MedievalUITheme.HexEmerald}>[Built Level {slot.builtSteps}/{slot.totalSteps}] Next Upgrade:</color></size>\n";
+                }
+            }
+            else if (slot.isDwellingSlot && slot.baseBuilt && !slot.fullyBuilt)
+            {
+                titlePrefix = $"<size=11><color={MedievalUITheme.HexEmerald}>[Base Built] Next Upgrade:</color></size>\n";
+            }
+            else if (slot.isDwellingSlot && slot.fullyBuilt)
+            {
+                titlePrefix = $"<size=11><color={MedievalUITheme.HexGold}>[Fully Upgraded Dwelling]</color></size>\n";
+            }
             _tooltipTitleText.text = $"{titlePrefix}{MedievalUITheme.SanitizeAscii(building.buildingName)}";
             _tooltipDescText.text = MedievalUITheme.SanitizeAscii(building.description);
 

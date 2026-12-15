@@ -378,8 +378,15 @@ namespace HommClone.World
                 if (!zb.Neighbors.Contains(a)) zb.Neighbors.Add(a);
             }
 
-            Faction neutralBiomeA = (rng.Next(2) == 0) ? Faction.Haven : Faction.Necropolis;
-            Faction neutralBiomeB = neutralBiomeA == Faction.Haven ? Faction.Necropolis : Faction.Haven;
+            Faction[] playable = HommClone.Towns.TownBuildingDatabase.PlayableFactions;
+            int idxA = rng.Next(playable.Length);
+            int idxB = (idxA + 1 + rng.Next(playable.Length - 1)) % playable.Length;
+            int idxC = (idxB + 1 + rng.Next(playable.Length - 1)) % playable.Length;
+            int idxD = (idxC + 1 + rng.Next(playable.Length - 1)) % playable.Length;
+            Faction neutralBiomeA = playable[idxA];
+            Faction neutralBiomeB = playable[idxB];
+            Faction neutralBiomeC = playable[idxC];
+            Faction neutralBiomeD = playable[idxD];
 
             // Slight symmetric center jitter so different seeds create fresh geography while staying balanced
             float jx = ((float)rng.NextDouble() - 0.5f) * 0.04f;
@@ -451,8 +458,8 @@ namespace HommClone.World
                 AddZone(8,  ZoneRole.FlankResource,    0.42f - jx, 0.87f + jy, 3, false, 0, neutralBiomeA);
                 AddZone(9,  ZoneRole.ContestedTown,    0.15f + jx, 0.84f - jy, 3, true,  0, neutralBiomeA);
                 AddZone(10, ZoneRole.ContestedTown,    0.85f - jx, 0.16f + jy, 3, true,  0, neutralBiomeB);
-                AddZone(11, ZoneRole.ContestedTown,    0.26f,      0.56f + jy, 3, true,  0, neutralBiomeA);
-                AddZone(12, ZoneRole.ContestedTown,    0.74f,      0.44f - jy, 3, true,  0, neutralBiomeB);
+                AddZone(11, ZoneRole.ContestedTown,    0.26f,      0.56f + jy, 3, true,  0, neutralBiomeC);
+                AddZone(12, ZoneRole.ContestedTown,    0.74f,      0.44f - jy, 3, true,  0, neutralBiomeD);
                 AddZone(13, ZoneRole.FlankResource,    0.42f - jx, 0.68f,      3, false, 0, neutralBiomeA);
                 AddZone(14, ZoneRole.FlankResource,    0.58f + jx, 0.32f,      3, false, 0, neutralBiomeB);
                 AddZone(15, ZoneRole.CentralTreasure,  0.50f,      0.50f,      4, false, 0, Faction.Haven);

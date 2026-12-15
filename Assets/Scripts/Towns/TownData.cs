@@ -47,15 +47,8 @@ namespace HommClone.Towns
             this.ownerPlayerIndex = owner;
             this.gridPosition = pos;
 
-            // Default starter buildings based on faction
-            if (this.faction == Faction.Necropolis)
-            {
-                this.builtBuildingIds = new List<string> { "necro_village_hall", "necro_fort" };
-            }
-            else
-            {
-                this.builtBuildingIds = new List<string> { "village_hall", "fort" };
-            }
+            // Default starter buildings resolved cleanly per faction from TownBuildingDatabase
+            this.builtBuildingIds = TownBuildingDatabase.GetStarterBuildingIds(this.faction);
             this.hasBuiltToday = false;
 
             // 7 garrison slots
@@ -152,11 +145,11 @@ namespace HommClone.Towns
             builtBuildingIds.Add(def.buildingId);
             hasBuiltToday = true;
 
-            // If it's a dwelling, immediately grant the initial week's growth!
-            if (def.category == TownBuildingCategory.Dwelling && def.associatedCreatureTier > 0)
+            // If it's a base dwelling, immediately grant the initial week's growth (upgrading in-place shares the tier pool)
+            if (def.category == TownBuildingCategory.Dwelling && def.associatedCreatureTier > 0 && !def.isUpgradedDwelling)
             {
                 int growth = GetEffectiveDwellingGrowth(def);
-                AddDwellingReserve(def.associatedCreatureTier, def.isUpgradedDwelling, growth);
+                AddDwellingReserve(def.associatedCreatureTier, false, growth);
             }
 
             Debug.Log($"[TownData] Successfully built '{def.buildingName}' in '{townName}'! New Town Level: {GetTownLevel()}");
@@ -165,24 +158,64 @@ namespace HommClone.Towns
 
         public int GetDailyIncome()
         {
-            int totalIncome = 0;
+            int maxHallIncome = 0;
+            int bonusIncome = 0;
             if (builtBuildingIds != null)
             {
-                foreach (var bId in builtBuildingIds)
+                for (int i = 0; i < builtBuildingIds.Count; i++)
                 {
-                    var def = TownBuildingDatabase.GetBuildingById(bId);
-                    if (def != null) totalIncome += def.dailyIncomeGold;
+                    var def = TownBuildingDatabase.GetBuildingById(builtBuildingIds[i]);
+                    if (def == null || def.dailyIncomeGold <= 0) continue;
+
+                    if (def.category == TownBuildingCategory.Economy)
+                    {
+                        if (def.dailyIncomeGold > maxHallIncome)
+                        {
+                            maxHallIncome = def.dailyIncomeGold;
+                        }
+                    }
+                    else
+                    {
+                        bonusIncome += def.dailyIncomeGold;
+                    }
                 }
             }
-            return totalIncome;
+            return maxHallIncome + bonusIncome;
         }
 
         public float GetTotalGrowthMultiplier()
         {
-            float mult = 1f;
-            if (HasBuilding("castle") || HasBuilding("necro_castle")) mult += 1.00f;       // Castle doubles (+100%)
-            else if (HasBuilding("citadel") || HasBuilding("necro_citadel")) mult += 0.50f; // Citadel adds +50%
-            return mult;
+            float maxFortBonus = 0f;
+            float otherBonus = 0f;
+
+            if (builtBuildingIds != null)
+            {
+                for (int i = 0; i < builtBuildingIds.Count; i++)
+                {
+                    var def = TownBuildingDatabase.GetBuildingById(builtBuildingIds[i]);
+                    if (def == null) continue;
+
+                    float bonus = def.creatureGrowthBonusPercent;
+                    if (bonus <= 0f)
+                    {
+                        if (def.buildingType == TownBuildingType.Castle) bonus = 1.00f;
+                        else if (def.buildingType == TownBuildingType.Citadel) bonus = 0.50f;
+                    }
+
+                    if (bonus <= 0f) continue;
+
+                    if (def.category == TownBuildingCategory.Fortification)
+                    {
+                        if (bonus > maxFortBonus) maxFortBonus = bonus;
+                    }
+                    else
+                    {
+                        otherBonus += bonus;
+                    }
+                }
+            }
+
+            return 1f + maxFortBonus + otherBonus;
         }
 
         public int GetEffectiveDwellingGrowth(TownBuildingDefinition dwellingDef)
@@ -232,15 +265,29 @@ namespace HommClone.Towns
         {
             if (builtBuildingIds == null) return;
 
-            foreach (var bId in builtBuildingIds)
+            // Grant weekly growth ONCE per built creature tier (preferring upgraded dwelling when both exist)
+            var highestByTier = new Dictionary<int, TownBuildingDefinition>();
+            for (int i = 0; i < builtBuildingIds.Count; i++)
             {
-                var def = TownBuildingDatabase.GetBuildingById(bId);
-                if (def != null && def.category == TownBuildingCategory.Dwelling && def.associatedCreatureTier > 0)
+                var def = TownBuildingDatabase.GetBuildingById(builtBuildingIds[i]);
+                if (def == null || def.category != TownBuildingCategory.Dwelling || def.associatedCreatureTier <= 0)
                 {
-                    int growth = GetEffectiveDwellingGrowth(def);
-                    AddDwellingReserve(def.associatedCreatureTier, def.isUpgradedDwelling, growth);
-                    Debug.Log($"[TownData] Weekly Growth: +{growth} Tier {def.associatedCreatureTier} (Upgraded: {def.isUpgradedDwelling}) added to '{townName}'");
+                    continue;
                 }
+
+                int tier = def.associatedCreatureTier;
+                if (!highestByTier.TryGetValue(tier, out var existing) || (def.isUpgradedDwelling && !existing.isUpgradedDwelling))
+                {
+                    highestByTier[tier] = def;
+                }
+            }
+
+            foreach (var kvp in highestByTier)
+            {
+                var def = kvp.Value;
+                int growth = GetEffectiveDwellingGrowth(def);
+                AddDwellingReserve(def.associatedCreatureTier, def.isUpgradedDwelling, growth);
+                Debug.Log($"[TownData] Weekly Growth: +{growth} Tier {def.associatedCreatureTier} (Upgraded: {def.isUpgradedDwelling}) added to '{townName}'");
             }
         }
 

@@ -7,6 +7,7 @@ using UnityEngine.Video;
 using TMPro;
 using UnityEngine.SceneManagement;
 using HommClone.Creatures;
+using HommClone.Towns;
 using HommClone.World;
 
 namespace HommClone.UI
@@ -81,7 +82,7 @@ namespace HommClone.UI
         private string _selectedSaveFileName = "";
         private int _lastValidMapSizeIndex = 0;
         private int _lastValidP1FactionIndex = 0;
-        private int _lastValidP2FactionIndex = 2;
+        private int _lastValidP2FactionIndex = 1;
         private int _lastValidDuelPresetIndex = 0;
         private string _mapSizeLockNotice = "";
         private string _factionLockNotice = "";
@@ -1831,21 +1832,32 @@ namespace HommClone.UI
         #endregion
 
         #region Game Setup Logic
+        private static readonly Faction[] MenuFactionChoices =
+        {
+            Faction.Haven,
+            Faction.Necropolis,
+            Faction.Inferno,
+            Faction.Sylvan,
+            Faction.Dungeon,
+            Faction.Academy,
+            Faction.Fortress,
+            Faction.Stronghold
+        };
+
         private static bool IsFactionImplemented(Faction faction)
         {
-            return faction == Faction.Haven || faction == Faction.Necropolis;
+            return TownBuildingDatabase.IsPlayableFaction(faction);
         }
 
         private static Faction ResolveValidatedFaction(TMP_Dropdown dd, int lastValidIdx, Faction fallback)
         {
-            var values = (Faction[])Enum.GetValues(typeof(Faction));
-            if (dd != null && dd.value >= 0 && dd.value < values.Length && IsFactionImplemented(values[dd.value]))
+            if (dd != null && dd.value >= 0 && dd.value < MenuFactionChoices.Length && IsFactionImplemented(MenuFactionChoices[dd.value]))
             {
-                return values[dd.value];
+                return MenuFactionChoices[dd.value];
             }
-            if (lastValidIdx >= 0 && lastValidIdx < values.Length && IsFactionImplemented(values[lastValidIdx]))
+            if (lastValidIdx >= 0 && lastValidIdx < MenuFactionChoices.Length && IsFactionImplemented(MenuFactionChoices[lastValidIdx]))
             {
-                return values[lastValidIdx];
+                return MenuFactionChoices[lastValidIdx];
             }
             return fallback;
         }
@@ -1947,14 +1959,14 @@ namespace HommClone.UI
                 _mapTemplateDropdown.onValueChanged.AddListener(_ => UpdateMapSetupPreview());
             }
 
-            Faction[] allFactions = (Faction[])Enum.GetValues(typeof(Faction));
-            var factionOptions = new List<TMP_Dropdown.OptionData>(allFactions.Length);
+            var factionOptions = new List<TMP_Dropdown.OptionData>(MenuFactionChoices.Length);
             int havenIdx = 0;
-            int necroIdx = 0;
+            int necroIdx = 1;
+            Color lockedFactionTint = new Color(0.55f, 0.52f, 0.48f, 1f);
 
-            for (int i = 0; i < allFactions.Length; i++)
+            for (int i = 0; i < MenuFactionChoices.Length; i++)
             {
-                Faction f = allFactions[i];
+                Faction f = MenuFactionChoices[i];
                 if (f == Faction.Haven) havenIdx = i;
                 if (f == Faction.Necropolis) necroIdx = i;
 
@@ -1964,7 +1976,7 @@ namespace HommClone.UI
                 }
                 else
                 {
-                    factionOptions.Add(new TMP_Dropdown.OptionData($"{f} [LOCKED]", MedievalUITheme.IconLock, Color.white));
+                    factionOptions.Add(new TMP_Dropdown.OptionData($"<color=#7A746C>{f} [LOCKED]</color>", MedievalUITheme.IconLock, lockedFactionTint));
                 }
             }
 
@@ -2006,10 +2018,9 @@ namespace HommClone.UI
 
         private void OnFactionDropdownChanged(TMP_Dropdown dropdown, int selectedIndex, bool isPlayer1)
         {
-            Faction[] allFactions = (Faction[])Enum.GetValues(typeof(Faction));
-            if (selectedIndex < 0 || selectedIndex >= allFactions.Length) return;
+            if (selectedIndex < 0 || selectedIndex >= MenuFactionChoices.Length) return;
 
-            Faction chosen = allFactions[selectedIndex];
+            Faction chosen = MenuFactionChoices[selectedIndex];
             if (!IsFactionImplemented(chosen))
             {
                 int revertIdx = isPlayer1 ? _lastValidP1FactionIndex : _lastValidP2FactionIndex;

@@ -477,16 +477,47 @@ namespace HommClone.World
 
         public static string GetDefaultHeroName(Faction faction, int playerIndex)
         {
-            if (faction == Faction.Haven) return playerIndex == 2 ? "Lady Isabel" : "Lord Christian";
-            if (faction == Faction.Necropolis) return playerIndex == 2 ? "Lord Haart" : "Arch-Lich Sandro";
-            return playerIndex == 2 ? $"{faction} Warlord" : $"{faction} Champion";
+            switch (faction)
+            {
+                case Faction.Haven:      return playerIndex == 2 ? "Lady Isabel" : "Lord Christian";
+                case Faction.Necropolis: return playerIndex == 2 ? "Lord Haart" : "Arch-Lich Sandro";
+                case Faction.Inferno:    return playerIndex == 2 ? "Lady Biara" : "Overlord Agrael";
+                case Faction.Sylvan:     return playerIndex == 2 ? "Elder Ossir" : "Ranger Findan";
+                case Faction.Dungeon:    return playerIndex == 2 ? "Matriarch Shadya" : "Warlock Raelag";
+                case Faction.Academy:    return playerIndex == 2 ? "Artificer Havez" : "Archmage Zehir";
+                case Faction.Fortress:   return playerIndex == 2 ? "Thane Helmar" : "Runemage Wulfstan";
+                default:                 return playerIndex == 2 ? $"{faction} Warlord" : $"{faction} Champion";
+            }
         }
 
         public static string GetDefaultTownName(Faction faction, int playerIndex)
         {
-            if (faction == Faction.Haven) return playerIndex == 2 ? "Haven Bastion" : "Haven Citadel";
-            if (faction == Faction.Necropolis) return playerIndex == 2 ? "Necropolis Stronghold" : "Necropolis Citadel";
-            return playerIndex == 2 ? $"{faction} Stronghold" : $"{faction} Citadel";
+            switch (faction)
+            {
+                case Faction.Haven:      return playerIndex == 2 ? "Haven Bastion" : "Haven Citadel";
+                case Faction.Necropolis: return playerIndex == 2 ? "Necropolis Stronghold" : "Necropolis Citadel";
+                case Faction.Inferno:    return playerIndex == 2 ? "Ur-Alag" : "Ur-Hekal";
+                case Faction.Sylvan:     return playerIndex == 2 ? "Imral" : "Syris Thalla";
+                case Faction.Dungeon:    return playerIndex == 2 ? "Ygg-Chall" : "Konos";
+                case Faction.Academy:    return playerIndex == 2 ? "Al-Betyl" : "Al-Safir";
+                case Faction.Fortress:   return playerIndex == 2 ? "Grimheim" : "Tor Hrall";
+                default:                 return playerIndex == 2 ? $"{faction} Stronghold" : $"{faction} Citadel";
+            }
+        }
+
+        public static void GetDefaultHeroPrimaryStats(Faction faction, out int atk, out int def, out int sp, out int kn)
+        {
+            switch (faction)
+            {
+                case Faction.Haven:      atk = 2; def = 3; sp = 1; kn = 1; break;
+                case Faction.Necropolis: atk = 1; def = 2; sp = 3; kn = 2; break;
+                case Faction.Inferno:    atk = 3; def = 1; sp = 2; kn = 1; break;
+                case Faction.Sylvan:     atk = 2; def = 3; sp = 1; kn = 2; break;
+                case Faction.Dungeon:    atk = 2; def = 1; sp = 3; kn = 1; break;
+                case Faction.Academy:    atk = 1; def = 1; sp = 2; kn = 3; break;
+                case Faction.Fortress:   atk = 1; def = 3; sp = 2; kn = 2; break;
+                default:                 atk = 2; def = 2; sp = 1; kn = 1; break;
+            }
         }
 
         public void ResetToNewGame(WorldMapPreset preset, int seed, Faction p1Faction, Faction p2Faction, GameMode mode = GameMode.Hotseat, bool isHard = false)
@@ -589,7 +620,10 @@ namespace HommClone.World
             Faction p1Faction = player1Faction;
             Faction p2Faction = player2Faction;
 
-            // Setup faction-accurate, uniquely named Heroes (supports mirror matches like Necro vs Necro / Haven vs Haven)
+            // Setup faction-accurate, uniquely named Heroes with HoMM V class stat biases
+            GetDefaultHeroPrimaryStats(p1Faction, out int p1Atk, out int p1Def, out int p1Sp, out int p1Kn);
+            GetDefaultHeroPrimaryStats(p2Faction, out int p2Atk, out int p2Def, out int p2Sp, out int p2Kn);
+
             player1Hero = new HeroData
             {
                 heroName = GetDefaultHeroName(p1Faction, 1),
@@ -597,10 +631,10 @@ namespace HommClone.World
                 nativeTownId = "town_p1",
                 level = 1,
                 currentXP = 0,
-                attack = 2,
-                defense = 2,
-                spellPower = 1,
-                knowledge = 1,
+                attack = p1Atk,
+                defense = p1Def,
+                spellPower = p1Sp,
+                knowledge = p1Kn,
                 currentMovementPoints = 24f,
                 maxMovementPoints = 24f,
                 worldPosition = new Vector2Int(-1, -1)
@@ -613,10 +647,10 @@ namespace HommClone.World
                 nativeTownId = "town_p2",
                 level = 1,
                 currentXP = 0,
-                attack = 2,
-                defense = 2,
-                spellPower = 1,
-                knowledge = 1,
+                attack = p2Atk,
+                defense = p2Def,
+                spellPower = p2Sp,
+                knowledge = p2Kn,
                 currentMovementPoints = 24f,
                 maxMovementPoints = 24f,
                 worldPosition = new Vector2Int(-1, -1)
@@ -674,24 +708,33 @@ namespace HommClone.World
                 }
             }
 
-            // Prefer base (non-upgraded) faction creatures sorted by tier
+            // Prefer Base (UpgradeRank == 0) faction creatures sorted by tier using canonical rank lookup
             var factionCreatures = creatures.FindAll(c => c != null && c.FactionType == faction);
             factionCreatures.Sort((a, b) =>
             {
                 int tierCmp = a.Tier.CompareTo(b.Tier);
                 if (tierCmp != 0) return tierCmp;
-                return UI.MedievalUITheme.GetUpgradeRank(a).CompareTo(UI.MedievalUITheme.GetUpgradeRank(b));
+                int rankCmp = ProceduralCreatureVisualBuilder.GetEffectiveUpgradeRank(a)
+                    .CompareTo(ProceduralCreatureVisualBuilder.GetEffectiveUpgradeRank(b));
+                if (rankCmp != 0) return rankCmp;
+                return string.Compare(a.CreatureName, b.CreatureName, System.StringComparison.OrdinalIgnoreCase);
             });
 
             hero.army.Clear();
 
-            CreatureData t1 = factionCreatures.FirstOrDefault(c => c.Tier == 1) ?? (factionCreatures.Count > 0 ? factionCreatures[0] : null);
-            CreatureData t2 = factionCreatures.FirstOrDefault(c => c.Tier == 2 && c != t1) ?? factionCreatures.FirstOrDefault(c => c != t1);
+            CreatureData t1 = factionCreatures.FirstOrDefault(c => c.Tier == 1 && ProceduralCreatureVisualBuilder.GetEffectiveUpgradeRank(c) == 0);
+            if (t1 == null) t1 = factionCreatures.FirstOrDefault(c => c.Tier == 1);
+            if (t1 == null && factionCreatures.Count > 0) t1 = factionCreatures[0];
+
+            CreatureData t2 = factionCreatures.FirstOrDefault(c => c.Tier == 2 && c != t1 && ProceduralCreatureVisualBuilder.GetEffectiveUpgradeRank(c) == 0);
+            if (t2 == null) t2 = factionCreatures.FirstOrDefault(c => c.Tier == 2 && c != t1);
+            if (t2 == null) t2 = factionCreatures.FirstOrDefault(c => c != t1);
 
             if (t1 == null && creatures.Count > 0)
             {
                 string keyword = faction == Faction.Necropolis ? "skeleton" : "peasant";
-                t1 = creatures.FirstOrDefault(c => c != null && c.CreatureName.ToLowerInvariant().Contains(keyword)) ?? creatures[0];
+                t1 = creatures.FirstOrDefault(c => c != null && c.CreatureName.ToLowerInvariant().Contains(keyword));
+                if (t1 == null) t1 = creatures[0];
             }
 
             if (t1 != null) hero.army.Add(new ArmySlot(t1, 20));

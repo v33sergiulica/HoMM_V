@@ -39,6 +39,8 @@ namespace HommClone.Towns.UI
 
         // Top-Center Gilded Selected Creature Title & Transparent 3D Preview Display in Open Right Area
         private Image _recruitmentBackdropImg;
+        private Image _recruitmentBackdropArtImg;
+        private AspectRatioFitter _recruitmentBackdropArtFitter;
         private TextMeshProUGUI _openStageCreatureTitleText;
         private GameObject _previewStageContainerObj;
         private RawImage _previewStageRawImage;
@@ -206,10 +208,12 @@ namespace HommClone.Towns.UI
             mRect.offsetMax = Vector2.zero;
 
             // 0. Dedicated Recruitment Backdrop (hides Town Hall video behind Recruitment, blocks clicks to video underneath,
-            // offset -56px from top so the Top Resource/Town Header Bar stays cleanly visible, overrideable via Resources/UI/RecruitBg_<Faction>)
-            GameObject recruitBgObj = new GameObject("RecruitmentBackdrop", typeof(RectTransform), typeof(Image));
+            // offset -56px from top so the Top Resource/Town Header Bar stays cleanly visible, overrideable via
+            // Resources/UI[/Towns]/RecruitBg_<Faction> -> RecruitBg_Default -> RecruitBg)
+            GameObject recruitBgObj = new GameObject("RecruitmentBackdrop", typeof(RectTransform), typeof(Image), typeof(RectMask2D));
             recruitBgObj.transform.SetParent(_modalObj.transform, false);
             RectTransform rbgRect = recruitBgObj.GetComponent<RectTransform>();
+            rbgRect.localScale = Vector3.one;
             rbgRect.anchorMin = Vector2.zero;
             rbgRect.anchorMax = Vector2.one;
             rbgRect.offsetMin = Vector2.zero;
@@ -218,6 +222,22 @@ namespace HommClone.Towns.UI
             _recruitmentBackdropImg = recruitBgObj.GetComponent<Image>();
             _recruitmentBackdropImg.color = new Color(0.078f, 0.071f, 0.063f, 1f); // Clean dark #141210 blank backdrop
             _recruitmentBackdropImg.raycastTarget = true;
+
+            // Aspect-preserving cover art child so 16:9 RecruitBg PNGs fill cleanly without stretching or top-bar bleed
+            GameObject recruitArtObj = new GameObject("RecruitmentBackdropArt", typeof(RectTransform), typeof(Image), typeof(AspectRatioFitter));
+            recruitArtObj.transform.SetParent(recruitBgObj.transform, false);
+            RectTransform artRect = recruitArtObj.GetComponent<RectTransform>();
+            artRect.localScale = Vector3.one;
+            StretchFull(artRect);
+
+            _recruitmentBackdropArtImg = recruitArtObj.GetComponent<Image>();
+            _recruitmentBackdropArtImg.color = Color.white;
+            _recruitmentBackdropArtImg.raycastTarget = false;
+
+            _recruitmentBackdropArtFitter = recruitArtObj.GetComponent<AspectRatioFitter>();
+            _recruitmentBackdropArtFitter.aspectMode = AspectRatioFitter.AspectMode.EnvelopeParent;
+            _recruitmentBackdropArtFitter.aspectRatio = 16f / 9f;
+            recruitArtObj.SetActive(false);
 
             // 1. Tighter Left-Side Vertical Parchment Scroll (38% width, bottom edge to top header bar)
             // Leaves >60% of the right half open for the animated Town Hall video & live 3D creature preview.
@@ -1269,19 +1289,31 @@ namespace HommClone.Towns.UI
             }
             if (customBg == null)
             {
+                customBg = MedievalUITheme.LoadOverrideSprite("RecruitBg_Default");
+            }
+            if (customBg == null)
+            {
                 customBg = MedievalUITheme.LoadOverrideSprite("RecruitBg");
             }
 
-            if (customBg != null)
+            if (customBg != null && _recruitmentBackdropArtImg != null)
             {
-                _recruitmentBackdropImg.sprite = customBg;
-                _recruitmentBackdropImg.color = Color.white;
+                _recruitmentBackdropArtImg.sprite = customBg;
+                _recruitmentBackdropArtImg.color = Color.white;
+                if (_recruitmentBackdropArtFitter != null && customBg.rect.height > 1f)
+                {
+                    _recruitmentBackdropArtFitter.aspectRatio = customBg.rect.width / customBg.rect.height;
+                }
+                _recruitmentBackdropArtImg.gameObject.SetActive(true);
             }
-            else
+            else if (_recruitmentBackdropArtImg != null)
             {
-                _recruitmentBackdropImg.sprite = null;
-                _recruitmentBackdropImg.color = new Color(0.078f, 0.071f, 0.063f, 1f); // Clean blank #141210
+                _recruitmentBackdropArtImg.sprite = null;
+                _recruitmentBackdropArtImg.gameObject.SetActive(false);
             }
+
+            _recruitmentBackdropImg.sprite = null;
+            _recruitmentBackdropImg.color = new Color(0.078f, 0.071f, 0.063f, 1f); // Clean blank #141210
         }
 
         public void Hide()
@@ -2207,8 +2239,8 @@ namespace HommClone.Towns.UI
 
                 if (matches.Count > 0)
                 {
-                    // Prefer explicit UpgradeRank == 0 base creature before alphabetical fallback
-                    var rankZero = matches.FindAll(c => c.UpgradeRank == 0);
+                    // Prefer canonical Base (rank 0) creature before alphabetical fallback
+                    var rankZero = matches.FindAll(c => ProceduralCreatureVisualBuilder.GetEffectiveUpgradeRank(c) == 0);
                     if (rankZero.Count > 0)
                     {
                         rankZero.Sort((a, b) => string.CompareOrdinal(a.name, b.name));
@@ -2275,8 +2307,8 @@ namespace HommClone.Towns.UI
 
                 if (exactSiblings.Count > 0)
                 {
-                    // Prefer explicit UpgradeRank match for this variant slot before alphabetical fallback
-                    var rankMatches = exactSiblings.FindAll(c => c.UpgradeRank == variantIndex);
+                    // Prefer canonical UpgradeRank match for this variant slot before alphabetical fallback
+                    var rankMatches = exactSiblings.FindAll(c => ProceduralCreatureVisualBuilder.GetEffectiveUpgradeRank(c) == variantIndex);
                     if (rankMatches.Count > 0)
                     {
                         rankMatches.Sort((a, b) => string.CompareOrdinal(a.name, b.name));
