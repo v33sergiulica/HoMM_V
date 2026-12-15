@@ -570,11 +570,20 @@ namespace HommClone.World
             int stamp = NextPathStamp();
             _heapCount = 0;
 
-            var gdm = GameDataManager.Instance ?? GameDataManager.GetOrCreateInstance();
+            var gdm = GameDataManager.Instance;
+            if (gdm == null) gdm = GameDataManager.GetOrCreateInstance();
             HeroData activeHeroData = gdm != null ? gdm.GetActiveHero() : null;
 
-            WorldMapManager mapManager = WorldMapManager.Instance ?? FindFirstObjectByType<WorldMapManager>();
+            WorldMapManager mapManager = WorldMapManager.Instance;
+            if (mapManager == null) mapManager = FindFirstObjectByType<WorldMapManager>();
             bool hasEncounterLookup = mapManager != null && mapManager.PrepareEncounterLookup(gridWidth, gridHeight);
+
+            // Solid world objects (3x3 towns, mines, shrines, dwellings, landmarks, pickups, chests, artifacts, monsters, enemy heroes)
+            // are strictly non-traversable; callers resolve a walkable stop-in-front tile before pathing.
+            if (hasEncounterLookup && mapManager.IsSolidObjectTileFast(targetIndex))
+            {
+                return path;
+            }
 
             float startH = ComputeHeuristic(start.x, start.y, targetX, targetY);
             _gCost[startIndex] = 0f;
@@ -641,10 +650,16 @@ namespace HommClone.World
                     WorldTileType nType = _tileTypes[neighborIndex];
                     if (!IsTerrainPassable(nType)) continue;
 
+                    // Solid world object collision: never route through towns, mines, shrines, monsters, pickups, or enemy heroes
+                    if (hasEncounterLookup && mapManager.IsSolidObjectTileFast(neighborIndex))
+                    {
+                        continue;
+                    }
+
                     bool isDiagonal = d >= 4;
                     if (isDiagonal)
                     {
-                        // Strict no-corner-cutting on BOTH impassable terrain AND blocking monsters/entities (and unexplored fog)
+                        // Strict no-corner-cutting on BOTH impassable terrain AND solid/blocking objects (and unexplored fog)
                         int adjA = cy * gridWidth + nx;
                         int adjB = ny * gridWidth + cx;
 

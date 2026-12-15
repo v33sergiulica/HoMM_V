@@ -184,7 +184,7 @@ namespace HommClone.World
                 if (z.HasTown)
                 {
                     Vector2Int tPos = ClampTownPos(z.Center, size);
-                    Vector2Int entrance = new Vector2Int(tPos.x, tPos.y - 1);
+                    Vector2Int entrance = new Vector2Int(tPos.x, tPos.y - 2);
                     z.TownPos = tPos;
                     z.Anchor = entrance;
 
@@ -613,9 +613,10 @@ namespace HommClone.World
         #region Stage 3 & 4: Courtyards, Passes, and Weighted-A* Organic Roads
         private static Vector2Int ClampTownPos(Vector2Int raw, int size)
         {
+            // Keep full 3x3 town body ([cx-1..cx+1, cy-1..cy+1]) plus front approach (cx, cy-2) and runway (cx, cy-3) inside interior bounds
             return new Vector2Int(
-                Mathf.Clamp(raw.x, 5, size - 6),
-                Mathf.Clamp(raw.y, 6, size - 6)
+                Mathf.Clamp(raw.x, 6, size - 7),
+                Mathf.Clamp(raw.y, 7, size - 7)
             );
         }
 
@@ -639,9 +640,10 @@ namespace HommClone.World
         {
             WorldTileType baseTerrain = zone.BiomeFaction == Faction.Necropolis ? WorldTileType.Dirt : WorldTileType.Grass;
 
+            // Clear passable courtyard surrounding the 3x3 town body and south front-gate approach
             for (int dx = -2; dx <= 2; dx++)
             {
-                for (int dy = -2; dy <= 2; dy++)
+                for (int dy = -3; dy <= 2; dy++)
                 {
                     int nx = townPos.x + dx;
                     int ny = townPos.y + dy;
@@ -650,16 +652,32 @@ namespace HommClone.World
                     terrain[idx] = baseTerrain;
                     zoneIds[idx] = zone.Id;
                     flags[idx] &= unchecked((byte)~4); // Clear FlagPassWall inside courtyard
+
                     if (Mathf.Abs(dx) <= 1 && Mathf.Abs(dy) <= 1)
                     {
-                        flags[idx] |= 1; // FlagProtected
+                        // Reserve all 9 tiles of the solid 3x3 town body so zero roads, entities, or groves enter it
+                        flags[idx] |= townFlags;
+                    }
+                    else if (Mathf.Abs(dx) <= 1 && dy == -2)
+                    {
+                        flags[idx] |= 1; // FlagProtected along front gate apron
                     }
                 }
             }
 
-            terrain[entrance.y * size + entrance.x] = WorldTileType.Road;
-            flags[townPos.y * size + townPos.x] |= townFlags;
-            flags[entrance.y * size + entrance.x] |= 3; // FlagProtected | FlagRoad
+            if (entrance.x > 1 && entrance.y > 1 && entrance.x < size - 2 && entrance.y < size - 2)
+            {
+                int eIdx = entrance.y * size + entrance.x;
+                terrain[eIdx] = WorldTileType.Road;
+                flags[eIdx] = (byte)((flags[eIdx] & ~8) | 3); // Walkable FlagProtected | FlagRoad, never FlagOccupied
+            }
+
+            Vector2Int runway = new Vector2Int(entrance.x, entrance.y - 1);
+            if (runway.x > 1 && runway.y > 1 && runway.x < size - 2 && runway.y < size - 2)
+            {
+                int rIdx = runway.y * size + runway.x;
+                flags[rIdx] |= 1; // FlagProtected clear runway in front of gate
+            }
         }
 
         private static void ClearDiskPassable(int size, Vector2Int center, int radius, ZoneSpec zone, WorldTileType[] terrain, byte[] zoneIds, byte[] flags)
@@ -1788,7 +1806,7 @@ namespace HommClone.World
         private static bool IsNearZoneTownOrAnchor(ZoneSpec zone, Vector2Int c, int minClearRadius)
         {
             if (Mathf.Max(Mathf.Abs(c.x - zone.Anchor.x), Mathf.Abs(c.y - zone.Anchor.y)) < minClearRadius) return true;
-            if (zone.HasTown && Mathf.Max(Mathf.Abs(c.x - zone.TownPos.x), Mathf.Abs(c.y - zone.TownPos.y)) < minClearRadius) return true;
+            if (zone.HasTown && Mathf.Max(Mathf.Abs(c.x - zone.TownPos.x), Mathf.Abs(c.y - zone.TownPos.y)) < Mathf.Max(minClearRadius, 4)) return true;
             return false;
         }
 
@@ -2720,7 +2738,26 @@ namespace HommClone.World
         {
             int total = size * size;
             bool[] visited = new bool[total];
+            bool[] townBodyBlocked = new bool[total];
             int[] queue = new int[total];
+
+            for (int i = 0; i < blueprint.entities.Count; i++)
+            {
+                var e = blueprint.entities[i];
+                if (e == null || e.kind != BlueprintEntityKind.Town) continue;
+                for (int dy = -1; dy <= 1; dy++)
+                {
+                    int ty = e.y + dy;
+                    if (ty <= 0 || ty >= size - 1) continue;
+                    int row = ty * size;
+                    for (int dx = -1; dx <= 1; dx++)
+                    {
+                        int tx = e.x + dx;
+                        if (tx <= 0 || tx >= size - 1) continue;
+                        townBodyBlocked[row + tx] = true;
+                    }
+                }
+            }
 
             void RunBfs()
             {
@@ -2746,6 +2783,7 @@ namespace HommClone.World
                         if (nx <= 0 || ny <= 0 || nx >= size - 1 || ny >= size - 1) continue;
                         int nIdx = ny * size + nx;
                         if (visited[nIdx]) continue;
+                        if (townBodyBlocked[nIdx]) continue;
                         if (terrain[nIdx] == WorldTileType.Mountain || terrain[nIdx] == WorldTileType.Water) continue;
                         visited[nIdx] = true;
                         queue[tail++] = nIdx;
@@ -2763,7 +2801,7 @@ namespace HommClone.World
                 if (e == null) continue;
                 if (e.kind == BlueprintEntityKind.Town)
                 {
-                    targets.Add(new Vector2Int(e.x, Mathf.Max(1, e.y - 1)));
+                    targets.Add(new Vector2Int(e.x, Mathf.Max(1, e.y - 2)));
                 }
                 else if (e.kind == BlueprintEntityKind.MonsterStack)
                 {
@@ -2833,6 +2871,7 @@ namespace HommClone.World
                         int ny = cy + CardDy[d];
                         if (nx <= 1 || ny <= 1 || nx >= size - 2 || ny >= size - 2) continue;
                         int nIdx = ny * size + nx;
+                        if (townBodyBlocked[nIdx]) continue;
                         int stepW;
                         if (terrain[nIdx] != WorldTileType.Mountain && terrain[nIdx] != WorldTileType.Water) stepW = 1;
                         else if ((flags[nIdx] & flagPassWall) != 0) stepW = 500; // Never break alcove/border seals unless forced

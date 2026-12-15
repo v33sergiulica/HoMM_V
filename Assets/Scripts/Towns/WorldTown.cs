@@ -19,13 +19,63 @@ namespace HommClone.Towns
         private Faction _builtVisualFaction;
         private bool _hasBuiltVisual;
 
+        public const float WorldTownVisualScale = 1.92f;
+
         public string TownId => townId;
         public string TownName => _townData != null ? _townData.townName : townName;
         public Faction Faction => _townData != null ? _townData.faction : faction;
         public int OwnerPlayerIndex => _townData != null ? _townData.ownerPlayerIndex : ownerPlayerIndex;
         public Vector2Int GridPosition => gridPosition;
-        public Vector2Int EntrancePosition => new Vector2Int(gridPosition.x, Mathf.Max(0, gridPosition.y - 1));
+        public Vector2Int EntrancePosition => new Vector2Int(gridPosition.x, Mathf.Max(0, gridPosition.y - 2));
         public TownData Data => _townData;
+
+        /// <summary>
+        /// Returns true when pos falls inside this town's solid 3x3 world-map footprint ([cx-1..cx+1, cy-1..cy+1]).
+        /// </summary>
+        public bool ContainsFootprintTile(Vector2Int pos)
+        {
+            return Mathf.Abs(pos.x - gridPosition.x) <= 1 && Mathf.Abs(pos.y - gridPosition.y) <= 1;
+        }
+
+        /// <summary>
+        /// Returns the primary walkable front-gate approach tile (cx, cy - 2), or falls back to the nearest
+        /// passable perimeter tile just outside the 3x3 body if the default south approach is out of bounds or blocked.
+        /// </summary>
+        public Vector2Int GetBestApproachPosition(WorldGridManager grid)
+        {
+            Vector2Int front = EntrancePosition;
+            if (grid == null || (grid.IsValidGridPosition(front) && grid.IsPassable(front) && !ContainsFootprintTile(front)))
+            {
+                return front;
+            }
+
+            Vector2Int[] preferredOffsets =
+            {
+                new Vector2Int( 0, -2),
+                new Vector2Int(-1, -2),
+                new Vector2Int( 1, -2),
+                new Vector2Int(-2, -1),
+                new Vector2Int( 2, -1),
+                new Vector2Int(-2,  0),
+                new Vector2Int( 2,  0),
+                new Vector2Int( 0,  2),
+                new Vector2Int(-1,  2),
+                new Vector2Int( 1,  2),
+                new Vector2Int(-2,  1),
+                new Vector2Int( 2,  1)
+            };
+
+            for (int i = 0; i < preferredOffsets.Length; i++)
+            {
+                Vector2Int cand = gridPosition + preferredOffsets[i];
+                if (grid.IsValidGridPosition(cand) && grid.IsPassable(cand) && !ContainsFootprintTile(cand))
+                {
+                    return cand;
+                }
+            }
+
+            return front;
+        }
 
         private void OnEnable()
         {
@@ -142,15 +192,22 @@ namespace HommClone.Towns
                 else DestroyImmediate(oldVisuals[i]);
             }
 
-            WorldPropVisuals.BuildTownVisual(transform, resolvedFaction, out _flagBannerObj, groundLocalY: WorldPropVisuals.WalkableGroundY);
+            GameObject visualRoot = WorldPropVisuals.BuildTownVisual(transform, resolvedFaction, out _flagBannerObj, groundLocalY: WorldPropVisuals.WalkableGroundY);
+            if (visualRoot != null)
+            {
+                visualRoot.transform.localScale = Vector3.one * WorldTownVisualScale;
+            }
             _builtVisualFaction = resolvedFaction;
             _hasBuiltVisual = true;
 
-            // Setup compact root Collider for World Raycast interaction (clear of EntrancePosition hero at z = -1.20)
-            var boxCol = GetComponent<BoxCollider>();
-            if (boxCol == null) boxCol = gameObject.AddComponent<BoxCollider>();
-            boxCol.center = new Vector3(0f, 1.0f, 0f);
-            boxCol.size = new Vector3(1.85f, 2.5f, 1.85f);
+            // 3x3 tile footprint collider (3 * 1.20 = 3.60 wide/deep; stops at z = -1.71, cleanly clear of hero at EntrancePosition z = -2.40)
+            BoxCollider boxCol;
+            if (!TryGetComponent<BoxCollider>(out boxCol))
+            {
+                boxCol = gameObject.AddComponent<BoxCollider>();
+            }
+            boxCol.center = new Vector3(0f, 2.20f, 0f);
+            boxCol.size = new Vector3(3.42f, 4.40f, 3.42f);
 
             UpdateBannerColor();
         }
@@ -176,20 +233,26 @@ namespace HommClone.Towns
             {
                 GameObject bannerObj = new GameObject("TownFloatingBanner");
                 bannerObj.transform.SetParent(transform, false);
-                bannerObj.transform.localPosition = new Vector3(0f, 2.7f, 0f);
+                bannerObj.transform.localPosition = new Vector3(0f, 4.85f, 0f);
                 text = bannerObj.AddComponent<TMPro.TextMeshPro>();
-                text.fontSize = 2.4f;
+                text.fontSize = 3.8f;
                 text.alignment = TMPro.TextAlignmentOptions.Center;
             }
             else
             {
-                text = bannerTrans.GetComponent<TMPro.TextMeshPro>();
+                bannerTrans.localPosition = new Vector3(0f, 4.85f, 0f);
+                bannerTrans.TryGetComponent<TMPro.TextMeshPro>(out text);
             }
 
             if (text != null)
             {
-                string ownerStr = ownerPlayerIndex == 1 ? "<color=#66AAFF>[P1]</color>" : (ownerPlayerIndex == 2 ? "<color=#FF6666>[P2]</color>" : "<color=#AAAAAA>[Neutral]</color>");
-                text.text = $"<b><color=#FFD700>{TownName}</color></b>\n<size=70%>{ownerStr}</size>";
+                text.fontSize = 3.8f;
+                text.alignment = TMPro.TextAlignmentOptions.Center;
+                text.textWrappingMode = TMPro.TextWrappingModes.NoWrap;
+                text.overflowMode = TMPro.TextOverflowModes.Overflow;
+                string ownerStr = ownerPlayerIndex == 1 ? "<color=#72B8FF>[P1]</color>" : (ownerPlayerIndex == 2 ? "<color=#FF7272>[P2]</color>" : "<color=#D0D0D4>[Neutral]</color>");
+                text.text = $"<b><color=#FFE074>{TownName}</color></b>\n<size=68%>{ownerStr}</size>";
+                WorldPropVisuals.ApplyHighContrastWorldLabelStyle(text, outlineWidth: 0.30f);
             }
         }
 

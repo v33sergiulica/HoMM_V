@@ -42,6 +42,7 @@ namespace HommClone.Towns.UI
         private Image _recruitmentBackdropArtImg;
         private AspectRatioFitter _recruitmentBackdropArtFitter;
         private TextMeshProUGUI _openStageCreatureTitleText;
+        private Material _openStageTitleFontMaterial;
         private GameObject _previewStageContainerObj;
         private RawImage _previewStageRawImage;
 
@@ -140,6 +141,15 @@ namespace HommClone.Towns.UI
         {
             OnCreatureSelectedForPreview -= HandleCreaturePreviewSelected;
             DestroyPreviewRigAndRenderTexture();
+            if (_openStageTitleFontMaterial != null)
+            {
+                if (_openStageCreatureTitleText != null)
+                {
+                    _openStageCreatureTitleText.fontSharedMaterial = null;
+                }
+                Destroy(_openStageTitleFontMaterial);
+                _openStageTitleFontMaterial = null;
+            }
             if (Instance == this) Instance = null;
         }
 
@@ -432,6 +442,7 @@ namespace HommClone.Towns.UI
             GameObject stageTitleObj = new GameObject("OpenStageCreatureTitle", typeof(RectTransform), typeof(TextMeshProUGUI), typeof(Shadow));
             stageTitleObj.transform.SetParent(_modalObj.transform, false);
             RectTransform stRect = stageTitleObj.GetComponent<RectTransform>();
+            stRect.localScale = Vector3.one;
             stRect.anchorMin = new Vector2(0.38f, 1f);
             stRect.anchorMax = new Vector2(1f, 1f);
             stRect.pivot = new Vector2(0.5f, 1f);
@@ -439,16 +450,80 @@ namespace HommClone.Towns.UI
             stRect.sizeDelta = new Vector2(-40f, 54f);
 
             _openStageCreatureTitleText = stageTitleObj.GetComponent<TextMeshProUGUI>();
-            _openStageCreatureTitleText.fontSize = 27f;
+            _openStageCreatureTitleText.fontSize = 28f;
             _openStageCreatureTitleText.fontStyle = FontStyles.Bold | FontStyles.Italic;
-            _openStageCreatureTitleText.color = MedievalUITheme.GoldHighlight;
+            _openStageCreatureTitleText.color = new Color(1.00f, 0.92f, 0.66f, 1f); // Bright warm ivory-gold
             _openStageCreatureTitleText.alignment = TextAlignmentOptions.Center;
+            _openStageCreatureTitleText.extraPadding = true;
             _openStageCreatureTitleText.raycastTarget = false;
             _openStageCreatureTitleText.text = "";
 
+            ApplyOpenStageTitleOutlineMaterial();
+
             Shadow sh = stageTitleObj.GetComponent<Shadow>();
-            sh.effectColor = new Color(0f, 0f, 0f, 0.90f);
+            sh.effectColor = new Color(0f, 0f, 0f, 0.85f);
             sh.effectDistance = new Vector2(2f, -3f);
+        }
+
+        private void ApplyOpenStageTitleOutlineMaterial()
+        {
+            if (_openStageCreatureTitleText == null) return;
+
+            if (_openStageTitleFontMaterial == null)
+            {
+                Material baseMat = _openStageCreatureTitleText.fontSharedMaterial;
+                if (baseMat == null && _openStageCreatureTitleText.font != null)
+                {
+                    baseMat = _openStageCreatureTitleText.font.material;
+                }
+                if (baseMat == null) return;
+
+                _openStageTitleFontMaterial = new Material(baseMat)
+                {
+                    name = "Mat_RecruitStageTitleTMP_Outlined"
+                };
+
+                if (_openStageTitleFontMaterial.HasProperty(ShaderUtilities.ID_FaceColor))
+                {
+                    _openStageTitleFontMaterial.SetColor(ShaderUtilities.ID_FaceColor, Color.white);
+                }
+                if (_openStageTitleFontMaterial.HasProperty(ShaderUtilities.ID_OutlineWidth))
+                {
+                    _openStageTitleFontMaterial.EnableKeyword("OUTLINE_ON");
+                    _openStageTitleFontMaterial.SetFloat(ShaderUtilities.ID_OutlineWidth, 0.28f);
+                }
+                if (_openStageTitleFontMaterial.HasProperty(ShaderUtilities.ID_OutlineColor))
+                {
+                    _openStageTitleFontMaterial.SetColor(ShaderUtilities.ID_OutlineColor, new Color32(10, 9, 12, 255));
+                }
+                if (_openStageTitleFontMaterial.HasProperty(ShaderUtilities.ID_OutlineSoftness))
+                {
+                    _openStageTitleFontMaterial.SetFloat(ShaderUtilities.ID_OutlineSoftness, 0.04f);
+                }
+                if (_openStageTitleFontMaterial.HasProperty(ShaderUtilities.ID_UnderlayColor))
+                {
+                    _openStageTitleFontMaterial.EnableKeyword("UNDERLAY_ON");
+                    _openStageTitleFontMaterial.SetColor(ShaderUtilities.ID_UnderlayColor, new Color(0f, 0f, 0f, 0.90f));
+                    if (_openStageTitleFontMaterial.HasProperty(ShaderUtilities.ID_UnderlayOffsetX))
+                    {
+                        _openStageTitleFontMaterial.SetFloat(ShaderUtilities.ID_UnderlayOffsetX, 0.55f);
+                    }
+                    if (_openStageTitleFontMaterial.HasProperty(ShaderUtilities.ID_UnderlayOffsetY))
+                    {
+                        _openStageTitleFontMaterial.SetFloat(ShaderUtilities.ID_UnderlayOffsetY, -0.65f);
+                    }
+                    if (_openStageTitleFontMaterial.HasProperty(ShaderUtilities.ID_UnderlayDilate))
+                    {
+                        _openStageTitleFontMaterial.SetFloat(ShaderUtilities.ID_UnderlayDilate, 0.45f);
+                    }
+                    if (_openStageTitleFontMaterial.HasProperty(ShaderUtilities.ID_UnderlaySoftness))
+                    {
+                        _openStageTitleFontMaterial.SetFloat(ShaderUtilities.ID_UnderlaySoftness, 0.28f);
+                    }
+                }
+            }
+
+            _openStageCreatureTitleText.fontSharedMaterial = _openStageTitleFontMaterial;
         }
 
         #region Isolated Off-Screen Transparent 3D Creature Preview Rig
@@ -1888,6 +1963,11 @@ namespace HommClone.Towns.UI
         {
             if (_openStageCreatureTitleText != null)
             {
+                if (_openStageTitleFontMaterial == null)
+                {
+                    ApplyOpenStageTitleOutlineMaterial();
+                }
+
                 if (_selectedTier > 0)
                 {
                     _openStageCreatureTitleText.text = FormatCreatureTitle(_selectedCreature, _selectedTier, _selectedVariantIndex);

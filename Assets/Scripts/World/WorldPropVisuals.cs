@@ -13,14 +13,15 @@ namespace HommClone.World
     /// All procedural models are bottom-anchored at local y = 0 so placing the root at localY = +0.10f
     /// (or +0.10f - heightOffset) seats every landmark flush on walkable ground (worldY = +0.10f).
     /// </summary>
-    public static class WorldPropVisuals
+    public static partial class WorldPropVisuals
     {
         public const float WalkableGroundY = 0.10f;
 
-        private static readonly Dictionary<string, Mesh> _meshCache = new Dictionary<string, Mesh>(32);
-        private static readonly Dictionary<string, Material> _materialCache = new Dictionary<string, Material>(48);
-        private static readonly Dictionary<string, CombinedVisualTemplate> _combinedTemplateCache = new Dictionary<string, CombinedVisualTemplate>(24);
+        private static readonly Dictionary<string, Mesh> _meshCache = new Dictionary<string, Mesh>(48);
+        private static readonly Dictionary<string, Material> _materialCache = new Dictionary<string, Material>(96);
+        private static readonly Dictionary<string, CombinedVisualTemplate> _combinedTemplateCache = new Dictionary<string, CombinedVisualTemplate>(32);
         private static readonly Dictionary<string, CombinedMonsterTemplate> _monsterTemplateCache = new Dictionary<string, CombinedMonsterTemplate>(64);
+        private static readonly Dictionary<string, Material> _worldLabelMaterialCache = new Dictionary<string, Material>(8);
 
         private sealed class CombinedVisualTemplate
         {
@@ -42,10 +43,16 @@ namespace HommClone.World
             _materialCache.Clear();
             _combinedTemplateCache.Clear();
             _monsterTemplateCache.Clear();
+            _worldLabelMaterialCache.Clear();
         }
 
         public static void CleanupRuntimeAssets()
         {
+            foreach (var kvp in _worldLabelMaterialCache)
+            {
+                if (kvp.Value != null) SafeDestroy(kvp.Value);
+            }
+            _worldLabelMaterialCache.Clear();
             foreach (var kvp in _monsterTemplateCache)
             {
                 if (kvp.Value != null && kvp.Value.Mesh != null) SafeDestroy(kvp.Value.Mesh);
@@ -94,15 +101,96 @@ namespace HommClone.World
             flagRenderer.SetPropertyBlock(block);
         }
 
+        /// <summary>
+        /// Applies a high-contrast dark SDF outline and subtle shadow underlay to a 3D world-space
+        /// TextMeshPro label using a cached instanced material so TMP's shared font asset is never mutated.
+        /// </summary>
+        public static void ApplyHighContrastWorldLabelStyle(
+            TMPro.TextMeshPro text,
+            float outlineWidth = 0.30f,
+            Color? outlineColor = null,
+            bool enableUnderlay = true)
+        {
+            if (text == null) return;
+
+            text.extraPadding = true;
+            text.sortingOrder = 12;
+
+            Material baseMat = text.fontSharedMaterial;
+            if (baseMat == null && text.font != null)
+            {
+                baseMat = text.font.material;
+            }
+            if (baseMat == null) return;
+
+            float clampedWidth = Mathf.Clamp(outlineWidth, 0.20f, 0.36f);
+            Color32 outCol = outlineColor.HasValue
+                ? (Color32)outlineColor.Value
+                : new Color32(10, 10, 14, 255);
+            string cacheKey = $"{baseMat.GetInstanceID()}_{Mathf.RoundToInt(clampedWidth * 100f)}_{outCol.r}_{outCol.g}_{outCol.b}_{(enableUnderlay ? 1 : 0)}";
+
+            if (!_worldLabelMaterialCache.TryGetValue(cacheKey, out Material styledMat) || styledMat == null)
+            {
+                styledMat = new Material(baseMat)
+                {
+                    name = $"Mat_WorldLabelTMP_{cacheKey}"
+                };
+
+                if (styledMat.HasProperty(TMPro.ShaderUtilities.ID_FaceColor))
+                {
+                    styledMat.SetColor(TMPro.ShaderUtilities.ID_FaceColor, Color.white);
+                }
+                if (styledMat.HasProperty(TMPro.ShaderUtilities.ID_OutlineWidth))
+                {
+                    styledMat.EnableKeyword("OUTLINE_ON");
+                    styledMat.SetFloat(TMPro.ShaderUtilities.ID_OutlineWidth, clampedWidth);
+                }
+                if (styledMat.HasProperty(TMPro.ShaderUtilities.ID_OutlineColor))
+                {
+                    styledMat.SetColor(TMPro.ShaderUtilities.ID_OutlineColor, outCol);
+                }
+                if (styledMat.HasProperty(TMPro.ShaderUtilities.ID_OutlineSoftness))
+                {
+                    styledMat.SetFloat(TMPro.ShaderUtilities.ID_OutlineSoftness, 0.04f);
+                }
+
+                if (enableUnderlay && styledMat.HasProperty(TMPro.ShaderUtilities.ID_UnderlayColor))
+                {
+                    styledMat.EnableKeyword("UNDERLAY_ON");
+                    styledMat.SetColor(TMPro.ShaderUtilities.ID_UnderlayColor, new Color(0f, 0f, 0f, 0.88f));
+                    if (styledMat.HasProperty(TMPro.ShaderUtilities.ID_UnderlayOffsetX))
+                    {
+                        styledMat.SetFloat(TMPro.ShaderUtilities.ID_UnderlayOffsetX, 0.45f);
+                    }
+                    if (styledMat.HasProperty(TMPro.ShaderUtilities.ID_UnderlayOffsetY))
+                    {
+                        styledMat.SetFloat(TMPro.ShaderUtilities.ID_UnderlayOffsetY, -0.55f);
+                    }
+                    if (styledMat.HasProperty(TMPro.ShaderUtilities.ID_UnderlayDilate))
+                    {
+                        styledMat.SetFloat(TMPro.ShaderUtilities.ID_UnderlayDilate, 0.45f);
+                    }
+                    if (styledMat.HasProperty(TMPro.ShaderUtilities.ID_UnderlaySoftness))
+                    {
+                        styledMat.SetFloat(TMPro.ShaderUtilities.ID_UnderlaySoftness, 0.25f);
+                    }
+                }
+
+                _worldLabelMaterialCache[cacheKey] = styledMat;
+            }
+
+            text.fontSharedMaterial = styledMat;
+        }
+
         // =====================================================================
-        // 1. TOWNS (Props/Town_Haven, Props/Town_Necropolis)
-        // Compact ~1.76 footprint with -Z gatehouse clear of EntrancePosition (0, -1.20)
+        // 1. TOWNS (Props/Town_<Faction> override, plus all 7 procedural citadels)
+        // Normalized ~1.76 plinth with -Z gatehouse (MainMenuDiorama keeps 1.0x; WorldTown scales for 3x3)
         // =====================================================================
         public static GameObject BuildTownVisual(Transform parent, Faction faction, out GameObject flagBannerObj, float groundLocalY = WalkableGroundY)
         {
             flagBannerObj = null;
 
-            string key = faction == Faction.Necropolis ? "Props/Town_Necropolis" : $"Props/Town_{faction}";
+            string key = $"Props/Town_{faction}";
             GameObject overrideInst = TrySpawnOverridePrefab(key, parent, groundLocalY);
             if (overrideInst != null)
             {
@@ -115,16 +203,42 @@ namespace HommClone.World
             root.transform.SetParent(parent, false);
             root.transform.localPosition = new Vector3(0f, groundLocalY, 0f);
 
-            bool isNecro = faction == Faction.Necropolis;
-            if (isNecro)
+            switch (faction)
             {
-                BuildNecropolisCitadel(root.transform, out flagBannerObj);
-                CombineStaticParts(root.transform, "Town_Necropolis", excludeObj: flagBannerObj);
-            }
-            else
-            {
-                BuildHavenCitadel(root.transform, faction == Faction.Academy, out flagBannerObj);
-                CombineStaticParts(root.transform, faction == Faction.Academy ? "Town_Academy" : "Town_Haven", excludeObj: flagBannerObj);
+                case Faction.Necropolis:
+                    BuildNecropolisCitadel(root.transform, out flagBannerObj);
+                    CombineStaticParts(root.transform, "Town_Necropolis", excludeObj: flagBannerObj);
+                    break;
+
+                case Faction.Inferno:
+                    BuildInfernoCitadel(root.transform, out flagBannerObj);
+                    CombineStaticParts(root.transform, "Town_Inferno", excludeObj: flagBannerObj);
+                    break;
+
+                case Faction.Sylvan:
+                    BuildSylvanCitadel(root.transform, out flagBannerObj);
+                    CombineStaticParts(root.transform, "Town_Sylvan", excludeObj: flagBannerObj);
+                    break;
+
+                case Faction.Dungeon:
+                    BuildDungeonCitadel(root.transform, out flagBannerObj);
+                    CombineStaticParts(root.transform, "Town_Dungeon", excludeObj: flagBannerObj);
+                    break;
+
+                case Faction.Academy:
+                    BuildAcademyCitadel(root.transform, out flagBannerObj);
+                    CombineStaticParts(root.transform, "Town_Academy", excludeObj: flagBannerObj);
+                    break;
+
+                case Faction.Fortress:
+                    BuildFortressCitadel(root.transform, out flagBannerObj);
+                    CombineStaticParts(root.transform, "Town_Fortress", excludeObj: flagBannerObj);
+                    break;
+
+                default:
+                    BuildHavenCitadel(root.transform, false, out flagBannerObj);
+                    CombineStaticParts(root.transform, "Town_Haven", excludeObj: flagBannerObj);
+                    break;
             }
 
             return root;

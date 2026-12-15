@@ -373,18 +373,56 @@ namespace HommClone.Tests.EditMode
             int w = bp.Width;
             int h = bp.Height;
             bool[] visited = new bool[w * h];
+            bool[] townBodyBlocked = new bool[w * h];
             Queue<int> queue = new Queue<int>(w * h / 2);
+
+            // Reserve all 9 tiles of every 3x3 town body and assert zero terrain obstacles or overlapping entities inside
+            for (int i = 0; i < bp.Entities.Count; i++)
+            {
+                EntitySnapshot e = bp.Entities[i];
+                if (e.Kind != KindTown) continue;
+
+                for (int dy = -1; dy <= 1; dy++)
+                {
+                    for (int dx = -1; dx <= 1; dx++)
+                    {
+                        int tx = e.X + dx;
+                        int ty = e.Y + dy;
+                        Assert.IsTrue(tx > 1 && ty > 1 && tx < w - 2 && ty < h - 2,
+                            "3x3 town footprint out of safe interior bounds at (" + tx + "," + ty + ").");
+                        int tIdx = ty * w + tx;
+                        townBodyBlocked[tIdx] = true;
+                        Assert.AreNotEqual(TileMountain, bp.Terrain[tIdx], "Mountain inside 3x3 town footprint.");
+                        Assert.AreNotEqual(TileWater, bp.Terrain[tIdx], "Water inside 3x3 town footprint.");
+                    }
+                }
+
+                int gateX = e.X;
+                int gateY = Math.Max(1, e.Y - 2);
+                int gateIdx = gateY * w + gateX;
+                Assert.AreNotEqual(TileMountain, bp.Terrain[gateIdx], "Mountain blocking town front gate at (" + gateX + "," + gateY + ").");
+                Assert.IsFalse(townBodyBlocked[gateIdx], "Town front gate overlaps 3x3 town body.");
+            }
+
+            for (int i = 0; i < bp.Entities.Count; i++)
+            {
+                EntitySnapshot e = bp.Entities[i];
+                if (e.Kind == KindTown) continue;
+                Assert.IsFalse(townBodyBlocked[e.Y * w + e.X],
+                    "Non-town entity kind=" + e.Kind + " label=" + e.Label + " overlaps 3x3 town body at (" + e.X + "," + e.Y + ").");
+            }
 
             int startIdx = bp.P1SpawnY * w + bp.P1SpawnX;
             Assert.IsTrue(bp.P1SpawnX > 0 && bp.P1SpawnY > 0 && bp.P1SpawnX < w - 1 && bp.P1SpawnY < h - 1, "Invalid P1 spawn.");
+            Assert.IsFalse(townBodyBlocked[startIdx], "P1 spawn sits inside 3x3 town body.");
             Assert.AreNotEqual(TileMountain, bp.Terrain[startIdx], "P1 spawn sits on Mountain.");
             Assert.AreNotEqual(TileWater, bp.Terrain[startIdx], "P1 spawn sits on Water.");
 
             visited[startIdx] = true;
             queue.Enqueue(startIdx);
 
-            int[] dx = { 0, 1, 0, -1 };
-            int[] dy = { 1, 0, -1, 0 };
+            int[] dx4 = { 0, 1, 0, -1 };
+            int[] dy4 = { 1, 0, -1, 0 };
 
             while (queue.Count > 0)
             {
@@ -393,11 +431,12 @@ namespace HommClone.Tests.EditMode
                 int cx = cur - cy * w;
                 for (int d = 0; d < 4; d++)
                 {
-                    int nx = cx + dx[d];
-                    int ny = cy + dy[d];
+                    int nx = cx + dx4[d];
+                    int ny = cy + dy4[d];
                     if (nx <= 0 || ny <= 0 || nx >= w - 1 || ny >= h - 1) continue;
                     int nIdx = ny * w + nx;
                     if (visited[nIdx]) continue;
+                    if (townBodyBlocked[nIdx]) continue;
                     int tile = bp.Terrain[nIdx];
                     if (tile == TileMountain || tile == TileWater) continue;
                     visited[nIdx] = true;
@@ -406,13 +445,14 @@ namespace HommClone.Tests.EditMode
             }
 
             int p2Idx = bp.P2SpawnY * w + bp.P2SpawnX;
+            Assert.IsFalse(townBodyBlocked[p2Idx], "P2 spawn sits inside 3x3 town body.");
             Assert.IsTrue(visited[p2Idx], "P2 Town Entrance is NOT reachable from P1 Town Entrance.");
 
             for (int i = 0; i < bp.Entities.Count; i++)
             {
                 EntitySnapshot e = bp.Entities[i];
                 int tx = e.X;
-                int ty = e.Kind == KindTown ? Math.Max(1, e.Y - 1) : e.Y;
+                int ty = e.Kind == KindTown ? Math.Max(1, e.Y - 2) : e.Y;
                 int idx = ty * w + tx;
                 Assert.IsTrue(visited[idx],
                     "Unreachable entity kind=" + e.Kind + " label=" + e.Label + " at (" + tx + "," + ty + ").");
@@ -650,9 +690,25 @@ namespace HommClone.Tests.EditMode
             bool[] monsterBlocked = new bool[w * h];
             for (int i = 0; i < bp.Entities.Count; i++)
             {
-                if (bp.Entities[i].Kind == KindMonsterStack)
+                EntitySnapshot e = bp.Entities[i];
+                if (e.Kind == KindMonsterStack)
                 {
-                    monsterBlocked[bp.Entities[i].Y * w + bp.Entities[i].X] = true;
+                    monsterBlocked[e.Y * w + e.X] = true;
+                }
+                else if (e.Kind == KindTown)
+                {
+                    for (int dy = -1; dy <= 1; dy++)
+                    {
+                        for (int dx = -1; dx <= 1; dx++)
+                        {
+                            int tx = e.X + dx;
+                            int ty = e.Y + dy;
+                            if (tx >= 0 && tx < w && ty >= 0 && ty < h)
+                            {
+                                monsterBlocked[ty * w + tx] = true;
+                            }
+                        }
+                    }
                 }
             }
 

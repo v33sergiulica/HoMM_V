@@ -650,10 +650,27 @@ namespace HommClone.World
                 var t = towns[i];
                 if (t != null)
                 {
-                    bool isDiscovered = (t.OwnerPlayerIndex == localPlayer) || IsPosExploredFlat(t.GridPosition, exploredFlat);
+                    bool isDiscovered = (t.OwnerPlayerIndex == localPlayer) || IsTownFootprintExploredFlat(t, exploredFlat);
                     SetObjectRenderersEnabledCached(t.gameObject, isDiscovered, forceAll);
                 }
             }
+        }
+
+        private bool IsTownFootprintExploredFlat(Towns.WorldTown town, bool[] exploredFlat)
+        {
+            if (town == null) return false;
+            Vector2Int c = town.GridPosition;
+            for (int dy = -1; dy <= 1; dy++)
+            {
+                for (int dx = -1; dx <= 1; dx++)
+                {
+                    if (IsPosExploredFlat(new Vector2Int(c.x + dx, c.y + dy), exploredFlat))
+                    {
+                        return true;
+                    }
+                }
+            }
+            return IsPosExploredFlat(town.EntrancePosition, exploredFlat);
         }
 
         private bool IsPosVisibleFlat(Vector2Int pos)

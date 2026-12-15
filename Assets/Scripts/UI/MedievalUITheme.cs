@@ -68,7 +68,8 @@ namespace HommClone.UI
         public const string HexOre     = "#C5CFD8";
         public const string HexGems    = "#64E8F5";
 
-        private static readonly Dictionary<string, Sprite> _spriteCache = new Dictionary<string, Sprite>(64);
+        private static readonly Dictionary<string, Sprite> _spriteCache = new Dictionary<string, Sprite>(96);
+        private static Dictionary<int, CreatureData> _dwellingCreatureCache;
 
         // =====================================================================
         // CANVAS & TEXT SANITIZATION HELPERS
@@ -549,9 +550,94 @@ namespace HommClone.UI
         }
 
         /// <summary>
-        /// Returns a distinct, high-contrast 96x96 procedural icon for every TownBuildingType & Faction,
-        /// checking Icon_Bldg_&lt;buildingId&gt;, Icon_Bldg_&lt;Faction&gt;_&lt;Type&gt;, and Icon_Bldg_&lt;Type&gt;
-        /// across Resources/UI/ and Resources/UI/Towns/ first.
+        /// Returns a signature UI accent color for each faction (used for dwelling icon borders,
+        /// heraldic trims, and atmospheric town backdrops).
+        /// </summary>
+        public static Color GetFactionAccentColor(Faction faction)
+        {
+            switch (faction)
+            {
+                case Faction.Haven:      return new Color(0.94f, 0.78f, 0.28f, 1f); // Radiant Gold
+                case Faction.Necropolis: return new Color(0.32f, 0.86f, 0.52f, 1f); // Toxic Emerald
+                case Faction.Inferno:    return new Color(0.96f, 0.42f, 0.14f, 1f); // Blazing Magma
+                case Faction.Sylvan:     return new Color(0.34f, 0.82f, 0.44f, 1f); // Forest Emerald
+                case Faction.Dungeon:    return new Color(0.68f, 0.34f, 0.96f, 1f); // Royal Amethyst
+                case Faction.Academy:    return new Color(0.30f, 0.78f, 0.98f, 1f); // Arcane Cobalt-Cyan
+                case Faction.Fortress:   return new Color(0.86f, 0.60f, 0.24f, 1f); // Dwarven Forge Bronze
+                default:                 return new Color(0.76f, 0.70f, 0.56f, 1f); // Neutral Steel-Gold
+            }
+        }
+
+        private static void EnsureDwellingCreatureCache()
+        {
+            if (_dwellingCreatureCache != null) return;
+            _dwellingCreatureCache = new Dictionary<int, CreatureData>(160);
+
+            CreatureData[] all = Resources.LoadAll<CreatureData>("");
+            if (all == null) return;
+
+            for (int i = 0; i < all.Length; i++)
+            {
+                CreatureData c = all[i];
+                if (c == null) continue;
+                int tier = Mathf.Clamp(c.Tier, 1, 7);
+                int rank = Mathf.Clamp(GetUpgradeRank(c), 0, 2);
+                int key = ((int)c.FactionType << 6) | (tier << 2) | rank;
+                if (!_dwellingCreatureCache.ContainsKey(key))
+                {
+                    _dwellingCreatureCache[key] = c;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Resolves the miniature creature portrait for a faction's Tier 1-7 dwelling (Base or Upgraded).
+        /// Uses assigned CreatureData.Icon, custom Creature_* PNG, or RuntimePortraitStudio 3D headshot.
+        /// </summary>
+        public static Sprite GetDwellingCreaturePortrait(Faction faction, int tier, bool isUpgraded)
+        {
+            EnsureDwellingCreatureCache();
+            int clampedTier = Mathf.Clamp(tier, 1, 7);
+            int targetRank = isUpgraded ? 1 : 0;
+            int key = ((int)faction << 6) | (clampedTier << 2) | targetRank;
+
+            CreatureData matched = null;
+            if (!_dwellingCreatureCache.TryGetValue(key, out matched) || matched == null)
+            {
+                // Fallback to rank 0 if upgraded variant was not found
+                int fallbackKey = ((int)faction << 6) | (clampedTier << 2);
+                _dwellingCreatureCache.TryGetValue(fallbackKey, out matched);
+            }
+
+            return matched != null ? LoadRealCreaturePortrait(matched) : null;
+        }
+
+        /// <summary>
+        /// Checks strict PNG override priority for a Town Building icon across Resources/UI and Resources/UI/Towns:
+        /// 1. Icon_Bldg_&lt;buildingId&gt;  2. Icon_Bldg_&lt;Faction&gt;_&lt;Type&gt;  3. Icon_Bldg_&lt;Type&gt;.
+        /// </summary>
+        public static bool TryLoadCustomBuildingIconOverride(TownBuildingDefinition building, Faction faction, out Sprite overrideSprite)
+        {
+            overrideSprite = null;
+            if (building == null) return false;
+
+            if (!string.IsNullOrEmpty(building.buildingId))
+            {
+                overrideSprite = LoadOverrideSprite("Icon_Bldg_" + building.buildingId);
+                if (overrideSprite != null) return true;
+            }
+
+            overrideSprite = LoadOverrideSprite($"Icon_Bldg_{faction}_{building.buildingType}");
+            if (overrideSprite != null) return true;
+
+            overrideSprite = LoadOverrideSprite($"Icon_Bldg_{building.buildingType}");
+            return overrideSprite != null;
+        }
+
+        /// <summary>
+        /// Returns a distinct, high-contrast procedural icon (or real creature portrait for Dwellings)
+        /// for every TownBuildingType & Faction, always checking Icon_Bldg_&lt;buildingId&gt;,
+        /// Icon_Bldg_&lt;Faction&gt;_&lt;Type&gt;, and Icon_Bldg_&lt;Type&gt; PNG overrides first.
         /// </summary>
         public static Sprite GetSpecificBuildingIcon(TownBuildingDefinition building, Faction faction)
         {
@@ -566,21 +652,7 @@ namespace HommClone.UI
                 return cached;
             }
 
-            Sprite overrideSpecific = null;
-            if (!string.IsNullOrEmpty(idKey))
-            {
-                overrideSpecific = LoadOverrideSprite(idKey);
-            }
-            if (overrideSpecific == null)
-            {
-                overrideSpecific = LoadOverrideSprite(factionKey);
-            }
-            if (overrideSpecific == null)
-            {
-                overrideSpecific = LoadOverrideSprite($"Icon_Bldg_{building.buildingType}");
-            }
-
-            if (overrideSpecific != null)
+            if (TryLoadCustomBuildingIconOverride(building, faction, out Sprite overrideSpecific))
             {
                 _spriteCache[cacheKey] = overrideSpecific;
                 return overrideSpecific;
@@ -595,16 +667,35 @@ namespace HommClone.UI
             return generated;
         }
 
-        public static Sprite GetFactionIcon(Faction faction)
+        /// <summary>
+        /// Returns a 64x64 heraldic faction crest icon for all 7 playable factions + Neutrals,
+        /// checking LoadOverrideSprite("Icon_Faction_" + faction) strictly first.
+        /// </summary>
+        public static Sprite GetFactionCrestIcon(Faction faction)
         {
             string key = "Icon_Faction_" + faction;
             return GetOrCreateSprite(key, () => BuildIconFaction(faction));
+        }
+
+        public static Sprite GetFactionIcon(Faction faction)
+        {
+            return GetFactionCrestIcon(faction);
         }
 
         public static Sprite GetTownPortraitSprite(Faction faction)
         {
             string key = "TownPortrait_" + faction;
             return GetOrCreateSprite(key, () => BuildTownPortraitSprite(faction));
+        }
+
+        /// <summary>
+        /// Returns a cached 512x256 faction-themed procedural horizon/sky silhouette texture
+        /// used as the atmospheric Town Screen fallback when no TownBg_&lt;Faction&gt;.mp4 or PNG exists.
+        /// </summary>
+        public static Sprite GetTownBackdropFallbackSprite(Faction faction)
+        {
+            string key = "TownBackdropFallback_" + faction;
+            return GetOrCreateSprite(key, () => BuildTownBackdropFallbackSprite(faction));
         }
 
         public static Sprite GetCreaturePlaceholderIcon(Faction faction, int tier, bool isUpgraded = false)
@@ -2235,30 +2326,168 @@ namespace HommClone.UI
 
         private static Sprite BuildIconFaction(Faction faction)
         {
-            var tex = new Texture2D(64, 64, TextureFormat.RGBA32, false);
+            const int s = 64;
+            var tex = new Texture2D(s, s, TextureFormat.RGBA32, false);
             ClearTex(tex);
-            if (faction == Faction.Necropolis)
+
+            Color rimOuter = new Color(0.08f, 0.08f, 0.10f, 1f);
+            Color rimMetal;
+            Color fieldTop;
+            Color fieldBot;
+            Color accent = GetFactionAccentColor(faction);
+
+            switch (faction)
             {
-                Color necroGlow = new Color(0.45f, 0.92f, 0.58f, 1f);
-                DrawDisc(tex, new Vector2(32, 36), 16f, IvoryLight);
-                DrawBox(tex, new Rect(23, 14, 18, 14), IvoryLight);
-                DrawDisc(tex, new Vector2(26, 36), 4.5f, IronDark);
-                DrawDisc(tex, new Vector2(38, 36), 4.5f, IronDark);
-                DrawDisc(tex, new Vector2(26, 36), 2.2f, necroGlow);
-                DrawDisc(tex, new Vector2(38, 36), 2.2f, necroGlow);
+                case Faction.Haven:
+                    rimMetal = GoldHighlight;
+                    fieldTop = new Color(0.14f, 0.28f, 0.56f, 1f);
+                    fieldBot = new Color(0.07f, 0.14f, 0.30f, 1f);
+                    break;
+                case Faction.Necropolis:
+                    rimMetal = new Color(0.54f, 0.62f, 0.58f, 1f);
+                    fieldTop = new Color(0.10f, 0.22f, 0.17f, 1f);
+                    fieldBot = new Color(0.05f, 0.10f, 0.09f, 1f);
+                    break;
+                case Faction.Inferno:
+                    rimMetal = new Color(0.74f, 0.42f, 0.20f, 1f);
+                    fieldTop = new Color(0.38f, 0.10f, 0.08f, 1f);
+                    fieldBot = new Color(0.14f, 0.04f, 0.04f, 1f);
+                    break;
+                case Faction.Sylvan:
+                    rimMetal = new Color(0.84f, 0.72f, 0.34f, 1f);
+                    fieldTop = new Color(0.10f, 0.34f, 0.18f, 1f);
+                    fieldBot = new Color(0.05f, 0.16f, 0.09f, 1f);
+                    break;
+                case Faction.Dungeon:
+                    rimMetal = new Color(0.56f, 0.54f, 0.68f, 1f);
+                    fieldTop = new Color(0.24f, 0.10f, 0.38f, 1f);
+                    fieldBot = new Color(0.09f, 0.05f, 0.16f, 1f);
+                    break;
+                case Faction.Academy:
+                    rimMetal = GoldHighlight;
+                    fieldTop = new Color(0.12f, 0.22f, 0.46f, 1f);
+                    fieldBot = new Color(0.06f, 0.10f, 0.24f, 1f);
+                    break;
+                case Faction.Fortress:
+                    rimMetal = new Color(0.82f, 0.58f, 0.24f, 1f);
+                    fieldTop = new Color(0.18f, 0.26f, 0.40f, 1f);
+                    fieldBot = new Color(0.10f, 0.12f, 0.18f, 1f);
+                    break;
+                default:
+                    rimMetal = BronzeBright;
+                    fieldTop = new Color(0.24f, 0.22f, 0.20f, 1f);
+                    fieldBot = new Color(0.11f, 0.10f, 0.10f, 1f);
+                    break;
             }
-            else
+
+            // Heraldic shield medallion base with dark metallic rim
+            Vector2 center = new Vector2(32f, 32f);
+            DrawDisc(tex, center, 29.5f, rimOuter);
+            DrawDisc(tex, center, 27.5f, rimMetal);
+            DrawDisc(tex, center, 24.5f, rimOuter);
+            for (int y = 0; y < s; y++)
             {
-                // Haven radiant sun crest
-                for (int i = 0; i < 8; i++)
+                float t = Mathf.Clamp01((y - 8f) / 48f);
+                Color grad = Color.Lerp(fieldBot, fieldTop, t);
+                for (int x = 0; x < s; x++)
                 {
-                    float a = i * Mathf.PI * 0.25f;
-                    Vector2 d = new Vector2(Mathf.Cos(a), Mathf.Sin(a));
-                    DrawCapsule(tex, new Vector2(32, 32), new Vector2(32, 32) + d * 24f, 2.8f, GoldHighlight);
+                    if (Vector2.Distance(new Vector2(x, y), center) <= 23.0f)
+                    {
+                        tex.SetPixel(x, y, grad);
+                    }
                 }
-                DrawDisc(tex, new Vector2(32, 32), 14f, BronzeDark);
-                DrawDisc(tex, new Vector2(32, 32), 11f, GoldHighlight);
             }
+
+            switch (faction)
+            {
+                case Faction.Haven:
+                    // Radiant 8-ray golden sun crest
+                    for (int i = 0; i < 8; i++)
+                    {
+                        float a = i * Mathf.PI * 0.25f;
+                        Vector2 d = new Vector2(Mathf.Cos(a), Mathf.Sin(a));
+                        DrawCapsule(tex, center, center + d * 19.5f, 2.2f, GoldHighlight);
+                    }
+                    DrawDisc(tex, center, 10.5f, BronzeDark);
+                    DrawDisc(tex, center, 8.2f, GoldHighlight);
+                    DrawDisc(tex, center, 4.0f, IvoryLight);
+                    break;
+
+                case Faction.Necropolis:
+                    // Ivory skull with glowing toxic-green eye sockets
+                    DrawDisc(tex, new Vector2(32, 36), 13.0f, IvoryLight);
+                    DrawBox(tex, new Rect(24, 17, 16, 11), IvoryLight);
+                    DrawBox(tex, new Rect(27, 17, 2, 5), rimOuter);
+                    DrawBox(tex, new Rect(31, 17, 2, 5), rimOuter);
+                    DrawBox(tex, new Rect(35, 17, 2, 5), rimOuter);
+                    DrawDisc(tex, new Vector2(27, 36), 4.0f, rimOuter);
+                    DrawDisc(tex, new Vector2(37, 36), 4.0f, rimOuter);
+                    DrawDisc(tex, new Vector2(27, 36), 2.1f, accent);
+                    DrawDisc(tex, new Vector2(37, 36), 2.1f, accent);
+                    break;
+
+                case Faction.Inferno:
+                    // Curled demon horns cradling a blazing magma flame
+                    DrawCapsule(tex, new Vector2(22, 28), new Vector2(14, 46), 3.0f, new Color(0.55f, 0.42f, 0.34f, 1f));
+                    DrawCapsule(tex, new Vector2(14, 46), new Vector2(21, 51), 2.2f, IvoryLight);
+                    DrawCapsule(tex, new Vector2(42, 28), new Vector2(50, 46), 3.0f, new Color(0.55f, 0.42f, 0.34f, 1f));
+                    DrawCapsule(tex, new Vector2(50, 46), new Vector2(43, 51), 2.2f, IvoryLight);
+                    DrawTriangle(tex, new Vector2(32, 52), new Vector2(19, 18), new Vector2(45, 18), new Color(0.95f, 0.28f, 0.08f, 1f));
+                    DrawTriangle(tex, new Vector2(32, 46), new Vector2(24, 20), new Vector2(40, 20), GoldHighlight);
+                    DrawDisc(tex, new Vector2(32, 24), 6.5f, IvoryLight);
+                    break;
+
+                case Faction.Sylvan:
+                    // Golden stag antlers framing an emerald elven leaf
+                    DrawCapsule(tex, new Vector2(32, 22), new Vector2(18, 38), 2.4f, GoldHighlight);
+                    DrawCapsule(tex, new Vector2(18, 38), new Vector2(16, 49), 2.0f, GoldHighlight);
+                    DrawCapsule(tex, new Vector2(22, 34), new Vector2(23, 46), 1.8f, GoldHighlight);
+                    DrawCapsule(tex, new Vector2(32, 22), new Vector2(46, 38), 2.4f, GoldHighlight);
+                    DrawCapsule(tex, new Vector2(46, 38), new Vector2(48, 49), 2.0f, GoldHighlight);
+                    DrawCapsule(tex, new Vector2(42, 34), new Vector2(41, 46), 1.8f, GoldHighlight);
+                    DrawTriangle(tex, new Vector2(32, 48), new Vector2(23, 28), new Vector2(41, 28), accent);
+                    DrawTriangle(tex, new Vector2(32, 16), new Vector2(41, 28), new Vector2(23, 28), new Color(0.18f, 0.62f, 0.34f, 1f));
+                    DrawCapsule(tex, new Vector2(32, 18), new Vector2(32, 42), 1.3f, IvoryLight);
+                    break;
+
+                case Faction.Dungeon:
+                    // Swept dark-elf obsidian dragon wings & glowing amethyst fang crystal
+                    DrawTriangle(tex, new Vector2(32, 28), new Vector2(12, 47), new Vector2(18, 22), new Color(0.14f, 0.13f, 0.20f, 1f));
+                    DrawTriangle(tex, new Vector2(32, 28), new Vector2(52, 47), new Vector2(46, 22), new Color(0.14f, 0.13f, 0.20f, 1f));
+                    DrawTriangle(tex, new Vector2(32, 50), new Vector2(22, 30), new Vector2(42, 30), accent);
+                    DrawTriangle(tex, new Vector2(32, 14), new Vector2(42, 30), new Vector2(22, 30), new Color(0.46f, 0.16f, 0.78f, 1f));
+                    DrawDisc(tex, new Vector2(32, 32), 4.2f, IvoryLight);
+                    break;
+
+                case Faction.Academy:
+                    // Golden astrolabe ring & glowing cyan arcane star
+                    DrawRing(tex, center, 15.5f, 2.6f, GoldHighlight);
+                    DrawTriangle(tex, new Vector2(32, 51), new Vector2(25, 32), new Vector2(39, 32), accent);
+                    DrawTriangle(tex, new Vector2(32, 13), new Vector2(39, 32), new Vector2(25, 32), accent);
+                    DrawTriangle(tex, new Vector2(13, 32), new Vector2(32, 25), new Vector2(32, 39), accent);
+                    DrawTriangle(tex, new Vector2(51, 32), new Vector2(32, 39), new Vector2(32, 25), accent);
+                    DrawDisc(tex, center, 5.2f, IvoryLight);
+                    break;
+
+                case Faction.Fortress:
+                    // Dwarven bronze warhammer & glowing magma anvil rune
+                    DrawBox(tex, new Rect(29, 15, 6, 30), BronzeDark);
+                    DrawBox(tex, new Rect(17, 36, 30, 13), new Color(0.74f, 0.78f, 0.84f, 1f));
+                    DrawBox(tex, new Rect(17, 36, 30, 3), GoldHighlight);
+                    DrawBox(tex, new Rect(17, 46, 30, 3), GoldHighlight);
+                    DrawBox(tex, new Rect(21, 16, 22, 6), new Color(0.44f, 0.46f, 0.52f, 1f));
+                    DrawDisc(tex, new Vector2(32, 42), 4.2f, new Color(1.00f, 0.52f, 0.12f, 1f));
+                    DrawDisc(tex, new Vector2(32, 42), 2.0f, GoldHighlight);
+                    break;
+
+                default:
+                    // Neutral crossed silver blades & bronze star
+                    DrawCapsule(tex, new Vector2(18, 18), new Vector2(46, 46), 2.8f, IvoryLight);
+                    DrawCapsule(tex, new Vector2(46, 18), new Vector2(18, 46), 2.8f, IvoryLight);
+                    DrawDisc(tex, center, 6.2f, GoldHighlight);
+                    break;
+            }
+
             return CreateClampedSprite(tex, Vector4.zero);
         }
 
@@ -2268,11 +2497,19 @@ namespace HommClone.UI
             ClearTex(tex);
 
             bool necro = faction == Faction.Necropolis;
-            Color bgBot = necro ? new Color(0.08f, 0.13f, 0.10f, 1f) : new Color(0.11f, 0.14f, 0.21f, 1f);
-            Color bgTop = necro ? new Color(0.16f, 0.25f, 0.19f, 1f) : new Color(0.20f, 0.25f, 0.36f, 1f);
-            Color primary = necro ? new Color(0.70f, 0.96f, 0.76f, 1f) : GoldHighlight;
-            Color secondary = necro ? new Color(0.86f, 0.88f, 0.82f, 1f) : IvoryLight;
-            Color accent = necro ? new Color(0.32f, 0.85f, 0.48f, 1f) : new Color(0.42f, 0.72f, 0.98f, 1f);
+            Color bgBot, bgTop, primary, secondary, accent;
+            if (faction == Faction.Haven || faction == Faction.Necropolis)
+            {
+                bgBot = necro ? new Color(0.08f, 0.13f, 0.10f, 1f) : new Color(0.11f, 0.14f, 0.21f, 1f);
+                bgTop = necro ? new Color(0.16f, 0.25f, 0.19f, 1f) : new Color(0.20f, 0.25f, 0.36f, 1f);
+                primary = necro ? new Color(0.70f, 0.96f, 0.76f, 1f) : GoldHighlight;
+                secondary = necro ? new Color(0.86f, 0.88f, 0.82f, 1f) : IvoryLight;
+                accent = necro ? new Color(0.32f, 0.85f, 0.48f, 1f) : new Color(0.42f, 0.72f, 0.98f, 1f);
+            }
+            else
+            {
+                ResolveFactionBuildingColors(faction, out bgBot, out bgTop, out secondary, out _, out accent, out primary);
+            }
             Color darkInk = new Color(0.06f, 0.05f, 0.04f, 1f);
 
             // Subtle radial/vertical vignette tile backing
@@ -2536,6 +2773,69 @@ namespace HommClone.UI
             return CreateClampedSprite(tex, new Vector4(8, 8, 8, 8));
         }
 
+        private static void ResolveFactionBuildingColors(Faction faction, out Color bgBot, out Color bgTop, out Color stone, out Color roof, out Color arcane, out Color glow)
+        {
+            switch (faction)
+            {
+                case Faction.Necropolis:
+                    bgBot  = new Color(0.09f, 0.12f, 0.11f, 1f);
+                    bgTop  = new Color(0.17f, 0.23f, 0.20f, 1f);
+                    stone  = new Color(0.62f, 0.66f, 0.64f, 1f);
+                    roof   = new Color(0.20f, 0.44f, 0.34f, 1f);
+                    arcane = new Color(0.32f, 0.86f, 0.52f, 1f);
+                    glow   = new Color(0.74f, 1.00f, 0.84f, 1f);
+                    break;
+                case Faction.Inferno:
+                    bgBot  = new Color(0.14f, 0.06f, 0.05f, 1f);
+                    bgTop  = new Color(0.28f, 0.11f, 0.08f, 1f);
+                    stone  = new Color(0.36f, 0.30f, 0.30f, 1f);
+                    roof   = new Color(0.84f, 0.26f, 0.08f, 1f);
+                    arcane = new Color(0.98f, 0.44f, 0.10f, 1f);
+                    glow   = new Color(1.00f, 0.86f, 0.44f, 1f);
+                    break;
+                case Faction.Sylvan:
+                    bgBot  = new Color(0.08f, 0.14f, 0.09f, 1f);
+                    bgTop  = new Color(0.16f, 0.28f, 0.16f, 1f);
+                    stone  = new Color(0.76f, 0.66f, 0.44f, 1f);
+                    roof   = new Color(0.18f, 0.56f, 0.28f, 1f);
+                    arcane = new Color(0.34f, 0.88f, 0.56f, 1f);
+                    glow   = new Color(0.96f, 0.94f, 0.66f, 1f);
+                    break;
+                case Faction.Dungeon:
+                    bgBot  = new Color(0.10f, 0.07f, 0.16f, 1f);
+                    bgTop  = new Color(0.20f, 0.12f, 0.32f, 1f);
+                    stone  = new Color(0.42f, 0.40f, 0.48f, 1f);
+                    roof   = new Color(0.56f, 0.22f, 0.84f, 1f);
+                    arcane = new Color(0.70f, 0.32f, 0.98f, 1f);
+                    glow   = new Color(0.92f, 0.72f, 1.00f, 1f);
+                    break;
+                case Faction.Academy:
+                    bgBot  = new Color(0.09f, 0.12f, 0.20f, 1f);
+                    bgTop  = new Color(0.18f, 0.24f, 0.38f, 1f);
+                    stone  = new Color(0.86f, 0.76f, 0.56f, 1f);
+                    roof   = new Color(0.16f, 0.40f, 0.82f, 1f);
+                    arcane = new Color(0.28f, 0.84f, 1.00f, 1f);
+                    glow   = new Color(0.82f, 0.98f, 1.00f, 1f);
+                    break;
+                case Faction.Fortress:
+                    bgBot  = new Color(0.11f, 0.12f, 0.16f, 1f);
+                    bgTop  = new Color(0.20f, 0.23f, 0.30f, 1f);
+                    stone  = new Color(0.60f, 0.62f, 0.66f, 1f);
+                    roof   = new Color(0.76f, 0.48f, 0.18f, 1f);
+                    arcane = new Color(0.98f, 0.56f, 0.16f, 1f);
+                    glow   = new Color(1.00f, 0.88f, 0.56f, 1f);
+                    break;
+                default:
+                    bgBot  = new Color(0.15f, 0.13f, 0.10f, 1f);
+                    bgTop  = new Color(0.27f, 0.22f, 0.16f, 1f);
+                    stone  = new Color(0.84f, 0.78f, 0.66f, 1f);
+                    roof   = new Color(0.64f, 0.24f, 0.16f, 1f);
+                    arcane = new Color(0.24f, 0.62f, 0.98f, 1f);
+                    glow   = new Color(0.74f, 0.94f, 1.00f, 1f);
+                    break;
+            }
+        }
+
         private static Sprite BuildSpecificBuildingIcon(TownBuildingDefinition building, Faction faction)
         {
             if (building.category == TownBuildingCategory.Dwelling)
@@ -2546,12 +2846,8 @@ namespace HommClone.UI
             var tex = new Texture2D(96, 96, TextureFormat.RGBA32, false);
             ClearTex(tex);
 
-            bool necro = faction == Faction.Necropolis;
-            Color bgBot = necro ? new Color(0.10f, 0.12f, 0.11f, 1f) : new Color(0.16f, 0.13f, 0.10f, 1f);
-            Color bgTop = necro ? new Color(0.18f, 0.22f, 0.19f, 1f) : new Color(0.28f, 0.22f, 0.16f, 1f);
-            Color stone = necro ? new Color(0.62f, 0.66f, 0.64f, 1f) : new Color(0.84f, 0.78f, 0.66f, 1f);
-            Color roof  = necro ? new Color(0.26f, 0.42f, 0.34f, 1f) : new Color(0.64f, 0.24f, 0.16f, 1f);
-            Color dark  = new Color(0.09f, 0.07f, 0.06f, 1f);
+            ResolveFactionBuildingColors(faction, out Color bgBot, out Color bgTop, out Color stone, out Color roof, out Color arcane, out Color glow);
+            Color dark = new Color(0.09f, 0.07f, 0.06f, 1f);
 
             for (int y = 0; y < 96; y++)
             {
@@ -2640,8 +2936,6 @@ namespace HommClone.UI
                 case TownBuildingType.MageGuild5:
                 {
                     int lvl = (building.buildingType - TownBuildingType.MageGuild1) + 1;
-                    Color arcane = necro ? new Color(0.56f, 0.28f, 0.88f, 1f) : new Color(0.24f, 0.62f, 0.98f, 1f);
-                    Color glow   = necro ? new Color(0.84f, 0.62f, 1.00f, 1f) : new Color(0.70f, 0.94f, 1.00f, 1f);
                     float towerH = 26f + lvl * 8f;
                     DrawBox(tex, new Rect(34, 12, 28, towerH), stone);
                     DrawDisc(tex, new Vector2(48, 12 + towerH + 10f), 14f + lvl * 1.2f, arcane);
@@ -2701,12 +2995,64 @@ namespace HommClone.UI
                     break;
 
                 case TownBuildingType.FactionSpecial1:
-                    // Necromancy Amplifier: glowing emerald skull obelisk
-                    DrawTriangle(tex, new Vector2(48, 88), new Vector2(24, 16), new Vector2(72, 16), new Color(0.24f, 0.30f, 0.28f, 1f));
-                    DrawRing(tex, new Vector2(48, 52), 26f, 3.2f, new Color(0.35f, 0.92f, 0.54f, 0.85f));
-                    DrawDisc(tex, new Vector2(48, 52), 14f, IvoryLight);
-                    DrawDisc(tex, new Vector2(43, 53), 3.5f, new Color(0.22f, 0.96f, 0.45f, 1f));
-                    DrawDisc(tex, new Vector2(53, 53), 3.5f, new Color(0.22f, 0.96f, 0.45f, 1f));
+                    if (faction == Faction.Necropolis)
+                    {
+                        // Necromancy Amplifier: glowing emerald skull obelisk
+                        DrawTriangle(tex, new Vector2(48, 88), new Vector2(24, 16), new Vector2(72, 16), new Color(0.24f, 0.30f, 0.28f, 1f));
+                        DrawRing(tex, new Vector2(48, 52), 26f, 3.2f, arcane);
+                        DrawDisc(tex, new Vector2(48, 52), 14f, IvoryLight);
+                        DrawDisc(tex, new Vector2(43, 53), 3.5f, arcane);
+                        DrawDisc(tex, new Vector2(53, 53), 3.5f, arcane);
+                    }
+                    else if (faction == Faction.Inferno)
+                    {
+                        // Infernal Loom: blazing horned rift portal
+                        DrawRing(tex, new Vector2(48, 48), 28f, 6f, roof);
+                        DrawDisc(tex, new Vector2(48, 48), 20f, new Color(0.95f, 0.38f, 0.08f, 0.9f));
+                        DrawDisc(tex, new Vector2(48, 48), 11f, GoldHighlight);
+                        DrawCapsule(tex, new Vector2(24, 64), new Vector2(14, 84), 4.2f, stone);
+                        DrawCapsule(tex, new Vector2(72, 64), new Vector2(82, 84), 4.2f, stone);
+                    }
+                    else if (faction == Faction.Sylvan)
+                    {
+                        // Mystic Pond: luminous emerald grove basin
+                        DrawDisc(tex, new Vector2(48, 36), 28f, stone);
+                        DrawDisc(tex, new Vector2(48, 36), 22f, arcane);
+                        DrawDisc(tex, new Vector2(48, 38), 12f, glow);
+                        DrawTriangle(tex, new Vector2(48, 84), new Vector2(34, 52), new Vector2(62, 52), roof);
+                    }
+                    else if (faction == Faction.Dungeon)
+                    {
+                        // Altar of Elements: glowing amethyst prism monolith
+                        DrawBox(tex, new Rect(18, 16, 60, 14), stone);
+                        DrawTriangle(tex, new Vector2(48, 86), new Vector2(26, 46), new Vector2(70, 46), arcane);
+                        DrawTriangle(tex, new Vector2(48, 22), new Vector2(70, 46), new Vector2(26, 46), roof);
+                        DrawDisc(tex, new Vector2(48, 48), 8f, glow);
+                    }
+                    else if (faction == Faction.Academy)
+                    {
+                        // Artifact Merchant: gilded arcane relic ring & sapphire gem
+                        DrawRing(tex, new Vector2(48, 46), 24f, 6.5f, GoldHighlight);
+                        DrawTriangle(tex, new Vector2(48, 84), new Vector2(34, 62), new Vector2(62, 62), arcane);
+                        DrawDisc(tex, new Vector2(48, 66), 7f, glow);
+                    }
+                    else if (faction == Faction.Fortress)
+                    {
+                        // Runic Shrine: forged rune anvil & blazing crest
+                        DrawBox(tex, new Rect(22, 16, 52, 14), stone);
+                        DrawBox(tex, new Rect(30, 30, 36, 36), new Color(0.28f, 0.30f, 0.34f, 1f));
+                        DrawRing(tex, new Vector2(48, 48), 18f, 3.6f, arcane);
+                        DrawTriangle(tex, new Vector2(48, 72), new Vector2(36, 42), new Vector2(60, 42), GoldHighlight);
+                    }
+                    else
+                    {
+                        // Haven Training Grounds: radiant crossed swords & knight shield
+                        DrawCapsule(tex, new Vector2(18, 18), new Vector2(78, 78), 4.5f, IvoryLight);
+                        DrawCapsule(tex, new Vector2(78, 18), new Vector2(18, 78), 4.5f, IvoryLight);
+                        DrawBox(tex, new Rect(32, 30, 32, 26), GoldHighlight);
+                        DrawTriangle(tex, new Vector2(32, 30), new Vector2(64, 30), new Vector2(48, 14), GoldHighlight);
+                        DrawBox(tex, new Rect(36, 33, 24, 20), new Color(0.18f, 0.36f, 0.72f, 1f));
+                    }
                     break;
 
                 default:
@@ -3298,15 +3644,80 @@ namespace HommClone.UI
             const int s = 128;
             var tex = new Texture2D(s, s, TextureFormat.RGBA32, false);
 
-            bool isNecro = faction == Faction.Necropolis;
-            Color skyTop    = isNecro ? new Color(0.09f, 0.13f, 0.14f, 1f) : new Color(0.18f, 0.28f, 0.44f, 1f);
-            Color skyBottom = isNecro ? new Color(0.16f, 0.25f, 0.22f, 1f) : new Color(0.55f, 0.45f, 0.30f, 1f);
-            Color groundCol = isNecro ? new Color(0.13f, 0.14f, 0.12f, 1f) : new Color(0.19f, 0.30f, 0.13f, 1f);
-            Color wallLight = isNecro ? new Color(0.32f, 0.36f, 0.38f, 1f) : new Color(0.76f, 0.72f, 0.64f, 1f);
-            Color wallMid   = isNecro ? new Color(0.22f, 0.25f, 0.27f, 1f) : new Color(0.58f, 0.54f, 0.47f, 1f);
-            Color wallDark  = isNecro ? new Color(0.12f, 0.14f, 0.16f, 1f) : new Color(0.36f, 0.32f, 0.27f, 1f);
-            Color roofCol   = isNecro ? new Color(0.14f, 0.42f, 0.36f, 1f) : new Color(0.18f, 0.36f, 0.68f, 1f);
-            Color glowCol   = isNecro ? new Color(0.38f, 0.92f, 0.70f, 1f) : GoldHighlight;
+            Color skyTop, skyBottom, groundCol, wallLight, wallMid, wallDark, roofCol, glowCol;
+            switch (faction)
+            {
+                case Faction.Necropolis:
+                    skyTop    = new Color(0.08f, 0.13f, 0.14f, 1f);
+                    skyBottom = new Color(0.16f, 0.26f, 0.22f, 1f);
+                    groundCol = new Color(0.13f, 0.14f, 0.12f, 1f);
+                    wallLight = new Color(0.34f, 0.38f, 0.40f, 1f);
+                    wallMid   = new Color(0.22f, 0.25f, 0.27f, 1f);
+                    wallDark  = new Color(0.11f, 0.13f, 0.15f, 1f);
+                    roofCol   = new Color(0.14f, 0.44f, 0.36f, 1f);
+                    glowCol   = new Color(0.38f, 0.94f, 0.68f, 1f);
+                    break;
+                case Faction.Inferno:
+                    skyTop    = new Color(0.20f, 0.06f, 0.05f, 1f);
+                    skyBottom = new Color(0.62f, 0.22f, 0.08f, 1f);
+                    groundCol = new Color(0.14f, 0.09f, 0.08f, 1f);
+                    wallLight = new Color(0.30f, 0.22f, 0.22f, 1f);
+                    wallMid   = new Color(0.18f, 0.14f, 0.14f, 1f);
+                    wallDark  = new Color(0.09f, 0.07f, 0.08f, 1f);
+                    roofCol   = new Color(0.76f, 0.24f, 0.08f, 1f);
+                    glowCol   = new Color(1.00f, 0.56f, 0.12f, 1f);
+                    break;
+                case Faction.Sylvan:
+                    skyTop    = new Color(0.10f, 0.24f, 0.18f, 1f);
+                    skyBottom = new Color(0.32f, 0.56f, 0.34f, 1f);
+                    groundCol = new Color(0.14f, 0.30f, 0.13f, 1f);
+                    wallLight = new Color(0.74f, 0.64f, 0.40f, 1f);
+                    wallMid   = new Color(0.50f, 0.40f, 0.24f, 1f);
+                    wallDark  = new Color(0.26f, 0.20f, 0.12f, 1f);
+                    roofCol   = new Color(0.14f, 0.54f, 0.26f, 1f);
+                    glowCol   = new Color(0.94f, 0.90f, 0.52f, 1f);
+                    break;
+                case Faction.Dungeon:
+                    skyTop    = new Color(0.08f, 0.05f, 0.16f, 1f);
+                    skyBottom = new Color(0.28f, 0.14f, 0.44f, 1f);
+                    groundCol = new Color(0.12f, 0.10f, 0.16f, 1f);
+                    wallLight = new Color(0.34f, 0.32f, 0.42f, 1f);
+                    wallMid   = new Color(0.20f, 0.19f, 0.26f, 1f);
+                    wallDark  = new Color(0.10f, 0.09f, 0.14f, 1f);
+                    roofCol   = new Color(0.54f, 0.20f, 0.82f, 1f);
+                    glowCol   = new Color(0.76f, 0.42f, 1.00f, 1f);
+                    break;
+                case Faction.Academy:
+                    skyTop    = new Color(0.12f, 0.18f, 0.38f, 1f);
+                    skyBottom = new Color(0.68f, 0.54f, 0.32f, 1f);
+                    groundCol = new Color(0.54f, 0.44f, 0.28f, 1f);
+                    wallLight = new Color(0.88f, 0.78f, 0.58f, 1f);
+                    wallMid   = new Color(0.70f, 0.60f, 0.42f, 1f);
+                    wallDark  = new Color(0.38f, 0.32f, 0.24f, 1f);
+                    roofCol   = new Color(0.14f, 0.38f, 0.80f, 1f);
+                    glowCol   = new Color(0.34f, 0.88f, 1.00f, 1f);
+                    break;
+                case Faction.Fortress:
+                    skyTop    = new Color(0.14f, 0.20f, 0.32f, 1f);
+                    skyBottom = new Color(0.42f, 0.46f, 0.54f, 1f);
+                    groundCol = new Color(0.28f, 0.30f, 0.34f, 1f);
+                    wallLight = new Color(0.58f, 0.60f, 0.64f, 1f);
+                    wallMid   = new Color(0.40f, 0.42f, 0.46f, 1f);
+                    wallDark  = new Color(0.20f, 0.21f, 0.24f, 1f);
+                    roofCol   = new Color(0.74f, 0.48f, 0.18f, 1f);
+                    glowCol   = new Color(1.00f, 0.56f, 0.14f, 1f);
+                    break;
+                default:
+                    skyTop    = new Color(0.18f, 0.28f, 0.44f, 1f);
+                    skyBottom = new Color(0.55f, 0.45f, 0.30f, 1f);
+                    groundCol = new Color(0.19f, 0.30f, 0.13f, 1f);
+                    wallLight = new Color(0.76f, 0.72f, 0.64f, 1f);
+                    wallMid   = new Color(0.58f, 0.54f, 0.47f, 1f);
+                    wallDark  = new Color(0.36f, 0.32f, 0.27f, 1f);
+                    roofCol   = new Color(0.18f, 0.36f, 0.68f, 1f);
+                    glowCol   = GoldHighlight;
+                    break;
+            }
 
             // Gradient sky + grounded hillside backdrop
             Color32[] bg = new Color32[s * s];
@@ -3324,11 +3735,18 @@ namespace HommClone.UI
             DrawDisc(tex, new Vector2(64f, 84f), 26f, new Color(glowCol.r, glowCol.g, glowCol.b, 0.22f));
             DrawDisc(tex, new Vector2(64f, 84f), 14f, new Color(glowCol.r, glowCol.g, glowCol.b, 0.36f));
 
-            // Rear central keep + spire
+            // Rear central keep + spire/dome
             DrawBox(tex, new Rect(46, 26, 36, 56), wallLight);
             DrawBox(tex, new Rect(64, 26, 18, 56), wallMid);
-            DrawTriangle(tex, new Vector2(64, 114), new Vector2(44, 82), new Vector2(84, 82), roofCol);
-            DrawCapsule(tex, new Vector2(64, 110), new Vector2(64, 121), 1.6f, glowCol);
+            if (faction == Faction.Academy || faction == Faction.Sylvan)
+            {
+                DrawDisc(tex, new Vector2(64, 84), 22f, roofCol);
+            }
+            else
+            {
+                DrawTriangle(tex, new Vector2(64, 114), new Vector2(44, 82), new Vector2(84, 82), roofCol);
+            }
+            DrawCapsule(tex, new Vector2(64, 108), new Vector2(64, 121), 1.6f, glowCol);
 
             // Flanking left & right fortress towers
             DrawBox(tex, new Rect(20, 24, 22, 46), wallLight);
@@ -3353,6 +3771,212 @@ namespace HommClone.UI
             DrawBox(tex, new Rect(60, 56, 8, 12), glowCol);
             DrawBox(tex, new Rect(28, 50, 6, 9), glowCol);
             DrawBox(tex, new Rect(94, 50, 6, 9), glowCol);
+
+            return CreateClampedSprite(tex, Vector4.zero);
+        }
+
+        private static Sprite BuildTownBackdropFallbackSprite(Faction faction)
+        {
+            const int w = 512;
+            const int h = 256;
+            var tex = new Texture2D(w, h, TextureFormat.RGBA32, false);
+
+            Color skyZenith, skyMid, skyHorizon, farMount, nearHill, groundBot, sunCol, citadelCol, windowGlow;
+            switch (faction)
+            {
+                case Faction.Necropolis:
+                    skyZenith  = new Color(0.05f, 0.08f, 0.09f, 1f);
+                    skyMid     = new Color(0.10f, 0.17f, 0.16f, 1f);
+                    skyHorizon = new Color(0.18f, 0.30f, 0.25f, 1f);
+                    farMount   = new Color(0.09f, 0.13f, 0.13f, 1f);
+                    nearHill   = new Color(0.06f, 0.09f, 0.09f, 1f);
+                    groundBot  = new Color(0.04f, 0.05f, 0.05f, 1f);
+                    sunCol     = new Color(0.56f, 0.94f, 0.72f, 1f);
+                    citadelCol = new Color(0.07f, 0.10f, 0.11f, 1f);
+                    windowGlow = new Color(0.36f, 0.98f, 0.62f, 1f);
+                    break;
+                case Faction.Inferno:
+                    skyZenith  = new Color(0.11f, 0.03f, 0.03f, 1f);
+                    skyMid     = new Color(0.32f, 0.09f, 0.05f, 1f);
+                    skyHorizon = new Color(0.76f, 0.28f, 0.08f, 1f);
+                    farMount   = new Color(0.16f, 0.07f, 0.06f, 1f);
+                    nearHill   = new Color(0.10f, 0.05f, 0.05f, 1f);
+                    groundBot  = new Color(0.06f, 0.03f, 0.03f, 1f);
+                    sunCol     = new Color(1.00f, 0.54f, 0.14f, 1f);
+                    citadelCol = new Color(0.08f, 0.05f, 0.06f, 1f);
+                    windowGlow = new Color(1.00f, 0.58f, 0.12f, 1f);
+                    break;
+                case Faction.Sylvan:
+                    skyZenith  = new Color(0.07f, 0.17f, 0.15f, 1f);
+                    skyMid     = new Color(0.14f, 0.30f, 0.22f, 1f);
+                    skyHorizon = new Color(0.42f, 0.58f, 0.34f, 1f);
+                    farMount   = new Color(0.09f, 0.22f, 0.13f, 1f);
+                    nearHill   = new Color(0.06f, 0.15f, 0.08f, 1f);
+                    groundBot  = new Color(0.04f, 0.09f, 0.05f, 1f);
+                    sunCol     = new Color(0.96f, 0.92f, 0.62f, 1f);
+                    citadelCol = new Color(0.08f, 0.14f, 0.09f, 1f);
+                    windowGlow = new Color(0.98f, 0.94f, 0.66f, 1f);
+                    break;
+                case Faction.Dungeon:
+                    skyZenith  = new Color(0.04f, 0.03f, 0.09f, 1f);
+                    skyMid     = new Color(0.12f, 0.07f, 0.22f, 1f);
+                    skyHorizon = new Color(0.32f, 0.16f, 0.48f, 1f);
+                    farMount   = new Color(0.10f, 0.07f, 0.16f, 1f);
+                    nearHill   = new Color(0.06f, 0.05f, 0.11f, 1f);
+                    groundBot  = new Color(0.04f, 0.03f, 0.07f, 1f);
+                    sunCol     = new Color(0.76f, 0.42f, 1.00f, 1f);
+                    citadelCol = new Color(0.06f, 0.05f, 0.10f, 1f);
+                    windowGlow = new Color(0.76f, 0.38f, 1.00f, 1f);
+                    break;
+                case Faction.Academy:
+                    skyZenith  = new Color(0.08f, 0.13f, 0.28f, 1f);
+                    skyMid     = new Color(0.24f, 0.28f, 0.46f, 1f);
+                    skyHorizon = new Color(0.74f, 0.56f, 0.32f, 1f);
+                    farMount   = new Color(0.34f, 0.28f, 0.20f, 1f);
+                    nearHill   = new Color(0.22f, 0.18f, 0.13f, 1f);
+                    groundBot  = new Color(0.12f, 0.10f, 0.08f, 1f);
+                    sunCol     = new Color(0.46f, 0.90f, 1.00f, 1f);
+                    citadelCol = new Color(0.18f, 0.16f, 0.15f, 1f);
+                    windowGlow = new Color(0.36f, 0.92f, 1.00f, 1f);
+                    break;
+                case Faction.Fortress:
+                    skyZenith  = new Color(0.08f, 0.12f, 0.20f, 1f);
+                    skyMid     = new Color(0.18f, 0.24f, 0.34f, 1f);
+                    skyHorizon = new Color(0.48f, 0.44f, 0.42f, 1f);
+                    farMount   = new Color(0.19f, 0.22f, 0.28f, 1f);
+                    nearHill   = new Color(0.12f, 0.13f, 0.16f, 1f);
+                    groundBot  = new Color(0.07f, 0.07f, 0.09f, 1f);
+                    sunCol     = new Color(1.00f, 0.58f, 0.22f, 1f);
+                    citadelCol = new Color(0.10f, 0.11f, 0.14f, 1f);
+                    windowGlow = new Color(1.00f, 0.52f, 0.12f, 1f);
+                    break;
+                default: // Haven
+                    skyZenith  = new Color(0.11f, 0.19f, 0.34f, 1f);
+                    skyMid     = new Color(0.28f, 0.34f, 0.46f, 1f);
+                    skyHorizon = new Color(0.72f, 0.56f, 0.34f, 1f);
+                    farMount   = new Color(0.17f, 0.22f, 0.24f, 1f);
+                    nearHill   = new Color(0.11f, 0.17f, 0.11f, 1f);
+                    groundBot  = new Color(0.06f, 0.09f, 0.06f, 1f);
+                    sunCol     = new Color(1.00f, 0.84f, 0.46f, 1f);
+                    citadelCol = new Color(0.12f, 0.13f, 0.14f, 1f);
+                    windowGlow = new Color(1.00f, 0.84f, 0.44f, 1f);
+                    break;
+            }
+
+            Color32[] px = new Color32[w * h];
+            float seedOff = ((int)faction + 1) * 1.73f;
+            float sunX = w * 0.50f;
+            float sunY = h * 0.56f;
+
+            for (int y = 0; y < h; y++)
+            {
+                float ny = y / (float)(h - 1);
+                int row = y * w;
+                for (int x = 0; x < w; x++)
+                {
+                    float nx = x / (float)(w - 1);
+
+                    // 3-stop atmospheric sky gradient
+                    Color col = ny < 0.48f
+                        ? Color.Lerp(skyHorizon, skyMid, Mathf.Clamp01((ny - 0.18f) / 0.30f))
+                        : Color.Lerp(skyMid, skyZenith, Mathf.Clamp01((ny - 0.48f) / 0.52f));
+
+                    // Soft horizon celestial / volcanic glow behind citadel
+                    float dx = (x - sunX) / (w * 0.36f);
+                    float dy = (y - sunY) / (h * 0.42f);
+                    float glow = Mathf.Clamp01(1f - Mathf.Sqrt(dx * dx + dy * dy));
+                    col = Color.Lerp(col, sunCol, glow * glow * 0.42f);
+
+                    // Subtle cloud / mist bands
+                    float band = Mathf.Sin(nx * 14f + seedOff + ny * 9f) * Mathf.Cos(nx * 6f - seedOff);
+                    if (ny > 0.36f && band > 0.35f)
+                    {
+                        col = Color.Lerp(col, skyHorizon, (band - 0.35f) * 0.16f);
+                    }
+
+                    // Far mountain ridge silhouette
+                    float farH = 0.34f
+                        + Mathf.Sin(nx * 7.2f + seedOff) * 0.08f
+                        + Mathf.Sin(nx * 19.5f - seedOff * 1.7f) * 0.035f
+                        + Mathf.Abs(Mathf.Sin(nx * 11.3f + seedOff * 0.5f)) * (faction == Faction.Fortress || faction == Faction.Inferno ? 0.09f : 0.03f);
+                    if (ny < farH)
+                    {
+                        col = Color.Lerp(farMount, skyHorizon, Mathf.Clamp01((farH - ny) * 0.8f) * 0.15f);
+                        if (faction == Faction.Fortress && (farH - ny) < 0.022f && farH > 0.42f)
+                        {
+                            col = Color.Lerp(col, new Color(0.84f, 0.88f, 0.94f, 1f), 0.65f); // Snow-dusted peaks
+                        }
+                    }
+
+                    // Near rolling hills / canyon foreground
+                    float nearH = 0.25f
+                        + Mathf.Sin(nx * 5.0f - seedOff * 0.9f) * 0.045f
+                        + Mathf.Sin(nx * 13.0f + seedOff * 2.1f) * 0.018f;
+                    if (ny < nearH)
+                    {
+                        float gt = Mathf.Clamp01(ny / Mathf.Max(0.01f, nearH));
+                        col = Color.Lerp(groundBot, nearHill, gt);
+                    }
+
+                    // Dark edge vignette so HUD header, bottom wheel & panels read with maximum contrast
+                    float vx = (nx - 0.5f) * 2f;
+                    float vy = (ny - 0.5f) * 2f;
+                    float vig = Mathf.Clamp01(1f - (vx * vx * 0.34f + vy * vy * 0.42f));
+                    col *= Mathf.Lerp(0.46f, 1.0f, vig);
+                    col.a = 1f;
+
+                    px[row + x] = col;
+                }
+            }
+            tex.SetPixels32(px);
+
+            // Distant centered faction citadel skyline silhouette with warm glowing windows
+            DrawBox(tex, new Rect(184, 58, 144, 34), citadelCol);
+            DrawBox(tex, new Rect(222, 62, 68, 66), citadelCol);
+            DrawBox(tex, new Rect(168, 56, 26, 58), citadelCol);
+            DrawBox(tex, new Rect(318, 56, 26, 58), citadelCol);
+
+            if (faction == Faction.Academy)
+            {
+                DrawDisc(tex, new Vector2(256, 128), 32f, citadelCol);
+                DrawDisc(tex, new Vector2(181, 114), 14f, citadelCol);
+                DrawDisc(tex, new Vector2(331, 114), 14f, citadelCol);
+                DrawRing(tex, new Vector2(256, 166), 16f, 2.2f, windowGlow);
+            }
+            else if (faction == Faction.Sylvan)
+            {
+                DrawDisc(tex, new Vector2(256, 136), 44f, citadelCol);
+                DrawDisc(tex, new Vector2(214, 124), 26f, citadelCol);
+                DrawDisc(tex, new Vector2(298, 124), 26f, citadelCol);
+            }
+            else if (faction == Faction.Inferno)
+            {
+                DrawTriangle(tex, new Vector2(256, 186), new Vector2(226, 124), new Vector2(286, 124), citadelCol);
+                DrawCapsule(tex, new Vector2(224, 122), new Vector2(204, 168), 5f, citadelCol);
+                DrawCapsule(tex, new Vector2(288, 122), new Vector2(308, 168), 5f, citadelCol);
+                DrawBox(tex, new Rect(200, 42, 112, 5), windowGlow); // Glowing lava river along base
+            }
+            else if (faction == Faction.Dungeon)
+            {
+                DrawTriangle(tex, new Vector2(256, 188), new Vector2(232, 122), new Vector2(280, 122), citadelCol);
+                DrawTriangle(tex, new Vector2(181, 164), new Vector2(164, 112), new Vector2(198, 112), citadelCol);
+                DrawTriangle(tex, new Vector2(331, 164), new Vector2(314, 112), new Vector2(348, 112), citadelCol);
+                DrawTriangle(tex, new Vector2(126, 112), new Vector2(114, 58), new Vector2(138, 58), windowGlow * 0.72f);
+                DrawTriangle(tex, new Vector2(386, 112), new Vector2(374, 58), new Vector2(398, 58), windowGlow * 0.72f);
+            }
+            else
+            {
+                DrawTriangle(tex, new Vector2(256, 184), new Vector2(224, 126), new Vector2(288, 126), citadelCol);
+                DrawTriangle(tex, new Vector2(181, 152), new Vector2(166, 114), new Vector2(196, 114), citadelCol);
+                DrawTriangle(tex, new Vector2(331, 152), new Vector2(316, 114), new Vector2(346, 114), citadelCol);
+            }
+
+            // Warm citadel window lights
+            DrawBox(tex, new Rect(252, 92, 8, 16), windowGlow);
+            DrawBox(tex, new Rect(234, 86, 6, 12), windowGlow);
+            DrawBox(tex, new Rect(272, 86, 6, 12), windowGlow);
+            DrawBox(tex, new Rect(178, 80, 5, 10), windowGlow);
+            DrawBox(tex, new Rect(329, 80, 5, 10), windowGlow);
 
             return CreateClampedSprite(tex, Vector4.zero);
         }

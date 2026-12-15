@@ -25,6 +25,7 @@ namespace HommClone.World
         private static readonly Color SafeColor = new Color(0.15f, 0.75f, 1.00f, 0.58f);
         private static readonly Color CombatColor = new Color(1.00f, 0.20f, 0.20f, 0.64f);
         private static readonly Color OutOfRangeColor = new Color(0.45f, 0.48f, 0.55f, 0.54f);
+        private static readonly Color InteractGoldColor = new Color(1.00f, 0.82f, 0.22f, 0.72f);
 
         public static WorldPathPreviewVisual GetOrCreate(Transform parent = null)
         {
@@ -77,7 +78,20 @@ namespace HommClone.World
 
         public void ShowPath(WorldGridManager grid, List<Vector2Int> path, List<PathTileState> states)
         {
-            if (grid == null || path == null || states == null || path.Count <= 1)
+            ShowPath(grid, path, states, null, false, true);
+        }
+
+        public void ShowPath(
+            WorldGridManager grid,
+            List<Vector2Int> path,
+            List<PathTileState> states,
+            Vector2Int? interactionTarget,
+            bool interactionIsCombat,
+            bool interactionInRange)
+        {
+            bool hasSteps = path != null && states != null && path.Count > 1;
+            bool hasInteractMarker = interactionTarget.HasValue && grid != null && grid.IsValidGridPosition(interactionTarget.Value);
+            if (grid == null || (!hasSteps && !hasInteractMarker))
             {
                 Clear();
                 return;
@@ -88,8 +102,9 @@ namespace HommClone.World
 
             Material mat = MaterialUtils.GetPathHighlightMaterial();
             float tileSize = grid.TileSize;
-            int stepCount = Mathf.Min(path.Count - 1, states.Count);
-            EnsurePoolCapacity(stepCount, mat);
+            int stepCount = hasSteps ? Mathf.Min(path.Count - 1, states.Count) : 0;
+            int totalMarkers = stepCount + (hasInteractMarker ? 1 : 0);
+            EnsurePoolCapacity(totalMarkers, mat);
 
             for (int i = 0; i < stepCount; i++)
             {
@@ -102,7 +117,7 @@ namespace HommClone.World
 
                 Transform t = mr.transform;
                 t.position = worldPos;
-                float sizeFactor = (i == stepCount - 1) ? 0.78f : 0.64f;
+                float sizeFactor = (i == stepCount - 1 && !hasInteractMarker) ? 0.78f : 0.64f;
                 float s = tileSize * sizeFactor;
                 t.localScale = new Vector3(s, s, 1f);
 
@@ -114,7 +129,31 @@ namespace HommClone.World
                 mr.enabled = true;
             }
 
-            for (int i = stepCount; i < _activeCount; i++)
+            if (hasInteractMarker)
+            {
+                MeshRenderer mr = _pool[stepCount];
+                if (mr != null)
+                {
+                    Vector3 worldPos = grid.GridToWorldPosition(interactionTarget.Value);
+                    worldPos.y = MarkerWorldY + 0.004f;
+
+                    Transform t = mr.transform;
+                    t.position = worldPos;
+                    float s = tileSize * 0.84f;
+                    t.localScale = new Vector3(s, s, 1f);
+
+                    Color c = !interactionInRange
+                        ? OutOfRangeColor
+                        : (interactionIsCombat ? CombatColor : InteractGoldColor);
+                    _sharedPropBlock.Clear();
+                    _sharedPropBlock.SetColor(BaseColorId, c);
+                    _sharedPropBlock.SetColor(ColorId, c);
+                    mr.SetPropertyBlock(_sharedPropBlock);
+                    mr.enabled = true;
+                }
+            }
+
+            for (int i = totalMarkers; i < _activeCount; i++)
             {
                 if (i < _pool.Count && _pool[i] != null)
                 {
@@ -122,7 +161,7 @@ namespace HommClone.World
                 }
             }
 
-            _activeCount = stepCount;
+            _activeCount = totalMarkers;
         }
 
         public void Clear()

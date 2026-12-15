@@ -224,20 +224,27 @@ namespace HommClone.World
                 bannerObj.transform.SetParent(transform, false);
                 bannerObj.transform.localPosition = new Vector3(0f, labelLocalY, 0f);
                 text = bannerObj.AddComponent<TMPro.TextMeshPro>();
-                text.fontSize = 2.0f;
+                text.fontSize = 2.6f;
                 text.alignment = TMPro.TextAlignmentOptions.Center;
-                text.color = Color.white;
+                text.color = new Color(1.00f, 0.94f, 0.78f, 1f);
             }
             else
             {
                 bannerTrans.localPosition = new Vector3(0f, labelLocalY, 0f);
-                text = bannerTrans.GetComponent<TMPro.TextMeshPro>();
+                bannerTrans.TryGetComponent<TMPro.TextMeshPro>(out text);
             }
 
             if (text != null)
             {
-                string mName = creatureData != null ? creatureData.CreatureName : "Enemy Stack";
-                text.text = $"<b><color=#FFAA44>{count}x {mName}</color></b>";
+                text.fontSize = 2.6f;
+                text.alignment = TMPro.TextAlignmentOptions.Center;
+                text.textWrappingMode = TMPro.TextWrappingModes.NoWrap;
+                text.overflowMode = TMPro.TextOverflowModes.Overflow;
+                text.color = new Color(1.00f, 0.94f, 0.78f, 1f);
+                // Display creature name only over World Map monster stacks (troop count/band stays on right-click card)
+                string mName = creatureData != null ? creatureData.CreatureName : "Neutral Guard";
+                text.text = $"<b>{mName}</b>";
+                WorldPropVisuals.ApplyHighContrastWorldLabelStyle(text, outlineWidth: 0.32f);
             }
         }
     }

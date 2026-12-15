@@ -52,7 +52,7 @@ namespace HommClone.UI
         private const float DragReturnDelay = 1.5f;
         private const float DragReturnSharpness = 2.0f;
 
-        private static readonly Color BackdropColor = new Color(0.055f, 0.065f, 0.095f, 1f);
+        private static readonly Color BackdropColor = new Color(0.052f, 0.024f, 0.026f, 1f);
 
         private bool _initialized;
         private float _time;
@@ -62,6 +62,8 @@ namespace HommClone.UI
         private GameObject _hero;
         private Animator _heroAnimator;
         private Light _keyLight;
+        private Light _infernoMagmaLight;
+        private Light _infernoSpireLight;
         private float _scale = 1f;
         private float _heroHeight = CanonicalHeroHeight;
 
@@ -148,6 +150,7 @@ namespace HommClone.UI
                 BuildLightRig();
                 ApplyAtmosphere();
                 BuildEmbers();
+                BuildVolcanicAshWisps();
                 SetupAnimationGraph();
                 ApplyUiBackdropOverrides();
 
@@ -173,6 +176,24 @@ namespace HommClone.UI
             UpdateDrag(dt);
             ApplyHeroRotation();
             UpdateAnimationCycle(dt);
+            UpdateInfernoAtmosphere();
+        }
+
+        private void UpdateInfernoAtmosphere()
+        {
+            // Smooth multi-harmonic hellfire pulse for the Inferno citadel's magma underglow lights
+            float slowWave = Mathf.Sin(_time * 1.85f) * 0.5f + 0.5f;
+            float flickerWave = Mathf.Sin(_time * 4.30f + 1.1f) * 0.5f + 0.5f;
+            float pulse = slowWave * 0.72f + flickerWave * 0.28f;
+
+            if (_infernoMagmaLight != null)
+            {
+                _infernoMagmaLight.intensity = Mathf.Lerp(4.2f, 6.4f, pulse);
+            }
+            if (_infernoSpireLight != null)
+            {
+                _infernoSpireLight.intensity = Mathf.Lerp(2.1f, 3.3f, 1f - slowWave * 0.5f + flickerWave * 0.35f);
+            }
         }
 
         private void LateUpdate()
@@ -458,50 +479,56 @@ namespace HommClone.UI
             townAnchor.transform.localRotation = Quaternion.Euler(0f, -10f, 0f);
             townAnchor.transform.localScale = new Vector3(2.0f, 2.0f, 2.0f);
 
-            // Reuse the world-map Haven Citadel builder; do NOT register its cached meshes/materials in _runtimeAssets
+            // Spawn the Inferno citadel at normalized plinth scale; do NOT register shared WorldPropVisuals assets in _runtimeAssets
             GameObject flagBannerObj;
-            WorldPropVisuals.BuildTownVisual(townAnchor.transform, Faction.Haven, out flagBannerObj, groundLocalY: 0f);
+            WorldPropVisuals.BuildTownVisual(townAnchor.transform, Faction.Inferno, out flagBannerObj, groundLocalY: 0f);
             if (flagBannerObj != null)
             {
                 Renderer flagRenderer = flagBannerObj.GetComponentInChildren<Renderer>();
                 if (flagRenderer != null)
                 {
-                    WorldPropVisuals.ApplyOwnerFlagColor(flagRenderer, 1);
+                    WorldPropVisuals.ApplyOwnerFlagColor(flagRenderer, 2); // Menacing Inferno crimson war banner
                 }
             }
 
-            // Warm emissive windows on the keep/gatehouse facade (diorama-owned mesh & material tracked in _runtimeAssets)
-            Mesh winMesh = BuildFrontQuadMesh("Diorama_TownWindow_Mesh");
+            // Fiery molten gatehouse glow aligned with BuildInfernoCitadel's -Z gate opening
+            Mesh winMesh = BuildFrontQuadMesh("Diorama_InfernoGateGlow_Mesh");
             _runtimeAssets.Add(winMesh);
 
-            Material winMat = CreateLitMaterial(null, new Color(1.0f, 0.84f, 0.48f, 1f), 0.2f, 0f, null, Vector2.one);
-            if (winMat != null)
+            Material lavaGlowMat = CreateLitMaterial(null, new Color(1.0f, 0.26f, 0.06f, 1f), 0.15f, 0f, null, Vector2.one);
+            if (lavaGlowMat != null)
             {
-                winMat.name = "Diorama_TownWindowEmissive_Runtime";
-                Color glow = new Color(1.0f, 0.72f, 0.30f) * 2.1f;
-                SetColorIfPresent(winMat, "_EmissionColor", glow);
-                winMat.EnableKeyword("_EMISSION");
+                lavaGlowMat.name = "Diorama_InfernoGateGlow_Runtime";
+                Color hellfire = new Color(1.0f, 0.24f, 0.05f) * 2.8f;
+                SetColorIfPresent(lavaGlowMat, "_EmissionColor", hellfire);
+                lavaGlowMat.EnableKeyword("_EMISSION");
             }
 
-            AddTownWindow(townAnchor.transform, "Win_KeepUpperL", winMesh, winMat, new Vector3(-0.12f, 1.24f, -0.262f), new Vector3(0.075f, 0.15f, 1f));
-            AddTownWindow(townAnchor.transform, "Win_KeepUpperR", winMesh, winMat, new Vector3( 0.12f, 1.24f, -0.262f), new Vector3(0.075f, 0.15f, 1f));
-            AddTownWindow(townAnchor.transform, "Win_KeepLowerL", winMesh, winMat, new Vector3(-0.22f, 0.72f, -0.402f), new Vector3(0.080f, 0.16f, 1f));
-            AddTownWindow(townAnchor.transform, "Win_KeepLowerR", winMesh, winMat, new Vector3( 0.22f, 0.72f, -0.402f), new Vector3(0.080f, 0.16f, 1f));
-            AddTownWindow(townAnchor.transform, "Win_TowerFrontL", winMesh, winMat, new Vector3(-0.68f, 0.64f, -0.865f), new Vector3(0.060f, 0.13f, 1f));
-            AddTownWindow(townAnchor.transform, "Win_TowerFrontR", winMesh, winMat, new Vector3( 0.68f, 0.64f, -0.865f), new Vector3(0.060f, 0.13f, 1f));
-            AddTownWindow(townAnchor.transform, "Win_GateGlow",    winMesh, winMat, new Vector3( 0.00f, 0.28f, -0.855f), new Vector3(0.200f, 0.30f, 1f));
+            AddTownWindow(townAnchor.transform, "Inferno_GateHellfire", winMesh, lavaGlowMat, new Vector3(0.00f, 0.31f, -0.862f), new Vector3(0.24f, 0.36f, 1f));
 
-            // Subtle warm local point light tuned for the 2.0x citadel scale so facade and banner read cleanly
-            GameObject townLightObj = new GameObject("Diorama_TownWarmLight");
-            townLightObj.transform.SetParent(townAnchor.transform, false);
-            townLightObj.transform.localPosition = new Vector3(-0.45f, 1.40f, -1.30f);
-            Light townLight = townLightObj.AddComponent<Light>();
-            townLight.type = LightType.Point;
-            townLight.color = new Color(1.0f, 0.76f, 0.42f);
-            townLight.intensity = 3.6f;
-            townLight.range = 7.5f;
-            townLight.shadows = LightShadows.None;
-            townLight.renderMode = LightRenderMode.ForcePixel;
+            // Pulsing volcanic magma/forge underglow light casting dramatic crimson highlights up obsidian walls & demon horns
+            GameObject magmaLightObj = new GameObject("Diorama_InfernoMagmaUnderglow");
+            magmaLightObj.transform.SetParent(townAnchor.transform, false);
+            magmaLightObj.transform.localPosition = new Vector3(-0.35f, 0.55f, -1.25f);
+            _infernoMagmaLight = magmaLightObj.AddComponent<Light>();
+            _infernoMagmaLight.type = LightType.Point;
+            _infernoMagmaLight.color = new Color(1.0f, 0.22f, 0.06f);
+            _infernoMagmaLight.intensity = 5.2f;
+            _infernoMagmaLight.range = 8.5f;
+            _infernoMagmaLight.shadows = LightShadows.None;
+            _infernoMagmaLight.renderMode = LightRenderMode.ForcePixel;
+
+            // Secondary high volcanic spire glow bathing the central horn crown in fiery scarlet-orange light
+            GameObject spireLightObj = new GameObject("Diorama_InfernoSpireGlow");
+            spireLightObj.transform.SetParent(townAnchor.transform, false);
+            spireLightObj.transform.localPosition = new Vector3(0.0f, 1.55f, -0.55f);
+            _infernoSpireLight = spireLightObj.AddComponent<Light>();
+            _infernoSpireLight.type = LightType.Point;
+            _infernoSpireLight.color = new Color(1.0f, 0.36f, 0.08f);
+            _infernoSpireLight.intensity = 2.6f;
+            _infernoSpireLight.range = 6.5f;
+            _infernoSpireLight.shadows = LightShadows.None;
+            _infernoSpireLight.renderMode = LightRenderMode.ForcePixel;
         }
 
         private static void AddTownWindow(Transform parent, string name, Mesh mesh, Material mat, Vector3 localPos, Vector3 localScale)
@@ -642,24 +669,24 @@ namespace HommClone.UI
             Vector3 origin = _root.transform.position;
             Vector3 heroCenter = origin + Vector3.up * (_heroHeight * 0.55f);
 
-            // Key: warm golden directional from camera-left, above (the side the hero faces)
-            _keyLight = CreateLight("Diorama_KeyLight", LightType.Directional, new Color(1.0f, 0.80f, 0.52f), 1.5f,
+            // Key: warm golden-amber directional from camera-left, above (keeps hero crisp against volcanic scene)
+            _keyLight = CreateLight("Diorama_KeyLight", LightType.Directional, new Color(1.0f, 0.76f, 0.48f), 1.55f,
                 heroCenter + new Vector3(-1.2f, 1.6f, -1.1f) * s, heroCenter);
             _keyLight.shadows = LightShadows.Soft;
-            _keyLight.shadowStrength = 0.8f;
+            _keyLight.shadowStrength = 0.82f;
 
-            // Fill: soft neutral directional from camera-right, low, no shadows
-            Light fill = CreateLight("Diorama_FillLight", LightType.Directional, new Color(0.78f, 0.76f, 0.82f), 0.35f,
+            // Fill: subtle smoky slate directional from camera-right, low, no shadows
+            Light fill = CreateLight("Diorama_FillLight", LightType.Directional, new Color(0.72f, 0.60f, 0.62f), 0.32f,
                 heroCenter + new Vector3(1.3f, 0.3f, -1.0f) * s, heroCenter);
             fill.shadows = LightShadows.None;
 
-            // Rim: cool steel-blue spot from behind and above to separate the silhouette from the backdrop
+            // Rim: fiery volcanic crimson-orange spot from the Inferno citadel direction to carve a dramatic edge highlight
             Vector3 rimAim = heroCenter + Vector3.up * (_heroHeight * 0.15f);
-            Light rim = CreateLight("Diorama_RimLight", LightType.Spot, new Color(0.55f, 0.70f, 1.0f), 9f,
-                origin + new Vector3(0.9f * s, _heroHeight * 1.25f, 1.8f * s), rimAim);
-            rim.range = 8f * s;
-            rim.spotAngle = 50f;
-            rim.innerSpotAngle = 30f;
+            Light rim = CreateLight("Diorama_RimLight", LightType.Spot, new Color(1.00f, 0.28f, 0.12f), 10.5f,
+                origin + new Vector3(1.1f * s, _heroHeight * 1.25f, 1.9f * s), rimAim);
+            rim.range = 9.5f * s;
+            rim.spotAngle = 56f;
+            rim.innerSpotAngle = 32f;
             rim.shadows = LightShadows.None;
 
             RenderSettings.sun = _keyLight;
@@ -701,12 +728,12 @@ namespace HommClone.UI
         private void ApplyAtmosphere()
         {
             RenderSettings.ambientMode = AmbientMode.Trilight;
-            RenderSettings.ambientSkyColor = new Color(0.20f, 0.22f, 0.30f);
-            RenderSettings.ambientEquatorColor = new Color(0.13f, 0.12f, 0.13f);
-            RenderSettings.ambientGroundColor = new Color(0.05f, 0.045f, 0.045f);
+            RenderSettings.ambientSkyColor = new Color(0.18f, 0.12f, 0.14f);
+            RenderSettings.ambientEquatorColor = new Color(0.22f, 0.085f, 0.075f);
+            RenderSettings.ambientGroundColor = new Color(0.06f, 0.030f, 0.028f);
             RenderSettings.ambientIntensity = 1f;
 
-            // Keep fog off so the grass slab back edge, town, and trees stay crisp against the dark void
+            // Keep fog off so the grass slab back edge, Inferno citadel, and volcanic silhouettes stay crisp
             RenderSettings.fog = false;
         }
 
@@ -745,23 +772,23 @@ namespace HommClone.UI
             GameObject psObj = new GameObject("Diorama_Embers");
             psObj.SetActive(false); // Configure fully before playOnAwake can fire
             psObj.transform.SetParent(_root.transform, false);
-            psObj.transform.localPosition = new Vector3(0f, _heroHeight * 0.6f, 0.2f * s);
+            psObj.transform.localPosition = new Vector3(0.9f, _heroHeight * 0.45f, 1.1f * s);
 
             ParticleSystem ps = psObj.AddComponent<ParticleSystem>();
             ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
 
             ParticleSystem.MainModule main = ps.main;
             main.loop = true;
-            main.duration = 10f;
+            main.duration = 9f;
             main.prewarm = true;
             main.playOnAwake = true;
-            main.startLifetime = new ParticleSystem.MinMaxCurve(6f, 10f);
-            main.startSpeed = new ParticleSystem.MinMaxCurve(0.01f, 0.05f);
-            main.startSize = new ParticleSystem.MinMaxCurve(0.012f * s, 0.045f * s);
+            main.startLifetime = new ParticleSystem.MinMaxCurve(4.5f, 8.5f);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(0.02f, 0.08f);
+            main.startSize = new ParticleSystem.MinMaxCurve(0.018f * s, 0.064f * s);
             main.startColor = new ParticleSystem.MinMaxGradient(
-                new Color(1.0f, 0.55f, 0.18f, 0.9f),   // Glowing ember
-                new Color(0.95f, 0.86f, 0.66f, 0.45f)); // Pale dust mote
-            main.maxParticles = 140;
+                new Color(1.00f, 0.14f, 0.06f, 0.98f),  // Vivid scarlet-crimson ember core
+                new Color(1.00f, 0.38f, 0.08f, 0.92f)); // Fiery red-orange spark
+            main.maxParticles = 220;
             main.simulationSpace = ParticleSystemSimulationSpace.World;
             main.scalingMode = ParticleSystemScalingMode.Hierarchy;
             main.useUnscaledTime = true;
@@ -769,35 +796,47 @@ namespace HommClone.UI
 
             ParticleSystem.EmissionModule emission = ps.emission;
             emission.enabled = true;
-            emission.rateOverTime = 12f;
+            emission.rateOverTime = 24f;
 
             ParticleSystem.ShapeModule shape = ps.shape;
             shape.enabled = true;
             shape.shapeType = ParticleSystemShapeType.Box;
-            shape.scale = new Vector3(4.5f * s, _heroHeight * 1.5f, 3f * s);
-            shape.randomDirectionAmount = 1f;
+            shape.scale = new Vector3(6.8f * s, _heroHeight * 1.6f, 5.2f * s);
+            shape.randomDirectionAmount = 0.85f;
 
             ParticleSystem.VelocityOverLifetimeModule vel = ps.velocityOverLifetime;
             vel.enabled = true;
             vel.space = ParticleSystemSimulationSpace.World;
-            vel.x = new ParticleSystem.MinMaxCurve(-0.02f * s, 0.02f * s);
-            vel.y = new ParticleSystem.MinMaxCurve(0.05f * s, 0.16f * s);
-            vel.z = new ParticleSystem.MinMaxCurve(-0.02f * s, 0.02f * s);
+            vel.x = new ParticleSystem.MinMaxCurve(-0.06f * s, 0.04f * s);
+            vel.y = new ParticleSystem.MinMaxCurve(0.10f * s, 0.28f * s);
+            vel.z = new ParticleSystem.MinMaxCurve(-0.04f * s, 0.04f * s);
 
             ParticleSystem.NoiseModule noise = ps.noise;
             noise.enabled = true;
-            noise.strength = 0.12f * s;
-            noise.frequency = 0.35f;
-            noise.scrollSpeed = 0.15f;
+            noise.strength = 0.18f * s;
+            noise.frequency = 0.45f;
+            noise.scrollSpeed = 0.22f;
             noise.quality = ParticleSystemNoiseQuality.Low;
 
             ParticleSystem.ColorOverLifetimeModule col = ps.colorOverLifetime;
             col.enabled = true;
-            Gradient fade = new Gradient();
-            fade.SetKeys(
-                new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(Color.white, 1f) },
-                new[] { new GradientAlphaKey(0f, 0f), new GradientAlphaKey(1f, 0.2f), new GradientAlphaKey(0.85f, 0.7f), new GradientAlphaKey(0f, 1f) });
-            col.color = new ParticleSystem.MinMaxGradient(fade);
+            Gradient fieryFade = new Gradient();
+            fieryFade.SetKeys(
+                new[]
+                {
+                    new GradientColorKey(new Color(1.00f, 0.42f, 0.12f), 0.0f),
+                    new GradientColorKey(new Color(1.00f, 0.15f, 0.05f), 0.38f),
+                    new GradientColorKey(new Color(0.76f, 0.06f, 0.04f), 0.78f),
+                    new GradientColorKey(new Color(0.32f, 0.03f, 0.02f), 1.0f)
+                },
+                new[]
+                {
+                    new GradientAlphaKey(0f, 0f),
+                    new GradientAlphaKey(1f, 0.14f),
+                    new GradientAlphaKey(0.92f, 0.65f),
+                    new GradientAlphaKey(0f, 1f)
+                });
+            col.color = new ParticleSystem.MinMaxGradient(fieryFade);
 
             ParticleSystemRenderer psr = psObj.GetComponent<ParticleSystemRenderer>();
             psr.renderMode = ParticleSystemRenderMode.Billboard;
@@ -806,6 +845,82 @@ namespace HommClone.UI
             psr.receiveShadows = false;
 
             psObj.SetActive(true);
+        }
+
+        private void BuildVolcanicAshWisps()
+        {
+            Material mat = CreateAlphaParticleMaterial(CreateSoftDotTexture(32));
+            if (mat == null) return;
+
+            float s = _scale;
+            GameObject ashObj = new GameObject("Diorama_VolcanicAshWisps");
+            ashObj.SetActive(false);
+            ashObj.transform.SetParent(_root.transform, false);
+            ashObj.transform.localPosition = new Vector3(2.45f, 1.35f, 3.0f);
+
+            ParticleSystem ps = ashObj.AddComponent<ParticleSystem>();
+            ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+
+            ParticleSystem.MainModule main = ps.main;
+            main.loop = true;
+            main.duration = 12f;
+            main.prewarm = true;
+            main.playOnAwake = true;
+            main.startLifetime = new ParticleSystem.MinMaxCurve(6.5f, 10.5f);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(0.02f, 0.06f);
+            main.startSize = new ParticleSystem.MinMaxCurve(0.85f * s, 1.65f * s);
+            main.startColor = new ParticleSystem.MinMaxGradient(
+                new Color(0.12f, 0.05f, 0.05f, 0.34f),  // Dark volcanic ash smoke
+                new Color(0.24f, 0.07f, 0.05f, 0.26f)); // Faint smoldering crimson heat-haze
+            main.maxParticles = 44;
+            main.simulationSpace = ParticleSystemSimulationSpace.World;
+            main.scalingMode = ParticleSystemScalingMode.Hierarchy;
+            main.useUnscaledTime = true;
+            main.gravityModifier = 0f;
+
+            ParticleSystem.EmissionModule emission = ps.emission;
+            emission.enabled = true;
+            emission.rateOverTime = 5.5f;
+
+            ParticleSystem.ShapeModule shape = ps.shape;
+            shape.enabled = true;
+            shape.shapeType = ParticleSystemShapeType.Box;
+            shape.scale = new Vector3(3.1f * s, 0.9f * s, 2.6f * s);
+            shape.randomDirectionAmount = 0.35f;
+
+            ParticleSystem.VelocityOverLifetimeModule vel = ps.velocityOverLifetime;
+            vel.enabled = true;
+            vel.space = ParticleSystemSimulationSpace.World;
+            vel.x = new ParticleSystem.MinMaxCurve(-0.08f * s, -0.01f * s);
+            vel.y = new ParticleSystem.MinMaxCurve(0.16f * s, 0.32f * s);
+            vel.z = new ParticleSystem.MinMaxCurve(-0.03f * s, 0.03f * s);
+
+            ParticleSystem.NoiseModule noise = ps.noise;
+            noise.enabled = true;
+            noise.strength = 0.14f * s;
+            noise.frequency = 0.22f;
+            noise.scrollSpeed = 0.10f;
+            noise.quality = ParticleSystemNoiseQuality.Low;
+
+            ParticleSystem.ColorOverLifetimeModule col = ps.colorOverLifetime;
+            col.enabled = true;
+            Gradient smokeFade = new Gradient();
+            smokeFade.SetKeys(
+                new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(new Color(0.55f, 0.45f, 0.45f), 1f) },
+                new[] { new GradientAlphaKey(0f, 0f), new GradientAlphaKey(0.85f, 0.25f), new GradientAlphaKey(0.55f, 0.70f), new GradientAlphaKey(0f, 1f) });
+            col.color = new ParticleSystem.MinMaxGradient(smokeFade);
+
+            ParticleSystem.SizeOverLifetimeModule sizeMod = ps.sizeOverLifetime;
+            sizeMod.enabled = true;
+            sizeMod.size = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.Linear(0f, 0.65f, 1f, 1.55f));
+
+            ParticleSystemRenderer psr = ashObj.GetComponent<ParticleSystemRenderer>();
+            psr.renderMode = ParticleSystemRenderMode.Billboard;
+            psr.sharedMaterial = mat;
+            psr.shadowCastingMode = ShadowCastingMode.Off;
+            psr.receiveShadows = false;
+
+            ashObj.SetActive(true);
         }
         #endregion
 
@@ -1027,7 +1142,7 @@ namespace HommClone.UI
             Image shadeImg = _leftShadeObj.GetComponent<Image>();
             shadeImg.sprite = CreateHorizontalFadeSprite();
             shadeImg.type = Image.Type.Simple;
-            shadeImg.color = new Color(0.02f, 0.016f, 0.012f, 0.82f);
+            shadeImg.color = new Color(0.022f, 0.011f, 0.012f, 0.85f);
             shadeImg.raycastTarget = false;
 
             _uiOverridden = true;
@@ -1113,6 +1228,51 @@ namespace HommClone.UI
                     m.DisableKeyword("_ALPHAPREMULTIPLY_ON");
                     m.DisableKeyword("_ALPHAMODULATE_ON");
                     m.renderQueue = (int)RenderQueue.Transparent;
+                    if (m.HasProperty("_BaseMap")) m.SetTexture("_BaseMap", dotTex);
+                    SetColorIfPresent(m, "_BaseColor", Color.white);
+                }
+                else
+                {
+                    m.mainTexture = dotTex;
+                }
+                _runtimeAssets.Add(m);
+                return m;
+            }
+            return null;
+        }
+
+        private Material CreateAlphaParticleMaterial(Texture2D dotTex)
+        {
+            string[] shaderNames =
+            {
+                "Universal Render Pipeline/Particles/Unlit",
+                "Universal Render Pipeline/Particles/Simple Lit",
+                "Sprites/Default"
+            };
+
+            for (int i = 0; i < shaderNames.Length; i++)
+            {
+                Shader sh = Shader.Find(shaderNames[i]);
+                if (sh == null || !sh.isSupported) continue;
+
+                Material m = new Material(sh);
+                m.name = "Diorama_VolcanicAsh_Runtime";
+                bool isUrpParticle = shaderNames[i].StartsWith("Universal Render Pipeline");
+                if (isUrpParticle)
+                {
+                    // Soft alpha blending for dark volcanic ash & heat-haze wisps
+                    SetFloatIfPresent(m, "_Surface", 1f);
+                    SetFloatIfPresent(m, "_Blend", 0f);
+                    SetFloatIfPresent(m, "_SrcBlend", (float)BlendMode.SrcAlpha);
+                    SetFloatIfPresent(m, "_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
+                    SetFloatIfPresent(m, "_SrcBlendAlpha", (float)BlendMode.One);
+                    SetFloatIfPresent(m, "_DstBlendAlpha", (float)BlendMode.OneMinusSrcAlpha);
+                    SetFloatIfPresent(m, "_ZWrite", 0f);
+                    m.SetOverrideTag("RenderType", "Transparent");
+                    m.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+                    m.DisableKeyword("_ALPHAPREMULTIPLY_ON");
+                    m.DisableKeyword("_ALPHAMODULATE_ON");
+                    m.renderQueue = (int)RenderQueue.Transparent - 1;
                     if (m.HasProperty("_BaseMap")) m.SetTexture("_BaseMap", dotTex);
                     SetColorIfPresent(m, "_BaseColor", Color.white);
                 }
@@ -1470,6 +1630,8 @@ namespace HommClone.UI
             _hero = null;
             _heroAnimator = null;
             _keyLight = null;
+            _infernoMagmaLight = null;
+            _infernoSpireLight = null;
 
             if (_leftShadeObj != null)
             {

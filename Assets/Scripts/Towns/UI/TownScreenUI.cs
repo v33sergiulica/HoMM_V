@@ -1228,18 +1228,32 @@ namespace HommClone.Towns.UI
             // Opaque faction-tinted dark medieval obsidian backdrop (100% solid)
             if (_solidBackdropImg != null)
             {
-                _solidBackdropImg.color = _activeTown.faction == Faction.Necropolis
-                    ? new Color(0.067f, 0.082f, 0.078f, 1f)  // Deep Necropolis obsidian slate
-                    : new Color(0.090f, 0.078f, 0.067f, 1f); // Warm Haven dark medieval stone
+                switch (_activeTown.faction)
+                {
+                    case Faction.Necropolis: _solidBackdropImg.color = new Color(0.055f, 0.078f, 0.072f, 1f); break;
+                    case Faction.Inferno:    _solidBackdropImg.color = new Color(0.098f, 0.045f, 0.042f, 1f); break;
+                    case Faction.Sylvan:     _solidBackdropImg.color = new Color(0.050f, 0.088f, 0.056f, 1f); break;
+                    case Faction.Dungeon:    _solidBackdropImg.color = new Color(0.068f, 0.048f, 0.105f, 1f); break;
+                    case Faction.Academy:    _solidBackdropImg.color = new Color(0.068f, 0.082f, 0.120f, 1f); break;
+                    case Faction.Fortress:   _solidBackdropImg.color = new Color(0.072f, 0.078f, 0.095f, 1f); break;
+                    default:                 _solidBackdropImg.color = new Color(0.090f, 0.078f, 0.067f, 1f); break;
+                }
             }
 
-            // Optional custom painted Town Backdrop hook: Resources/UI/TownBg_<Faction> (fallback under animated video)
+            // Custom painted Town Backdrop hook: Resources/UI(/Towns)/TownBg_<Faction> -> cached 512x256 faction horizon fallback
+            // (StreamingAssets/TownBg_<Faction>.mp4 still renders on top whenever an .mp4 exists)
             if (_customTownBgImg != null)
             {
                 Sprite customTownBg = MedievalUITheme.LoadOverrideSprite("TownBg_" + _activeTown.faction);
+                if (customTownBg == null)
+                {
+                    customTownBg = MedievalUITheme.GetTownBackdropFallbackSprite(_activeTown.faction);
+                }
+
                 if (customTownBg != null)
                 {
                     _customTownBgImg.sprite = customTownBg;
+                    _customTownBgImg.preserveAspect = false;
                     _customTownBgImg.gameObject.SetActive(true);
                 }
                 else
@@ -1252,7 +1266,7 @@ namespace HommClone.Towns.UI
 
             if (_townFactionIcon != null)
             {
-                _townFactionIcon.sprite = MedievalUITheme.GetFactionIcon(_activeTown.faction);
+                _townFactionIcon.sprite = MedievalUITheme.GetFactionCrestIcon(_activeTown.faction);
             }
 
             int lvl = _activeTown.GetTownLevel();
@@ -1261,7 +1275,7 @@ namespace HommClone.Towns.UI
 
             if (_centerEmblemIcon != null)
             {
-                _centerEmblemIcon.sprite = MedievalUITheme.GetFactionIcon(_activeTown.faction);
+                _centerEmblemIcon.sprite = MedievalUITheme.GetFactionCrestIcon(_activeTown.faction);
             }
             if (_centerEmblemText != null)
             {

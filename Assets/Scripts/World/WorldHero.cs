@@ -389,17 +389,56 @@ namespace HommClone.World
         }
 
         private bool _stopMovementRequested = false;
+        public bool WasMovementInterrupted => _stopMovementRequested;
+
+        public void FaceTile(Vector2Int targetTile)
+        {
+            if (_gridManager == null) _gridManager = FindFirstObjectByType<WorldGridManager>();
+            if (_gridManager == null || targetTile == gridPosition) return;
+
+            Vector3 targetWorld = _gridManager.GridToWorldPosition(targetTile);
+            Vector3 dir = targetWorld - transform.position;
+            dir.y = 0f;
+            if (dir.sqrMagnitude > 0.0001f)
+            {
+                transform.rotation = Quaternion.LookRotation(dir.normalized, Vector3.up);
+            }
+        }
 
         public void MoveTo(Vector2Int targetPos)
         {
             if (_gridManager == null) _gridManager = FindFirstObjectByType<WorldGridManager>();
-            if (_gridManager != null)
+            if (_gridManager == null) return;
+
+            WorldMapManager mapManager = WorldMapManager.Instance;
+            if (mapManager == null) mapManager = FindFirstObjectByType<WorldMapManager>();
+
+            if (mapManager != null && mapManager.TryResolveMovePathForHero(this, targetPos, blockUnexploredFog: false,
+                out List<Vector2Int> resolvedPath, out Vector2Int stopPos, out bool hasInteraction, out Vector2Int interactTile, out _))
             {
-                var path = _gridManager.FindPath(GridPosition, targetPos);
-                if (path != null && path.Count > 1)
+                if (resolvedPath != null && resolvedPath.Count > 1)
                 {
-                    StartCoroutine(MoveAlongPathCoroutine(path, null));
+                    StartCoroutine(MoveAlongPathCoroutine(resolvedPath, () =>
+                    {
+                        if (hasInteraction && !WasMovementInterrupted && gridPosition == stopPos)
+                        {
+                            FaceTile(interactTile);
+                            mapManager.TriggerInteractionAtTile(interactTile);
+                        }
+                    }));
                 }
+                else if (hasInteraction && gridPosition == stopPos)
+                {
+                    FaceTile(interactTile);
+                    mapManager.TriggerInteractionAtTile(interactTile);
+                }
+                return;
+            }
+
+            var path = _gridManager.FindPath(GridPosition, targetPos);
+            if (path != null && path.Count > 1)
+            {
+                StartCoroutine(MoveAlongPathCoroutine(path, null));
             }
         }
 
@@ -558,6 +597,11 @@ namespace HommClone.World
                 Vector2Int prevNode = gridPosition;
                 Vector2Int node = path[i];
                 if (!_gridManager.IsValidGridPosition(node) || !_gridManager.IsPassable(node)) break;
+                if (cachedMapManager != null && cachedMapManager.IsSolidObjectTile(node))
+                {
+                    Debug.Log($"[WorldHero] Halted before solid object tile {node} to prevent pass-through.");
+                    break;
+                }
 
                 float currentMP = data != null ? data.currentMovementPoints : 0f;
                 bool isDiag = WorldGridManager.IsStepDiagonal(prevNode, node);

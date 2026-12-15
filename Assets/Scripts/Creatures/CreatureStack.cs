@@ -524,11 +524,22 @@ namespace HommClone.Creatures
                     if (_sharedBadgeTextMat.HasProperty(ShaderUtilities.ID_OutlineWidth))
                     {
                         _sharedBadgeTextMat.EnableKeyword("OUTLINE_ON");
-                        _sharedBadgeTextMat.SetFloat(ShaderUtilities.ID_OutlineWidth, 0.14f);
+                        _sharedBadgeTextMat.SetFloat(ShaderUtilities.ID_OutlineWidth, 0.28f);
                     }
                     if (_sharedBadgeTextMat.HasProperty(ShaderUtilities.ID_OutlineColor))
                     {
                         _sharedBadgeTextMat.SetColor(ShaderUtilities.ID_OutlineColor, new Color32(8, 10, 14, 255));
+                    }
+                    if (_sharedBadgeTextMat.HasProperty(ShaderUtilities.ID_UnderlayColor))
+                    {
+                        _sharedBadgeTextMat.EnableKeyword("UNDERLAY_ON");
+                        _sharedBadgeTextMat.SetColor(ShaderUtilities.ID_UnderlayColor, new Color(0f, 0f, 0f, 0.85f));
+                        if (_sharedBadgeTextMat.HasProperty(ShaderUtilities.ID_UnderlayOffsetX))
+                            _sharedBadgeTextMat.SetFloat(ShaderUtilities.ID_UnderlayOffsetX, 0.4f);
+                        if (_sharedBadgeTextMat.HasProperty(ShaderUtilities.ID_UnderlayOffsetY))
+                            _sharedBadgeTextMat.SetFloat(ShaderUtilities.ID_UnderlayOffsetY, -0.5f);
+                        if (_sharedBadgeTextMat.HasProperty(ShaderUtilities.ID_UnderlaySoftness))
+                            _sharedBadgeTextMat.SetFloat(ShaderUtilities.ID_UnderlaySoftness, 0.22f);
                     }
                 }
 

@@ -205,12 +205,28 @@ namespace HommClone.World
                 if (h.PlayerIndex == 1 && saveData.player1Hero != null)
                 {
                     if (saveData.player1Hero.isDead) Destroy(h.gameObject);
-                    else h.SetPlayerIndexAndPosition(1, saveData.player1Hero.worldPosition);
+                    else
+                    {
+                        Vector2Int pos = saveData.player1Hero.worldPosition;
+                        WorldTown blockingTown = reg.FindTownOccupyingTile(pos);
+                        if (blockingTown != null) pos = blockingTown.GetBestApproachPosition(_gridManager);
+                        saveData.player1Hero.worldPosition = pos;
+                        if (gdm != null && gdm.player1Hero != null) gdm.player1Hero.worldPosition = pos;
+                        h.SetPlayerIndexAndPosition(1, pos);
+                    }
                 }
                 else if (h.PlayerIndex == 2 && saveData.player2Hero != null)
                 {
                     if (saveData.player2Hero.isDead) Destroy(h.gameObject);
-                    else h.SetPlayerIndexAndPosition(2, saveData.player2Hero.worldPosition);
+                    else
+                    {
+                        Vector2Int pos = saveData.player2Hero.worldPosition;
+                        WorldTown blockingTown = reg.FindTownOccupyingTile(pos);
+                        if (blockingTown != null) pos = blockingTown.GetBestApproachPosition(_gridManager);
+                        saveData.player2Hero.worldPosition = pos;
+                        if (gdm != null && gdm.player2Hero != null) gdm.player2Hero.worldPosition = pos;
+                        h.SetPlayerIndexAndPosition(2, pos);
+                    }
                 }
             }
 
@@ -744,23 +760,23 @@ namespace HommClone.World
                 player2Faction = p2Faction
             };
 
-            // 1. Reserve Town Coordinates & Footprints inside opposite quadrants
+            // 1. Reserve Town Coordinates & Footprints inside opposite quadrants (3x3 body + front gate at y - 2)
             int halfSize = mapSize / 2;
             Vector2Int p1TownPos = ResolveQuadrantTownPosition(
-                preferred: new Vector2Int(3, 3),
-                minX: 2, maxX: Mathf.Max(2, halfSize - 1),
-                minY: 3, maxY: Mathf.Max(3, halfSize - 1),
+                preferred: new Vector2Int(4, 4),
+                minX: 3, maxX: Mathf.Max(3, halfSize - 1),
+                minY: 4, maxY: Mathf.Max(4, halfSize - 1),
                 mapSize: mapSize
             );
-            Vector2Int p1Entrance = new Vector2Int(p1TownPos.x, p1TownPos.y - 1);
+            Vector2Int p1Entrance = new Vector2Int(p1TownPos.x, Mathf.Max(1, p1TownPos.y - 2));
 
             Vector2Int p2TownPos = ResolveQuadrantTownPosition(
-                preferred: new Vector2Int(mapSize - 4, mapSize - 4),
-                minX: halfSize, maxX: Mathf.Max(halfSize, mapSize - 3),
-                minY: halfSize + 1, maxY: Mathf.Max(halfSize + 1, mapSize - 3),
+                preferred: new Vector2Int(mapSize - 5, mapSize - 5),
+                minX: halfSize, maxX: Mathf.Max(halfSize, mapSize - 4),
+                minY: halfSize + 1, maxY: Mathf.Max(halfSize + 1, mapSize - 4),
                 mapSize: mapSize
             );
-            Vector2Int p2Entrance = new Vector2Int(p2TownPos.x, p2TownPos.y - 1);
+            Vector2Int p2Entrance = new Vector2Int(p2TownPos.x, Mathf.Max(1, p2TownPos.y - 2));
 
             blueprint.p1SpawnX = p1Entrance.x;
             blueprint.p1SpawnY = p1Entrance.y;
@@ -1199,6 +1215,16 @@ namespace HommClone.World
             Vector2Int finalP2Pos = (gdm != null && gdm.player2Hero != null && gdm.player2Hero.worldPosition != Vector2Int.zero && gdm.player2Hero.worldPosition != new Vector2Int(-1, -1))
                 ? gdm.player2Hero.worldPosition
                 : p2Pos;
+
+            // Ensure legacy saves or edge spawns never place a hero inside a 3x3 town body
+            if (reg != null)
+            {
+                WorldTown p1BlockingTown = reg.FindTownOccupyingTile(finalP1Pos);
+                if (p1BlockingTown != null) finalP1Pos = p1BlockingTown.GetBestApproachPosition(_gridManager);
+
+                WorldTown p2BlockingTown = reg.FindTownOccupyingTile(finalP2Pos);
+                if (p2BlockingTown != null) finalP2Pos = p2BlockingTown.GetBestApproachPosition(_gridManager);
+            }
 
             if (gdm != null)
             {

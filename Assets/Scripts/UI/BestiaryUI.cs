@@ -65,6 +65,7 @@ namespace HommClone.UI
         private TextMeshProUGUI _variantFlipLabel;
 
         private Image _dossierPortraitImg;
+        private Image _dossierFactionCrestImg;
         private TextMeshProUGUI _dossierNameText;
         private TextMeshProUGUI _dossierMetaText;
         private TextMeshProUGUI _statAtkVal;
@@ -1438,6 +1439,19 @@ namespace HommClone.UI
             dnRect.anchorMax = new Vector2(1f, 1f);
             dnRect.pivot = new Vector2(0f, 1f);
             dnRect.offsetMin = new Vector2(100f, -34f);
+
+            // Top-Right Faction Crest Badge inside Dossier Identity Block
+            GameObject crestObj = CreateRect("DossierFactionCrest", idRow.transform);
+            RectTransform crRect = crestObj.GetComponent<RectTransform>();
+            crRect.localScale = Vector3.one;
+            crRect.anchorMin = new Vector2(1f, 1f);
+            crRect.anchorMax = new Vector2(1f, 1f);
+            crRect.pivot = new Vector2(1f, 1f);
+            crRect.anchoredPosition = new Vector2(-2f, -2f);
+            crRect.sizeDelta = new Vector2(34f, 34f);
+            _dossierFactionCrestImg = crestObj.AddComponent<Image>();
+            _dossierFactionCrestImg.preserveAspect = true;
+            _dossierFactionCrestImg.raycastTarget = false;
             dnRect.offsetMax = new Vector2(0f, -4f);
 
             _dossierMetaText = CreateText("DossierMeta", idRow.transform, "", 14f, MedievalUITheme.IvoryLight, TextAlignmentOptions.TopLeft);
@@ -1520,8 +1534,27 @@ namespace HommClone.UI
                 tabObj.AddComponent<Image>();
                 Button btn = tabObj.AddComponent<Button>();
 
-                TextMeshProUGUI txt = CreateText("Label", tabObj.transform, label, 13.5f, MedievalUITheme.IvoryLight, TextAlignmentOptions.Center);
-                StretchFull(txt.GetComponent<RectTransform>());
+                // Compact Faction Crest Icon on left side of each tab
+                GameObject crestObj = CreateRect("CrestIcon", tabObj.transform);
+                RectTransform crestRect = crestObj.GetComponent<RectTransform>();
+                crestRect.localScale = Vector3.one;
+                crestRect.anchorMin = new Vector2(0f, 0.5f);
+                crestRect.anchorMax = new Vector2(0f, 0.5f);
+                crestRect.pivot = new Vector2(0f, 0.5f);
+                crestRect.anchoredPosition = new Vector2(7f, 0f);
+                crestRect.sizeDelta = new Vector2(22f, 22f);
+                Image crestImg = crestObj.AddComponent<Image>();
+                crestImg.sprite = MedievalUITheme.GetFactionCrestIcon(faction);
+                crestImg.preserveAspect = true;
+                crestImg.raycastTarget = false;
+
+                TextMeshProUGUI txt = CreateText("Label", tabObj.transform, label, 13f, MedievalUITheme.IvoryLight, TextAlignmentOptions.Center);
+                RectTransform txtRect = txt.GetComponent<RectTransform>();
+                txtRect.localScale = Vector3.one;
+                txtRect.anchorMin = Vector2.zero;
+                txtRect.anchorMax = Vector2.one;
+                txtRect.offsetMin = new Vector2(30f, 0f);
+                txtRect.offsetMax = new Vector2(-4f, 0f);
                 txt.textWrappingMode = TextWrappingModes.NoWrap;
                 txt.overflowMode = TextOverflowModes.Ellipsis;
 
@@ -1812,7 +1845,12 @@ namespace HommClone.UI
             if (_dossierPortraitImg != null)
             {
                 Sprite port = MedievalUITheme.LoadRealCreaturePortrait(creature);
-                _dossierPortraitImg.sprite = port != null ? port : MedievalUITheme.GetFactionIcon(creature.FactionType);
+                _dossierPortraitImg.sprite = port != null ? port : MedievalUITheme.GetFactionCrestIcon(creature.FactionType);
+            }
+
+            if (_dossierFactionCrestImg != null)
+            {
+                _dossierFactionCrestImg.sprite = MedievalUITheme.GetFactionCrestIcon(creature.FactionType);
             }
 
             if (_dossierNameText != null)

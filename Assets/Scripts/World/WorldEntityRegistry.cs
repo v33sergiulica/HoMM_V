@@ -188,7 +188,31 @@ namespace HommClone.World
                     _towns.RemoveAt(i);
                     continue;
                 }
-                if (t.GridPosition == pos && (ownerFilter < 0 || t.OwnerPlayerIndex == ownerFilter))
+                if ((t.GridPosition == pos || t.ContainsFootprintTile(pos)) && (ownerFilter < 0 || t.OwnerPlayerIndex == ownerFilter))
+                {
+                    return t;
+                }
+            }
+            return null;
+        }
+
+        public WorldTown FindTownOccupyingTile(Vector2Int pos, int ownerFilter = -1)
+        {
+            return FindTownAt(pos, ownerFilter);
+        }
+
+        public WorldTown FindTownByEntrance(Vector2Int pos, int ownerFilter = -1)
+        {
+            EnsureSceneSyncedOnce();
+            for (int i = _towns.Count - 1; i >= 0; i--)
+            {
+                WorldTown t = _towns[i];
+                if (t == null)
+                {
+                    _towns.RemoveAt(i);
+                    continue;
+                }
+                if (t.EntrancePosition == pos && (ownerFilter < 0 || t.OwnerPlayerIndex == ownerFilter))
                 {
                     return t;
                 }
