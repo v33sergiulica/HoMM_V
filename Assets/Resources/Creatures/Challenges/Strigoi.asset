@@ -1,0 +1,43 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 1292f3855a0446546b65d38a75b46b5c, type: 3}
+  m_Name: Strigoi
+  m_EditorClassIdentifier: 
+  creatureName: Strigoi
+  prefab: {fileID: 7067638503382232417, guid: c513baab536cf974991a9a090d2b3770, type: 3}
+  icon: {fileID: 21300000, guid: 0126b1b69bb924e45900d9204af825e3, type: 3}
+  faction: 8
+  tier: 7
+  weeklyGrowth: 1
+  upgradeRank: 0
+  baseCreature: {fileID: 0}
+  upgradeVariantA: {fileID: 0}
+  upgradeVariantB: {fileID: 0}
+  goldCost: 0
+  secondaryResourceType: 
+  secondaryResourceCost: 0
+  manualPower: 0
+  expValue: 0
+  maxHealth: 1000
+  attack: 80
+  defense: 80
+  initiative: 10
+  speed: 9
+  minDamage: 250
+  maxDamage: 500
+  maxAmmo: 0
+  maxMana: 0
+  innateSpells: []
+  isRanged: 0
+  abilities: []
+  customPowerMultiplier: 1
+  customPowerOffset: 0

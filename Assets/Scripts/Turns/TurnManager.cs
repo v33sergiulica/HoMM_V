@@ -381,11 +381,20 @@ namespace HommClone.Turns
 
                 var manager = HommClone.World.GameDataManager.GetOrCreateInstance();
                 bool isPvP = manager != null && manager.isPvPBattle;
-                bool isQuickDuel = manager != null && manager.gameMode == HommClone.World.GameDataManager.GameMode.QuickDuel;
+                bool isQuickDuel = manager != null &&
+                    (manager.battleLaunchMode == HommClone.World.GameDataManager.BattleLaunchMode.QuickDuel ||
+                     manager.gameMode == HommClone.World.GameDataManager.GameMode.QuickDuel);
+                bool isChallenge = manager != null &&
+                    (manager.battleLaunchMode == HommClone.World.GameDataManager.BattleLaunchMode.Challenge ||
+                     manager.gameMode == HommClone.World.GameDataManager.GameMode.Challenge);
                 int activePlayerIdx = manager != null ? manager.activePlayerIndex : 1;
 
                 string winner;
-                if (isPvP || isQuickDuel)
+                if (isChallenge)
+                {
+                    winner = p1Alive ? "Player 1" : "Monsters";
+                }
+                else if (isPvP || isQuickDuel)
                 {
                     winner = p1Alive ? "Player 1" : (p2Alive ? "Player 2" : "No one");
                 }
@@ -399,7 +408,7 @@ namespace HommClone.Turns
 
                 if (manager != null)
                 {
-                    manager.isReturningFromBattle = true;
+                    manager.isReturningFromBattle = !isQuickDuel && !isChallenge;
                     manager.battleWon = p1Alive;
                 }
 

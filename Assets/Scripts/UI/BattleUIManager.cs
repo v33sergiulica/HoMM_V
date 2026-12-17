@@ -1767,11 +1767,17 @@ namespace HommClone.UI
 
             var gdm = HommClone.World.GameDataManager.GetOrCreateInstance();
             var net = Network.GameNetManager.Instance;
-            var setup = BattleSetupManager.Instance ?? FindFirstObjectByType<BattleSetupManager>();
-            bool isQuickDuel = gdm != null && gdm.gameMode == HommClone.World.GameDataManager.GameMode.QuickDuel;
+            var setup = BattleSetupManager.Instance;
+            if (setup == null) setup = FindFirstObjectByType<BattleSetupManager>();
+            bool isQuickDuel = gdm != null &&
+                (gdm.battleLaunchMode == HommClone.World.GameDataManager.BattleLaunchMode.QuickDuel ||
+                 gdm.gameMode == HommClone.World.GameDataManager.GameMode.QuickDuel);
+            bool isChallenge = gdm != null &&
+                (gdm.battleLaunchMode == HommClone.World.GameDataManager.BattleLaunchMode.Challenge ||
+                 gdm.gameMode == HommClone.World.GameDataManager.GameMode.Challenge);
             bool isPvP = (setup != null)
                 ? setup.IsPVP
-                : (gdm != null && gdm.isPvPBattle && !isQuickDuel);
+                : (gdm != null && gdm.isPvPBattle && !isQuickDuel && !isChallenge);
             bool p1Won = gdm != null
                 ? gdm.battleWon
                 : (!string.IsNullOrEmpty(winner) && winner.IndexOf("1", System.StringComparison.Ordinal) >= 0);
@@ -1783,7 +1789,18 @@ namespace HommClone.UI
 
             bool hasPendingSiege = gdm != null && gdm.HasPendingSiege;
             bool hasPendingMonster = gdm != null && gdm.pendingBattleMonsterPosition != new Vector2Int(-1, -1);
-            bool grantsWorldXp = !isPvP && !isQuickDuel && mySideWon && (hasPendingSiege || hasPendingMonster);
+            bool grantsWorldXp = !isPvP && !isQuickDuel && !isChallenge && mySideWon && (hasPendingSiege || hasPendingMonster);
+
+            bool challengeNewBest = false;
+            int challengeBestSpent = 0;
+            if (isChallenge && mySideWon && gdm != null && !string.IsNullOrEmpty(gdm.activeChallengeId))
+            {
+                HommClone.Challenges.ChallengeProgressStore.RecordVictory(
+                    gdm.activeChallengeId,
+                    gdm.activeChallengeCurrencySpent,
+                    out challengeNewBest,
+                    out challengeBestSpent);
+            }
 
             List<CombatResultSlotEntry> lostEntries = BuildCombatResultEntries(mySide, sideLost: !mySideWon);
             List<CombatResultSlotEntry> destroyedEntries = BuildCombatResultEntries(enemySide, sideLost: !enemySideWon);
@@ -1910,9 +1927,25 @@ namespace HommClone.UI
             l3Txt.fontSize = 15f;
             l3Txt.color = MedievalUITheme.IvoryLight;
             l3Txt.raycastTarget = false;
-            l3Txt.text = grantsWorldXp
-                ? $"Your hero gains <color={MedievalUITheme.HexGold}><b>1200</b></color> exp."
-                : $"Battle ended in Round {_combatRound}";
+            if (isChallenge && gdm != null)
+            {
+                string curr = string.IsNullOrEmpty(gdm.activeChallengeCurrencyName) ? "Gold" : gdm.activeChallengeCurrencyName;
+                if (mySideWon)
+                {
+                    string bestTag = challengeNewBest ? "New Best!" : $"Best: {challengeBestSpent:N0}";
+                    l3Txt.text = $"Spent <color={MedievalUITheme.HexGold}><b>{gdm.activeChallengeCurrencySpent:N0}</b></color> / {gdm.activeChallengeBudget:N0} {curr} ({bestTag})";
+                }
+                else
+                {
+                    l3Txt.text = $"Defeated in Round {_combatRound} - Adjust draft and retry";
+                }
+            }
+            else
+            {
+                l3Txt.text = grantsWorldXp
+                    ? $"Your hero gains <color={MedievalUITheme.HexGold}><b>1200</b></color> exp."
+                    : $"Battle ended in Round {_combatRound}";
+            }
 
             // Ornate Divider separating header and casualty rows (y = -194)
             GameObject divObj = new GameObject("ResultsDivider", typeof(RectTransform), typeof(Image));
@@ -1959,15 +1992,18 @@ namespace HommClone.UI
             okLblObj.transform.SetParent(okBtnObj.transform, false);
             StretchFull(okLblObj.GetComponent<RectTransform>());
             TextMeshProUGUI okLbl = okLblObj.GetComponent<TextMeshProUGUI>();
-            okLbl.text = "<b>OK</b>";
-            okLbl.fontSize = 15f;
+            okLbl.text = isChallenge ? "<b>CHALLENGES</b>" : (isQuickDuel ? "<b>MAIN MENU</b>" : "<b>OK</b>");
+            okLbl.fontSize = 14f;
             okLbl.color = MedievalUITheme.IvoryLight;
             okLbl.alignment = TextAlignmentOptions.Center;
             okLbl.raycastTarget = false;
 
             MedievalUITheme.ApplyIronButton(okBtn, okLbl, primaryAccent: true);
 
-            SyncSurvivingArmyToGameData();
+            if (!isQuickDuel && !isChallenge)
+            {
+                SyncSurvivingArmyToGameData();
+            }
         }
 
         private class CombatResultSlotEntry
@@ -2242,6 +2278,39 @@ namespace HommClone.UI
 
         public void ReturnToWorldMap()
         {
+            var manager = HommClone.World.GameDataManager.GetOrCreateInstance();
+            bool isQuickDuel = manager != null &&
+                (manager.battleLaunchMode == HommClone.World.GameDataManager.BattleLaunchMode.QuickDuel ||
+                 manager.gameMode == HommClone.World.GameDataManager.GameMode.QuickDuel);
+            bool isChallenge = manager != null &&
+                (manager.battleLaunchMode == HommClone.World.GameDataManager.BattleLaunchMode.Challenge ||
+                 manager.gameMode == HommClone.World.GameDataManager.GameMode.Challenge);
+
+            if (isQuickDuel || isChallenge)
+            {
+                var menuAudio = HommClone.Audio.AudioManager.Instance;
+                if (menuAudio != null)
+                {
+                    menuAudio.StopSFX();
+                }
+
+                if (manager != null)
+                {
+                    manager.openChallengesOnMainMenuReturn = isChallenge;
+                    manager.ClearBattleLaunchContext();
+                }
+
+                if (Application.CanStreamedLevelBeLoaded("MainMenuScene"))
+                {
+                    UnityEngine.SceneManagement.SceneManager.LoadScene("MainMenuScene");
+                }
+                else
+                {
+                    UnityEngine.SceneManagement.SceneManager.LoadScene(0);
+                }
+                return;
+            }
+
             SyncSurvivingArmyToGameData();
 
             var net = Network.GameNetManager.Instance;
@@ -2257,7 +2326,6 @@ namespace HommClone.UI
                 audioManager.PlayWorldMapMusic();
             }
 
-            var manager = HommClone.World.GameDataManager.GetOrCreateInstance();
             if (manager != null)
             {
                 manager.isReturningFromBattle = true;

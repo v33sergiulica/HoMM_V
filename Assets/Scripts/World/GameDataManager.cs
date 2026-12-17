@@ -367,11 +367,25 @@ namespace HommClone.World
             Hotseat,
             SinglePlayer,
             OnlineLan,
-            QuickDuel
+            QuickDuel,
+            Challenge
+        }
+
+        public enum BattleLaunchMode
+        {
+            Adventure,
+            QuickDuel,
+            Challenge
         }
 
         [Header("Launcher & Map Configuration")]
         public GameMode gameMode = GameMode.Hotseat;
+        public BattleLaunchMode battleLaunchMode = BattleLaunchMode.Adventure;
+        public string activeChallengeId = "";
+        public int activeChallengeCurrencySpent = 0;
+        public string activeChallengeCurrencyName = "";
+        public int activeChallengeBudget = 0;
+        [System.NonSerialized] public bool openChallengesOnMainMenuReturn = false;
         public WorldMapPreset selectedMapPreset = WorldMapPreset.Medium;
         public int selectedMapSize = 72;
         public WorldMapSizeTier selectedMapSizeTier = WorldMapSizeTier.Tiny;
@@ -406,6 +420,86 @@ namespace HommClone.World
             pendingSiegeTownId = "";
             pendingSiegeTownPosition = new Vector2Int(-1, -1);
             pendingSiegeAttackerPlayerIndex = 0;
+        }
+
+        /// <summary>
+        /// Configures GameDataManager to launch a JSON Challenge directly into combat deployment
+        /// (reusing the Quick Duel entry pipeline with Player 1 hero vs pure neutral enemy monster stacks).
+        /// </summary>
+        public void ConfigureChallengeLaunch(
+            string challengeId,
+            string currencyName,
+            int budget,
+            int currencySpent,
+            HeroData playerHero,
+            List<ArmySlot> enemyArmy)
+        {
+            gameMode = GameMode.Challenge;
+            battleLaunchMode = BattleLaunchMode.Challenge;
+            activeChallengeId = challengeId ?? "";
+            activeChallengeCurrencyName = string.IsNullOrEmpty(currencyName) ? "Gold" : currencyName;
+            activeChallengeBudget = Mathf.Max(0, budget);
+            activeChallengeCurrencySpent = Mathf.Max(0, currencySpent);
+            openChallengesOnMainMenuReturn = false;
+
+            isPvPBattle = false;
+            isReturningFromBattle = false;
+            battleWon = false;
+            activePlayerIndex = 1;
+            pendingBattleMonsterPosition = new Vector2Int(-1, -1);
+            ClearPendingSiege();
+            ClearPendingBattleRngSeed();
+
+            player1Hero = playerHero ?? new HeroData();
+            player1Faction = player1Hero.faction;
+            player2Hero = null; // Strictly NO enemy hero in Challenge mode
+
+            if (pendingBattleEnemyArmy == null) pendingBattleEnemyArmy = new List<ArmySlot>();
+            pendingBattleEnemyArmy.Clear();
+            if (enemyArmy != null)
+            {
+                for (int i = 0; i < enemyArmy.Count; i++)
+                {
+                    ArmySlot slot = enemyArmy[i];
+                    if (slot != null && slot.creatureData != null && slot.count > 0)
+                    {
+                        pendingBattleEnemyArmy.Add(new ArmySlot(slot.creatureData, slot.count));
+                    }
+                }
+            }
+
+            _hasInitializedArmiesOnce = true;
+        }
+
+        /// <summary>
+        /// Resets transient Quick Duel / Challenge battle state cleanly when returning to Main Menu
+        /// so stale duel armies, battleWon flags, or null heroes never leak into subsequent scenes.
+        /// </summary>
+        public void ClearBattleLaunchContext()
+        {
+            battleLaunchMode = BattleLaunchMode.Adventure;
+            if (gameMode == GameMode.QuickDuel || gameMode == GameMode.Challenge)
+            {
+                gameMode = GameMode.Hotseat;
+            }
+
+            activeChallengeId = "";
+            activeChallengeCurrencySpent = 0;
+            activeChallengeCurrencyName = "";
+            activeChallengeBudget = 0;
+
+            isReturningFromBattle = false;
+            battleWon = false;
+            isPvPBattle = false;
+            pendingBattleMonsterPosition = new Vector2Int(-1, -1);
+            if (pendingBattleEnemyArmy != null) pendingBattleEnemyArmy.Clear();
+            ClearPendingSiege();
+            ClearPendingBattleRngSeed();
+
+            if (player1Hero == null) player1Hero = new HeroData();
+            if (player2Hero == null) player2Hero = new HeroData();
+            player1Hero.isDead = false;
+            player2Hero.isDead = false;
         }
 
         [System.NonSerialized] private int _pendingBattleRngSeed = 0;
@@ -538,6 +632,12 @@ namespace HommClone.World
             WorldMapBlueprint customBlueprint = null)
         {
             gameMode = mode;
+            battleLaunchMode = BattleLaunchMode.Adventure;
+            activeChallengeId = "";
+            activeChallengeCurrencySpent = 0;
+            activeChallengeCurrencyName = "";
+            activeChallengeBudget = 0;
+            openChallengesOnMainMenuReturn = false;
             selectedMapSizeTier = sizeTier;
             selectedMapSize = (customBlueprint != null && customBlueprint.width > 0) ? customBlueprint.width : (int)sizeTier;
             selectedMapPreset = SizeTierToLegacyPreset(sizeTier);
@@ -1138,6 +1238,13 @@ namespace HommClone.World
 
         public void InitializeStarterArmies(List<CreatureData> availableCreatures = null)
         {
+            if (battleLaunchMode == BattleLaunchMode.Challenge || gameMode == GameMode.Challenge)
+            {
+                if (player1Hero == null) player1Hero = new HeroData();
+                if (player1Hero.army == null) player1Hero.army = new List<ArmySlot>();
+                return;
+            }
+
             if (player1Hero == null) player1Hero = new HeroData();
             if (player2Hero == null) player2Hero = new HeroData();
 

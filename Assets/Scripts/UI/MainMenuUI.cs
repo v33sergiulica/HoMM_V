@@ -89,10 +89,11 @@ namespace HommClone.UI
         private string _duelLockNotice = "";
         private Transform _saveListContentRoot;
 
-        // Dynamically created Phase 7B Map Template, Saved Maps Library & Bestiary controls (zero .unity scene edits)
+        // Dynamically created Phase 7B Map Template, Saved Maps Library, Bestiary & Challenges controls (zero .unity scene edits)
         private TMP_Dropdown _mapTemplateDropdown;
         private Button _btnSavedMaps;
         private Button _btnBestiary;
+        private Button _btnChallenges;
         private GameObject _savedMapsPanel;
         private Transform _savedMapsListContent;
         private TextMeshProUGUI _noSavedMapsText;
@@ -125,6 +126,12 @@ namespace HommClone.UI
             if (GetComponent<MainMenuDiorama>() == null)
             {
                 gameObject.AddComponent<MainMenuDiorama>();
+            }
+
+            if (GameDataManager.Instance != null && GameDataManager.Instance.openChallengesOnMainMenuReturn)
+            {
+                GameDataManager.Instance.openChallengesOnMainMenuReturn = false;
+                ShowChallengesPanel();
             }
         }
 
@@ -1297,13 +1304,13 @@ namespace HommClone.UI
         {
             if (mainPanel == null) return;
 
-            // Dock compactly in Bottom-Left (X: 56..446, Y: 48..536) keeping center knight-vs-demon fight unobstructed
+            // Dock compactly in Bottom-Left keeping center diorama unobstructed
             RectTransform mpRect = mainPanel.GetComponent<RectTransform>();
             mpRect.anchorMin = new Vector2(0f, 0f);
             mpRect.anchorMax = new Vector2(0f, 0f);
             mpRect.pivot = new Vector2(0f, 0f);
-            mpRect.anchoredPosition = new Vector2(56f, 48f);
-            mpRect.sizeDelta = new Vector2(390f, 488f);
+            mpRect.anchoredPosition = new Vector2(56f, 44f);
+            mpRect.sizeDelta = new Vector2(390f, 514f);
 
             Image mpImg = mainPanel.GetComponent<Image>();
             MedievalUITheme.ApplyParchmentPanel(mpImg, rolledScroll: true);
@@ -1336,13 +1343,15 @@ namespace HommClone.UI
             for (int i = 0; i < toRemove.Count; i++) Destroy(toRemove[i]);
 
             EnsureBestiaryMenuButton();
+            EnsureChallengesMenuButton();
 
-            Button[] navButtons = { btnCampaign, btnMultiplayer, btnDuel, btnLoad, _btnBestiary, btnSettings, btnQuit };
+            Button[] navButtons = { btnCampaign, btnMultiplayer, btnDuel, _btnChallenges, btnLoad, _btnBestiary, btnSettings, btnQuit };
             string[] navLabels =
             {
                 "New Campaign (Hotseat)",
                 "Online Multiplayer",
                 "Quick Duel Arena",
+                "Challenges",
                 "Load Saved Game",
                 "Bestiary",
                 "Settings",
@@ -1360,8 +1369,8 @@ namespace HommClone.UI
                 {
                     le = btn.gameObject.AddComponent<LayoutElement>();
                 }
-                le.minHeight = 42f;
-                le.preferredHeight = 42f;
+                le.minHeight = 39f;
+                le.preferredHeight = 39f;
                 le.flexibleHeight = 0f;
 
                 var lbl = btn.GetComponentInChildren<TextMeshProUGUI>(true);
@@ -1425,6 +1434,52 @@ namespace HommClone.UI
             {
                 _btnBestiary.onClick.RemoveAllListeners();
                 _btnBestiary.onClick.AddListener(ShowBestiaryPanel);
+            }
+        }
+
+        private void EnsureChallengesMenuButton()
+        {
+            if (mainPanel == null) return;
+
+            if (_btnChallenges == null)
+            {
+                Transform existing = mainPanel.transform.Find("BtnChallenges");
+                if (existing != null)
+                {
+                    existing.TryGetComponent<Button>(out _btnChallenges);
+                }
+            }
+
+            if (_btnChallenges == null)
+            {
+                GameObject btnObj = new GameObject("BtnChallenges", typeof(RectTransform), typeof(Image), typeof(Button));
+                btnObj.transform.SetParent(mainPanel.transform, false);
+                RectTransform bRect = btnObj.GetComponent<RectTransform>();
+                bRect.sizeDelta = new Vector2(334f, 39f);
+                bRect.localScale = Vector3.one;
+
+                GameObject lblObj = new GameObject("Label", typeof(RectTransform), typeof(TextMeshProUGUI));
+                lblObj.transform.SetParent(btnObj.transform, false);
+                RectTransform lRect = lblObj.GetComponent<RectTransform>();
+                lRect.anchorMin = Vector2.zero;
+                lRect.anchorMax = Vector2.one;
+                lRect.offsetMin = Vector2.zero;
+                lRect.offsetMax = Vector2.zero;
+                lRect.localScale = Vector3.one;
+
+                TextMeshProUGUI lbl = lblObj.GetComponent<TextMeshProUGUI>();
+                lbl.text = "Challenges";
+                lbl.fontSize = 18f;
+                lbl.alignment = TextAlignmentOptions.Center;
+                lbl.raycastTarget = false;
+
+                _btnChallenges = btnObj.GetComponent<Button>();
+            }
+
+            if (_btnChallenges != null)
+            {
+                _btnChallenges.onClick.RemoveAllListeners();
+                _btnChallenges.onClick.AddListener(ShowChallengesPanel);
             }
         }
 
@@ -1801,6 +1856,16 @@ namespace HommClone.UI
             if (bestiary != null)
             {
                 bestiary.Open(onClosed: ShowMainPanel);
+            }
+        }
+
+        public void ShowChallengesPanel()
+        {
+            HideAllPanels();
+            ChallengesUI challenges = ChallengesUI.GetOrCreateInstance();
+            if (challenges != null)
+            {
+                challenges.Open(onClosed: ShowMainPanel);
             }
         }
 
@@ -2340,6 +2405,14 @@ namespace HommClone.UI
             var allCreatures = SaveSystem.GetAllCreatures();
 
             gdm.gameMode = GameDataManager.GameMode.QuickDuel;
+            gdm.battleLaunchMode = GameDataManager.BattleLaunchMode.QuickDuel;
+            gdm.activeChallengeId = "";
+            gdm.activeChallengeCurrencySpent = 0;
+            gdm.activeChallengeCurrencyName = "Gold";
+            gdm.activeChallengeBudget = 0;
+            gdm.openChallengesOnMainMenuReturn = false;
+            gdm.pendingBattleMonsterPosition = new Vector2Int(-1, -1);
+            gdm.ClearPendingSiege();
             gdm.isPvPBattle = true;
             gdm.isReturningFromBattle = false;
             gdm.battleWon = false;

@@ -112,14 +112,18 @@ namespace HommClone.Turns
                 Debug.Log($"[Setup] Layout: {(_isVerticalLayout ? "VERTICAL (10-tile Z edges)" : "HORIZONTAL (X edges)")}, Player 1 LOW INDEX, Player 2 HIGH INDEX.");
             }
 
-            // Resolve PvP vs PvE / Quick Duel AI mode BEFORE spawning sideline heroes
+            // Resolve PvP vs PvE / Quick Duel / Challenge AI mode BEFORE spawning sideline heroes
             var gameData = HommClone.World.GameDataManager.GetOrCreateInstance();
             var net = Network.GameNetManager.Instance;
             bool isLanConnected = net != null && net.IsConnected;
+            bool isChallengeMode = false;
             if (gameData != null)
             {
-                bool isQuickDuelVsAI = !isLanConnected && gameData.gameMode == GameDataManager.GameMode.QuickDuel;
-                if (isQuickDuelVsAI)
+                isChallengeMode = gameData.battleLaunchMode == GameDataManager.BattleLaunchMode.Challenge
+                    || gameData.gameMode == GameDataManager.GameMode.Challenge;
+                bool isQuickDuelVsAI = !isLanConnected &&
+                    (gameData.battleLaunchMode == GameDataManager.BattleLaunchMode.QuickDuel || gameData.gameMode == GameDataManager.GameMode.QuickDuel);
+                if (isQuickDuelVsAI || isChallengeMode)
                 {
                     gameData.isPvPBattle = false;
                 }
@@ -141,10 +145,13 @@ namespace HommClone.Turns
                 }
             }
 
-            // Check if entering battle from a World Map encounter or with Hero Army
+            // Check if entering battle from a World Map encounter, Quick Duel, or Challenge
             if (gameData != null)
             {
-                gameData.InitializeStarterArmies(availableCreatures);
+                if (!isChallengeMode)
+                {
+                    gameData.InitializeStarterArmies(availableCreatures);
+                }
 
                 bool hasPendingBattle = gameData.pendingBattleEnemyArmy != null && gameData.pendingBattleEnemyArmy.Count > 0;
                 HeroData activeHeroForBattle = gameData.GetActiveHero();
@@ -2105,8 +2112,19 @@ namespace HommClone.Turns
                 Debug.Log($"[Hero Stats Applied] Left Sideline Hero '{p1Hero.Name}' stats set from '{leftHeroData.heroName}' (with Artifacts) -> Attack: {p1Hero.Attack}, Defense: {p1Hero.Defense}, Morale: {p1Hero.Morale}, Luck: {p1Hero.Luck}, Known Spells: {p1Hero.Spells.Count}");
             }
 
-            // Spawn Player 2 Hero 3D Object on the upper-right flank in PVP mode or Quick Duel Arena
-            bool shouldSpawnP2Hero = _isPVP || (gameData != null && gameData.gameMode == GameDataManager.GameMode.QuickDuel && rightHeroData != null);
+            // Spawn Player 2 Hero 3D Object on the upper-right flank ONLY in PVP or Quick Duel (NEVER in Challenge mode)
+            bool isChallenge = gameData != null &&
+                (gameData.battleLaunchMode == GameDataManager.BattleLaunchMode.Challenge || gameData.gameMode == GameDataManager.GameMode.Challenge);
+            bool isQuickDuel = gameData != null &&
+                (gameData.battleLaunchMode == GameDataManager.BattleLaunchMode.QuickDuel || gameData.gameMode == GameDataManager.GameMode.QuickDuel);
+            bool shouldSpawnP2Hero = !isChallenge && (_isPVP || (isQuickDuel && rightHeroData != null));
+
+            if (!shouldSpawnP2Hero && p2Hero != null)
+            {
+                p2Hero.gameObject.SetActive(false);
+                p2Hero = null;
+            }
+
             if (p2Hero == null && shouldSpawnP2Hero)
             {
                 GameObject p2Obj = new GameObject("Player2_Hero3D");
@@ -2129,32 +2147,33 @@ namespace HommClone.Turns
                 var view = p2Obj.AddComponent<Heroes.Hero3DView>();
                 view.ConfigureCombatHeroVisual(rightHeroData, 2, p2InwardDir);
             }
+            else if (shouldSpawnP2Hero && p2Hero != null)
+            {
+                p2Hero.transform.position = p2HeroPos;
+                if (rightHeroData != null)
+                {
+                    p2Hero.SetStats(
+                        rightHeroData.GetTotalAttack(),
+                        rightHeroData.GetTotalDefense(),
+                        rightHeroData.GetTotalSpellPower(),
+                        rightHeroData.GetTotalKnowledge(),
+                        rightHeroData.GetTotalMorale(),
+                        rightHeroData.GetTotalLuck(),
+                        rightHeroData.heroName,
+                        rightHeroData.heroPortrait,
+                        2);
+                    p2Hero.SyncSpellsFromData(rightHeroData);
+                }
+                if (!p2Hero.TryGetComponent<Heroes.Hero3DView>(out Heroes.Hero3DView view))
+                {
+                    view = p2Hero.gameObject.AddComponent<Heroes.Hero3DView>();
+                }
+                view.ConfigureCombatHeroVisual(rightHeroData, 2, p2InwardDir);
+                _sidelineHeroP2 = p2Hero;
+            }
             else
             {
-                if (p2Hero != null)
-                {
-                    p2Hero.transform.position = p2HeroPos;
-                    if (rightHeroData != null)
-                    {
-                        p2Hero.SetStats(
-                            rightHeroData.GetTotalAttack(),
-                            rightHeroData.GetTotalDefense(),
-                            rightHeroData.GetTotalSpellPower(),
-                            rightHeroData.GetTotalKnowledge(),
-                            rightHeroData.GetTotalMorale(),
-                            rightHeroData.GetTotalLuck(),
-                            rightHeroData.heroName,
-                            rightHeroData.heroPortrait,
-                            2);
-                        p2Hero.SyncSpellsFromData(rightHeroData);
-                    }
-                    if (!p2Hero.TryGetComponent<Heroes.Hero3DView>(out Heroes.Hero3DView view))
-                    {
-                        view = p2Hero.gameObject.AddComponent<Heroes.Hero3DView>();
-                    }
-                    view.ConfigureCombatHeroVisual(rightHeroData, 2, p2InwardDir);
-                }
-                _sidelineHeroP2 = p2Hero;
+                _sidelineHeroP2 = null;
             }
 
             _sidelineHeroP1 = p1Hero;
@@ -2173,8 +2192,16 @@ namespace HommClone.Turns
                 }
                 else if (stack.PlayerIndex == 2)
                 {
-                    if (p2Hero != null) stack.HeroOwner = p2Hero;
-                    stack.ApplyHeroModifiers(rightHeroData);
+                    if (shouldSpawnP2Hero && p2Hero != null && rightHeroData != null)
+                    {
+                        stack.HeroOwner = p2Hero;
+                        stack.ApplyHeroModifiers(rightHeroData);
+                    }
+                    else
+                    {
+                        // Pure neutral monster stack (Challenge / World Map neutral battle): zero enemy hero modifiers
+                        stack.HeroOwner = null;
+                    }
                 }
             }
         }

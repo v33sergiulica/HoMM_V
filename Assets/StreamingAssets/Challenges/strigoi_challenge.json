@@ -1,0 +1,117 @@
+{
+  "id": "strigoi_challenge",
+  "title": "Strigoi Slayer",
+  "description": "A stake through the heart and ashes to the wind. You broke the curse and ended the Strigoi's reign of terror.",
+  "currencyName": "Romanian Coin",
+  "budget": 5000,
+  "playerHeroName": "Alupigus King",
+  "playerHeroFaction": "Haven",
+  "playerHeroAttack": 3,
+  "playerHeroDefense": 3,
+  "playerHeroSpellPower": 2,
+  "playerHeroKnowledge": 2,
+  "enemyArmy": [
+    {
+      "creatureId": "Strigoi",
+      "count": 1
+    }
+  ],
+  "troopShop": [
+    {
+      "creatureId": "Conscript",
+      "costPerUnit": 15,
+      "maxCount": 40
+    },
+    {
+      "creatureId": "Marksman",
+      "costPerUnit": 45,
+      "maxCount": 25
+    },
+    {
+      "creatureId": "Vindicator",
+      "costPerUnit": 65,
+      "maxCount": 20
+    },
+    {
+      "creatureId": "Imperial Griffin",
+      "costPerUnit": 110,
+      "maxCount": 12
+    },
+    {
+      "creatureId": "Inquisitor",
+      "costPerUnit": 160,
+      "maxCount": 8
+    },
+    {
+      "creatureId": "Paladin",
+      "costPerUnit": 260,
+      "maxCount": 4
+    }
+  ],
+  "spellShop": [
+    {
+      "spellId": "Haste",
+      "cost": 150
+    },
+    {
+      "spellId": "Ice Bolt",
+      "cost": 200
+    },
+    {
+      "spellId": "Slow",
+      "cost": 200
+    },
+    {
+      "spellId": "FireBall",
+      "cost": 350
+    }
+  ],
+  "artifactShop": [
+    {
+      "artifactId": "sword_might",
+      "cost": 220
+    },
+    {
+      "artifactId": "shield_dead",
+      "cost": 220
+    },
+    {
+      "artifactId": "ring_leadership",
+      "cost": 180
+    },
+    {
+      "artifactId": "tome_fire",
+      "cost": 320
+    },
+    {
+      "artifactId": "dragon_armor",
+      "cost": 450
+    }
+  ],
+  "perkShop": [
+    {
+      "perkId": "frenzy",
+      "cost": 180
+    },
+    {
+      "perkId": "archery",
+      "cost": 180
+    },
+    {
+      "perkId": "sharpshooter",
+      "cost": 240
+    },
+    {
+      "perkId": "tactics",
+      "cost": 200
+    },
+    {
+      "perkId": "fervent_strike",
+      "cost": 180
+    },
+    {
+      "perkId": "fear",
+      "cost": 220
+    }
+  ]
+}
