@@ -3,6 +3,14 @@ using UnityEngine;
 namespace HommClone.Creatures
 {
     /// <summary>
+    /// Marker interface for any ability that prevents enemy melee retaliation
+    /// (checked by UnlimitedRetaliationAbility and CreatureStack.CanRetaliateAgainst).
+    /// </summary>
+    public interface INoEnemyRetaliationAbility
+    {
+    }
+
+    /// <summary>
     /// Base class for all creature abilities.
     /// Derived classes can implement specific hooks to modify combat behavior.
     /// </summary>
@@ -14,6 +22,18 @@ namespace HommClone.Creatures
 
         public string AbilityName => abilityName;
         public string Description => description;
+
+        protected void SetDefaultAbilityInfo(string defaultName, string defaultDescription)
+        {
+            if (string.IsNullOrWhiteSpace(abilityName))
+            {
+                abilityName = defaultName;
+            }
+            if (string.IsNullOrWhiteSpace(description))
+            {
+                description = defaultDescription;
+            }
+        }
 
         // Hook definitions for derived abilities to override
         public virtual void OnAttack(CreatureStack attacker, CreatureStack defender, ref int damage) { }

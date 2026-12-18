@@ -563,8 +563,12 @@ namespace HommClone.AI
                 score += weightKillShot;
             }
 
-            // Retaliation penalty
-            if (!enemy.HasRetaliatedThisRound)
+            // Retaliation penalty (respects Unlimited Retaliation, No Enemy Retaliation, and guaranteed Fear Attack)
+            bool guaranteedFearCancel = active.Data != null &&
+                                        active.Data.HasFearAttack &&
+                                        !enemy.IsImmuneToMindMagic &&
+                                        active.Data.GetFearAttackTriggerChance() >= 0.99f;
+            if (!guaranteedFearCancel && enemy.CanRetaliateAgainst(active))
             {
                 enemy.GetDamageEstimation(active, isMelee: true, out int retMin, out int retMax, out int retKills, out int retMaxKills);
                 float avgRetDmg = (retMin + retMax) / 2f;
@@ -652,6 +656,8 @@ namespace HommClone.AI
                 if (stack != null && !stack.IsDead)
                 {
                     bool noRangePen = stack.HasAbility<NoRangePenaltyAbility>();
+                    bool hasFear = stack.Data != null && stack.Data.HasFearAttack;
+                    float fearChance = hasFear ? stack.Data.GetFearAttackTriggerChance() : 0f;
                     vState.stacks.Add(new VirtualStackState
                     {
                         id = stack.GetInstanceID(),
@@ -672,6 +678,13 @@ namespace HommClone.AI
                         isFlying = stack.Data.IsFlying,
                         isLarge = stack.IsLarge,
                         hasNoRangePenalty = noRangePen,
+                        hasRetaliatedThisRound = stack.HasRetaliatedThisRound,
+                        hasUnlimitedRetaliation = stack.HasUnlimitedRetaliation,
+                        hasNoEnemyRetaliation = stack.HasNoEnemyRetaliation,
+                        isImmuneToMagic = stack.IsImmuneToMagic,
+                        isImmuneToMindMagic = stack.IsImmuneToMindMagic,
+                        hasFearAttack = hasFear,
+                        fearTriggerChance = fearChance,
                         aiValuePerUnit = stack.Data.AIValue
                     });
                 }

@@ -580,7 +580,9 @@ namespace HommClone.UI
             {
                 CreatureData c = all[i];
                 if (c == null) continue;
-                int tier = Mathf.Clamp(c.Tier, 1, 7);
+                // Town dwellings only cover Tiers 1-7; ignore Tier 8+ boss/special units cleanly
+                if (c.Tier < 1 || c.Tier > 7) continue;
+                int tier = c.Tier;
                 int rank = Mathf.Clamp(GetUpgradeRank(c), 0, 2);
                 int key = ((int)c.FactionType << 6) | (tier << 2) | rank;
                 if (!_dwellingCreatureCache.ContainsKey(key))

@@ -9,7 +9,7 @@ namespace HommClone.Spells
     {
         public override void ApplyEffect(ITimelineParticipant caster, CreatureStack target, SpellMastery mastery)
         {
-            if (caster == null || target == null || target.IsDead) return;
+            if (caster == null || target == null || target.IsDead || target.IsImmuneToMagic) return;
 
             // Mastery multiplier cst: Basic = 1, Intermediate = 1.2, Advanced = 1.5, Expert = 2.0
             float cst = 1.0f;

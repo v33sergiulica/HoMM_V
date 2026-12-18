@@ -88,7 +88,11 @@ namespace HommClone.Turns
         private void Start()
         {
             var audioManager = HommClone.Audio.AudioManager.GetOrCreateInstance();
-            if (audioManager != null) audioManager.PlayCombatMusic();
+            var launchData = World.GameDataManager.Instance;
+            bool isChallengeBattle = launchData != null &&
+                (launchData.battleLaunchMode == World.GameDataManager.BattleLaunchMode.Challenge ||
+                 launchData.gameMode == World.GameDataManager.GameMode.Challenge);
+            if (audioManager != null) audioManager.PlayCombatMusic(isChallengeBattle);
             _turnManager = FindFirstObjectByType<TurnManager>();
             if (_turnManager != null)
             {

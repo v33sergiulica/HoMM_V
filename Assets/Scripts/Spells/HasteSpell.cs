@@ -9,7 +9,7 @@ namespace HommClone.Spells
     {
         public override void ApplyEffect(ITimelineParticipant caster, CreatureStack target, SpellMastery mastery)
         {
-            if (caster == null || target == null || target.IsDead) return;
+            if (caster == null || target == null || target.IsDead || target.IsImmuneToMagic) return;
 
             // Mastery speed boost percent: Basic = 20%, Intermediate = 30%, Advanced = 45%, Expert = 60%
             float boostPercent = 0.20f;

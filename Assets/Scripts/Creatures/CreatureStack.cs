@@ -41,6 +41,7 @@ namespace HommClone.Creatures
         private static Material _sharedTeamRingMatP2;
         private static Material _sharedBadgeBgMatP1;
         private static Material _sharedBadgeBgMatP2;
+        private static readonly List<CreatureStack> _allBattleStacks = new List<CreatureStack>();
         private static Texture2D _sharedBadgePillTexP1;
         private static Texture2D _sharedBadgePillTexP2;
         private static Material _sharedBadgeTextSourceMat;
@@ -51,11 +52,39 @@ namespace HommClone.Creatures
         private Transform _visualModelTransform;
         private Vector3 _visualBaseLocalPos = Vector3.zero;
         private Renderer[] _cachedVisualRenderers;
+        private UnitAnimationDriver _animationDriver;
         private MaterialPropertyBlock _hitFlashBlock;
         private Coroutine _hitFeedbackCoroutine;
+        private Coroutine _deathHideCoroutine;
         private int _activeAnimationCount = 0;
 
         public bool IsAnimating { get; private set; }
+        public UnitAnimationDriver AnimationDriver => _animationDriver;
+
+        private void OnEnable()
+        {
+            if (!_allBattleStacks.Contains(this))
+            {
+                _allBattleStacks.Add(this);
+            }
+        }
+
+        private void OnDisable()
+        {
+            _allBattleStacks.Remove(this);
+        }
+
+        private UnitAnimationDriver EnsureAnimationDriver()
+        {
+            if (_animationDriver == null)
+            {
+                if (!TryGetComponent<UnitAnimationDriver>(out _animationDriver))
+                {
+                    _animationDriver = gameObject.AddComponent<UnitAnimationDriver>();
+                }
+            }
+            return _animationDriver;
+        }
 
         [Header("Visual Components")]
         [SerializeField] private TextMeshPro stackSizeText;
@@ -317,8 +346,8 @@ namespace HommClone.Creatures
                 visualObj.transform.localPosition = Vector3.zero;
                 visualObj.transform.localRotation = Quaternion.identity;
 
-                // Adjust scale if needed, e.g. based on tier
-                float scaleMod = 1f + (creatureData.Tier - 1) * 0.1f;
+                // Adjust scale if needed, e.g. based on tier (safe up to Tier 8)
+                float scaleMod = 1f + (Mathf.Clamp(creatureData.Tier, 1, 8) - 1) * 0.1f;
                 visualObj.transform.localScale = Vector3.one * scaleMod;
 
                 // Strip nested colliders so only root BoxCollider receives hover/click raycasts
@@ -465,6 +494,7 @@ namespace HommClone.Creatures
             {
                 visualObj.SetActive(!IsDead);
             }
+            EnsureAnimationDriver().RefreshAnimator(_visualModelTransform);
 
             // Fit root BoxCollider cleanly to 1x1 vs 2x2 footprint and visual height
             BoxCollider boxCol = GetComponent<BoxCollider>();
@@ -768,6 +798,7 @@ namespace HommClone.Creatures
         private void TriggerHitFeedback()
         {
             if (!Application.isPlaying || !isActiveAndEnabled || IsDead) return;
+            bool animatedHit = _animationDriver != null && _animationDriver.PlayHit();
             if (_hitFeedbackCoroutine != null)
             {
                 StopCoroutine(_hitFeedbackCoroutine);
@@ -777,10 +808,10 @@ namespace HommClone.Creatures
                     _visualModelTransform.localPosition = _visualBaseLocalPos;
                 }
             }
-            _hitFeedbackCoroutine = StartCoroutine(PlayHitFeedbackCoroutine());
+            _hitFeedbackCoroutine = StartCoroutine(PlayHitFeedbackCoroutine(skipPositionRecoil: animatedHit));
         }
 
-        private System.Collections.IEnumerator PlayHitFeedbackCoroutine()
+        private System.Collections.IEnumerator PlayHitFeedbackCoroutine(bool skipPositionRecoil = false)
         {
             if (_hitFlashBlock == null) _hitFlashBlock = new MaterialPropertyBlock();
 
@@ -803,7 +834,7 @@ namespace HommClone.Creatures
                 while (t < flinchDur)
                 {
                     t += Time.deltaTime;
-                    if (_visualModelTransform != null)
+                    if (!skipPositionRecoil && _visualModelTransform != null)
                     {
                         _visualModelTransform.localPosition = Vector3.Lerp(_visualBaseLocalPos, _visualBaseLocalPos + recoilOffset, t / flinchDur);
                     }
@@ -816,7 +847,7 @@ namespace HommClone.Creatures
                 while (t < recoverDur)
                 {
                     t += Time.deltaTime;
-                    if (_visualModelTransform != null)
+                    if (!skipPositionRecoil && _visualModelTransform != null)
                     {
                         _visualModelTransform.localPosition = Vector3.Lerp(_visualBaseLocalPos + recoilOffset, _visualBaseLocalPos, t / recoverDur);
                     }
@@ -826,7 +857,7 @@ namespace HommClone.Creatures
             finally
             {
                 ClearHitFlashPropertyBlocks();
-                if (_visualModelTransform != null)
+                if (!skipPositionRecoil && _visualModelTransform != null)
                 {
                     _visualModelTransform.localPosition = _visualBaseLocalPos;
                 }
@@ -1074,10 +1105,45 @@ namespace HommClone.Creatures
             return hero != null && hero.HasUnlockedPerk(perkId);
         }
 
+        public bool IsUndead => creatureData != null && creatureData.IsUndead;
+        public bool IsImmuneToMagic => creatureData != null && creatureData.IsImmuneToMagic;
+        public bool IsImmuneToMindMagic => IsUndead || IsImmuneToMagic;
+        public bool HasUnlimitedRetaliation => creatureData != null && creatureData.HasUnlimitedRetaliation;
+        public bool HasNoEnemyRetaliation => creatureData != null && creatureData.HasNoEnemyRetaliation;
+
+        public bool CanRetaliateAgainst(CreatureStack attacker)
+        {
+            if (IsDead || attacker == null || attacker.IsDead) return false;
+            if (attacker.HasNoEnemyRetaliation) return false;
+            return HasUnlimitedRetaliation || !hasRetaliatedThisRound;
+        }
+
+        public int GetDeathStareMoralePenalty()
+        {
+            int maxAuraPenalty = 0;
+            for (int i = _allBattleStacks.Count - 1; i >= 0; i--)
+            {
+                CreatureStack other = _allBattleStacks[i];
+                if (other == null)
+                {
+                    _allBattleStacks.RemoveAt(i);
+                    continue;
+                }
+                if (other == this || other.IsDead || other.PlayerIndex == this.PlayerIndex) continue;
+
+                int auraPenalty = other.Data != null ? other.Data.GetDeathStareMoralePenalty() : 0;
+                if (auraPenalty > maxAuraPenalty)
+                {
+                    maxAuraPenalty = auraPenalty;
+                }
+            }
+            return maxAuraPenalty;
+        }
+
         public int Attack => (creatureData != null ? creatureData.Attack : 0) + _attackBonus;
         public int Defense => (creatureData != null ? creatureData.Defense : 0) + _defenseBonus;
         public int Speed => Mathf.Max(1, (creatureData != null ? creatureData.Speed : 0) + _speedModifier);
-        public int Morale => Mathf.Max(-3, baseMorale + _moraleModifier - GetFearMoralePenalty());
+        public int Morale => IsUndead ? 0 : Mathf.Max(-3, baseMorale + _moraleModifier - GetFearMoralePenalty() - GetDeathStareMoralePenalty());
         public int Luck => baseLuck + _luckModifier;
         public bool HasHadGoodMoraleExtraTurn { get; set; } = false;
         public List<ActiveStatusEffect> ActiveEffects => activeEffects;
@@ -1302,7 +1368,7 @@ namespace HommClone.Creatures
                 yield break;
             }
 
-            if (target == null || target.IsDead)
+            if (target == null || target.IsDead || target.IsImmuneToMagic)
             {
                 onComplete?.Invoke();
                 yield break;
@@ -1320,7 +1386,24 @@ namespace HommClone.Creatures
                 // 2. Face target
                 FaceTarget(target.transform.position);
 
-                // 3. Apply the spell effect
+                // 2b. Play animated cast windup when Animator supports "Cast"
+                if (_animationDriver != null && _animationDriver.PlayCast(0.4f))
+                {
+                    yield return new WaitForSeconds(_animationDriver.LastCastDelay);
+                    if (this == null || this.IsDead || target == null || target.IsDead)
+                    {
+                        EndAnimation();
+                        animEnded = true;
+                        onComplete?.Invoke();
+                        yield break;
+                    }
+                }
+
+                // 3. Apply the spell effect (hostile target faces caster for hit/death reaction)
+                if (spell.Type != SpellType.Buff && target != null && !target.IsDead)
+                {
+                    target.FaceTarget(transform.position);
+                }
                 spell.ApplyEffect(this, target, mastery);
 
                 // 4. Wait briefly for floating numbers to rise
@@ -1370,6 +1453,18 @@ namespace HommClone.Creatures
                 if (tileObj != null)
                 {
                     FaceTarget(tileObj.transform.position);
+                }
+
+                if (_animationDriver != null && _animationDriver.PlayCast(0.4f))
+                {
+                    yield return new WaitForSeconds(_animationDriver.LastCastDelay);
+                    if (this == null || this.IsDead)
+                    {
+                        EndAnimation();
+                        animEnded = true;
+                        onComplete?.Invoke();
+                        yield break;
+                    }
                 }
 
                 spell.ApplyEffectAtTile(this, targetTile, mastery);
@@ -1671,11 +1766,11 @@ namespace HommClone.Creatures
         /// </summary>
         public void FaceTarget(Vector3 targetPos)
         {
-            Vector3 dir = (targetPos - transform.position).normalized;
-            dir.y = 0;
-            if (dir != Vector3.zero)
+            Vector3 dir = targetPos - transform.position;
+            dir.y = 0f;
+            if (dir.sqrMagnitude > 0.0001f)
             {
-                transform.rotation = Quaternion.LookRotation(dir);
+                transform.rotation = Quaternion.LookRotation(dir.normalized);
             }
         }
 
@@ -1726,8 +1821,21 @@ namespace HommClone.Creatures
                     yield break;
                 }
 
-                // 2. Apply damage with subtle forward melee lunge
-                if (isActiveAndEnabled)
+                // 2. Play Animator "Attack" clip with synced hit timing, or fall back to classic melee lunge
+                if (_animationDriver != null && _animationDriver.PlayAttack(0.35f))
+                {
+                    yield return new WaitForSeconds(_animationDriver.LastAttackHitDelay);
+                    if (target == null || target.IsDead || this == null)
+                    {
+                        if (camController != null && _useCinematicCameraForCurrentAttack) camController.StopCinematicStrike();
+                        _hasRolledCameraThisAction = false;
+                        EndAnimation();
+                        animEnded = true;
+                        onComplete?.Invoke();
+                        yield break;
+                    }
+                }
+                else if (isActiveAndEnabled)
                 {
                     StartCoroutine(PlayVisualLungeCoroutine(0.28f, 0.24f));
                 }
@@ -1748,6 +1856,8 @@ namespace HommClone.Creatures
 
                 int finalDamage = CalculateRealDamage(rawDamage, target.Defense);
                 Debug.Log($"[Melee Attack] {gameObject.name} (Player {playerIndex}) attacks {target.gameObject.name} (Player {target.PlayerIndex}). Raw: {rawDamage}, Final: {finalDamage}");
+                // Turn target toward attacker so Hit / Die animations face the incoming strike
+                target.FaceTarget(transform.position);
                 int targetCountBefore = target.Count;
                 target.TakeDamage(finalDamage);
                 int kills = Mathf.Max(0, targetCountBefore - target.Count);
@@ -1755,58 +1865,103 @@ namespace HommClone.Creatures
                 UI.BattleUIManager.LogCombatEvent(
                     $"{UI.BattleUIManager.FormatParticipantTag(Name, playerIndex)} strikes {UI.BattleUIManager.FormatParticipantTag(target.Name, target.PlayerIndex)} for <b>{finalDamage}</b> dmg{killSuffix}.");
 
-                // 3. Handle Retaliation if target survives
+                // 3. Handle Fear Attack and Retaliation if target survives
                 if (target != null && !target.IsDead)
                 {
-                    if (!target.HasRetaliatedThisRound)
+                    bool targetPanicked = false;
+                    if (creatureData != null && creatureData.HasFearAttack && !target.IsImmuneToMindMagic)
                     {
-                        // Delay between attack and retaliation (e.g. 1.5 seconds)
-                        yield return new WaitForSeconds(1.5f);
-
-                        // Re-check target and self in case they were destroyed during the wait delay
-                        if (target == null || target.IsDead || this == null)
+                        float fearChance = creatureData.GetFearAttackTriggerChance();
+                        bool triggered = (fearChance >= 1.0f) || (BattleRng.Shared.NextFloat() < fearChance);
+                        if (triggered)
                         {
-                            if (camController != null && _useCinematicCameraForCurrentAttack) camController.StopCinematicStrike();
-                            _hasRolledCameraThisAction = false;
-                            EndAnimation();
-                            animEnded = true;
-                            onComplete?.Invoke();
-                            yield break;
-                        }
+                            targetPanicked = true;
+                            target.SetATB(0f);
 
-                        // Target faces attacker
-                        target.FaceTarget(transform.position);
+                            Debug.Log($"[Fear Attack] {Name} strikes fear into {target.Name} (chance {fearChance:P0})! Retaliation cancelled, ATB reset to 0.");
+                            UI.BattleUIManager.LogCombatEvent(
+                                $"{UI.BattleUIManager.FormatParticipantTag(target.Name, target.PlayerIndex)} panics in fear!");
 
-                        // Execute retaliation
-                        target.Retaliate(this);
+                            var uiManager = FindFirstObjectByType<UI.BattleUIManager>();
+                            if (uiManager != null)
+                            {
+                                uiManager.SpawnDamageText(
+                                    target.transform.position + Vector3.up * 2.1f,
+                                    "Fear!\n<color=#c080ff><size=75%>ATB Reset</size></color>",
+                                    new Color(0.78f, 0.35f, 1.0f));
+                            }
 
-                        if (this == null)
-                        {
-                            if (camController != null && _useCinematicCameraForCurrentAttack) camController.StopCinematicStrike();
-                            _hasRolledCameraThisAction = false;
-                            EndAnimation();
-                            animEnded = true;
-                            onComplete?.Invoke();
-                            yield break;
-                        }
-
-                        // Wait another short moment to let numbers float up before ending turn
-                        yield return new WaitForSeconds(1.3f);
-
-                        if (this == null)
-                        {
-                            if (camController != null && _useCinematicCameraForCurrentAttack) camController.StopCinematicStrike();
-                            _hasRolledCameraThisAction = false;
-                            EndAnimation();
-                            animEnded = true;
-                            onComplete?.Invoke();
-                            yield break;
+                            List<Vector2Int> fleePath = FindFearFleePath(target, this);
+                            if (fleePath != null && fleePath.Count > 1)
+                            {
+                                yield return new WaitForSeconds(0.25f);
+                                if (target != null && !target.IsDead)
+                                {
+                                    yield return StartCoroutine(target.MoveAlongPathCoroutine(fleePath, null, attackTarget: null));
+                                }
+                            }
+                            else
+                            {
+                                yield return new WaitForSeconds(0.9f);
+                            }
                         }
                     }
-                    else
+
+                    if (!targetPanicked && target != null && !target.IsDead)
                     {
-                        Debug.Log($"[Melee Attack] {target.gameObject.name} cannot retaliate (already retaliated this round).");
-                        yield return new WaitForSeconds(1.2f);
+                        if (target.CanRetaliateAgainst(this))
+                        {
+                            // Delay between attack and retaliation (e.g. 1.5 seconds)
+                            yield return new WaitForSeconds(1.5f);
+
+                            // Re-check target and self in case they were destroyed during the wait delay
+                            if (target == null || target.IsDead || this == null)
+                            {
+                                if (camController != null && _useCinematicCameraForCurrentAttack) camController.StopCinematicStrike();
+                                _hasRolledCameraThisAction = false;
+                                EndAnimation();
+                                animEnded = true;
+                                onComplete?.Invoke();
+                                yield break;
+                            }
+
+                            // Target faces attacker
+                            target.FaceTarget(transform.position);
+
+                            // Execute retaliation
+                            target.Retaliate(this);
+
+                            if (this == null)
+                            {
+                                if (camController != null && _useCinematicCameraForCurrentAttack) camController.StopCinematicStrike();
+                                _hasRolledCameraThisAction = false;
+                                EndAnimation();
+                                animEnded = true;
+                                onComplete?.Invoke();
+                                yield break;
+                            }
+
+                            // Wait another short moment to let numbers float up before ending turn
+                            yield return new WaitForSeconds(1.3f);
+
+                            if (this == null)
+                            {
+                                if (camController != null && _useCinematicCameraForCurrentAttack) camController.StopCinematicStrike();
+                                _hasRolledCameraThisAction = false;
+                                EndAnimation();
+                                animEnded = true;
+                                onComplete?.Invoke();
+                                yield break;
+                            }
+                        }
+                        else
+                        {
+                            string reason = HasNoEnemyRetaliation
+                                ? "attacker prevents enemy retaliation"
+                                : "already retaliated this round";
+                            Debug.Log($"[Melee Attack] {target.gameObject.name} cannot retaliate ({reason}).");
+                            yield return new WaitForSeconds(1.2f);
+                        }
                     }
                 }
                 else
@@ -1869,6 +2024,9 @@ namespace HommClone.Creatures
                     camController.StartCinematicStrike(transform.position, target.transform.position);
                 }
 
+                // 1. Face target immediately before camera zoom and shot animation
+                FaceTarget(target.transform.position);
+
                 // Wait a short moment (0.5s) for the camera to zoom in before starting the shot
                 yield return new WaitForSeconds(0.5f);
 
@@ -1892,8 +2050,20 @@ namespace HommClone.Creatures
                 // 2. Face target
                 FaceTarget(target.transform.position);
 
-                // Subtle bow/staff shot recoil
-                if (isActiveAndEnabled)
+                // Play Animator "Attack" clip with synced release delay, or fall back to classic shot recoil
+                if (_animationDriver != null && _animationDriver.PlayAttack(0.30f))
+                {
+                    yield return new WaitForSeconds(_animationDriver.LastAttackHitDelay);
+                    if (target == null || target.IsDead || this == null)
+                    {
+                        if (camController != null && _useCinematicCameraForCurrentAttack) camController.StopCinematicStrike();
+                        EndAnimation();
+                        animEnded = true;
+                        onComplete?.Invoke();
+                        yield break;
+                    }
+                }
+                else if (isActiveAndEnabled)
                 {
                     StartCoroutine(PlayVisualLungeCoroutine(-0.10f, 0.20f));
                 }
@@ -1917,6 +2087,8 @@ namespace HommClone.Creatures
 
                 int finalDamage = CalculateRealDamage(rawDamage, target.Defense);
                 Debug.Log($"[Ranged Attack] {gameObject.name} shoots {target.gameObject.name} (No Retaliation). Final Damage: {finalDamage}");
+                // Turn target toward shooter so Hit / Die animations face the incoming shot
+                target.FaceTarget(transform.position);
                 int targetCountBefore = target.Count;
                 target.TakeDamage(finalDamage);
                 int kills = Mathf.Max(0, targetCountBefore - target.Count);
@@ -1954,6 +2126,59 @@ namespace HommClone.Creatures
             }
         }
 
+        private static List<Vector2Int> FindFearFleePath(CreatureStack fleeingStack, CreatureStack attacker)
+        {
+            if (fleeingStack == null || attacker == null || fleeingStack.IsDead) return null;
+
+            var gridManager = FindFirstObjectByType<Grid.GridManager>();
+            if (gridManager == null) return null;
+
+            Dictionary<Vector2Int, List<Vector2Int>> reachable = gridManager.GetReachableTiles(
+                fleeingStack.GridPosition,
+                fleeingStack.Speed,
+                fleeingStack.Data != null && fleeingStack.Data.IsFlying,
+                fleeingStack.IsLarge);
+
+            if (reachable == null || reachable.Count == 0) return null;
+
+            Vector2 attackerCenter = new Vector2(
+                attacker.GridPosition.x + (attacker.IsLarge ? 0.5f : 0f),
+                attacker.GridPosition.y + (attacker.IsLarge ? 0.5f : 0f));
+
+            int maxValidX = gridManager.Width - (fleeingStack.IsLarge ? 2 : 1);
+            int maxValidY = gridManager.Height - (fleeingStack.IsLarge ? 2 : 1);
+
+            List<Vector2Int> bestPath = null;
+            float bestScore = float.NegativeInfinity;
+
+            foreach (var kvp in reachable)
+            {
+                Vector2Int pos = kvp.Key;
+                List<Vector2Int> path = kvp.Value;
+                if (pos == fleeingStack.GridPosition || path == null || path.Count <= 1) continue;
+
+                Vector2 candCenter = new Vector2(
+                    pos.x + (fleeingStack.IsLarge ? 0.5f : 0f),
+                    pos.y + (fleeingStack.IsLarge ? 0.5f : 0f));
+
+                float distFromAttacker = Vector2.Distance(candCenter, attackerCenter);
+                bool isArenaEdge = (pos.x == 0 || pos.x >= maxValidX || pos.y == 0 || pos.y >= maxValidY);
+                int distToNearestEdge = Mathf.Min(
+                    Mathf.Min(pos.x, Mathf.Max(0, maxValidX - pos.x)),
+                    Mathf.Min(pos.y, Mathf.Max(0, maxValidY - pos.y)));
+
+                // Maximize distance from attacker while preferring arena edge tiles
+                float score = distFromAttacker + (isArenaEdge ? 0.75f : 0f) - distToNearestEdge * 0.05f;
+                if (score > bestScore)
+                {
+                    bestScore = score;
+                    bestPath = path;
+                }
+            }
+
+            return bestPath;
+        }
+
         /// <summary>
         /// Performs a retaliation strike back against an attacker.
         /// </summary>
@@ -1961,10 +2186,17 @@ namespace HommClone.Creatures
         {
             if (attacker == null || attacker.IsDead || this.IsDead) return;
 
-            hasRetaliatedThisRound = true;
+            if (!HasUnlimitedRetaliation)
+            {
+                hasRetaliatedThisRound = true;
+            }
             _lastAction = StackLastActionType.Retaliate;
 
-            if (isActiveAndEnabled)
+            // Face attacker BEFORE starting the retaliation swing animation
+            FaceTarget(attacker.transform.position);
+
+            bool animatedRetaliate = _animationDriver != null && _animationDriver.PlayAttack(0.35f);
+            if (!animatedRetaliate && isActiveAndEnabled)
             {
                 StartCoroutine(PlayRetaliateLungeCoroutine());
             }
@@ -1974,13 +2206,11 @@ namespace HommClone.Creatures
                 HommClone.Audio.AudioManager.Instance.PlayRetaliationSound();
             }
 
-            // Face attacker
-            FaceTarget(attacker.transform.position);
-
             int rawDamage = CalculateRawDamage();
             int finalDamage = CalculateRealDamage(rawDamage, attacker.Defense);
 
             Debug.Log($"[Retaliation] {gameObject.name} strikes back at {attacker.gameObject.name} for {finalDamage} damage!");
+            attacker.FaceTarget(transform.position);
             int attackerCountBefore = attacker.Count;
             attacker.TakeDamage(finalDamage);
             int retalKills = Mathf.Max(0, attackerCountBefore - attacker.Count);
@@ -2021,8 +2251,8 @@ namespace HommClone.Creatures
                 }
             }
 
-            // Restore default facing direction
-            FaceDefaultDirection();
+            // Do NOT snap back to FaceDefaultDirection() on the same frame; MeleeAttackCoroutine
+            // holds facing through the retaliation swing window and restores default facing afterward.
         }
 
         /// <summary>
@@ -2086,9 +2316,13 @@ namespace HommClone.Creatures
 
                 int startIndex = (path.Count > 0 && path[0] == gridPosition) ? 1 : 0;
 
-                if (startIndex < path.Count && HommClone.Audio.AudioManager.Instance != null)
+                if (startIndex < path.Count)
                 {
-                    HommClone.Audio.AudioManager.Instance.PlayMoveSound();
+                    if (_animationDriver != null) _animationDriver.SetMoving(true);
+                    if (HommClone.Audio.AudioManager.Instance != null)
+                    {
+                        HommClone.Audio.AudioManager.Instance.PlayMoveSound();
+                    }
                 }
 
                 for (int i = startIndex; i < path.Count; i++)
@@ -2103,11 +2337,11 @@ namespace HommClone.Creatures
                         float duration = 0.2f; // Time to travel between adjacent tiles
 
                         // Rotate to face travel direction
-                        Vector3 dir = (targetPos - startPos).normalized;
-                        dir.y = 0;
-                        if (dir != Vector3.zero)
+                        Vector3 dir = targetPos - startPos;
+                        dir.y = 0f;
+                        if (dir.sqrMagnitude > 0.0001f)
                         {
-                            transform.rotation = Quaternion.LookRotation(dir);
+                            transform.rotation = Quaternion.LookRotation(dir.normalized);
                         }
 
                         // Trigger cinematic camera slightly earlier (just as we start the final step towards attack target)
@@ -2131,18 +2365,28 @@ namespace HommClone.Creatures
                     }
                 }
 
+                if (_animationDriver != null) _animationDriver.SetMoving(false);
+
                 if (HommClone.Audio.AudioManager.Instance != null)
                 {
                     HommClone.Audio.AudioManager.Instance.StopMoveSound();
                 }
 
-                FaceDefaultDirection();
+                if (attackTarget != null && !attackTarget.IsDead)
+                {
+                    FaceTarget(attackTarget.transform.position);
+                }
+                else
+                {
+                    FaceDefaultDirection();
+                }
                 EndAnimation();
                 animEnded = true;
                 onComplete?.Invoke();
             }
             finally
             {
+                if (_animationDriver != null) _animationDriver.SetMoving(false);
                 if (!animEnded) EndAnimation();
             }
         }
@@ -2162,10 +2406,6 @@ namespace HommClone.Creatures
             var col = GetComponent<Collider>();
             if (col != null) col.enabled = false;
 
-            // Hide the visual model child
-            Transform visual = transform.Find("VisualModel");
-            if (visual != null) visual.gameObject.SetActive(false);
-
             // Hide the team identification base ring so dead units leave no orphaned rings
             Transform playerBase = transform.Find("PlayerBase");
             if (playerBase != null) playerBase.gameObject.SetActive(false);
@@ -2176,6 +2416,29 @@ namespace HommClone.Creatures
 
             // Hide the text label
             if (stackSizeText != null) stackSizeText.gameObject.SetActive(false);
+
+            // Play animated death clip if available; otherwise immediately hide VisualModel (classic behavior)
+            Transform visual = transform.Find("VisualModel");
+            bool playedAnimatedDeath = Application.isPlaying && isActiveAndEnabled && _animationDriver != null && _animationDriver.PlayDeath();
+            if (playedAnimatedDeath)
+            {
+                if (_deathHideCoroutine != null) StopCoroutine(_deathHideCoroutine);
+                _deathHideCoroutine = StartCoroutine(HideVisualAfterDeathCoroutine(visual, 1.45f));
+            }
+            else if (visual != null)
+            {
+                visual.gameObject.SetActive(false);
+            }
+        }
+
+        private System.Collections.IEnumerator HideVisualAfterDeathCoroutine(Transform visual, float delaySeconds)
+        {
+            yield return new WaitForSeconds(delaySeconds);
+            if (visual != null && IsDead)
+            {
+                visual.gameObject.SetActive(false);
+            }
+            _deathHideCoroutine = null;
         }
 
         [Header("Grid Snapping")]

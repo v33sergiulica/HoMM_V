@@ -133,6 +133,11 @@ namespace HommClone.UI
                 GameDataManager.Instance.openChallengesOnMainMenuReturn = false;
                 ShowChallengesPanel();
             }
+
+            if (HommClone.Audio.AudioManager.Instance != null)
+            {
+                HommClone.Audio.AudioManager.Instance.PlayMenuMusic();
+            }
         }
 
         private void Update()

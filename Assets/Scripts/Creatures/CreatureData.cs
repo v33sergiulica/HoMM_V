@@ -44,7 +44,7 @@ namespace HommClone.Creatures
 
         [Header("Faction & Tier")]
         [SerializeField] private Faction faction = Faction.Haven;
-        [SerializeField] [Range(1, 7)] private int tier = 1;
+        [SerializeField] [Range(1, 8)] private int tier = 1;
         [SerializeField] private int weeklyGrowth = 1;
 
         [Header("Upgrade Hierarchy")]
@@ -143,6 +143,176 @@ namespace HommClone.Creatures
                 }
                 return false;
             }
+        }
+
+        private static string NormalizeAbilityKey(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return "";
+            char[] buf = new char[raw.Length];
+            int len = 0;
+            for (int i = 0; i < raw.Length; i++)
+            {
+                char ch = raw[i];
+                if (char.IsLetterOrDigit(ch))
+                {
+                    buf[len++] = char.ToLowerInvariant(ch);
+                }
+            }
+            return len > 0 ? new string(buf, 0, len) : "";
+        }
+
+        public static bool AbilityMatchesKey(CreatureAbility ability, string normalizedKey)
+        {
+            if (ability == null || string.IsNullOrEmpty(normalizedKey)) return false;
+            if (string.Equals(NormalizeAbilityKey(ability.AbilityName), normalizedKey, System.StringComparison.Ordinal))
+            {
+                return true;
+            }
+            if (string.Equals(NormalizeAbilityKey(ability.name), normalizedKey, System.StringComparison.Ordinal))
+            {
+                return true;
+            }
+            return false;
+        }
+
+        public bool IsUndead
+        {
+            get
+            {
+                if (abilities == null) return false;
+                for (int i = 0; i < abilities.Count; i++)
+                {
+                    CreatureAbility ab = abilities[i];
+                    if (ab is UndeadAbility || AbilityMatchesKey(ab, "undead")) return true;
+                }
+                return false;
+            }
+        }
+
+        public bool IsImmuneToMagic
+        {
+            get
+            {
+                if (abilities == null) return false;
+                for (int i = 0; i < abilities.Count; i++)
+                {
+                    CreatureAbility ab = abilities[i];
+                    if (ab is ImmuneToMagicAbility || AbilityMatchesKey(ab, "immunetomagic")) return true;
+                }
+                return false;
+            }
+        }
+
+        public bool IsImmuneToMindMagic
+        {
+            get
+            {
+                if (IsUndead || IsImmuneToMagic) return true;
+                if (abilities == null) return false;
+                for (int i = 0; i < abilities.Count; i++)
+                {
+                    CreatureAbility ab = abilities[i];
+                    if (AbilityMatchesKey(ab, "immunetomindcontrol") ||
+                        AbilityMatchesKey(ab, "immunetomind") ||
+                        AbilityMatchesKey(ab, "immunetomindmagic"))
+                    {
+                        return true;
+                    }
+                }
+                return false;
+            }
+        }
+
+        public bool HasUnlimitedRetaliation
+        {
+            get
+            {
+                if (abilities == null) return false;
+                for (int i = 0; i < abilities.Count; i++)
+                {
+                    CreatureAbility ab = abilities[i];
+                    if (ab is UnlimitedRetaliationAbility || AbilityMatchesKey(ab, "unlimitedretaliation")) return true;
+                }
+                return false;
+            }
+        }
+
+        public bool HasNoEnemyRetaliation
+        {
+            get
+            {
+                if (abilities == null) return false;
+                for (int i = 0; i < abilities.Count; i++)
+                {
+                    CreatureAbility ab = abilities[i];
+                    if (ab == null) continue;
+                    if (ab is INoEnemyRetaliationAbility) return true;
+                    if (AbilityMatchesKey(ab, "noenemyretaliation") || AbilityMatchesKey(ab, "noretaliation")) return true;
+                    string typeName = ab.GetType().Name;
+                    if (typeName.IndexOf("NoEnemyRetaliation", System.StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        typeName.IndexOf("NoRetaliation", System.StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        return true;
+                    }
+                }
+                return false;
+            }
+        }
+
+        public bool HasDeathStare => GetDeathStareMoralePenalty() > 0;
+
+        public int GetDeathStareMoralePenalty()
+        {
+            if (abilities == null) return 0;
+            int maxPenalty = 0;
+            for (int i = 0; i < abilities.Count; i++)
+            {
+                CreatureAbility ab = abilities[i];
+                if (ab is DeathStareAbility typed)
+                {
+                    if (typed.EnemyMoralePenalty > maxPenalty) maxPenalty = typed.EnemyMoralePenalty;
+                }
+                else if (AbilityMatchesKey(ab, "deathstare"))
+                {
+                    if (1 > maxPenalty) maxPenalty = 1;
+                }
+            }
+            return maxPenalty;
+        }
+
+        public bool HasFearAttack
+        {
+            get
+            {
+                if (abilities == null) return false;
+                for (int i = 0; i < abilities.Count; i++)
+                {
+                    CreatureAbility ab = abilities[i];
+                    if (ab is FearAttackAbility || AbilityMatchesKey(ab, "fearattack")) return true;
+                }
+                return false;
+            }
+        }
+
+        public float GetFearAttackTriggerChance()
+        {
+            if (abilities == null) return 0f;
+            float bestChance = 0f;
+            for (int i = 0; i < abilities.Count; i++)
+            {
+                CreatureAbility ab = abilities[i];
+                if (ab is FearAttackAbility typed)
+                {
+                    float c = typed.GetTriggerChance(this);
+                    if (c > bestChance) bestChance = c;
+                }
+                else if (AbilityMatchesKey(ab, "fearattack"))
+                {
+                    float c = (tier >= 8) ? 1.0f : Mathf.Clamp01(0.25f + Mathf.Max(0, tier - 1) * 0.05f);
+                    if (c > bestChance) bestChance = c;
+                }
+            }
+            return bestChance;
         }
 
         /// <summary>

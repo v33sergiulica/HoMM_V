@@ -531,7 +531,7 @@ namespace HommClone.Interaction
                         if (t == null) continue;
 
                         CreatureStack occ = _gridManager.GetCreatureAt(pos);
-                        if (occ != null && !occ.IsDead && !occ.IsHero)
+                        if (occ != null && !occ.IsDead && !occ.IsHero && !occ.IsImmuneToMagic)
                         {
                             if (affectedStacks.Add(occ))
                             {
@@ -544,6 +544,10 @@ namespace HommClone.Interaction
                                 }
                             }
                             t.SetColor(occ.PlayerIndex == activeUnit.PlayerIndex ? allyHitColor : enemyHitColor);
+                        }
+                        else if (occ != null && !occ.IsDead && !occ.IsHero && occ.IsImmuneToMagic)
+                        {
+                            t.SetColor(new Color(0.55f, 0.62f, 0.72f, 0.72f));
                         }
                         else
                         {
@@ -651,6 +655,17 @@ namespace HommClone.Interaction
 
             if (hitStack != null && !hitStack.IsDead && !hitStack.IsHero)
             {
+                if (hitStack.IsImmuneToMagic)
+                {
+                    if (_uiManager != null)
+                    {
+                        _uiManager.ShowHoverTooltip(
+                            Mouse.current.position.ReadValue(),
+                            $"<color={UI.MedievalUITheme.HexGold}><b>{hitStack.Name}</b></color>\n<color={UI.MedievalUITheme.HexCrimson}>Immune to Magic</color>");
+                    }
+                    return;
+                }
+
                 bool isValid = (_selectedSpell.Type == Spells.SpellType.Buff)
                     ? (hitStack.PlayerIndex == activeUnit.PlayerIndex)
                     : (hitStack.PlayerIndex != activeUnit.PlayerIndex);

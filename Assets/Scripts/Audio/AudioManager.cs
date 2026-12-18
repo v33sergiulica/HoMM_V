@@ -44,6 +44,7 @@ namespace HommClone.Audio
         [SerializeField] private List<AudioClip> bgmPlaylist = new List<AudioClip>();
         [SerializeField] private AudioClip worldMapMusic;
         [SerializeField] private AudioClip combatMusic;
+        [SerializeField] private AudioClip challengeCombatMusic;
         [SerializeField] private float fadeDuration = 0.8f;
         [SerializeField] private bool shufflePlaylist = false;
         [SerializeField] private bool loopSingleTrack = false;
@@ -59,21 +60,41 @@ namespace HommClone.Audio
         {
             if (Instance != null && Instance != this)
             {
+                Instance.AdoptSceneClipsFrom(this);
                 Destroy(gameObject);
                 return;
             }
 
             Instance = this;
+            if (transform.parent != null)
+            {
+                transform.SetParent(null, true);
+            }
             DontDestroyOnLoad(gameObject);
 
             EnsureClipsLoaded();
             EnsureAudioSources();
         }
 
+        private void AdoptSceneClipsFrom(AudioManager other)
+        {
+            if (other == null) return;
+            if (challengeCombatMusic == null && other.challengeCombatMusic != null) challengeCombatMusic = other.challengeCombatMusic;
+            if (combatMusic == null && other.combatMusic != null) combatMusic = other.combatMusic;
+            if (worldMapMusic == null && other.worldMapMusic != null) worldMapMusic = other.worldMapMusic;
+            if (victorySound == null && other.victorySound != null) victorySound = other.victorySound;
+            if (defeatSound == null && other.defeatSound != null) defeatSound = other.defeatSound;
+        }
+
         private void Start()
         {
             EnsureClipsLoaded();
-            if (bgmPlaylist.Count > 0 && (bgmSource != null && !bgmSource.isPlaying))
+            if (_fadeCoroutine == null &&
+                _playlistCoroutine == null &&
+                bgmPlaylist != null &&
+                bgmPlaylist.Count > 0 &&
+                bgmSource != null &&
+                !bgmSource.isPlaying)
             {
                 StartBGMPlaylist();
             }
@@ -194,8 +215,16 @@ namespace HommClone.Audio
 
         public void StopMusic()
         {
-            if (_playlistCoroutine != null) StopCoroutine(_playlistCoroutine);
-            if (_fadeCoroutine != null) StopCoroutine(_fadeCoroutine);
+            if (_playlistCoroutine != null)
+            {
+                StopCoroutine(_playlistCoroutine);
+                _playlistCoroutine = null;
+            }
+            if (_fadeCoroutine != null)
+            {
+                StopCoroutine(_fadeCoroutine);
+                _fadeCoroutine = null;
+            }
             if (bgmSource != null) bgmSource.Stop();
         }
 
@@ -254,7 +283,16 @@ namespace HommClone.Audio
         public void StartBGMPlaylist()
         {
             EnsureAudioSources();
-            if (_playlistCoroutine != null) StopCoroutine(_playlistCoroutine);
+            if (_fadeCoroutine != null)
+            {
+                StopCoroutine(_fadeCoroutine);
+                _fadeCoroutine = null;
+            }
+            if (_playlistCoroutine != null)
+            {
+                StopCoroutine(_playlistCoroutine);
+                _playlistCoroutine = null;
+            }
             _playlistCoroutine = StartCoroutine(BGMPlaylistCoroutine());
         }
 
@@ -345,8 +383,21 @@ namespace HommClone.Audio
 
         public void PlayCombatMusic()
         {
+            PlayCombatMusic(isChallenge: false);
+        }
+
+        public void PlayCombatMusic(bool isChallenge)
+        {
+            StopSFX();
             EnsureClipsLoaded();
             EnsureAudioSources();
+
+            if (isChallenge && challengeCombatMusic != null)
+            {
+                CrossfadeMusic(challengeCombatMusic);
+                return;
+            }
+
             if (combatPlaylist != null && combatPlaylist.Count > 0)
             {
                 AudioClip clip = shufflePlaylist ? combatPlaylist[Random.Range(0, combatPlaylist.Count)] : combatPlaylist[0];
@@ -367,45 +418,78 @@ namespace HommClone.Audio
             }
         }
 
+        public void PlayMenuMusic()
+        {
+            StopSFX();
+            EnsureClipsLoaded();
+            EnsureAudioSources();
+
+            if (bgmPlaylist != null && bgmPlaylist.Count > 0)
+            {
+                StartBGMPlaylist();
+            }
+            else if (worldMapMusic != null)
+            {
+                CrossfadeMusic(worldMapMusic);
+            }
+            else
+            {
+                StopMusic();
+            }
+        }
+
         public void CrossfadeMusic(AudioClip newClip)
         {
             EnsureAudioSources();
             if (bgmSource == null || newClip == null) return;
             if (bgmSource.clip == newClip && bgmSource.isPlaying) return;
 
-            if (_playlistCoroutine != null) StopCoroutine(_playlistCoroutine);
-            if (_fadeCoroutine != null) StopCoroutine(_fadeCoroutine);
+            if (_playlistCoroutine != null)
+            {
+                StopCoroutine(_playlistCoroutine);
+                _playlistCoroutine = null;
+            }
+            if (_fadeCoroutine != null)
+            {
+                StopCoroutine(_fadeCoroutine);
+                _fadeCoroutine = null;
+            }
 
             _fadeCoroutine = StartCoroutine(FadeToNewClip(newClip));
         }
 
         private IEnumerator FadeToNewClip(AudioClip newClip)
         {
-            float startVolume = bgmSource.volume;
-            float timer = 0f;
             float halfFade = Mathf.Max(0.1f, fadeDuration * 0.5f);
 
-            while (timer < halfFade)
+            if (bgmSource.isPlaying && bgmSource.volume > 0.001f)
             {
-                timer += Time.deltaTime;
-                bgmSource.volume = Mathf.Lerp(startVolume, 0f, timer / halfFade);
-                yield return null;
+                float startVolume = bgmSource.volume;
+                float timer = 0f;
+                while (timer < halfFade)
+                {
+                    timer += Time.deltaTime;
+                    bgmSource.volume = Mathf.Lerp(startVolume, 0f, timer / halfFade);
+                    yield return null;
+                }
             }
 
             bgmSource.Stop();
             bgmSource.clip = newClip;
             bgmSource.loop = true;
+            bgmSource.volume = 0f;
             bgmSource.Play();
 
-            timer = 0f;
-            while (timer < halfFade)
+            float fadeInTimer = 0f;
+            while (fadeInTimer < halfFade)
             {
-                timer += Time.deltaTime;
-                bgmSource.volume = Mathf.Lerp(0f, bgmVolume, timer / halfFade);
+                fadeInTimer += Time.deltaTime;
+                bgmSource.volume = Mathf.Lerp(0f, bgmVolume, fadeInTimer / halfFade);
                 yield return null;
             }
 
             bgmSource.volume = bgmVolume;
+            _fadeCoroutine = null;
         }
         #endregion
 
@@ -414,32 +498,45 @@ namespace HommClone.Audio
         /// </summary>
         public void EnsureClipsLoaded()
         {
-            if (worldMapMusic == null && (worldMapPlaylist == null || worldMapPlaylist.Count == 0))
+            if (worldMapMusic == null ||
+                (worldMapPlaylist == null || worldMapPlaylist.Count == 0) ||
+                combatMusic == null ||
+                (combatPlaylist == null || combatPlaylist.Count == 0) ||
+                challengeCombatMusic == null ||
+                victorySound == null ||
+                defeatSound == null)
             {
                 var musicClips = Resources.LoadAll<AudioClip>("Audio/Music");
                 foreach (var clip in musicClips)
                 {
                     if (clip == null) continue;
-                    string n = clip.name.ToLower();
-                    if (n.Contains("preserve") || n.Contains("nature") || n.Contains("world"))
+                    string n = clip.name.ToLowerInvariant();
+
+                    // Check Win/Lose stingers FIRST so filenames like "Haven Lose Battle OST"
+                    // or "Haven Win Battle OST" never get added to combatPlaylist!
+                    if (n.Contains("win") || n.Contains("victory"))
                     {
-                        worldMapMusic = clip;
+                        if (victorySound == null) victorySound = clip;
+                    }
+                    else if (n.Contains("lose") || n.Contains("defeat"))
+                    {
+                        if (defeatSound == null) defeatSound = clip;
+                    }
+                    else if (n.Contains("challenge"))
+                    {
+                        if (challengeCombatMusic == null) challengeCombatMusic = clip;
+                    }
+                    else if (n.Contains("preserve") || n.Contains("nature") || n.Contains("world"))
+                    {
+                        if (worldMapMusic == null) worldMapMusic = clip;
                         if (worldMapPlaylist == null) worldMapPlaylist = new List<AudioClip>();
                         if (!worldMapPlaylist.Contains(clip)) worldMapPlaylist.Add(clip);
                     }
                     else if (n.Contains("battle") || n.Contains("combat") || n.Contains("soundtrack"))
                     {
-                        combatMusic = clip;
+                        if (combatMusic == null) combatMusic = clip;
                         if (combatPlaylist == null) combatPlaylist = new List<AudioClip>();
                         if (!combatPlaylist.Contains(clip)) combatPlaylist.Add(clip);
-                    }
-                    else if (n.Contains("win"))
-                    {
-                        victorySound = clip;
-                    }
-                    else if (n.Contains("lose"))
-                    {
-                        defeatSound = clip;
                     }
                 }
             }

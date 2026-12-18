@@ -2292,6 +2292,7 @@ namespace HommClone.UI
                 if (menuAudio != null)
                 {
                     menuAudio.StopSFX();
+                    menuAudio.PlayMenuMusic();
                 }
 
                 if (manager != null)
@@ -3959,15 +3960,17 @@ namespace HommClone.UI
             { "Cleave", "Can strike again immediately after slaying an enemy stack." },
             { "Cursing Attack", "Melee strikes weaken enemies so they deal minimum damage." },
             { "Death Cloud", "Ranged attacks deal area damage to living units around the target." },
-            { "Death Stare", "Can instantly slay an additional creature in the target stack." },
+            { "Death Stare", "This creature decreases all enemy stacks' Morale by -1." },
             { "Death Wail", "Unleashes a wail that damages nearby enemies and lowers Morale." },
             { "Enraged", "Becomes stronger when friendly stacks fall in battle." },
+            { "Fear Attack", "There's a chance the enemy attacked by this creature panics and tries to run to the edge of the arena to get as far away from the creature as possible, losing all initiative accumulated by this time. (Doesn't affect creatures immune to Mind-related spells). The target's ATB value is reset to 0." },
             { "Festering Aura", "Lowers the Attack and Defense of adjacent enemy units." },
             { "Flyer", "Flies over obstacles and other creatures during movement." },
             { "Flying", "Flies over obstacles and other creatures during movement." },
             { "Harm Touch", "Strikes with a lethal touch that slays a target unit and strips buffs." },
             { "Immune to Blind", "Cannot be blinded by spells or creature abilities." },
             { "Immune to Frenzy", "Cannot be driven into frenzy by dark magic." },
+            { "Immune to Magic", "Creature is immune to all magical impact (including friendly spells)." },
             { "Incorporeal", "Has a chance to evade physical melee and ranged attacks." },
             { "Jousting", "Deals bonus melee damage based on distance charged." },
             { "Large Creature", "Occupies a 2x2 footprint on the battlefield." },
@@ -3990,8 +3993,8 @@ namespace HommClone.UI
             { "Steal Ammunition", "Drains ammunition from enemy ranged units." },
             { "Taxpayer", "Generates daily Gold for its kingdom." },
             { "Torpor", "Strikes can drain enemy Initiative and push back their turn." },
-            { "Undead", "Unaffected by Morale, Mind spells, and Poison." },
-            { "Unlimited Retaliation", "Can retaliate against every melee attack in a round." },
+            { "Undead", "This creature is not alive (like all other Necropolis creatures) and its morale is always neutral. It cannot be affected by Poison-, Blind- or Mind-related magic." },
+            { "Unlimited Retaliation", "Creature always retaliates after melee attacks by enemies except when attacked by creatures with No Enemy Retaliation ability." },
             { "Weakening Strike", "Lowers the target's Defense when attacking." }
         };
 
@@ -4031,6 +4034,11 @@ namespace HommClone.UI
                 if (ability is FlyingAbility) return "Flies over obstacles and other creatures during movement.";
                 if (ability is LargeCreatureAbility) return "Occupies a 2x2 footprint on the battlefield.";
                 if (ability is NoRangePenaltyAbility) return "Deals full ranged damage at any distance (no half-range penalty beyond 6 tiles).";
+                if (ability is DeathStareAbility) return "This creature decreases all enemy stacks' Morale by -1.";
+                if (ability is FearAttackAbility) return "There's a chance the enemy attacked by this creature panics and tries to run to the edge of the arena to get as far away from the creature as possible, losing all initiative accumulated by this time. (Doesn't affect creatures immune to Mind-related spells). The target's ATB value is reset to 0.";
+                if (ability is ImmuneToMagicAbility) return "Creature is immune to all magical impact (including friendly spells).";
+                if (ability is UndeadAbility) return "This creature is not alive (like all other Necropolis creatures) and its morale is always neutral. It cannot be affected by Poison-, Blind- or Mind-related magic.";
+                if (ability is UnlimitedRetaliationAbility) return "Creature always retaliates after melee attacks by enemies except when attacked by creatures with No Enemy Retaliation ability.";
             }
 
             if (!string.IsNullOrEmpty(cleanName) && KnownAbilityDescriptions.TryGetValue(cleanName, out string mapped))
@@ -4322,7 +4330,7 @@ namespace HommClone.UI
 
             CreateWellHeader(box3.transform, "Abilities");
 
-            GameObject abScrollObj = new GameObject("AbilitiesScroll", typeof(RectTransform), typeof(ScrollRect));
+            GameObject abScrollObj = new GameObject("AbilitiesScroll", typeof(RectTransform), typeof(Image), typeof(ScrollRect));
             abScrollObj.transform.SetParent(box3.transform, false);
             RectTransform abScrollRect = abScrollObj.GetComponent<RectTransform>();
             abScrollRect.anchorMin = new Vector2(0.5f, 1f);
@@ -4330,10 +4338,24 @@ namespace HommClone.UI
             abScrollRect.pivot = new Vector2(0.5f, 1f);
             abScrollRect.anchoredPosition = new Vector2(0f, -36f);
             abScrollRect.sizeDelta = new Vector2(420f, 196f);
+            abScrollRect.localScale = Vector3.one;
 
-            GameObject abViewport = new GameObject("Viewport", typeof(RectTransform), typeof(RectMask2D));
+            // Transparent raycast target so ScrollRect receives mouse-wheel and drag events
+            Image abScrollHitImg = abScrollObj.GetComponent<Image>();
+            abScrollHitImg.color = new Color(0f, 0f, 0f, 0f);
+            abScrollHitImg.raycastTarget = true;
+
+            GameObject abViewport = new GameObject("Viewport", typeof(RectTransform), typeof(Image), typeof(RectMask2D));
             abViewport.transform.SetParent(abScrollObj.transform, false);
-            StretchFull(abViewport.GetComponent<RectTransform>());
+            RectTransform abVpRect = abViewport.GetComponent<RectTransform>();
+            abVpRect.anchorMin = Vector2.zero;
+            abVpRect.anchorMax = Vector2.one;
+            abVpRect.offsetMin = Vector2.zero;
+            abVpRect.offsetMax = new Vector2(-14f, 0f);
+            abVpRect.localScale = Vector3.one;
+            Image abVpImg = abViewport.GetComponent<Image>();
+            abVpImg.color = new Color(0f, 0f, 0f, 0f);
+            abVpImg.raycastTarget = true;
 
             GameObject abContent = new GameObject("Content", typeof(RectTransform), typeof(VerticalLayoutGroup), typeof(ContentSizeFitter));
             abContent.transform.SetParent(abViewport.transform, false);
@@ -4343,9 +4365,10 @@ namespace HommClone.UI
             abContentRect.pivot = new Vector2(0.5f, 1f);
             abContentRect.anchoredPosition = Vector2.zero;
             abContentRect.sizeDelta = new Vector2(0f, 190f);
+            abContentRect.localScale = Vector3.one;
 
             VerticalLayoutGroup abVlg = abContent.GetComponent<VerticalLayoutGroup>();
-            abVlg.padding = new RectOffset(8, 8, 4, 6);
+            abVlg.padding = new RectOffset(8, 8, 4, 8);
             abVlg.childAlignment = TextAnchor.UpperLeft;
             abVlg.childControlWidth = true;
             abVlg.childControlHeight = true;
@@ -4356,13 +4379,50 @@ namespace HommClone.UI
             abFitter.horizontalFit = ContentSizeFitter.FitMode.Unconstrained;
             abFitter.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
 
+            // Slim vertical scrollbar docked on the right edge of AbilitiesScroll
+            GameObject abScrollbarObj = new GameObject("ScrollbarVertical", typeof(RectTransform), typeof(Image), typeof(Scrollbar));
+            abScrollbarObj.transform.SetParent(abScrollObj.transform, false);
+            RectTransform abSbRect = abScrollbarObj.GetComponent<RectTransform>();
+            abSbRect.anchorMin = new Vector2(1f, 0f);
+            abSbRect.anchorMax = new Vector2(1f, 1f);
+            abSbRect.pivot = new Vector2(1f, 0.5f);
+            abSbRect.anchoredPosition = Vector2.zero;
+            abSbRect.sizeDelta = new Vector2(10f, 0f);
+            abSbRect.localScale = Vector3.one;
+            Image abSbTrackImg = abScrollbarObj.GetComponent<Image>();
+            abSbTrackImg.color = new Color(0.08f, 0.06f, 0.05f, 0.75f);
+
+            GameObject abSlideArea = new GameObject("SlidingArea", typeof(RectTransform));
+            abSlideArea.transform.SetParent(abScrollbarObj.transform, false);
+            RectTransform abSlideRect = abSlideArea.GetComponent<RectTransform>();
+            abSlideRect.anchorMin = Vector2.zero;
+            abSlideRect.anchorMax = Vector2.one;
+            abSlideRect.offsetMin = new Vector2(1f, 2f);
+            abSlideRect.offsetMax = new Vector2(-1f, -2f);
+            abSlideRect.localScale = Vector3.one;
+
+            GameObject abHandleObj = new GameObject("Handle", typeof(RectTransform), typeof(Image));
+            abHandleObj.transform.SetParent(abSlideArea.transform, false);
+            RectTransform abHandleRect = abHandleObj.GetComponent<RectTransform>();
+            StretchFull(abHandleRect);
+            Image abHandleImg = abHandleObj.GetComponent<Image>();
+            abHandleImg.color = MedievalUITheme.BronzeMid;
+
+            Scrollbar abScrollbar = abScrollbarObj.GetComponent<Scrollbar>();
+            abScrollbar.direction = Scrollbar.Direction.BottomToTop;
+            abScrollbar.handleRect = abHandleRect;
+            abScrollbar.targetGraphic = abHandleImg;
+
             ScrollRect abScroll = abScrollObj.GetComponent<ScrollRect>();
-            abScroll.viewport = abViewport.GetComponent<RectTransform>();
+            abScroll.viewport = abVpRect;
             abScroll.content = abContentRect;
+            abScroll.verticalScrollbar = abScrollbar;
+            abScroll.verticalScrollbarVisibility = ScrollRect.ScrollbarVisibility.AutoHide;
+            abScroll.verticalScrollbarSpacing = 4f;
             abScroll.horizontal = false;
             abScroll.vertical = true;
             abScroll.movementType = ScrollRect.MovementType.Clamped;
-            abScroll.scrollSensitivity = 22f;
+            abScroll.scrollSensitivity = 28f;
 
             // Build formatted abilities list (one per line with clean spacing, no stub text)
             List<string> abilityLines = new List<string>();
@@ -4392,7 +4452,8 @@ namespace HommClone.UI
             GameObject abTxtObj = new GameObject("AbilitiesText", typeof(RectTransform), typeof(TextMeshProUGUI), typeof(LayoutElement));
             abTxtObj.transform.SetParent(abContent.transform, false);
             RectTransform abTxtRect = abTxtObj.GetComponent<RectTransform>();
-            abTxtRect.sizeDelta = new Vector2(404f, 180f);
+            abTxtRect.sizeDelta = new Vector2(390f, 180f);
+            abTxtRect.localScale = Vector3.one;
             LayoutElement abTxtLe = abTxtObj.GetComponent<LayoutElement>();
             abTxtLe.minHeight = 24f;
 
@@ -4402,10 +4463,16 @@ namespace HommClone.UI
             abTxt.lineSpacing = 4f;
             abTxt.color = MedievalUITheme.IvoryLight;
             abTxt.textWrappingMode = TextWrappingModes.Normal;
+            abTxt.overflowMode = TextOverflowModes.Overflow;
             abTxt.raycastTarget = false;
             abTxt.text = abilityLines.Count > 0
                 ? string.Join("\n\n", abilityLines)
                 : $"<color={MedievalUITheme.HexMuted}><i>No special abilities.</i></color>";
+
+            abTxt.ForceMeshUpdate();
+            abTxtLe.preferredHeight = Mathf.Max(24f, abTxt.GetPreferredValues(abTxt.text, 390f, 0f).y + 8f);
+            LayoutRebuilder.ForceRebuildLayoutImmediate(abContentRect);
+            abScroll.verticalNormalizedPosition = 1f;
 
             // --- SLIM BOTTOM BAR: CURRENT STATUS + OK BUTTON (436x54 at y = -638) ---
             GameObject bottomBar = new GameObject("StatusBottomBar", typeof(RectTransform), typeof(Image));

@@ -43,6 +43,7 @@ namespace HommClone.Spells
             // Collect unique living stacks (BOTH allies and enemies -- full friendly fire!)
             // Deduplicating before damage ensures 2x2 Large creatures overlapping multiple blast tiles are hit exactly once.
             List<CreatureStack> orderedVictims = new List<CreatureStack>();
+            List<CreatureStack> immuneStacks = new List<CreatureStack>();
             HashSet<CreatureStack> seenVictims = new HashSet<CreatureStack>();
 
             for (int dx = -radius; dx <= radius; dx++)
@@ -55,7 +56,14 @@ namespace HommClone.Spells
                     CreatureStack occupant = gridManager.GetCreatureAt(pos);
                     if (occupant != null && !occupant.IsDead && !occupant.IsHero && seenVictims.Add(occupant))
                     {
-                        orderedVictims.Add(occupant);
+                        if (occupant.IsImmuneToMagic)
+                        {
+                            immuneStacks.Add(occupant);
+                        }
+                        else
+                        {
+                            orderedVictims.Add(occupant);
+                        }
                     }
                 }
             }
@@ -88,6 +96,20 @@ namespace HommClone.Spells
                         victim.transform.position + Vector3.up * 1.8f,
                         $"-{spellDamage}\n<color=#ff6600><size=75%>{tag}</size></color>",
                         new Color(1f, 0.4f, 0f)
+                    );
+                }
+            }
+
+            for (int i = 0; i < immuneStacks.Count; i++)
+            {
+                CreatureStack immune = immuneStacks[i];
+                if (immune == null || immune.IsDead) continue;
+                if (uiManager != null)
+                {
+                    uiManager.SpawnDamageText(
+                        immune.transform.position + Vector3.up * 1.8f,
+                        "Immune!",
+                        new Color(0.75f, 0.85f, 1f)
                     );
                 }
             }

@@ -26,9 +26,28 @@ namespace HommClone.AI
         public bool isFlying;
         public bool isLarge;
         public bool hasNoRangePenalty;
+        public bool hasRetaliatedThisRound;
+        public bool hasUnlimitedRetaliation;
+        public bool hasNoEnemyRetaliation;
+        public bool isImmuneToMagic;
+        public bool isImmuneToMindMagic;
+        public bool hasFearAttack;
+        public float fearTriggerChance;
         public int aiValuePerUnit;
 
         public bool IsDead => count <= 0;
+
+        public bool CanRetaliateAgainst(VirtualStackState attacker)
+        {
+            if (IsDead || attacker == null || attacker.IsDead) return false;
+            if (attacker.hasNoEnemyRetaliation) return false;
+            return hasUnlimitedRetaliation || !hasRetaliatedThisRound;
+        }
+
+        public bool CanBeAffectedBySpell()
+        {
+            return !IsDead && !isImmuneToMagic;
+        }
 
         public List<Vector2Int> GetOccupiedTiles()
         {
@@ -76,6 +95,13 @@ namespace HommClone.AI
                 isFlying = this.isFlying,
                 isLarge = this.isLarge,
                 hasNoRangePenalty = this.hasNoRangePenalty,
+                hasRetaliatedThisRound = this.hasRetaliatedThisRound,
+                hasUnlimitedRetaliation = this.hasUnlimitedRetaliation,
+                hasNoEnemyRetaliation = this.hasNoEnemyRetaliation,
+                isImmuneToMagic = this.isImmuneToMagic,
+                isImmuneToMindMagic = this.isImmuneToMindMagic,
+                hasFearAttack = this.hasFearAttack,
+                fearTriggerChance = this.fearTriggerChance,
                 aiValuePerUnit = this.aiValuePerUnit
             };
         }
@@ -582,9 +608,16 @@ namespace HommClone.AI
             int realDamage = attacker.CalculateRealDamage(rawDamage, target.defense);
             target.TakeDamage(realDamage);
 
-            // Retaliation check
-            if (!target.IsDead)
+            // Retaliation check (respects Unlimited Retaliation, No Enemy Retaliation, and guaranteed Fear Attack)
+            bool fearPreventsRetaliation = attacker.hasFearAttack &&
+                                           attacker.fearTriggerChance >= 0.99f &&
+                                           !target.isImmuneToMindMagic;
+            if (!target.IsDead && !fearPreventsRetaliation && target.CanRetaliateAgainst(attacker))
             {
+                if (!target.hasUnlimitedRetaliation)
+                {
+                    target.hasRetaliatedThisRound = true;
+                }
                 int retalRaw = target.CalculateRawDamage();
                 int retalReal = target.CalculateRealDamage(retalRaw, attacker.defense);
                 attacker.TakeDamage(retalReal);
