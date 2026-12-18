@@ -81,9 +81,17 @@ namespace HommClone.Interaction
 
         private Spells.Spell _selectedSpell = null;
         private bool _isSpellTargetingMode = false;
+        private BattleCursorManager _cursorManager;
+        private CreatureStack _lastMeleeTargetStack;
+        private Tile _lastMeleeApproachTile;
 
         public bool IsSpellTargetingMode => _isSpellTargetingMode;
         public Spells.Spell SelectedSpell => _selectedSpell;
+
+        private static string FormatRange(int minVal, int maxVal)
+        {
+            return (minVal == maxVal) ? minVal.ToString() : $"{minVal}-{maxVal}";
+        }
 
         private void Awake()
         {
@@ -100,6 +108,8 @@ namespace HommClone.Interaction
             _gridManager = FindFirstObjectByType<GridManager>();
             _turnManager = FindFirstObjectByType<TurnManager>();
             _uiManager = FindFirstObjectByType<UI.BattleUIManager>();
+            _cursorManager = new BattleCursorManager();
+            _cursorManager.EnsureInitialized();
 
             if (_turnManager != null)
             {
@@ -114,8 +124,26 @@ namespace HommClone.Interaction
             }
         }
 
+        private void OnDisable()
+        {
+            if (_cursorManager != null)
+            {
+                _cursorManager.ForceResetDefault();
+            }
+            if (_uiManager != null)
+            {
+                _uiManager.HideHoverTooltip();
+            }
+        }
+
         private void OnDestroy()
         {
+            if (_cursorManager != null)
+            {
+                _cursorManager.Dispose();
+                _cursorManager = null;
+            }
+
             if (_turnManager != null)
             {
                 _turnManager.OnTurnChanged -= HandleTurnChanged;
@@ -157,8 +185,11 @@ namespace HommClone.Interaction
             _selectedSpell = null;
             _isSpellTargetingMode = false;
             _lastActiveStack = null;
+            _lastMeleeTargetStack = null;
+            _lastMeleeApproachTile = null;
             InvalidateSecondaryRangeCache();
             ClearHighlights();
+            if (_cursorManager != null) _cursorManager.ForceResetDefault();
             if (_uiManager != null)
             {
                 _uiManager.HideHoverTooltip();
@@ -209,6 +240,19 @@ namespace HommClone.Interaction
         }
 
         private void Update()
+        {
+            if (_cursorManager != null) _cursorManager.BeginFrame();
+            try
+            {
+                UpdateInteractionFrame();
+            }
+            finally
+            {
+                if (_cursorManager != null) _cursorManager.ApplyPending();
+            }
+        }
+
+        private void UpdateInteractionFrame()
         {
             // Safeguards
             if (_turnManager == null || _gridManager == null || Camera.main == null || Mouse.current == null)
@@ -287,6 +331,7 @@ namespace HommClone.Interaction
                     ClearHighlights();
                     _clearedDuringCurrentBusy = true;
                 }
+                if (_cursorManager != null) _cursorManager.SetDefault();
                 if (_uiManager != null) _uiManager.HideHoverTooltip();
                 return;
             }
@@ -294,7 +339,11 @@ namespace HommClone.Interaction
 
             // Block human player input if not local player's turn or AI controlled
             ITimelineParticipant activeUnit = _turnManager.ActiveUnit;
-            if (activeUnit == null) return;
+            if (activeUnit == null)
+            {
+                if (_cursorManager != null) _cursorManager.SetDefault();
+                return;
+            }
 
             var net = Network.GameNetManager.Instance;
             if (net != null && net.IsConnected)
@@ -302,6 +351,7 @@ namespace HommClone.Interaction
                 if (activeUnit.PlayerIndex != net.LocalPlayerIndex)
                 {
                     ClearHighlights();
+                    if (_cursorManager != null) _cursorManager.SetDefault();
                     if (_uiManager != null) _uiManager.HideHoverTooltip();
                     return;
                 }
@@ -312,6 +362,7 @@ namespace HommClone.Interaction
                 if (aiManager != null && aiManager.IsPlayerControlledByAI(activeUnit.PlayerIndex))
                 {
                     ClearHighlights();
+                    if (_cursorManager != null) _cursorManager.SetDefault();
                     if (_uiManager != null) _uiManager.HideHoverTooltip();
                     return;
                 }
@@ -347,6 +398,7 @@ namespace HommClone.Interaction
                     }
                     ClearFocusHighlights();
                 }
+                if (_cursorManager != null) _cursorManager.SetDefault();
                 if (_uiManager != null) _uiManager.HideHoverTooltip();
                 return;
             }
@@ -354,6 +406,7 @@ namespace HommClone.Interaction
             // Spell targeting mode validation (works for both Heroes and Casters!)
             if (_isSpellTargetingMode && _selectedSpell != null)
             {
+                if (_cursorManager != null) _cursorManager.SetDefault();
                 HandleSpellTargeting(activeUnit);
                 return;
             }
@@ -396,6 +449,7 @@ namespace HommClone.Interaction
             // Always draw Layer 1 baseline highlights (enemy target cells on Hero's turn)
             DrawReachableRange(false);
 
+            if (_cursorManager != null) _cursorManager.SetDefault();
             if (_uiManager != null)
             {
                 _uiManager.HideHoverTooltip();
@@ -425,6 +479,8 @@ namespace HommClone.Interaction
                         }
                     }
 
+                    if (_cursorManager != null) _cursorManager.SetRanged();
+
                     // Estimate damage using Hero values
                     int rawDamage = 10 * hero.Attack;
                     int finalDamage = hitStack.CalculateRealDamage(rawDamage, hitStack.Defense);
@@ -433,10 +489,10 @@ namespace HommClone.Interaction
                     if (_uiManager != null)
                     {
                         string tooltip =
-                            $"<color={UI.MedievalUITheme.HexGold}><b>Hero Strike</b></color>\n" +
-                            $"Kills: <b>{casualties}</b>\n" +
-                            $"Retaliation: <color={UI.MedievalUITheme.HexEmerald}><b>No</b></color>";
+                            $"Kills: <color=#FF4444>{casualties}</color>\n" +
+                            "Retaliation: No";
                         _uiManager.ShowHoverTooltip(Mouse.current.position.ReadValue(), tooltip);
+                        _uiManager.SetCombatLogHoverPreview($"Hero Strike. Damage: {finalDamage}-{finalDamage} (Kills: {casualties}-{casualties}).");
                     }
 
                     if (Mouse.current.leftButton.wasPressedThisFrame)
@@ -444,6 +500,7 @@ namespace HommClone.Interaction
                         IsBusy = true;
                         InvalidateSecondaryRangeCache();
                         ClearHighlights();
+                        if (_cursorManager != null) _cursorManager.SetDefault();
                         if (_uiManager != null) _uiManager.HideHoverTooltip();
 
                         var net = Network.GameNetManager.Instance;
@@ -916,7 +973,8 @@ namespace HommClone.Interaction
             // Always draw Layer 1 active unit green movement range (never erased on hover/inspect)
             DrawReachableRange(false);
 
-            // Clear any active hover tooltips by default
+            // Clear any active hover tooltips and reset cursor by default
+            if (_cursorManager != null) _cursorManager.SetDefault();
             if (_uiManager != null)
             {
                 _uiManager.HideHoverTooltip();
@@ -955,18 +1013,17 @@ namespace HommClone.Interaction
                             }
                         }
 
+                        if (_cursorManager != null) _cursorManager.SetRanged();
+
                         activeStack.GetDamageEstimation(hitStack, isMelee: false, out int minDmg, out int maxDmg, out int minKills, out int maxKills);
                         if (_uiManager != null)
                         {
-                            int shotDist = Mathf.Max(Mathf.Abs(activeStack.GridPosition.x - hitStack.GridPosition.x), Mathf.Abs(activeStack.GridPosition.y - hitStack.GridPosition.y));
-                            bool isHalfRange = (shotDist > 6) && !activeStack.HasAbility<NoRangePenaltyAbility>();
-                            string rangedHeader = isHalfRange ? "Ranged Attack (Half Range)" : "Ranged Attack";
-                            string killsStr = (minKills == maxKills) ? $"<b>{minKills}</b>" : $"<b>{minKills} - {maxKills}</b>";
+                            string killsStr = FormatRange(minKills, maxKills);
                             string tooltip =
-                                $"<color={UI.MedievalUITheme.HexGold}><b>{rangedHeader}</b></color>\n" +
-                                $"Kills: {killsStr}\n" +
-                                $"Retaliation: <color={UI.MedievalUITheme.HexEmerald}><b>No</b></color>";
+                                $"Kills: <color=#FF4444>{killsStr}</color>\n" +
+                                "Retaliation: No";
                             _uiManager.ShowHoverTooltip(Mouse.current.position.ReadValue(), tooltip);
+                            _uiManager.SetCombatLogHoverPreview($"Shoot. Damage: {minDmg}-{maxDmg} (Kills: {minKills}-{maxKills}).");
                         }
 
                         if (Mouse.current.leftButton.wasPressedThisFrame)
@@ -974,6 +1031,7 @@ namespace HommClone.Interaction
                             IsBusy = true;
                             InvalidateSecondaryRangeCache();
                             ClearHighlights();
+                            if (_cursorManager != null) _cursorManager.SetDefault();
                             if (_uiManager != null) _uiManager.HideHoverTooltip();
 
                             var net = Network.GameNetManager.Instance;
@@ -1057,12 +1115,20 @@ namespace HommClone.Interaction
                             Vector2 neighborDir = new Vector2(neighborCenter.x - enemyCenter.x, neighborCenter.z - enemyCenter.z).normalized;
 
                             float similarity = Vector2.Dot(hitDirection, neighborDir);
+                            // Small stickiness bonus prevents approach tile & sword flickering on sector boundaries
+                            if (hitStack == _lastMeleeTargetStack && neighbor == _lastMeleeApproachTile)
+                            {
+                                similarity += 0.10f;
+                            }
                             if (similarity > maxSimilarity)
                             {
                                 maxSimilarity = similarity;
                                 bestTile = neighbor;
                             }
                         }
+
+                        _lastMeleeTargetStack = hitStack;
+                        _lastMeleeApproachTile = bestTile;
 
                         if (bestTile != null)
                         {
@@ -1077,20 +1143,28 @@ namespace HommClone.Interaction
                                 }
                             }
 
-                            // Calculate and display Melee Attack Hover Tooltip (Kills + live Retaliation eligibility)
+                            if (_cursorManager != null)
+                            {
+                                _cursorManager.SetMeleeDirection(bestTile.transform.position, hitStack.transform.position, Camera.main);
+                            }
+
+                            // Calculate and display HoMM V Melee Hover Text + Bottom Combat Log Preview
                             activeStack.GetDamageEstimation(hitStack, isMelee: true, out int minDmg, out int maxDmg, out int minKills, out int maxKills);
                             if (_uiManager != null)
                             {
-                                bool canRetaliate = !hitStack.HasRetaliatedThisRound;
-                                string killsStr = (minKills == maxKills) ? $"<b>{minKills}</b>" : $"<b>{minKills} - {maxKills}</b>";
-                                string retalStr = canRetaliate
-                                    ? $"<color={UI.MedievalUITheme.HexCrimson}><b>Yes</b></color>"
-                                    : $"<color={UI.MedievalUITheme.HexEmerald}><b>No</b></color>";
+                                bool fearGuaranteesNoRetal = activeStack.Data != null &&
+                                    activeStack.Data.HasFearAttack &&
+                                    !hitStack.IsImmuneToMindMagic &&
+                                    activeStack.Data.GetFearAttackTriggerChance() >= 0.99f;
+                                bool canRetaliate = !fearGuaranteesNoRetal && hitStack.CanRetaliateAgainst(activeStack);
+                                string killsStr = FormatRange(minKills, maxKills);
                                 string tooltip =
-                                    $"<color={UI.MedievalUITheme.HexGold}><b>Melee Attack</b></color>\n" +
-                                    $"Kills: {killsStr}\n" +
-                                    $"Retaliation: {retalStr}";
+                                    $"Kills: <color=#FF4444>{killsStr}</color>\n" +
+                                    $"Retaliation: {(canRetaliate ? "Yes" : "No")}";
                                 _uiManager.ShowHoverTooltip(Mouse.current.position.ReadValue(), tooltip);
+
+                                string retalNote = canRetaliate ? "Will retaliate" : "Will not retaliate";
+                                _uiManager.SetCombatLogHoverPreview($"Attack. Damage: {minDmg}-{maxDmg} (Kills: {minKills}-{maxKills}). {retalNote}");
                             }
 
                             // Find path to attack-from tile
@@ -1144,6 +1218,7 @@ namespace HommClone.Interaction
                                 IsBusy = true;
                                 InvalidateSecondaryRangeCache();
                                 ClearHighlights();
+                                if (_cursorManager != null) _cursorManager.SetDefault();
                                 if (_uiManager != null) _uiManager.HideHoverTooltip();
 
                                 var net = Network.GameNetManager.Instance;
@@ -1263,11 +1338,14 @@ namespace HommClone.Interaction
                             }
                         }
 
+                        if (_cursorManager != null) _cursorManager.SetMove();
+
                         if (Mouse.current.leftButton.wasPressedThisFrame)
                         {
                             IsBusy = true;
                             InvalidateSecondaryRangeCache();
                             ClearHighlights();
+                            if (_cursorManager != null) _cursorManager.SetDefault();
 
                             var net = Network.GameNetManager.Instance;
                             if (net != null && net.IsConnected)
@@ -1509,6 +1587,7 @@ namespace HommClone.Interaction
             _selectedSpell = null;
             _isSpellTargetingMode = false;
             ClearHighlights();
+            if (_cursorManager != null) _cursorManager.SetDefault();
             if (_uiManager != null)
             {
                 _uiManager.HideHoverTooltip();

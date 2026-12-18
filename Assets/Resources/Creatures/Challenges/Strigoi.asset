@@ -16,7 +16,7 @@ MonoBehaviour:
   prefab: {fileID: 7067638503382232417, guid: c513baab536cf974991a9a090d2b3770, type: 3}
   icon: {fileID: 21300000, guid: 0126b1b69bb924e45900d9204af825e3, type: 3}
   faction: 8
-  tier: 7
+  tier: 8
   weeklyGrowth: 1
   upgradeRank: 0
   baseCreature: {fileID: 0}
@@ -38,6 +38,10 @@ MonoBehaviour:
   maxMana: 0
   innateSpells: []
   isRanged: 0
-  abilities: []
+  abilities:
+  - {fileID: 11400000, guid: d4aaf71e14fe4504c84848cbdbce07c6, type: 2}
+  - {fileID: 11400000, guid: 0185180f57f49344bbbb2aecc055c61d, type: 2}
+  - {fileID: 11400000, guid: 71dfb243d5b69574b881f1637fcc6125, type: 2}
+  - {fileID: 11400000, guid: a025ea87d5cba6e4e8453a10cb672103, type: 2}
   customPowerMultiplier: 1
   customPowerOffset: 0

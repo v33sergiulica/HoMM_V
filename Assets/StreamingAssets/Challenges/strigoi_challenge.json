@@ -19,43 +19,38 @@
   "troopShop": [
     {
       "creatureId": "Conscript",
-      "costPerUnit": 5,
-      "maxCount": 500
+      "costPerUnit": 10,
+      "maxCount": 100
     },
     {
       "creatureId": "Marksman",
-      "costPerUnit": 10,
-      "maxCount": 500
+      "costPerUnit": 20,
+      "maxCount": 100
     },
     {
-      "creatureId": "Vindicator",
-      "costPerUnit": 65,
-      "maxCount": 20
+      "creatureId": "Crossbow-man",
+      "costPerUnit": 20,
+      "maxCount": 100
     },
     {
-      "creatureId": "Imperial Griffin",
-      "costPerUnit": 110,
-      "maxCount": 12
+      "creatureId": "Zombie",
+      "costPerUnit": 15,
+      "maxCount": 100
     },
     {
-      "creatureId": "Inquisitor",
-      "costPerUnit": 160,
-      "maxCount": 8
-    },
-    {
-      "creatureId": "Paladin",
-      "costPerUnit": 260,
-      "maxCount": 4
+      "creatureId": "Arcane Archer",
+      "costPerUnit": 50,
+      "maxCount": 100
     }
   ],
   "spellShop": [
     {
       "spellId": "Haste",
-      "cost": 150
+      "cost": 200
     },
     {
       "spellId": "Ice Bolt",
-      "cost": 200
+      "cost": 50
     },
     {
       "spellId": "Slow",
@@ -63,55 +58,55 @@
     },
     {
       "spellId": "FireBall",
-      "cost": 350
+      "cost": 50
     }
   ],
   "artifactShop": [
     {
       "artifactId": "sword_might",
-      "cost": 220
+      "cost": 150
     },
     {
       "artifactId": "shield_dead",
-      "cost": 220
+      "cost": 200
     },
     {
       "artifactId": "ring_leadership",
-      "cost": 180
+      "cost": 150
     },
     {
       "artifactId": "tome_fire",
-      "cost": 320
+      "cost": 250
     },
     {
       "artifactId": "dragon_armor",
-      "cost": 450
+      "cost": 300
     }
   ],
   "perkShop": [
     {
       "perkId": "frenzy",
-      "cost": 180
+      "cost": 150
     },
     {
       "perkId": "archery",
-      "cost": 180
-    },
-    {
-      "perkId": "sharpshooter",
-      "cost": 240
-    },
-    {
-      "perkId": "tactics",
       "cost": 200
     },
     {
+      "perkId": "sharpshooter",
+      "cost": 250
+    },
+    {
+      "perkId": "tactics",
+      "cost": 100
+    },
+    {
       "perkId": "fervent_strike",
-      "cost": 180
+      "cost": 150
     },
     {
       "perkId": "fear",
-      "cost": 220
+      "cost": 200
     }
   ]
 }

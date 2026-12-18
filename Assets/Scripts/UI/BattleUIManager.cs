@@ -75,6 +75,8 @@ namespace HommClone.UI
 
         private RectTransform _tooltipPanel;
         private TextMeshProUGUI _tooltipText;
+        private Material _tooltipOutlineMat;
+        private bool _isShowingCombatLogHoverPreview = false;
 
         private CreatureStack _inspectedStack;
         private CreatureStack _hoveredTimelineStack;
@@ -167,6 +169,11 @@ namespace HommClone.UI
 
         private void OnDestroy()
         {
+            if (_tooltipOutlineMat != null)
+            {
+                Destroy(_tooltipOutlineMat);
+                _tooltipOutlineMat = null;
+            }
             if (_activeInstance == this)
             {
                 _activeInstance = null;
@@ -207,6 +214,7 @@ namespace HommClone.UI
                 _combatLogEntries.RemoveAt(0);
             }
 
+            _isShowingCombatLogHoverPreview = false;
             if (_combatLogLatestText != null)
             {
                 _combatLogLatestText.text = formatted;
@@ -214,6 +222,44 @@ namespace HommClone.UI
 
             UpdateCombatLogToggleLabel();
             RefreshCombatLogDrawerContent();
+        }
+
+        /// <summary>
+        /// Temporarily displays a HoMM V-style attack/damage preview in the bottom combat log bar
+        /// without appending it to the permanent combat log history.
+        /// </summary>
+        public void SetCombatLogHoverPreview(string previewMessage)
+        {
+            if (string.IsNullOrEmpty(previewMessage))
+            {
+                ClearCombatLogHoverPreview();
+                return;
+            }
+
+            _isShowingCombatLogHoverPreview = true;
+            if (_combatLogLatestText != null)
+            {
+                _combatLogLatestText.text = MedievalUITheme.SanitizeAscii(previewMessage);
+            }
+        }
+
+        /// <summary>
+        /// Restores the latest real combat log line in the bottom bar when the cursor leaves a target.
+        /// </summary>
+        public void ClearCombatLogHoverPreview()
+        {
+            if (!_isShowingCombatLogHoverPreview) return;
+            _isShowingCombatLogHoverPreview = false;
+
+            if (_combatLogLatestText == null) return;
+            if (_combatLogEntries.Count > 0)
+            {
+                _combatLogLatestText.text = _combatLogEntries[_combatLogEntries.Count - 1];
+            }
+            else
+            {
+                _combatLogLatestText.text = $"<color={MedievalUITheme.HexMuted}>Battle log ready...</color>";
+            }
         }
 
         private void ClearCombatLog()
@@ -1571,38 +1617,52 @@ namespace HommClone.UI
 
         private void BuildHoverTooltip()
         {
-            GameObject tooltipObj = new GameObject("HoverTooltipPanel", typeof(RectTransform), typeof(Image), typeof(Shadow));
+            // Boxless floating HoMM V combat hover text (no background panel or border)
+            GameObject tooltipObj = new GameObject("HoverTooltipPanel", typeof(RectTransform));
             tooltipObj.transform.SetParent(_canvasObj.transform, false);
             _tooltipPanel = tooltipObj.GetComponent<RectTransform>();
             _tooltipPanel.anchorMin = Vector2.zero;
             _tooltipPanel.anchorMax = Vector2.zero;
             _tooltipPanel.pivot = new Vector2(0f, 1f);
             _tooltipPanel.localScale = Vector3.one;
-            _tooltipPanel.sizeDelta = new Vector2(220f, 76f);
-
-            Image tooltipBg = tooltipObj.GetComponent<Image>();
-            MedievalUITheme.ApplyIronPanel(tooltipBg);
-            tooltipBg.raycastTarget = false;
-
-            Shadow tShadow = tooltipObj.GetComponent<Shadow>();
-            tShadow.effectColor = new Color(0f, 0f, 0f, 0.88f);
-            tShadow.effectDistance = new Vector2(3f, -4f);
+            _tooltipPanel.sizeDelta = new Vector2(220f, 56f);
 
             GameObject tooltipTxtObj = new GameObject("Text", typeof(RectTransform), typeof(TextMeshProUGUI));
             tooltipTxtObj.transform.SetParent(tooltipObj.transform, false);
             _tooltipText = tooltipTxtObj.GetComponent<TextMeshProUGUI>();
             _tooltipText.alignment = TextAlignmentOptions.TopLeft;
-            _tooltipText.fontSize = 14f;
-            _tooltipText.lineSpacing = 3.5f;
-            _tooltipText.color = MedievalUITheme.IvoryLight;
+            _tooltipText.fontSize = 15.5f;
+            _tooltipText.fontStyle = FontStyles.Bold;
+            _tooltipText.lineSpacing = 2f;
+            _tooltipText.color = Color.white;
+            _tooltipText.textWrappingMode = TextWrappingModes.Normal;
+            _tooltipText.overflowMode = TextOverflowModes.Overflow;
             _tooltipText.raycastTarget = false;
             _tooltipText.text = "";
+
+            // Instanced TMP material with crisp black outline & subtle drop shadow (never mutates shared font)
+            if (_tooltipText.fontSharedMaterial != null)
+            {
+                _tooltipOutlineMat = new Material(_tooltipText.fontSharedMaterial);
+                _tooltipOutlineMat.name = "CombatHoverTooltip_OutlineMat";
+                _tooltipOutlineMat.EnableKeyword("OUTLINE_ON");
+                _tooltipOutlineMat.SetFloat(ShaderUtilities.ID_OutlineWidth, 0.25f);
+                _tooltipOutlineMat.SetColor(ShaderUtilities.ID_OutlineColor, Color.black);
+                _tooltipOutlineMat.EnableKeyword("UNDERLAY_ON");
+                _tooltipOutlineMat.SetColor(ShaderUtilities.ID_UnderlayColor, new Color(0f, 0f, 0f, 0.88f));
+                _tooltipOutlineMat.SetFloat(ShaderUtilities.ID_UnderlayOffsetX, 0.6f);
+                _tooltipOutlineMat.SetFloat(ShaderUtilities.ID_UnderlayOffsetY, -0.6f);
+                _tooltipOutlineMat.SetFloat(ShaderUtilities.ID_UnderlayDilate, 0.25f);
+                _tooltipOutlineMat.SetFloat(ShaderUtilities.ID_UnderlaySoftness, 0.22f);
+                _tooltipText.fontMaterial = _tooltipOutlineMat;
+            }
 
             RectTransform txtRect = tooltipTxtObj.GetComponent<RectTransform>();
             txtRect.anchorMin = Vector2.zero;
             txtRect.anchorMax = Vector2.one;
-            txtRect.offsetMin = new Vector2(12f, 9f);
-            txtRect.offsetMax = new Vector2(-12f, -9f);
+            txtRect.offsetMin = new Vector2(2f, 2f);
+            txtRect.offsetMax = new Vector2(-2f, -2f);
+            txtRect.localScale = Vector3.one;
 
             tooltipObj.SetActive(false);
         }
@@ -1697,11 +1757,11 @@ namespace HommClone.UI
             _tooltipPanel.gameObject.SetActive(true);
             _tooltipPanel.SetAsLastSibling();
 
-            // Resize cleanly to fit content
+            // Resize cleanly to fit floating text tightly
             _tooltipText.ForceMeshUpdate();
             Vector2 pref = _tooltipText.GetPreferredValues(280f, 160f);
-            float w = Mathf.Clamp(pref.x + 28f, 195f, 310f);
-            float h = Mathf.Clamp(pref.y + 20f, 58f, 160f);
+            float w = Mathf.Clamp(pref.x + 10f, 120f, 300f);
+            float h = Mathf.Clamp(pref.y + 8f, 36f, 150f);
             _tooltipPanel.sizeDelta = new Vector2(w, h);
 
             float scale = (_hudCanvas != null && _hudCanvas.scaleFactor > 0.01f) ? _hudCanvas.scaleFactor : 1f;
@@ -1736,6 +1796,7 @@ namespace HommClone.UI
             {
                 _tooltipPanel.gameObject.SetActive(false);
             }
+            ClearCombatLogHoverPreview();
         }
 
         /// <summary>
