@@ -483,7 +483,7 @@ namespace HommClone.Interaction
 
                     // Estimate damage using Hero values
                     int rawDamage = 10 * hero.Attack;
-                    int finalDamage = hitStack.CalculateRealDamage(rawDamage, hitStack.Defense);
+                    int finalDamage = CreatureStack.CalculateRealDamage(rawDamage, hero.Attack, hitStack.Defense);
                     int casualties = hitStack.CalculateCasualties(hitStack, finalDamage);
 
                     if (_uiManager != null)

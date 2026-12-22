@@ -1107,7 +1107,7 @@ namespace HommClone.Creatures
 
         public bool IsUndead => creatureData != null && creatureData.IsUndead;
         public bool IsImmuneToMagic => creatureData != null && creatureData.IsImmuneToMagic;
-        public bool IsImmuneToMindMagic => IsUndead || IsImmuneToMagic;
+        public bool IsImmuneToMindMagic => creatureData != null && creatureData.IsImmuneToMindMagic;
         public bool HasUnlimitedRetaliation => creatureData != null && creatureData.HasUnlimitedRetaliation;
         public bool HasNoEnemyRetaliation => creatureData != null && creatureData.HasNoEnemyRetaliation;
 
@@ -1145,7 +1145,18 @@ namespace HommClone.Creatures
         public int Speed => Mathf.Max(1, (creatureData != null ? creatureData.Speed : 0) + _speedModifier);
         public int Morale => IsUndead ? 0 : Mathf.Max(-3, baseMorale + _moraleModifier - GetFearMoralePenalty() - GetDeathStareMoralePenalty());
         public int Luck => baseLuck + _luckModifier;
+
+        /// <summary>
+        /// True while the stack is playing a turn granted by Good Morale. TurnManager clears it when that
+        /// turn ends, so one Good Morale roll can never chain into another.
+        /// </summary>
         public bool HasHadGoodMoraleExtraTurn { get; set; } = false;
+
+        /// <summary>
+        /// Portion of the current Defense that expires when this stack's next turn starts (Defend, Rallying Defense).
+        /// </summary>
+        public int ExpiringDefenseBonus => (_hasDefendedBonus ? _defendBonusAmount : 0) + _rallyingDefenseBonus;
+
         public List<ActiveStatusEffect> ActiveEffects => activeEffects;
 
         public void AddAttackBonus(int amount) => _attackBonus += amount;
@@ -1295,8 +1306,6 @@ namespace HommClone.Creatures
         /// </summary>
         public void OnTurnStart()
         {
-            HasHadGoodMoraleExtraTurn = false;
-
             // Reset retaliation status
             ResetRetaliation();
 
@@ -1494,7 +1503,14 @@ namespace HommClone.Creatures
         {
             if (creatureData == null) return 0;
 
-            int selfAttack = this.Attack; // Use the modified Attack property
+            return CalculateRealDamage(rawDamage, this.Attack, opponentDefense); // Use the modified Attack property
+        }
+
+        /// <summary>
+        /// Same formula for attackers that are not creature stacks (e.g. sideline Hero strikes).
+        /// </summary>
+        public static int CalculateRealDamage(int rawDamage, int selfAttack, int opponentDefense)
+        {
             float y = (opponentDefense - selfAttack) / 100f;
             float multiplier = 0f;
             int tempRange = (int)(y * 100);
@@ -1713,21 +1729,24 @@ namespace HommClone.Creatures
         }
 
         /// <summary>
-        /// A shooter unit is blocked if there is at least one active enemy stack on any of the 8 adjacent tiles.
+        /// A shooter unit is blocked if at least one active enemy stack touches any tile of its footprint
+        /// (8-way adjacency, full 2x2 footprint for Large creatures on either side).
         /// </summary>
         public bool IsBlocked()
         {
-            var gridManager = FindFirstObjectByType<Grid.GridManager>();
-            if (gridManager == null) return false;
+            var turnManager = FindFirstObjectByType<Turns.TurnManager>();
+            if (turnManager == null) return false;
 
-            var neighbours = gridManager.GetNeighbours(gridPosition, allowDiagonals: true);
-            foreach (var neighbour in neighbours)
+            int selfSpan = IsLarge ? 1 : 0;
+            foreach (var other in turnManager.ActiveStacks)
             {
-                CreatureStack occupant = gridManager.GetCreatureAt(neighbour.GridPosition);
-                if (occupant != null && occupant.PlayerIndex != this.playerIndex && !occupant.IsDead)
-                {
-                    return true;
-                }
+                if (other == null || other.IsDead || other.PlayerIndex == this.playerIndex) continue;
+
+                int otherSpan = other.IsLarge ? 1 : 0;
+                Vector2Int otherPos = other.GridPosition;
+                bool touchesX = otherPos.x <= gridPosition.x + selfSpan + 1 && otherPos.x + otherSpan >= gridPosition.x - 1;
+                bool touchesY = otherPos.y <= gridPosition.y + selfSpan + 1 && otherPos.y + otherSpan >= gridPosition.y - 1;
+                if (touchesX && touchesY) return true;
             }
             return false;
         }

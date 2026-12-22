@@ -559,6 +559,19 @@ namespace HommClone.Turns
                 }
             }
 
+            EndFullTurn();
+        }
+
+        /// <summary>
+        /// Ends the active participant's turn with ATB 0. A stack finishing a Good Morale extra turn
+        /// becomes eligible to roll Good Morale again on its next regular turn.
+        /// </summary>
+        private void EndFullTurn()
+        {
+            if (_activeParticipant is CreatureStack stack)
+            {
+                stack.HasHadGoodMoraleExtraTurn = false;
+            }
             _activeParticipant.ATB = 0f;
             AdvanceTimeToNextTurn();
         }
@@ -646,8 +659,7 @@ namespace HommClone.Turns
                     $"{UI.BattleUIManager.FormatParticipantTag(hero.Name, hero.PlayerIndex)} holds position.");
             }
             
-            _activeParticipant.ATB = 0f;
-            AdvanceTimeToNextTurn();
+            EndFullTurn();
         }
 
         /// <summary>

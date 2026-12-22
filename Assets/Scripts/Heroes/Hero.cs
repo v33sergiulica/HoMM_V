@@ -163,7 +163,7 @@ namespace HommClone.Heroes
 
             // Calculate damage using Hero formula: 10 * Attack
             int rawDamage = 10 * attack;
-            int finalDamage = target.CalculateRealDamage(rawDamage, target.Defense);
+            int finalDamage = CreatureStack.CalculateRealDamage(rawDamage, attack, target.Defense);
             
             // Apply damage
             int countBefore = target.Count;
