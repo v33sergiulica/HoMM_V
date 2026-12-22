@@ -1183,6 +1183,11 @@ namespace HommClone.Creatures
         public bool IsHeldBy(CreatureStack treant) => treant != null && !treant.IsDead && _entanglers.Contains(treant) && IsAdjacentTo(treant);
 
         /// <summary>
+        /// Whether this treant's roots hold an enemy, which anchors the treant itself too.
+        /// </summary>
+        public bool IsHoldingSomebody => _allBattleStacks.Exists(other => other != null && !other.IsDead && other.IsHeldBy(this));
+
+        /// <summary>
         /// Forgets the roots this stack has got away from, so that they do not grip again when it comes back.
         /// </summary>
         public void ShedBrokenRoots()
@@ -2848,11 +2853,11 @@ namespace HommClone.Creatures
         }
 
         /// <summary>
-        /// Knocks the stack back one tile, unless something is in the way or it holds its ground.
+        /// Knocks the stack back one tile, unless something is in the way, it holds its ground or its roots hold an enemy.
         /// </summary>
         private void PushAwayFrom(CreatureStack attacker)
         {
-            if (Traits.Has(CreatureTrait.HoldGround) && !_hasMoved) return;
+            if ((Traits.Has(CreatureTrait.HoldGround) && !_hasMoved) || IsHoldingSomebody) return;
             Vector2Int destination = gridPosition + CombatRules.GetPushStep(attacker.gridPosition, attacker.IsLarge, gridPosition, IsLarge);
             if (destination == gridPosition || !IsFree(destination)) return;
             gridPosition = destination;

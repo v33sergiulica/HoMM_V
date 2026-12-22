@@ -807,6 +807,20 @@ namespace HommClone.AI
         }
 
         /// <summary>
+        /// Whether a treant's roots hold an enemy, which anchors the treant itself too.
+        /// </summary>
+        private bool IsHoldingSomebody(VirtualStackState treant)
+        {
+            if (!treant.abilities.Has(CombatAbility.EntanglingRoots)) return false;
+            ulong self = 1UL << stacks.IndexOf(treant);
+            foreach (var stack in stacks)
+            {
+                if ((stack.entanglers & self) != 0UL && !stack.IsDead && AreAdjacent(stack.gridPosition, stack.isLarge, treant.gridPosition, treant.isLarge)) return true;
+            }
+            return false;
+        }
+
+        /// <summary>
         /// Mirrors TurnManager.RaidEnemyMana.
         /// </summary>
         private void RaidEnemyMana(VirtualStackState stack)
@@ -1818,7 +1832,7 @@ namespace HommClone.AI
         /// </summary>
         private bool IsPushedOutOfReach(VirtualStackState attacker, VirtualStackState target)
         {
-            if (!CanBeMoved(target)) return false;
+            if (!CanBeMoved(target) || IsHoldingSomebody(target)) return false;
             Vector2Int tile = target.gridPosition + CombatRules.GetPushStep(attacker.gridPosition, attacker.isLarge, target.gridPosition, target.isLarge);
             if (AreAdjacent(attacker.gridPosition, attacker.isLarge, tile, target.isLarge)) return false;
             if (!IsFootprintClearOfObstacles(tile.x, tile.y, target.isLarge)) return false;

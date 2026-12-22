@@ -640,16 +640,23 @@ namespace HommClone.Creatures
         }
 
         /// <summary>
-        /// Whether the straight line between the centres of shooter and target passes through the inside of a tile.
-        /// Measured in half tiles, so it is exact.
+        /// Whether the straight line from the centre of the shooter through the centre of the target, on to the edge of
+        /// the arena, passes through the inside of a tile. Measured in half tiles, so it is exact.
         /// </summary>
         private static bool IsOnLineOfFire(in AttackArea area, Vector2Int tile)
         {
             Vector2Int line = GetCentreOffset(area.attacker, area.isAttackerLarge, area.target, area.isTargetLarge);
             Vector2Int offset = GetCentreOffset(area.attacker, area.isAttackerLarge, tile, false);
-            if (offset.x + 1 <= Mathf.Min(0, line.x) || offset.x - 1 >= Mathf.Max(0, line.x)) return false;
-            if (offset.y + 1 <= Mathf.Min(0, line.y) || offset.y - 1 >= Mathf.Max(0, line.y)) return false;
+            if (IsBehind(offset.x, line.x) || IsBehind(offset.y, line.y)) return false;
             return Mathf.Abs(line.x * offset.y - line.y * offset.x) < Mathf.Abs(line.x) + Mathf.Abs(line.y);
+        }
+
+        /// <summary>
+        /// Whether a tile lies entirely on the far side of the shooter's centre along one axis of the line of fire.
+        /// </summary>
+        private static bool IsBehind(int offset, int direction)
+        {
+            return (direction >= 0 && offset + 1 <= 0) || (direction <= 0 && offset - 1 >= 0);
         }
 
         /// <summary>
