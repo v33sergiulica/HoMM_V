@@ -19,7 +19,8 @@ namespace HommClone.AI
         [SerializeField] private bool aiEnabled = true;
         [SerializeField] private bool useMinimax = true;
         [SerializeField] private float maxThinkingTimeSeconds = 2.0f;
-        [SerializeField] private float directAttackBonus = 15f;
+        [Tooltip("Nudge towards attacking when trades are equal, as a fraction of the acting stack's power.")]
+        [SerializeField] private float attackTieBreaker = 0.02f;
         [SerializeField] private bool allowKitingWhenAttackAvailable = false;
         public bool AIEnabled => aiEnabled;
 
@@ -37,6 +38,7 @@ namespace HommClone.AI
         private bool _autoCombatForPlayer1 = false;
         private bool _aiActionCommitted = false;
         private int _aiTurnToken = 0;
+        private int _passiveTurns = 0; // Consecutive AI Defends with no AI attack in between
 
         public bool IsAutoCombatEnabled => _autoCombatForPlayer1;
 
@@ -305,10 +307,10 @@ namespace HommClone.AI
                     MinimaxSettings settings = new MinimaxSettings
                     {
                         maxThinkingTimeSeconds = this.maxThinkingTimeSeconds,
-                        directAttackBonus = this.directAttackBonus,
+                        attackTieBreaker = this.attackTieBreaker,
+                        passiveTurns = _passiveTurns,
                         weightKillShot = this.weightKillShot,
                         weightBlockShooters = this.weightBlockShooters,
-                        weightRetaliationPenalty = this.weightRetaliationPenalty,
                         allowKitingWhenAttackAvailable = this.allowKitingWhenAttackAvailable
                     };
 
@@ -349,6 +351,8 @@ namespace HommClone.AI
                     if (bestMinimaxAction != null)
                     {
                         _aiActionCommitted = true;
+                        if (bestMinimaxAction.actionType == MinimaxActionType.Defend) _passiveTurns++;
+                        else if (bestMinimaxAction.actionType != MinimaxActionType.MoveOnly) _passiveTurns = 0;
                         yield return StartCoroutine(ExecuteMinimaxActionCoroutine(activeStack, bestMinimaxAction));
                         FinishAITurn(turnToken);
                         yield break;
@@ -501,14 +505,14 @@ namespace HommClone.AI
                             else
                             {
                                 activeStack.LastAction = CreatureStack.StackLastActionType.Defend;
-                                activeStack.ApplyDefendBonus(5);
+                                activeStack.ApplyDefendBonus(VirtualBattleState.DefendDefenseBonus);
                             }
                             break;
 
                         case AIActionType.Defend:
                         default:
                             activeStack.LastAction = CreatureStack.StackLastActionType.Defend;
-                            activeStack.ApplyDefendBonus(5);
+                            activeStack.ApplyDefendBonus(VirtualBattleState.DefendDefenseBonus);
                             break;
                     }
                 }
@@ -516,7 +520,7 @@ namespace HommClone.AI
                 {
                     Debug.LogWarning("[AI] Failed to determine best action, defaulting to Defend.");
                     activeStack.LastAction = CreatureStack.StackLastActionType.Defend;
-                    activeStack.ApplyDefendBonus(5);
+                    activeStack.ApplyDefendBonus(VirtualBattleState.DefendDefenseBonus);
                 }
 
                 FinishAITurn(turnToken);
@@ -665,6 +669,7 @@ namespace HommClone.AI
                         playerIndex = stack.PlayerIndex,
                         gridPosition = stack.GridPosition,
                         count = stack.Count,
+                        initialCount = stack.Count,
                         currentHealth = stack.CurrentHealth,
                         currentAmmo = stack.CurrentAmmo,
                         maxHealth = stack.Data.MaxHealth,
@@ -672,8 +677,11 @@ namespace HommClone.AI
                         defense = stack.Defense,
                         speed = stack.Speed,
                         initiative = stack.Initiative,
-                        minDamage = stack.Data.MinDamage,
-                        maxDamage = stack.Data.MaxDamage,
+                        atb = stack.ATB,
+                        defendBonus = stack.ExpiringDefenseBonus,
+                        minDamage = stack.MinDamage,
+                        maxDamage = stack.MaxDamage,
+                        luckDamageMultiplier = GetExpectedLuckMultiplier(stack.Luck),
                         isRanged = stack.Data.IsRanged,
                         isFlying = stack.Data.IsFlying,
                         isLarge = stack.IsLarge,
@@ -690,6 +698,15 @@ namespace HommClone.AI
                 }
             }
             return vState;
+        }
+
+        /// <summary>
+        /// Average effect of CreatureStack.CalculateRawDamage's luck roll: 10% chance per point to double (or halve) damage.
+        /// </summary>
+        private static float GetExpectedLuckMultiplier(int luck)
+        {
+            float chance = Mathf.Clamp01(Mathf.Abs(luck) * 0.1f);
+            return luck >= 0 ? 1f + chance : 1f - 0.5f * chance;
         }
 
         private IEnumerator ExecuteMinimaxActionCoroutine(CreatureStack activeStack, MinimaxAction action)
@@ -777,7 +794,7 @@ namespace HommClone.AI
             else // Defend
             {
                 activeStack.LastAction = CreatureStack.StackLastActionType.Defend;
-                activeStack.ApplyDefendBonus(5);
+                activeStack.ApplyDefendBonus(VirtualBattleState.DefendDefenseBonus);
             }
         }
 
@@ -830,7 +847,7 @@ namespace HommClone.AI
             else
             {
                 activeStack.LastAction = CreatureStack.StackLastActionType.Defend;
-                activeStack.ApplyDefendBonus(5);
+                activeStack.ApplyDefendBonus(VirtualBattleState.DefendDefenseBonus);
             }
         }
 

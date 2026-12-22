@@ -13,6 +13,7 @@ namespace HommClone.AI
         public int playerIndex;
         public Vector2Int gridPosition;
         public int count;
+        public int initialCount;  // Count when the search started; used to value fully destroyed stacks
         public int currentHealth;
         public int currentAmmo;
         public int maxHealth;
@@ -20,8 +21,11 @@ namespace HommClone.AI
         public int defense;
         public int speed;
         public float initiative;
+        public float atb;
+        public int defendBonus;   // Part of `defense` that expires at this stack's next turn start
         public int minDamage;
         public int maxDamage;
+        public float luckDamageMultiplier = 1f; // Expected value of the Good/Bad Luck roll
         public bool isRanged;
         public bool isFlying;
         public bool isLarge;
@@ -73,43 +77,38 @@ namespace HommClone.AI
             return false;
         }
 
+        /// <summary>
+        /// Stack power including the wounded top creature as a fraction, so chip damage has value.
+        /// </summary>
+        public float Power => IsDead ? 0f : (count - 1 + (float)currentHealth / Mathf.Max(1, maxHealth)) * aiValuePerUnit;
+
+        public int TotalHealth => IsDead ? 0 : (count - 1) * maxHealth + currentHealth;
+
+        /// <summary>
+        /// Mirrors CreatureStack.OnTurnStart: retaliation is restored and defend bonuses expire.
+        /// </summary>
+        public void BeginTurn()
+        {
+            hasRetaliatedThisRound = false;
+            defense -= defendBonus;
+            defendBonus = 0;
+        }
+
+        public void Defend(int bonus)
+        {
+            defendBonus += bonus;
+            defense += bonus;
+        }
+
         public VirtualStackState Clone()
         {
-            return new VirtualStackState
-            {
-                id = this.id,
-                name = this.name,
-                playerIndex = this.playerIndex,
-                gridPosition = this.gridPosition,
-                count = this.count,
-                currentHealth = this.currentHealth,
-                currentAmmo = this.currentAmmo,
-                maxHealth = this.maxHealth,
-                attack = this.attack,
-                defense = this.defense,
-                speed = this.speed,
-                initiative = this.initiative,
-                minDamage = this.minDamage,
-                maxDamage = this.maxDamage,
-                isRanged = this.isRanged,
-                isFlying = this.isFlying,
-                isLarge = this.isLarge,
-                hasNoRangePenalty = this.hasNoRangePenalty,
-                hasRetaliatedThisRound = this.hasRetaliatedThisRound,
-                hasUnlimitedRetaliation = this.hasUnlimitedRetaliation,
-                hasNoEnemyRetaliation = this.hasNoEnemyRetaliation,
-                isImmuneToMagic = this.isImmuneToMagic,
-                isImmuneToMindMagic = this.isImmuneToMindMagic,
-                hasFearAttack = this.hasFearAttack,
-                fearTriggerChance = this.fearTriggerChance,
-                aiValuePerUnit = this.aiValuePerUnit
-            };
+            return (VirtualStackState)MemberwiseClone(); // Value-type and string fields only
         }
 
         public int CalculateRawDamage()
         {
             float avgDmg = (minDamage + maxDamage) / 2f;
-            return Mathf.Max(1, Mathf.RoundToInt(avgDmg * count));
+            return Mathf.Max(1, Mathf.RoundToInt(avgDmg * count * luckDamageMultiplier));
         }
 
         public int CalculateRealDamage(int rawDamage, int opponentDefense)
@@ -174,6 +173,8 @@ namespace HommClone.AI
     /// </summary>
     public class VirtualBattleState
     {
+        public const int DefendDefenseBonus = 5;
+
         public List<VirtualStackState> stacks = new List<VirtualStackState>();
         public int gridWidth = 10;
         public int gridHeight = 12;
@@ -243,6 +244,56 @@ namespace HommClone.AI
                 if (s != null && s.id == id) return s;
             }
             return null;
+        }
+
+        public bool HasLivingStacks(int playerIndex)
+        {
+            foreach (var s in stacks)
+            {
+                if (s != null && !s.IsDead && s.playerIndex == playerIndex) return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Advances the ATB timeline to the next acting stack and starts its turn, using the same
+        /// selection and tie-break rules as TurnManager.AdvanceTimeToNextTurn. Heroes are not simulated,
+        /// which does not affect the relative order of the stacks.
+        /// </summary>
+        public VirtualStackState AdvanceToNextTurn()
+        {
+            float minTicks = float.MaxValue;
+            VirtualStackState next = null;
+
+            foreach (var s in stacks)
+            {
+                if (s == null || s.IsDead) continue;
+                float ticksNeeded = (100f - s.atb) / s.initiative;
+
+                if (ticksNeeded < minTicks)
+                {
+                    minTicks = ticksNeeded;
+                    next = s;
+                }
+                else if (next != null && Mathf.Approximately(ticksNeeded, minTicks))
+                {
+                    if (s.initiative > next.initiative ||
+                        (s.initiative == next.initiative && s.playerIndex < next.playerIndex))
+                    {
+                        next = s;
+                    }
+                }
+            }
+
+            if (next == null) return null;
+
+            foreach (var s in stacks)
+            {
+                if (s != null && !s.IsDead) s.atb += s.initiative * minTicks;
+            }
+            next.atb = 100f;
+            next.BeginTurn();
+            return next;
         }
 
         /// <summary>
@@ -436,10 +487,11 @@ namespace HommClone.AI
 
                 Vector2Int[] cardinalDirs = new Vector2Int[]
                 {
-                    new Vector2Int(1, 0),
+                    // Same order as GridManager.GetNeighbours, so equally good tiles are picked identically
                     new Vector2Int(-1, 0),
+                    new Vector2Int(0, -1),
                     new Vector2Int(0, 1),
-                    new Vector2Int(0, -1)
+                    new Vector2Int(1, 0)
                 };
 
                 while (queue.Count > 0)
@@ -480,6 +532,7 @@ namespace HommClone.AI
         {
             float aiPower = 0f;
             float enemyPower = 0f;
+            float lostAiPower = 0f;
 
             float killShotWeight = settings != null ? settings.weightKillShot : 25f; // % bonus of killed stack power
             float blockShootersWeight = settings != null ? settings.weightBlockShooters : 15f;
@@ -490,15 +543,20 @@ namespace HommClone.AI
 
                 if (s.IsDead)
                 {
-                    // Proportional KillShot bonus: adds percentage of destroyed enemy stack's power
+                    // Proportional KillShot bonus: percentage of the destroyed stack's power, for either side
+                    float destroyedPower = (float)s.initialCount * s.aiValuePerUnit * (killShotWeight * 0.01f);
                     if (s.playerIndex != aiPlayerIndex)
                     {
-                        aiPower += s.aiValuePerUnit * (killShotWeight * 0.01f);
+                        aiPower += destroyedPower;
+                    }
+                    else
+                    {
+                        lostAiPower += destroyedPower;
                     }
                     continue;
                 }
 
-                float power = s.count * s.aiValuePerUnit;
+                float power = s.Power;
                 if (s.playerIndex == aiPlayerIndex)
                 {
                     aiPower += power;
@@ -527,7 +585,7 @@ namespace HommClone.AI
                                 if (isAdjacent)
                                 {
                                     // Bonus scaled by neutralizing the ENEMY SHOOTER's power!
-                                    float shooterPower = other.count * other.aiValuePerUnit;
+                                    float shooterPower = other.Power;
                                     aiPower += shooterPower * (blockShootersWeight * 0.01f);
                                 }
                                 else
@@ -564,6 +622,9 @@ namespace HommClone.AI
                 }
             }
 
+            // Own losses only matter while the battle is undecided; a win must stay the best outcome
+            if (enemyPower > 0f) enemyPower += lostAiPower;
+
             // 100-based Power Ratio Normalization (100 = equal power, 150 = 50% AI advantage, 75 = 25% AI disadvantage)
             float ratioScore = (aiPower / Mathf.Max(1f, enemyPower)) * 100f;
             return ratioScore;
@@ -595,24 +656,61 @@ namespace HommClone.AI
             return threatMap;
         }
 
-        public void SimulateMeleeAttack(VirtualStackState attacker, VirtualStackState target)
+        /// <summary>
+        /// Expected damage of a melee strike, including the 50% melee penalty for shooters.
+        /// </summary>
+        public static int CalculateMeleeDamage(VirtualStackState attacker, VirtualStackState target)
         {
-            if (attacker == null || target == null || attacker.IsDead || target.IsDead) return;
-
             int rawDamage = attacker.CalculateRawDamage();
             if (attacker.isRanged)
             {
-                rawDamage = Mathf.Max(1, rawDamage / 2); // Melee penalty for shooters
+                rawDamage = Mathf.Max(1, rawDamage / 2);
+            }
+            return attacker.CalculateRealDamage(rawDamage, target.defense);
+        }
+
+        /// <summary>
+        /// Expected damage of a shot, including the 50% penalty beyond 6 tiles.
+        /// </summary>
+        public static int CalculateRangedDamage(VirtualStackState attacker, VirtualStackState target)
+        {
+            int rawDamage = attacker.CalculateRawDamage();
+            int distance = Mathf.Max(Mathf.Abs(attacker.gridPosition.x - target.gridPosition.x), Mathf.Abs(attacker.gridPosition.y - target.gridPosition.y));
+            if (distance > 6 && !attacker.hasNoRangePenalty)
+            {
+                rawDamage = Mathf.Max(1, rawDamage / 2);
+            }
+            return attacker.CalculateRealDamage(rawDamage, target.defense);
+        }
+
+        /// <summary>
+        /// Chance that a melee strike triggers Fear Attack: 0 when it cannot (no ability, immune or killed target).
+        /// </summary>
+        public static float GetFearChance(VirtualStackState attacker, VirtualStackState target)
+        {
+            if (!attacker.hasFearAttack || target.isImmuneToMindMagic) return 0f;
+            return CalculateMeleeDamage(attacker, target) >= target.TotalHealth ? 0f : attacker.fearTriggerChance;
+        }
+
+        /// <summary>
+        /// Resolves a melee strike. When Fear triggers, a surviving target loses its ATB, flees and does not retaliate.
+        /// </summary>
+        public void SimulateMeleeAttack(VirtualStackState attacker, VirtualStackState target, bool fearTriggers)
+        {
+            if (attacker == null || target == null || attacker.IsDead || target.IsDead) return;
+
+            target.TakeDamage(CalculateMeleeDamage(attacker, target));
+            if (target.IsDead) return;
+
+            if (fearTriggers)
+            {
+                target.atb = 0f;
+                target.gridPosition = FindFearFleeTile(target, attacker);
+                return;
             }
 
-            int realDamage = attacker.CalculateRealDamage(rawDamage, target.defense);
-            target.TakeDamage(realDamage);
-
-            // Retaliation check (respects Unlimited Retaliation, No Enemy Retaliation, and guaranteed Fear Attack)
-            bool fearPreventsRetaliation = attacker.hasFearAttack &&
-                                           attacker.fearTriggerChance >= 0.99f &&
-                                           !target.isImmuneToMindMagic;
-            if (!target.IsDead && !fearPreventsRetaliation && target.CanRetaliateAgainst(attacker))
+            // Retaliation check (respects Unlimited Retaliation and No Enemy Retaliation)
+            if (target.CanRetaliateAgainst(attacker))
             {
                 if (!target.hasUnlimitedRetaliation)
                 {
@@ -624,21 +722,46 @@ namespace HommClone.AI
             }
         }
 
+        /// <summary>
+        /// Mirrors CreatureStack.FindFearFleePath: farthest reachable tile from the attacker, preferring arena edges.
+        /// </summary>
+        private Vector2Int FindFearFleeTile(VirtualStackState fleeing, VirtualStackState attacker)
+        {
+            Vector2Int best = fleeing.gridPosition;
+            float bestScore = float.NegativeInfinity;
+
+            // Half-tile centre offset of each 2x2 footprint
+            float offset = (fleeing.isLarge ? 0.5f : 0f) - (attacker.isLarge ? 0.5f : 0f);
+            int maxValidX = gridWidth - (fleeing.isLarge ? 2 : 1);
+            int maxValidY = gridHeight - (fleeing.isLarge ? 2 : 1);
+
+            foreach (var pos in GetReachableTiles(fleeing).Keys)
+            {
+                if (pos == fleeing.gridPosition) continue;
+
+                float dx = pos.x - attacker.gridPosition.x + offset;
+                float dy = pos.y - attacker.gridPosition.y + offset;
+                bool isArenaEdge = pos.x == 0 || pos.x >= maxValidX || pos.y == 0 || pos.y >= maxValidY;
+                int distToNearestEdge = Mathf.Min(
+                    Mathf.Min(pos.x, Mathf.Max(0, maxValidX - pos.x)),
+                    Mathf.Min(pos.y, Mathf.Max(0, maxValidY - pos.y)));
+
+                float score = Mathf.Sqrt(dx * dx + dy * dy) + (isArenaEdge ? 0.75f : 0f) - distToNearestEdge * 0.05f;
+                if (score > bestScore)
+                {
+                    bestScore = score;
+                    best = pos;
+                }
+            }
+            return best;
+        }
+
         public void SimulateRangedAttack(VirtualStackState attacker, VirtualStackState target)
         {
             if (attacker == null || target == null || attacker.IsDead || target.IsDead || attacker.currentAmmo <= 0) return;
 
             attacker.currentAmmo--;
-
-            int rawDamage = attacker.CalculateRawDamage();
-            int distance = Mathf.Max(Mathf.Abs(attacker.gridPosition.x - target.gridPosition.x), Mathf.Abs(attacker.gridPosition.y - target.gridPosition.y));
-            if (distance > 6 && !attacker.hasNoRangePenalty)
-            {
-                rawDamage = Mathf.Max(1, rawDamage / 2);
-            }
-
-            int realDamage = attacker.CalculateRealDamage(rawDamage, target.defense);
-            target.TakeDamage(realDamage);
+            target.TakeDamage(CalculateRangedDamage(attacker, target));
         }
     }
 }
