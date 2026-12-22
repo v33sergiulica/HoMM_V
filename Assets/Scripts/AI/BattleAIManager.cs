@@ -39,7 +39,7 @@ namespace HommClone.AI
         private bool _autoCombatForPlayer1 = false;
         private bool _aiActionCommitted = false;
         private int _aiTurnToken = 0;
-        private int _passiveTurns = 0; // AI turns spent holding back since its last attack
+        private readonly int[] _passiveTurns = new int[3]; // Per player index: turns spent holding back since that side last attacked
         private readonly HashSet<CreatureStack> _waitedStacks = new HashSet<CreatureStack>(); // Waited on their last AI turn, so they must act now
 
         public bool IsAutoCombatEnabled => _autoCombatForPlayer1;
@@ -268,7 +268,7 @@ namespace HommClone.AI
                     MinimaxAction heroAction = null;
                     if (useMinimax)
                     {
-                        yield return StartCoroutine(SearchBestActionCoroutine(hero.GetInstanceID(), result => heroAction = result));
+                        yield return StartCoroutine(SearchBestActionCoroutine(BuildVirtualBattleState(), hero.GetInstanceID(), actingPlayerIndex, result => heroAction = result));
 
                         // Auto-Combat may have been switched off while the search was running
                         if (hero == null || !ReferenceEquals(_turnManager.ActiveUnit, hero) || !IsPlayerControlledByAI(hero.PlayerIndex))
@@ -315,7 +315,7 @@ namespace HommClone.AI
                 if (useMinimax)
                 {
                     MinimaxAction bestMinimaxAction = null;
-                    yield return StartCoroutine(SearchBestActionCoroutine(activeStack.GetInstanceID(), result => bestMinimaxAction = result));
+                    yield return StartCoroutine(SearchBestActionCoroutine(BuildVirtualBattleState(), activeStack.GetInstanceID(), actingPlayerIndex, result => bestMinimaxAction = result));
 
                     // If player toggled Auto-Combat OFF while Minimax was thinking on P1's turn, hand back manual control cleanly
                     if (activeStack == null || activeStack.IsDead || !ReferenceEquals(_turnManager.ActiveUnit, activeStack) || !IsPlayerControlledByAI(activeStack.PlayerIndex))
@@ -327,8 +327,8 @@ namespace HommClone.AI
                     if (bestMinimaxAction != null)
                     {
                         _aiActionCommitted = true;
-                        if (bestMinimaxAction.IsAttack) _passiveTurns = 0;
-                        else if (bestMinimaxAction.isHoldingBack) _passiveTurns++;
+                        if (bestMinimaxAction.IsAttack) _passiveTurns[actingPlayerIndex] = 0;
+                        else if (bestMinimaxAction.isHoldingBack) _passiveTurns[actingPlayerIndex]++;
 
                         bool isWaiting = bestMinimaxAction.actionType == MinimaxActionType.Wait;
                         if (isWaiting)
@@ -615,16 +615,16 @@ namespace HommClone.AI
 
         /// <summary>
         /// Runs the search on a background thread, so the UI and camera stay responsive.
-        /// Reports null if the search found nothing or failed.
+        /// Reports null if the search found nothing or failed. The caller builds the snapshot, because an error
+        /// inside a nested coroutine would leave the turn waiting forever with input locked.
         /// </summary>
-        private IEnumerator SearchBestActionCoroutine(int activeId, System.Action<MinimaxAction> onResult)
+        private IEnumerator SearchBestActionCoroutine(VirtualBattleState initialState, int activeId, int playerIndex, System.Action<MinimaxAction> onResult)
         {
-            VirtualBattleState initialState = BuildVirtualBattleState();
             MinimaxSettings settings = new MinimaxSettings
             {
                 maxThinkingTimeSeconds = this.maxThinkingTimeSeconds,
                 attackTieBreaker = this.attackTieBreaker,
-                passiveTurns = _passiveTurns,
+                passiveTurns = _passiveTurns[playerIndex],
                 weightKillShot = this.weightKillShot,
                 weightBlockShooters = this.weightBlockShooters,
                 allowKitingWhenAttackAvailable = this.allowKitingWhenAttackAvailable

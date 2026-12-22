@@ -612,6 +612,9 @@ namespace HommClone.Turns
             UI.BattleUIManager.LogCombatEvent(
                 $"{UI.BattleUIManager.FormatParticipantTag(_activeParticipant.Name, _activeParticipant.PlayerIndex)} waits.");
 
+            // A Defend from an earlier turn would otherwise keep showing instead of the waiting badge
+            if (_activeParticipant is CreatureStack stack) stack.LastAction = CreatureStack.StackLastActionType.None;
+
             _activeParticipant.ATB = 50f;
             AdvanceTimeToNextTurn();
         }
