@@ -156,7 +156,6 @@ namespace HommClone.AI
         public float impatiencePerPassiveTurn = 0.1f;
         public bool allowKitingWhenAttackAvailable = false;
 
-        public int maxKillExtension = 0; // Extra plies searched past the horizon, for killing blows only (0 = off)
         public int maxMeleeTilesPerTarget = 3; // Best approach tiles searched per melee target
         public int maxSpellTargets = 3;        // Best targets (or area spell tiles) searched per spell
 
@@ -206,7 +205,7 @@ namespace HommClone.AI
             {
                 aiPlayerIndex = activeStack.playerIndex,
                 settings = settings,
-                nodes = new SearchNode[settings.maxDepth + settings.maxKillExtension + 1],
+                nodes = new SearchNode[settings.maxDepth + 1],
                 stopwatch = Stopwatch.StartNew(),
                 timeBudgetMs = (long)(settings.maxThinkingTimeSeconds * 1000f),
                 blastCenters = new Vector2Int[Mathf.Max(1, settings.maxSpellTargets)],
@@ -363,11 +362,7 @@ namespace HommClone.AI
         {
             SearchNode node = context.nodes[ply];
             VirtualBattleState state = node.state;
-            if (depth <= 0)
-            {
-                return ExtendKills(ply, context.settings.maxKillExtension, alpha, beta, context);
-            }
-            if (context.IsOutOfTime || !state.HasLivingStacks(1) || !state.HasLivingStacks(2))
+            if (depth <= 0 || context.IsOutOfTime || !state.HasLivingStacks(1) || !state.HasLivingStacks(2))
             {
                 return state.Evaluate(context.aiPlayerIndex, context.settings);
             }
@@ -396,63 +391,6 @@ namespace HommClone.AI
                 if (beta <= alpha || context.IsOutOfTime) break;
             }
 
-            return best;
-        }
-
-        /// <summary>
-        /// Looks past the search horizon only while the next stack can wipe out an enemy stack, so a line is not
-        /// judged right before an obvious kill. The acting side may always decline and keep the current score.
-        /// </summary>
-        private static float ExtendKills(int ply, int remaining, float alpha, float beta, SearchContext context)
-        {
-            SearchNode node = context.nodes[ply];
-            VirtualBattleState state = node.state;
-            float best = state.Evaluate(context.aiPlayerIndex, context.settings);
-            if (remaining <= 0 || context.IsOutOfTime || !state.HasLivingStacks(1) || !state.HasLivingStacks(2)) return best;
-
-            VirtualStackState activeStack = state.AdvanceToNextTurn();
-            if (activeStack.isHero) return best;
-            bool isMaximizing = activeStack.playerIndex == context.aiPlayerIndex;
-            if (isMaximizing) alpha = Mathf.Max(alpha, best);
-            else beta = Mathf.Min(beta, best);
-
-            bool canShoot = activeStack.isRanged && activeStack.currentAmmo > 0 && !state.IsShooterBlocked(activeStack);
-
-            foreach (var target in state.stacks)
-            {
-                if (beta <= alpha) break;
-                if (target == null || target.IsDead || target.playerIndex == activeStack.playerIndex) continue;
-
-                MinimaxActionType killType;
-                Vector2Int killTile = activeStack.gridPosition;
-                if (canShoot && VirtualBattleState.CalculateRangedDamage(activeStack, target) >= target.TotalHealth)
-                {
-                    killType = MinimaxActionType.RangedAttack;
-                }
-                else if (VirtualBattleState.CalculateMeleeDamage(activeStack, target) >= target.TotalHealth &&
-                         state.TryFindMeleeTile(activeStack, target, out killTile))
-                {
-                    killType = MinimaxActionType.MeleeAttack;
-                }
-                else
-                {
-                    continue;
-                }
-
-                node.actions.Clear();
-                SimulateAction(ply, node.actions.Add(killType, activeStack.id, target.id, killTile), false, context);
-                float eval = ExtendKills(ply + 1, remaining - 1, alpha, beta, context);
-                if (isMaximizing)
-                {
-                    best = Mathf.Max(best, eval);
-                    alpha = Mathf.Max(alpha, eval);
-                }
-                else
-                {
-                    best = Mathf.Min(best, eval);
-                    beta = Mathf.Min(beta, eval);
-                }
-            }
             return best;
         }
 

@@ -839,28 +839,6 @@ namespace HommClone.AI
         }
 
         /// <summary>
-        /// Finds a tile from which the attacker can strike the target this turn, preferring the shortest walk.
-        /// </summary>
-        public bool TryFindMeleeTile(VirtualStackState attacker, VirtualStackState target, out Vector2Int tile)
-        {
-            RefreshOccupants();
-            ReachMap reach = Scratch.probeReach;
-            ScanReach(attacker, null, reach);
-            tile = attacker.gridPosition;
-            int bestCost = int.MaxValue;
-            for (int cell = 0; cell < reach.steps.Length; cell++)
-            {
-                int cost = reach.steps[cell];
-                if (cost < 0 || cost >= bestCost) continue;
-                Vector2Int origin = ToPosition(cell);
-                if (!AreAdjacent(origin, attacker.isLarge, target.gridPosition, target.isLarge)) continue;
-                bestCost = cost;
-                tile = origin;
-            }
-            return bestCost < int.MaxValue;
-        }
-
-        /// <summary>
         /// Expected damage the mover would face from every enemy's next turn, per cell it can end on (`moverReach`
         /// from GetActiveReach, plus its own tile; other cells are meaningless). Uses real movement (speed,
         /// obstacles, flying, 2x2 footprints) for melee, and range, ammo and blocking for shooters.
