@@ -347,45 +347,6 @@ namespace HommClone.Grid
         }
 
         /// <summary>
-        /// Collects the tiles a stack's footprint passes over between the start and the destination footprint, for
-        /// drawing a movement trail. Flight paths hold only their two endpoints, so the straight line between
-        /// consecutive path points is filled in here; the path itself stays as is because it drives the movement.
-        /// </summary>
-        public static void CollectTrailTiles(List<Vector2Int> path, bool isLarge, HashSet<Vector2Int> trail)
-        {
-            trail.Clear();
-            if (path == null || path.Count < 2) return;
-
-            int span = isLarge ? 1 : 0;
-            Vector2Int destination = path[path.Count - 1];
-
-            for (int i = 1; i < path.Count; i++)
-            {
-                Vector2Int from = path[i - 1];
-                int deltaX = path[i].x - from.x;
-                int deltaY = path[i].y - from.y;
-                int steps = Mathf.Max(Mathf.Abs(deltaX), Mathf.Abs(deltaY));
-
-                for (int step = 1; step <= steps; step++)
-                {
-                    int originX = from.x + Mathf.FloorToInt((float)(deltaX * step) / steps + 0.5f);
-                    int originY = from.y + Mathf.FloorToInt((float)(deltaY * step) / steps + 0.5f);
-
-                    for (int dx = 0; dx <= span; dx++)
-                    {
-                        for (int dy = 0; dy <= span; dy++)
-                        {
-                            Vector2Int tile = new Vector2Int(originX + dx, originY + dy);
-                            bool isDestination = tile.x >= destination.x && tile.x <= destination.x + span &&
-                                                 tile.y >= destination.y && tile.y <= destination.y + span;
-                            if (!isDestination) trail.Add(tile);
-                        }
-                    }
-                }
-            }
-        }
-
-        /// <summary>
         /// Computes all reachable tiles and their shortest paths for a unit's turn.
         /// Handles flying (ignores obstacles) and ground traversal (BFS flood fill).
         /// </summary>

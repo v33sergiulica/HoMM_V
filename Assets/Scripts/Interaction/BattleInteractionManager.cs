@@ -58,7 +58,6 @@ namespace HommClone.Interaction
         private CreatureStack _lastActiveStack = null;
         private Vector2Int _lastActiveStackPos;
         private Dictionary<Vector2Int, List<Vector2Int>> _reachableTiles = new Dictionary<Vector2Int, List<Vector2Int>>();
-        private readonly HashSet<Vector2Int> _trailTiles = new HashSet<Vector2Int>();
 
         // Cached board tile array (avoids per-frame FindObjectsByType<Tile> scans)
         private Tile[] _cachedTiles = null;
@@ -1133,7 +1132,7 @@ namespace HommClone.Interaction
 
                         if (bestTile != null)
                         {
-                            // Build attack-from footprint (1x1 or 2x2)
+                            // Build attack-from footprint (1x1 or 2x2) so intermediate path steps skip it
                             HashSet<Vector2Int> attackFromFootprint = new HashSet<Vector2Int>();
                             int footprintSpan = activeStack.IsLarge ? 1 : 0;
                             for (int dx = 0; dx <= footprintSpan; dx++)
@@ -1176,7 +1175,23 @@ namespace HommClone.Interaction
                             }
 
                             // Layer 3: Compact melee approach path markers (skipping final attack-from cells & start cell)
-                            DrawPathTrail(path, activeStack.IsLarge, MeleeApproachStepColor);
+                            for (int pIdx = 1; pIdx < path.Count; pIdx++)
+                            {
+                                Vector2Int pos = path[pIdx];
+                                for (int dx = 0; dx <= footprintSpan; dx++)
+                                {
+                                    for (int dy = 0; dy <= footprintSpan; dy++)
+                                    {
+                                        Vector2Int stepPos = new Vector2Int(pos.x + dx, pos.y + dy);
+                                        if (attackFromFootprint.Contains(stepPos)) continue;
+                                        Tile pTile = _gridManager.GetTileAt(stepPos);
+                                        if (pTile != null)
+                                        {
+                                            pTile.SetFocusHighlight(MeleeApproachStepColor, isPathStep: true);
+                                        }
+                                    }
+                                }
+                            }
 
                             // Layer 3: Crisp attack-from stance footprint (1x1 or 2x2)
                             foreach (Vector2Int atkPos in attackFromFootprint)
@@ -1295,7 +1310,23 @@ namespace HommClone.Interaction
                         }
 
                         // Layer 3: Compact gold movement path step markers (skipping final destination tiles & start cell)
-                        DrawPathTrail(path, activeStack.IsLarge, MovePathStepColor);
+                        for (int pIdx = 1; pIdx < path.Count - 1; pIdx++)
+                        {
+                            Vector2Int pos = path[pIdx];
+                            for (int dx = 0; dx <= footprintSpan; dx++)
+                            {
+                                for (int dy = 0; dy <= footprintSpan; dy++)
+                                {
+                                    Vector2Int stepPos = new Vector2Int(pos.x + dx, pos.y + dy);
+                                    if (destFootprint.Contains(stepPos)) continue;
+                                    Tile pTile = _gridManager.GetTileAt(stepPos);
+                                    if (pTile != null)
+                                    {
+                                        pTile.SetFocusHighlight(MovePathStepColor, isPathStep: true);
+                                    }
+                                }
+                            }
+                        }
 
                         // Layer 3: Crisp gold/amber destination highlight (1x1 or full 2x2 Large footprint)
                         foreach (Vector2Int destPos in destFootprint)
@@ -1347,19 +1378,6 @@ namespace HommClone.Interaction
             if (secondaryTarget != null)
             {
                 HighlightUnitReachableRange(secondaryTarget);
-            }
-        }
-
-        /// <summary>
-        /// Layer 3: compact step markers between the start and the destination footprint, for walkers and flyers.
-        /// </summary>
-        private void DrawPathTrail(List<Vector2Int> path, bool isLarge, Color color)
-        {
-            GridManager.CollectTrailTiles(path, isLarge, _trailTiles);
-            foreach (Vector2Int pos in _trailTiles)
-            {
-                Tile tile = _gridManager.GetTileAt(pos);
-                if (tile != null) tile.SetFocusHighlight(color, isPathStep: true);
             }
         }
 
