@@ -1143,7 +1143,11 @@ namespace HommClone.Creatures
         public int Attack => (creatureData != null ? creatureData.Attack : 0) + _attackBonus;
         public int Defense => (creatureData != null ? creatureData.Defense : 0) + _defenseBonus;
         public int Speed => Mathf.Max(1, (creatureData != null ? creatureData.Speed : 0) + _speedModifier);
-        public int Morale => IsUndead ? 0 : Mathf.Max(-3, baseMorale + _moraleModifier - GetFearMoralePenalty() - GetDeathStareMoralePenalty());
+        /// <summary>
+        /// Morale before the Undead lock and the enemy Death Stare aura, both of which the AI simulates itself.
+        /// </summary>
+        public int MoraleBeforeAura => baseMorale + _moraleModifier - GetFearMoralePenalty();
+        public int Morale => IsUndead ? 0 : Mathf.Max(-3, MoraleBeforeAura - GetDeathStareMoralePenalty());
         public int Luck => baseLuck + _luckModifier;
 
         /// <summary>
@@ -1566,8 +1570,8 @@ namespace HommClone.Creatures
             if (target == null || target.Data == null || creatureData == null) return;
 
             // 1. Min and Max raw damage rolls based on stack count
-            int minRaw = creatureData.MinDamage * count;
-            int maxRaw = creatureData.MaxDamage * count;
+            int minRaw = MinDamage * count;
+            int maxRaw = MaxDamage * count;
 
             // 2. Apply Melee Penalty (50% reduction) if active stack is ranged but forced to melee
             if (isMelee && creatureData.IsRanged)

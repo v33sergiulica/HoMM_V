@@ -594,6 +594,21 @@ namespace HommClone.Turns
                 }
             }
 
+            ApplyWait();
+        }
+
+        /// <summary>
+        /// Wait issued by the battle AI for either side. ExecuteWait rejects Player 2 in PvE because it also
+        /// serves player input; routing the AI through it would leave the turn hanging.
+        /// </summary>
+        public void ExecuteAIWait()
+        {
+            if (_activeParticipant == null) return;
+            ApplyWait();
+        }
+
+        private void ApplyWait()
+        {
             UI.BattleUIManager.LogCombatEvent(
                 $"{UI.BattleUIManager.FormatParticipantTag(_activeParticipant.Name, _activeParticipant.PlayerIndex)} waits.");
 
