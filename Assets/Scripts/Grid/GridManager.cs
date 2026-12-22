@@ -19,6 +19,8 @@ namespace HommClone.Grid
         [SerializeField] private float spacing = 1.0f;
 
         private Tile[,] _grid;
+        private Turns.TurnManager _turnManager;
+        private CreatureStack[,] _occupancy; // Snapshot used only inside GetReachableTiles
 
         public int Width => width;
         public int Height => height;
@@ -238,18 +240,79 @@ namespace HommClone.Grid
         /// </summary>
         public CreatureStack GetCreatureAt(Vector2Int position)
         {
-            var turnManager = FindFirstObjectByType<Turns.TurnManager>();
-            if (turnManager != null)
+            Turns.TurnManager turnManager = GetTurnManager();
+            if (turnManager == null) return null;
+
+            foreach (var participant in turnManager.ActiveParticipants)
             {
-                foreach (var stack in turnManager.ActiveStacks)
+                if (participant is CreatureStack stack && stack != null && !stack.IsDead && stack.OccupiesTile(position))
                 {
-                    if (stack != null && !stack.IsDead && stack.OccupiesTile(position))
-                    {
-                        return stack;
-                    }
+                    return stack;
                 }
             }
             return null;
+        }
+
+        private Turns.TurnManager GetTurnManager()
+        {
+            if (_turnManager == null) _turnManager = FindFirstObjectByType<Turns.TurnManager>();
+            return _turnManager;
+        }
+
+        /// <summary>
+        /// Records every living stack's footprint. Rebuilt for each reachability query, because stacks move,
+        /// spawn and die in between.
+        /// </summary>
+        private void RefreshOccupancy()
+        {
+            if (_occupancy == null || _occupancy.GetLength(0) != width || _occupancy.GetLength(1) != height)
+            {
+                _occupancy = new CreatureStack[width, height];
+            }
+            else
+            {
+                System.Array.Clear(_occupancy, 0, _occupancy.Length);
+            }
+
+            Turns.TurnManager turnManager = GetTurnManager();
+            if (turnManager == null) return;
+
+            foreach (var participant in turnManager.ActiveParticipants)
+            {
+                if (!(participant is CreatureStack stack) || stack == null || stack.IsDead) continue;
+
+                int span = stack.IsLarge ? 1 : 0;
+                for (int dx = 0; dx <= span; dx++)
+                {
+                    for (int dy = 0; dy <= span; dy++)
+                    {
+                        Vector2Int pos = new Vector2Int(stack.GridPosition.x + dx, stack.GridPosition.y + dy);
+                        // The first stack wins, as in GetCreatureAt
+                        if (IsPositionInBounds(pos) && _occupancy[pos.x, pos.y] == null) _occupancy[pos.x, pos.y] = stack;
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// Whether a stack could stop on this origin tile, according to the current occupancy snapshot.
+        /// </summary>
+        private bool IsClearInSnapshot(Vector2Int origin, bool isLarge, CreatureStack self)
+        {
+            int span = isLarge ? 1 : 0;
+            for (int dx = 0; dx <= span; dx++)
+            {
+                for (int dy = 0; dy <= span; dy++)
+                {
+                    Vector2Int pos = new Vector2Int(origin.x + dx, origin.y + dy);
+                    Tile tile = GetTileAt(pos);
+                    if (tile == null || tile.IsObstacle) return false;
+
+                    CreatureStack occupant = _occupancy[pos.x, pos.y];
+                    if (occupant != null && (!isLarge || occupant != self)) return false;
+                }
+            }
+            return true;
         }
 
         /// <summary>
@@ -290,7 +353,8 @@ namespace HommClone.Grid
         public Dictionary<Vector2Int, List<Vector2Int>> GetReachableTiles(Vector2Int start, int range, bool isFlying, bool isLarge = false)
         {
             Dictionary<Vector2Int, List<Vector2Int>> reachable = new Dictionary<Vector2Int, List<Vector2Int>>();
-            CreatureStack self = GetCreatureAt(start);
+            RefreshOccupancy();
+            CreatureStack self = IsPositionInBounds(start) ? _occupancy[start.x, start.y] : null;
 
             if (isFlying)
             {
@@ -305,18 +369,7 @@ namespace HommClone.Grid
                         int dist = Mathf.Abs(pos.x - start.x) + Mathf.Abs(pos.y - start.y); // Manhattan range
                         if (dist <= range)
                         {
-                            bool clear = false;
-                            if (isLarge)
-                            {
-                                clear = IsAreaClearForLarge(pos, self);
-                            }
-                            else
-                            {
-                                Tile tile = GetTileAt(pos);
-                                clear = (tile != null && !tile.IsObstacle && GetCreatureAt(pos) == null);
-                            }
-
-                            if (clear)
+                            if (IsClearInSnapshot(pos, isLarge, self))
                             {
                                 // Direct linear flight path representation
                                 List<Vector2Int> path = new List<Vector2Int> { start, pos };
@@ -350,17 +403,7 @@ namespace HommClone.Grid
                     {
                         Vector2Int nextPos = neighbour.GridPosition;
 
-                        bool clear = false;
-                        if (isLarge)
-                        {
-                            clear = IsAreaClearForLarge(nextPos, self);
-                        }
-                        else
-                        {
-                            clear = !neighbour.IsObstacle && GetCreatureAt(nextPos) == null;
-                        }
-
-                        if (!clear) continue;
+                        if (!IsClearInSnapshot(nextPos, isLarge, self)) continue;
 
                         if (!distances.ContainsKey(nextPos))
                         {
