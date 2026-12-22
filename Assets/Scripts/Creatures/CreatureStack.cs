@@ -1170,6 +1170,29 @@ namespace HommClone.Creatures
             return true;
         }
 
+        public bool CanResistSpell(Spell spell)
+        {
+            GetNeighbourTraits(out CreatureTrait allies, out _);
+            return CombatRules.CanResistSpell(spell.EffectKind, Traits, allies);
+        }
+
+        /// <summary>
+        /// Rolls whether an Aura of Magic Resistance shrugs off the whole spell, and shows it.
+        /// </summary>
+        public bool ResistsSpell(Spell spell)
+        {
+            if (!CanResistSpell(spell) || BattleRng.Shared.NextFloat() >= CombatRules.SpellResistChance) return false;
+
+            var uiManager = FindFirstObjectByType<UI.BattleUIManager>();
+            if (uiManager != null)
+            {
+                uiManager.SpawnDamageText(transform.position + Vector3.up * 1.8f, "Resisted!", new Color(0.55f, 0.8f, 1f));
+            }
+            UI.BattleUIManager.LogCombatEvent(
+                $"{UI.BattleUIManager.FormatParticipantTag(Name, playerIndex)} <color={UI.MedievalUITheme.HexAzure}>resists</color> {spell.SpellName}!");
+            return true;
+        }
+
         /// <summary>
         /// Combat log text for an attack; no damage means it missed.
         /// </summary>

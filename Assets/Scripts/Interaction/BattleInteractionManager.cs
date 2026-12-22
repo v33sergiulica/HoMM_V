@@ -566,6 +566,7 @@ namespace HommClone.Interaction
                 bool isDamageSpell = _selectedSpell.EffectKind == Spells.SpellEffectKind.Damage;
                 int minSpellDamage = int.MaxValue;
                 int maxSpellDamage = 0;
+                int resistingStacks = 0;
 
                 Color emptyBlastColor = new Color(1.0f, 0.50f, 0.14f, 0.78f);
                 Color enemyHitColor = new Color(1.0f, 0.22f, 0.12f, 0.96f);
@@ -589,6 +590,7 @@ namespace HommClone.Interaction
                             {
                                 if (occ.PlayerIndex == activeUnit.PlayerIndex) allyHits++;
                                 else enemyHits++;
+                                if (occ.CanResistSpell(_selectedSpell)) resistingStacks++;
 
                                 if (isDamageSpell)
                                 {
@@ -650,6 +652,7 @@ namespace HommClone.Interaction
                     {
                         tooltip += $"AoE: <b>{gridSpan}x{gridSpan} Grid</b> | Cost: <color={UI.MedievalUITheme.HexAzure}><b>{_selectedSpell.GetManaCost(activeUnit)} MP</b></color>";
                     }
+                    if (resistingStacks > 0) tooltip += $"\nChance to resist: {CombatRules.SpellResistChance:P0} ({resistingStacks} of {affectedStacks.Count})";
 
                     _uiManager.ShowHoverTooltip(Mouse.current.position.ReadValue(), tooltip);
                 }
@@ -797,6 +800,7 @@ namespace HommClone.Interaction
                                 $"<color={UI.MedievalUITheme.HexGold}><b>Cast {_selectedSpell.SpellName}</b></color> <color={UI.MedievalUITheme.HexMuted}>({mastery})</color>\n" +
                                 $"Cost: <color={UI.MedievalUITheme.HexAzure}><b>{_selectedSpell.GetManaCost(activeUnit)} MP</b></color>";
                         }
+                        if (hitStack.CanResistSpell(_selectedSpell)) tooltip += $"\nChance to resist: {CombatRules.SpellResistChance:P0}";
 
                         _uiManager.ShowHoverTooltip(Mouse.current.position.ReadValue(), tooltip);
                     }

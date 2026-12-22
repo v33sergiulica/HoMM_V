@@ -74,6 +74,7 @@ namespace HommClone.Spells
             SpawnBlastVfx(burstWorldPos);
 
             // The blast hits everyone at once, so an aura still protects its neighbours when its own stack dies to it
+            orderedVictims.RemoveAll(victim => victim.ResistsSpell(this));
             List<int> damages = orderedVictims.ConvertAll(victim => GetDamage(caster, victim, mastery));
 
             Debug.Log($"[Spell Cast] {caster.Name} casts Fireball at ({centerTile.x}, {centerTile.y}). Unique stacks hit: {orderedVictims.Count}. Mastery: {mastery}, Damage: {string.Join(", ", damages)}");

@@ -96,6 +96,7 @@ namespace HommClone.Creatures
         public const int PreciseShotRange = 2;
         public const int MinMorale = -3;
         public const float IncorporealMissChance = 0.5f;
+        public const float SpellResistChance = 0.3f;
         private const int MaxIncorporealStreak = 2;
 
         private static readonly Dictionary<string, CreatureTrait> TraitsByAbilityKey = new Dictionary<string, CreatureTrait>
@@ -184,7 +185,7 @@ namespace HommClone.Creatures
             if (own.Has(CreatureTrait.Undead | CreatureTrait.Mechanical)) return 0;
             if (enemies.Has(CreatureTrait.FrightfulAura)) morale -= 3;
             if ((allies | enemies).Has(CreatureTrait.FesteringAura)) morale -= 1;
-            if (own.Has(CreatureTrait.Bravery) || allies.Has(CreatureTrait.AuraOfBravery)) return Mathf.Max(1, morale);
+            if (own.Has(CreatureTrait.Bravery) || (own | allies).Has(CreatureTrait.AuraOfBravery)) return Mathf.Max(1, morale);
             return Mathf.Max(MinMorale, morale);
         }
 
@@ -301,6 +302,15 @@ namespace HommClone.Creatures
         }
 
         /// <summary>
+        /// Whether an Aura of Magic Resistance gives the stack a chance to shrug off the whole spell.
+        /// Friendly effects always work; damage can be resisted no matter who casts it.
+        /// </summary>
+        public static bool CanResistSpell(SpellEffectKind kind, CreatureTrait own, CreatureTrait allies)
+        {
+            return (kind == SpellEffectKind.Damage || kind == SpellEffectKind.Slow) && (own | allies).Has(CreatureTrait.AuraOfMagicResistance);
+        }
+
+        /// <summary>
         /// Spell damage left after resistances and vulnerabilities. Each one applies to what the others left over,
         /// so combined resistances never add up to immunity.
         /// </summary>
@@ -313,7 +323,6 @@ namespace HommClone.Creatures
             if (own.Has(CreatureTrait.MagicProof50)) share *= 0.5f;
             if (own.Has(CreatureTrait.MagicProof75)) share *= 0.25f;
             if (own.Has(CreatureTrait.FireProof50) && element == SpellElement.Fire) share *= 0.5f;
-            if ((own | allies).Has(CreatureTrait.AuraOfMagicResistance)) share *= 0.7f;
             if ((own | allies | enemies).Has(CreatureTrait.AuraOfVulnerability) &&
                 (element == SpellElement.Fire || element == SpellElement.Water || element == SpellElement.Air)) share *= 1.5f;
             return Mathf.RoundToInt(damage * share);

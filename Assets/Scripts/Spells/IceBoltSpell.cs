@@ -27,7 +27,7 @@ namespace HommClone.Spells
 
         public override void ApplyEffect(ITimelineParticipant caster, CreatureStack target, SpellMastery mastery)
         {
-            if (caster == null || !CanAffect(target)) return;
+            if (caster == null || !CanAffect(target) || target.ResistsSpell(this)) return;
 
             int spellDamage = GetDamage(caster, target, mastery);
 

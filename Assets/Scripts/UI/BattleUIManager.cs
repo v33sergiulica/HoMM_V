@@ -4015,9 +4015,9 @@ namespace HommClone.UI
         {
             { "Armoured", "Immune to spells and effects that reduce Defense." },
             { "Assault", "Attacks twice when striking in melee." },
-            { "Aura of Bravery", "Morale of adjacent friendly stacks is never below +1." },
+            { "Aura of Bravery", "Morale of this creature and adjacent friendly stacks is never below +1." },
             { "Aura of Fire, Ice, Lightning Vulnerability", "This creature and all adjacent stacks, including allies, take 50% more damage from Fire, Ice and Lightning spells." },
-            { "Aura of Magic Resistance", "This creature and adjacent friendly stacks take 30% less damage from spells." },
+            { "Aura of Magic Resistance", "This creature and adjacent friendly stacks have a 30% chance to completely resist hostile spells." },
             { "Bash", "Melee attacks can stun the target and push back its turn." },
             { "Battle Dive", "Can dive from above onto a target tile for bonus damage." },
             { "Battle Frenzy", "Gains increased Attack each time it is struck in combat." },

@@ -136,11 +136,11 @@ namespace HommClone.AI
 
         /// <summary>
         /// Applies Haste or Slow. As in the real spells, the change is a share of the current initiative,
-        /// measured before an earlier cast of the same spell wears off.
+        /// measured before an earlier cast of the same spell wears off. `chance` scales it to its expected value.
         /// </summary>
-        public void ApplyInitiativeSpell(VirtualSpell spell, int duration)
+        public void ApplyInitiativeSpell(VirtualSpell spell, int duration, float chance = 1f)
         {
-            float change = SpellFormulas.GetInitiativeChange(initiative, spell.magnitude);
+            float change = SpellFormulas.GetInitiativeChange(initiative, spell.magnitude) * chance;
             if (spell.kind == SpellEffectKind.Haste)
             {
                 hasteBonus = change;
@@ -1129,14 +1129,24 @@ namespace HommClone.AI
         }
 
         /// <summary>
-        /// Mirrors Spell.GetDamage. Attack and Defense play no part.
+        /// Expected damage of a spell: mirrors Spell.GetDamage, averaged over Magic Resistance.
         /// </summary>
         public int CalculateSpellDamage(VirtualStackState caster, VirtualSpell spell, VirtualStackState target)
         {
             // As in the real spells, only area damage treats a Spell Power of 0 as 1
             int spellPower = spell.isArea ? Mathf.Max(1, caster.SpellPower) : caster.SpellPower;
             GetNeighbourTraits(target, out CreatureTrait allies, out CreatureTrait enemies);
-            return CombatRules.GetSpellDamage(SpellFormulas.GetDamage(spellPower, spell.magnitude), spell.element, target.traits, allies, enemies);
+            int damage = CombatRules.GetSpellDamage(SpellFormulas.GetDamage(spellPower, spell.magnitude), spell.element, target.traits, allies, enemies);
+            return CombatRules.CanResistSpell(spell.kind, target.traits, allies) ? Mathf.RoundToInt(damage * (1f - CombatRules.SpellResistChance)) : damage;
+        }
+
+        /// <summary>
+        /// Chance that a spell gets past the target's Magic Resistance.
+        /// </summary>
+        private float GetSpellHitChance(VirtualSpell spell, VirtualStackState target)
+        {
+            GetNeighbourTraits(target, out CreatureTrait allies, out _);
+            return CombatRules.CanResistSpell(spell.kind, target.traits, allies) ? 1f - CombatRules.SpellResistChance : 1f;
         }
 
         private static bool IsInBlast(VirtualStackState stack, Vector2Int center, int radius)
@@ -1172,7 +1182,7 @@ namespace HommClone.AI
             if (target == null || !target.CanBeAffectedBySpell(spell)) return;
             caster.currentMana -= manaCost;
             if (spell.kind == SpellEffectKind.Damage) target.TakeDamage(CalculateSpellDamage(caster, spell, target));
-            else target.ApplyInitiativeSpell(spell, caster.SpellPower);
+            else target.ApplyInitiativeSpell(spell, caster.SpellPower, GetSpellHitChance(spell, target));
         }
 
         /// <summary>
