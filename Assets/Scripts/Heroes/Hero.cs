@@ -145,6 +145,11 @@ namespace HommClone.Heroes
             currentMana = Mathf.Max(0, currentMana - amount);
         }
 
+        public void GainMana(int amount)
+        {
+            currentMana = Mathf.Max(currentMana, Mathf.Min(MaxMana, currentMana + amount));
+        }
+
         /// <summary>
         /// Renders a sideline direct ranged projectile strike against an enemy stack.
         /// </summary>
@@ -161,21 +166,19 @@ namespace HommClone.Heroes
             var view = GetComponent<Hero3DView>();
             if (view != null) view.PlayAttackAnimation();
 
-            // Calculate damage using Hero formula: 10 * Attack
-            int rawDamage = 10 * attack;
-            int finalDamage = CreatureStack.CalculateRealDamage(rawDamage, attack, target.Defense);
+            int finalDamage = target.DodgesAttack(CreatureTrait.None) ? 0 : CombatRules.GetHeroStrikeDamage(attack, target.Defense);
             
             // Apply damage
             int countBefore = target.Count;
             target.TakeDamage(finalDamage);
             int kills = Mathf.Max(0, countBefore - target.Count);
-            string killSuffix = kills > 0 ? $" ({kills} slain)" : "";
+            string outcome = CreatureStack.FormatAttackOutcome(finalDamage, kills);
             UI.BattleUIManager.LogCombatEvent(
-                $"{UI.BattleUIManager.FormatParticipantTag(heroName, playerIndex)} strikes {UI.BattleUIManager.FormatParticipantTag(target.Name, target.PlayerIndex)} for <b>{finalDamage}</b> dmg{killSuffix}.");
+                $"{UI.BattleUIManager.FormatParticipantTag(heroName, playerIndex)} strikes {UI.BattleUIManager.FormatParticipantTag(target.Name, target.PlayerIndex)}{outcome}.");
 
             // Spawn floating text in gold color
             var uiManager = FindFirstObjectByType<UI.BattleUIManager>();
-            if (uiManager != null)
+            if (uiManager != null && finalDamage > 0)
             {
                 uiManager.SpawnDamageText(
                     target.transform.position + Vector3.up * 1.8f, 
@@ -193,7 +196,7 @@ namespace HommClone.Heroes
         /// </summary>
         public System.Collections.IEnumerator CastSpellCoroutine(Spell spell, CreatureStack target, System.Action onComplete)
         {
-            if (spell == null || currentMana < spell.ManaCost)
+            if (spell == null || currentMana < spell.GetManaCost(this))
             {
                 onComplete?.Invoke();
                 yield break;
@@ -217,7 +220,7 @@ namespace HommClone.Heroes
             }
 
             // Consume mana
-            ConsumeMana(spell.ManaCost);
+            ConsumeMana(spell.GetManaCost(this));
             SpellMastery mastery = ResolveMasteryForSpell(spell);
             Debug.Log($"[Hero Spell] {heroName} casts {spell.SpellName} ({mastery}). Mana remaining: {currentMana}/{MaxMana}");
 
@@ -234,13 +237,13 @@ namespace HommClone.Heroes
         /// </summary>
         public System.Collections.IEnumerator CastSpellAtTileCoroutine(Spell spell, Vector2Int targetTile, System.Action onComplete)
         {
-            if (spell == null || currentMana < spell.ManaCost)
+            if (spell == null || currentMana < spell.GetManaCost(this))
             {
                 onComplete?.Invoke();
                 yield break;
             }
 
-            ConsumeMana(spell.ManaCost);
+            ConsumeMana(spell.GetManaCost(this));
             SpellMastery mastery = ResolveMasteryForSpell(spell);
             Debug.Log($"[Hero Spell] {heroName} casts {spell.SpellName} ({mastery}) at ({targetTile.x}, {targetTile.y}). Mana remaining: {currentMana}/{MaxMana}");
 

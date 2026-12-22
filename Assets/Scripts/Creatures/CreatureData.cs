@@ -175,53 +175,39 @@ namespace HommClone.Creatures
             return false;
         }
 
-        public bool IsUndead
+        [System.NonSerialized] private CreatureTrait? _traits;
+
+        /// <summary>
+        /// Passive abilities of this creature type, looked up once and then cached.
+        /// </summary>
+        public CreatureTrait Traits => _traits ??= ResolveTraits();
+
+        private void OnValidate()
         {
-            get
-            {
-                if (abilities == null) return false;
-                for (int i = 0; i < abilities.Count; i++)
-                {
-                    CreatureAbility ab = abilities[i];
-                    if (ab is UndeadAbility || AbilityMatchesKey(ab, "undead")) return true;
-                }
-                return false;
-            }
+            _traits = null;
         }
 
-        public bool IsImmuneToMagic
+        private CreatureTrait ResolveTraits()
         {
-            get
+            CreatureTrait traits = CreatureTrait.None;
+            if (abilities == null) return traits;
+            foreach (CreatureAbility ability in abilities)
             {
-                if (abilities == null) return false;
-                for (int i = 0; i < abilities.Count; i++)
-                {
-                    CreatureAbility ab = abilities[i];
-                    if (ab is ImmuneToMagicAbility || AbilityMatchesKey(ab, "immunetomagic")) return true;
-                }
-                return false;
+                if (ability == null) continue;
+                if (ability is LargeCreatureAbility) traits |= CreatureTrait.Large;
+                if (ability is UndeadAbility) traits |= CreatureTrait.Undead;
+                if (ability is ImmuneToMagicAbility) traits |= CreatureTrait.ImmuneToMagic;
+                if (ability is NoRangePenaltyAbility) traits |= CreatureTrait.NoRangePenalty;
+                traits |= CombatRules.GetTraitForAbility(NormalizeAbilityKey(ability.AbilityName));
+                traits |= CombatRules.GetTraitForAbility(NormalizeAbilityKey(ability.name));
             }
+            if (traits.Has(CreatureTrait.NotLiving | CreatureTrait.ImmuneToMagic)) traits |= CreatureTrait.ImmuneToMind;
+            return traits;
         }
 
-        public bool IsImmuneToMindMagic
-        {
-            get
-            {
-                if (IsUndead || IsImmuneToMagic) return true;
-                if (abilities == null) return false;
-                for (int i = 0; i < abilities.Count; i++)
-                {
-                    CreatureAbility ab = abilities[i];
-                    if (AbilityMatchesKey(ab, "immunetomindcontrol") ||
-                        AbilityMatchesKey(ab, "immunetomind") ||
-                        AbilityMatchesKey(ab, "immunetomindmagic"))
-                    {
-                        return true;
-                    }
-                }
-                return false;
-            }
-        }
+        public bool IsUndead => Traits.Has(CreatureTrait.Undead);
+        public bool IsImmuneToMagic => Traits.Has(CreatureTrait.ImmuneToMagic);
+        public bool IsImmuneToMindMagic => Traits.Has(CreatureTrait.ImmuneToMind);
 
         public bool HasUnlimitedRetaliation
         {

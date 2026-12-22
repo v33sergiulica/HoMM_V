@@ -11,6 +11,7 @@ namespace HommClone.Spells
         public override bool IsAreaOfEffect => true;
         public override int AreaRadius => 1;
         public override SpellEffectKind EffectKind => SpellEffectKind.Damage;
+        public override SpellElement Element => SpellElement.Fire;
 
         public override float GetMagnitude(SpellMastery mastery)
         {
@@ -39,7 +40,6 @@ namespace HommClone.Spells
             Grid.Tile centerTileObj = gridManager.GetTileAt(centerTile);
             if (centerTileObj == null) return;
 
-            int spellDamage = SpellFormulas.GetDamage(Mathf.Max(1, caster.SpellPower), GetMagnitude(mastery));
             int radius = Mathf.Max(0, AreaRadius);
 
             // Collect unique living stacks (BOTH allies and enemies -- full friendly fire!)
@@ -73,10 +73,14 @@ namespace HommClone.Spells
             Vector3 burstWorldPos = centerTileObj.transform.position + Vector3.up * 0.45f;
             SpawnBlastVfx(burstWorldPos);
 
-            Debug.Log($"[Spell Cast] {caster.Name} casts Fireball at ({centerTile.x}, {centerTile.y}). Unique stacks hit: {orderedVictims.Count}. Mastery: {mastery}, Damage: {spellDamage}");
+            // The blast hits everyone at once, so an aura still protects its neighbours when its own stack dies to it
+            List<int> damages = orderedVictims.ConvertAll(victim => GetDamage(caster, victim, mastery));
+
+            Debug.Log($"[Spell Cast] {caster.Name} casts Fireball at ({centerTile.x}, {centerTile.y}). Unique stacks hit: {orderedVictims.Count}. Mastery: {mastery}, Damage: {string.Join(", ", damages)}");
 
             var uiManager = FindFirstObjectByType<UI.BattleUIManager>();
             int totalKills = 0;
+            int totalDamage = 0;
             int friendlyHits = 0;
 
             for (int i = 0; i < orderedVictims.Count; i++)
@@ -88,7 +92,8 @@ namespace HommClone.Spells
                 if (isFriendlyFire) friendlyHits++;
 
                 int countBefore = victim.Count;
-                victim.TakeDamage(spellDamage);
+                victim.TakeDamage(damages[i]);
+                totalDamage += damages[i];
                 totalKills += Mathf.Max(0, countBefore - victim.Count);
 
                 if (uiManager != null)
@@ -96,7 +101,7 @@ namespace HommClone.Spells
                     string tag = isFriendlyFire ? "Fireball (Ally)" : "Fireball";
                     uiManager.SpawnDamageText(
                         victim.transform.position + Vector3.up * 1.8f,
-                        $"-{spellDamage}\n<color=#ff6600><size=75%>{tag}</size></color>",
+                        $"-{damages[i]}\n<color=#ff6600><size=75%>{tag}</size></color>",
                         new Color(1f, 0.4f, 0f)
                     );
                 }
@@ -122,7 +127,7 @@ namespace HommClone.Spells
                 string killSuffix = totalKills > 0 ? $", {totalKills} slain" : "";
                 string ffSuffix = friendlyHits > 0 ? $" ({friendlyHits} friendly)" : "";
                 UI.BattleUIManager.LogCombatEvent(
-                    $"{UI.BattleUIManager.FormatParticipantTag(caster.Name, caster.PlayerIndex)} casts <color=#FF7733>Fireball</color> ({orderedVictims.Count} {targetPlural}{ffSuffix}, <b>{spellDamage}</b> dmg{killSuffix}).");
+                    $"{UI.BattleUIManager.FormatParticipantTag(caster.Name, caster.PlayerIndex)} casts <color=#FF7733>Fireball</color> ({orderedVictims.Count} {targetPlural}{ffSuffix}, <b>{totalDamage}</b> total dmg{killSuffix}).");
             }
             else
             {

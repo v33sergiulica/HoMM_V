@@ -219,6 +219,8 @@ namespace HommClone.Creatures
             _moraleModifier = 0;
             _luckModifier = 0;
             _hasDefendedBonus = false;
+            _hasMoved = false;
+            _hasRaidedMana = false;
             activeEffects.Clear();
 
             ApplyHeroModifiers();
@@ -1105,6 +1107,110 @@ namespace HommClone.Creatures
             return hero != null && hero.HasUnlockedPerk(perkId);
         }
 
+        public CreatureTrait Traits => creatureData != null ? creatureData.Traits : CreatureTrait.None;
+
+        private bool _hasMoved = false;
+        private bool _hasRaidedMana = false;
+
+        /// <summary>
+        /// True once the stack has left its starting tile, by its own move or by fleeing. Ends Defensive Stance and Hold Ground.
+        /// </summary>
+        public bool HasMoved => _hasMoved;
+
+        /// <summary>
+        /// True until the first turn of a Mana Destroyer or Mana Stealer stack.
+        /// </summary>
+        public bool HasPendingManaRaid => !_hasRaidedMana && Traits.Has(CreatureTrait.ManaDestroyer | CreatureTrait.ManaStealer);
+
+        public bool IsAdjacentTo(CreatureStack other)
+        {
+            return CombatRules.GetFootprintDistance(gridPosition, IsLarge, other.gridPosition, other.IsLarge) <= 1;
+        }
+
+        /// <summary>
+        /// Combined traits of the living stacks touching this one, for the auras they carry.
+        /// </summary>
+        public void GetNeighbourTraits(out CreatureTrait allies, out CreatureTrait enemies)
+        {
+            allies = CreatureTrait.None;
+            enemies = CreatureTrait.None;
+            foreach (CreatureStack other in _allBattleStacks)
+            {
+                if (other == null || other == this || other.IsDead || !IsAdjacentTo(other)) continue;
+                if (other.playerIndex == playerIndex) allies |= other.Traits;
+                else enemies |= other.Traits;
+            }
+        }
+
+        public static bool HasLivingStackWith(int player, CreatureTrait trait)
+        {
+            return _allBattleStacks.Exists(s => s != null && !s.IsDead && s.playerIndex == player && s.Traits.Has(trait));
+        }
+
+        private Combatant ToCombatant()
+        {
+            GetNeighbourTraits(out CreatureTrait allies, out CreatureTrait enemies);
+            return new Combatant(Traits, allies, enemies, creatureData != null && creatureData.IsRanged, AttackBeforeAuras, DefenseBeforeAuras, _hasMoved);
+        }
+
+        /// <summary>
+        /// Rolls whether an attack passes through this Incorporeal stack, and shows it.
+        /// </summary>
+        public bool DodgesAttack(CreatureTrait attackerTraits)
+        {
+            if (!CombatRules.CanMiss(attackerTraits, Traits)) return false;
+            var turnManager = FindFirstObjectByType<Turns.TurnManager>();
+            if (turnManager == null || !turnManager.RollIncorporealMiss()) return false;
+
+            var uiManager = FindFirstObjectByType<UI.BattleUIManager>();
+            if (uiManager != null)
+            {
+                uiManager.SpawnDamageText(transform.position + Vector3.up * 1.8f, "Miss!", new Color(0.75f, 0.85f, 1f));
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// Combat log text for an attack; no damage means it missed.
+        /// </summary>
+        public static string FormatAttackOutcome(int damage, int kills)
+        {
+            if (damage <= 0) return " but misses";
+            return $" for <b>{damage}</b> dmg" + (kills > 0 ? $" ({kills} slain)" : "");
+        }
+
+        /// <summary>
+        /// Takes the fire damage of every adjacent enemy Searing Aura, at the start of this stack's turn.
+        /// </summary>
+        public void SufferSearingAuras()
+        {
+            GetNeighbourTraits(out CreatureTrait allies, out CreatureTrait enemies);
+            if (!enemies.Has(CreatureTrait.SearingAura)) return;
+
+            foreach (CreatureStack other in _allBattleStacks.ToArray())
+            {
+                if (IsDead) return;
+                if (other == null || other.IsDead || other.playerIndex == playerIndex || !other.Traits.Has(CreatureTrait.SearingAura) || !IsAdjacentTo(other)) continue;
+
+                int damage = CombatRules.GetSearingDamage(other.count, Traits, allies, enemies);
+                if (damage <= 0) continue;
+                int countBefore = count;
+                TakeDamage(damage);
+                UI.BattleUIManager.LogCombatEvent(
+                    $"{UI.BattleUIManager.FormatParticipantTag(Name, playerIndex)} is scorched by the <color=#FF7733>Searing Aura</color> of {UI.BattleUIManager.FormatParticipantTag(other.Name, other.playerIndex)}{FormatAttackOutcome(damage, countBefore - count)}.");
+            }
+        }
+
+        /// <summary>
+        /// Uses up the once-per-battle mana raid and returns how much enemy hero mana it removes.
+        /// </summary>
+        public int TakeManaRaid()
+        {
+            if (!HasPendingManaRaid) return 0;
+            _hasRaidedMana = true;
+            return CombatRules.GetManaRaid(count);
+        }
+
         public bool IsUndead => creatureData != null && creatureData.IsUndead;
         public bool IsImmuneToMagic => creatureData != null && creatureData.IsImmuneToMagic;
         public bool IsImmuneToMindMagic => creatureData != null && creatureData.IsImmuneToMindMagic;
@@ -1140,14 +1246,26 @@ namespace HommClone.Creatures
             return maxAuraPenalty;
         }
 
-        public int Attack => (creatureData != null ? creatureData.Attack : 0) + _attackBonus;
-        public int Defense => (creatureData != null ? creatureData.Defense : 0) + _defenseBonus;
+        /// <summary>
+        /// Attack and Defense without adjacent auras and Defensive Stance, which the AI simulates itself.
+        /// </summary>
+        public int AttackBeforeAuras => (creatureData != null ? creatureData.Attack : 0) + _attackBonus;
+        public int DefenseBeforeAuras => (creatureData != null ? creatureData.Defense : 0) + _defenseBonus;
+        public int Attack => ToCombatant().attack;
+        public int Defense => ToCombatant().defense;
         public int Speed => Mathf.Max(1, (creatureData != null ? creatureData.Speed : 0) + _speedModifier);
         /// <summary>
-        /// Morale before the Undead lock and the enemy Death Stare aura, both of which the AI simulates itself.
+        /// Morale before every aura and ability, all of which the AI simulates itself.
         /// </summary>
         public int MoraleBeforeAura => baseMorale + _moraleModifier - GetFearMoralePenalty();
-        public int Morale => IsUndead ? 0 : Mathf.Max(-3, MoraleBeforeAura - GetDeathStareMoralePenalty());
+        public int Morale
+        {
+            get
+            {
+                GetNeighbourTraits(out CreatureTrait allies, out CreatureTrait enemies);
+                return CombatRules.GetMorale(MoraleBeforeAura - GetDeathStareMoralePenalty(), Traits, allies, enemies);
+            }
+        }
         public int Luck => baseLuck + _luckModifier;
 
         /// <summary>
@@ -1499,68 +1617,18 @@ namespace HommClone.Creatures
             }
         }
 
-        /// <summary>
-        /// Calculates final damage using a piecewise Attack/Defense formula.
-        /// Prevents scaling issues at extreme stat differences.
-        /// </summary>
-        public int CalculateRealDamage(int rawDamage, int opponentDefense)
+        private int GetShotDamage(int rawDamage, CreatureStack target)
         {
-            if (creatureData == null) return 0;
-
-            return CalculateRealDamage(rawDamage, this.Attack, opponentDefense); // Use the modified Attack property
+            int distance = Mathf.Max(Mathf.Abs(gridPosition.x - target.GridPosition.x), Mathf.Abs(gridPosition.y - target.GridPosition.y));
+            int footprintDistance = CombatRules.GetFootprintDistance(gridPosition, IsLarge, target.GridPosition, target.IsLarge);
+            return CombatRules.GetShotDamage(rawDamage, ToCombatant(), target.ToCombatant(), distance, footprintDistance);
         }
 
         /// <summary>
-        /// Same formula for attackers that are not creature stacks (e.g. sideline Hero strikes).
+        /// Calculates the damage range and casualties of attacking a target stack, if the attack does not miss.
+        /// Auras count from `attackFrom`, the tile a melee attacker would strike from (its current one by default).
         /// </summary>
-        public static int CalculateRealDamage(int rawDamage, int selfAttack, int opponentDefense)
-        {
-            float y = (opponentDefense - selfAttack) / 100f;
-            float multiplier = 0f;
-            int tempRange = (int)(y * 100);
-
-            // Piecewise logic for Attack/Defense modifier from original implementation
-            switch (tempRange)
-            {
-                case < -120:
-                    multiplier = 4.4f - y / 2f;
-                    break;
-                case < -100:
-                    multiplier = 3.8f - y;
-                    break;
-                case < -60:
-                    multiplier = 1.8f - 3f * y;
-                    break;
-                case < -20:
-                    multiplier = 1.2f - 4f * y;
-                    break;
-                case < 0:
-                    multiplier = 1f - 5f * y;
-                    break;
-                case < 20:
-                    multiplier = 1f - 2f * y;
-                    break;
-                case < 40:
-                    multiplier = 0.9f - 1.5f * y;
-                    break;
-                case < 60:
-                    multiplier = 0.4f - y / 4f;
-                    break;
-                case < 85:
-                    multiplier = 0.37f - y / 5f;
-                    break;
-                default:
-                    multiplier = 0.17f / y;
-                    break;
-            }
-
-            return Mathf.Max(1, (int)(rawDamage * multiplier));
-        }
-
-        /// <summary>
-        /// Calculates the estimated damage range and dynamic casualties that would occur if attacking a target stack.
-        /// </summary>
-        public void GetDamageEstimation(CreatureStack target, bool isMelee, out int minDamage, out int maxDamage, out int minKills, out int maxKills)
+        public void GetDamageEstimation(CreatureStack target, bool isMelee, out int minDamage, out int maxDamage, out int minKills, out int maxKills, Vector2Int? attackFrom = null)
         {
             minDamage = 0;
             maxDamage = 0;
@@ -1569,31 +1637,31 @@ namespace HommClone.Creatures
 
             if (target == null || target.Data == null || creatureData == null) return;
 
-            // 1. Min and Max raw damage rolls based on stack count
+            // 1. Stand on the attack tile while measuring, so both sides feel the right auras
+            Vector2Int realPosition = gridPosition;
+            bool hadMoved = _hasMoved;
+            gridPosition = attackFrom ?? realPosition;
+            _hasMoved |= gridPosition != realPosition;
+
+            // 2. Min and Max raw damage rolls based on stack count
             int minRaw = MinDamage * count;
             int maxRaw = MaxDamage * count;
 
-            // 2. Apply Melee Penalty (50% reduction) if active stack is ranged but forced to melee
-            if (isMelee && creatureData.IsRanged)
+            // 3. Apply penalties, abilities, Attack and Defense
+            if (isMelee)
             {
-                minRaw = Mathf.Max(1, minRaw / 2);
-                maxRaw = Mathf.Max(1, maxRaw / 2);
+                Combatant attacker = ToCombatant();
+                Combatant defender = target.ToCombatant();
+                minDamage = CombatRules.GetMeleeDamage(minRaw, attacker, defender);
+                maxDamage = CombatRules.GetMeleeDamage(maxRaw, attacker, defender);
             }
-            // Apply Ranged Penalty (50% reduction) if distance > 6 and unit lacks NoRangePenaltyAbility
-            else if (!isMelee && creatureData.IsRanged)
+            else
             {
-                int distance = Mathf.Max(Mathf.Abs(gridPosition.x - target.GridPosition.x), Mathf.Abs(gridPosition.y - target.GridPosition.y));
-                bool hasNoRangePenalty = HasAbility<NoRangePenaltyAbility>();
-                if (distance > 6 && !hasNoRangePenalty)
-                {
-                    minRaw = Mathf.Max(1, minRaw / 2);
-                    maxRaw = Mathf.Max(1, maxRaw / 2);
-                }
+                minDamage = GetShotDamage(minRaw, target);
+                maxDamage = GetShotDamage(maxRaw, target);
             }
-
-            // 3. Scale with opponent's defense
-            minDamage = CalculateRealDamage(minRaw, target.Defense);
-            maxDamage = CalculateRealDamage(maxRaw, target.Defense);
+            gridPosition = realPosition;
+            _hasMoved = hadMoved;
 
             // 4. Calculate casualties
             minKills = CalculateCasualties(target, minDamage);
@@ -1869,30 +1937,21 @@ namespace HommClone.Creatures
                 }
 
                 int rawDamage = CalculateRawDamage();
-                
-                // Ranged units suffer a 50% melee penalty when attacking in melee
-                if (creatureData != null && creatureData.IsRanged)
-                {
-                    rawDamage = Mathf.Max(1, rawDamage / 2);
-                    Debug.Log($"[Melee Attack] {gameObject.name} attacks in melee with 50% melee penalty. Reduced Raw Damage: {rawDamage}");
-                }
-
-                int finalDamage = CalculateRealDamage(rawDamage, target.Defense);
+                int finalDamage = target.DodgesAttack(Traits) ? 0 : CombatRules.GetMeleeDamage(rawDamage, ToCombatant(), target.ToCombatant());
                 Debug.Log($"[Melee Attack] {gameObject.name} (Player {playerIndex}) attacks {target.gameObject.name} (Player {target.PlayerIndex}). Raw: {rawDamage}, Final: {finalDamage}");
                 // Turn target toward attacker so Hit / Die animations face the incoming strike
                 target.FaceTarget(transform.position);
                 int targetCountBefore = target.Count;
                 target.TakeDamage(finalDamage);
                 int kills = Mathf.Max(0, targetCountBefore - target.Count);
-                string killSuffix = kills > 0 ? $" ({kills} slain)" : "";
                 UI.BattleUIManager.LogCombatEvent(
-                    $"{UI.BattleUIManager.FormatParticipantTag(Name, playerIndex)} strikes {UI.BattleUIManager.FormatParticipantTag(target.Name, target.PlayerIndex)} for <b>{finalDamage}</b> dmg{killSuffix}.");
+                    $"{UI.BattleUIManager.FormatParticipantTag(Name, playerIndex)} strikes {UI.BattleUIManager.FormatParticipantTag(target.Name, target.PlayerIndex)}{FormatAttackOutcome(finalDamage, kills)}.");
 
                 // 3. Handle Fear Attack and Retaliation if target survives
                 if (target != null && !target.IsDead)
                 {
                     bool targetPanicked = false;
-                    if (creatureData != null && creatureData.HasFearAttack && !target.IsImmuneToMindMagic)
+                    if (finalDamage > 0 && creatureData != null && creatureData.HasFearAttack && !target.IsImmuneToMindMagic)
                     {
                         float fearChance = creatureData.GetFearAttackTriggerChance();
                         bool triggered = (fearChance >= 1.0f) || (BattleRng.Shared.NextFloat() < fearChance);
@@ -2091,33 +2150,17 @@ namespace HommClone.Creatures
                     StartCoroutine(PlayVisualLungeCoroutine(-0.10f, 0.20f));
                 }
 
-                // 3. Apply damage (checking for range penalty)
-                int distance = Mathf.Max(Mathf.Abs(gridPosition.x - target.GridPosition.x), Mathf.Abs(gridPosition.y - target.GridPosition.y));
+                // 3. Apply damage
                 int rawDamage = CalculateRawDamage();
-                
-                bool hasNoRangePenalty = HasAbility<NoRangePenaltyAbility>();
-                bool appliesRangePenalty = (distance > 6) && !hasNoRangePenalty;
-
-                if (appliesRangePenalty)
-                {
-                    rawDamage = Mathf.Max(1, rawDamage / 2);
-                    Debug.Log($"[Ranged Attack] {gameObject.name} suffers 50% range penalty! Distance: {distance} (> 6). Reduced Raw: {rawDamage}");
-                }
-                else
-                {
-                    Debug.Log($"[Ranged Attack] {gameObject.name} shoots at normal range. Distance: {distance}, NoRangePenalty: {hasNoRangePenalty}");
-                }
-
-                int finalDamage = CalculateRealDamage(rawDamage, target.Defense);
-                Debug.Log($"[Ranged Attack] {gameObject.name} shoots {target.gameObject.name} (No Retaliation). Final Damage: {finalDamage}");
+                int finalDamage = target.DodgesAttack(Traits) ? 0 : GetShotDamage(rawDamage, target);
+                Debug.Log($"[Ranged Attack] {gameObject.name} shoots {target.gameObject.name} (No Retaliation). Raw: {rawDamage}, Final: {finalDamage}");
                 // Turn target toward shooter so Hit / Die animations face the incoming shot
                 target.FaceTarget(transform.position);
                 int targetCountBefore = target.Count;
                 target.TakeDamage(finalDamage);
                 int kills = Mathf.Max(0, targetCountBefore - target.Count);
-                string killSuffix = kills > 0 ? $" ({kills} slain)" : "";
                 UI.BattleUIManager.LogCombatEvent(
-                    $"{UI.BattleUIManager.FormatParticipantTag(Name, playerIndex)} shoots {UI.BattleUIManager.FormatParticipantTag(target.Name, target.PlayerIndex)} for <b>{finalDamage}</b> dmg{killSuffix}.");
+                    $"{UI.BattleUIManager.FormatParticipantTag(Name, playerIndex)} shoots {UI.BattleUIManager.FormatParticipantTag(target.Name, target.PlayerIndex)}{FormatAttackOutcome(finalDamage, kills)}.");
 
                 // 4. Wait briefly for numbers to float up
                 yield return new WaitForSeconds(1.8f);
@@ -2152,6 +2195,7 @@ namespace HommClone.Creatures
         private static List<Vector2Int> FindFearFleePath(CreatureStack fleeingStack, CreatureStack attacker)
         {
             if (fleeingStack == null || attacker == null || fleeingStack.IsDead) return null;
+            if (fleeingStack.Traits.Has(CreatureTrait.HoldGround) && !fleeingStack._hasMoved) return null;
 
             var gridManager = FindFirstObjectByType<Grid.GridManager>();
             if (gridManager == null) return null;
@@ -2230,16 +2274,15 @@ namespace HommClone.Creatures
             }
 
             int rawDamage = CalculateRawDamage();
-            int finalDamage = CalculateRealDamage(rawDamage, attacker.Defense);
+            int finalDamage = attacker.DodgesAttack(Traits) ? 0 : CombatRules.GetRetaliationDamage(rawDamage, ToCombatant(), attacker.ToCombatant());
 
             Debug.Log($"[Retaliation] {gameObject.name} strikes back at {attacker.gameObject.name} for {finalDamage} damage!");
             attacker.FaceTarget(transform.position);
             int attackerCountBefore = attacker.Count;
             attacker.TakeDamage(finalDamage);
             int retalKills = Mathf.Max(0, attackerCountBefore - attacker.Count);
-            string retalKillSuffix = retalKills > 0 ? $" ({retalKills} slain)" : "";
             UI.BattleUIManager.LogCombatEvent(
-                $"{UI.BattleUIManager.FormatParticipantTag(Name, playerIndex)} retaliates against {UI.BattleUIManager.FormatParticipantTag(attacker.Name, attacker.PlayerIndex)} for <b>{finalDamage}</b> dmg{retalKillSuffix}.");
+                $"{UI.BattleUIManager.FormatParticipantTag(Name, playerIndex)} retaliates against {UI.BattleUIManager.FormatParticipantTag(attacker.Name, attacker.PlayerIndex)}{FormatAttackOutcome(finalDamage, retalKills)}.");
 
             // Vanguard Valor Perk: Troops gain positive morale bonus on retaliation (+33 ATB)
             if (Morale > 0 && HasHeroSpecialPerk("vanguard_valor") && !hasHadVanguardRetaliationThisRound)
@@ -2384,6 +2427,7 @@ namespace HommClone.Creatures
                             yield return null;
                         }
                         transform.position = targetPos;
+                        _hasMoved |= gridPosition != node;
                         gridPosition = node;
                     }
                 }

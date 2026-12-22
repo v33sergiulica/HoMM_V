@@ -536,14 +536,8 @@ namespace HommClone.AI
 
         private float EvaluateMeleeScore(CreatureStack active, CreatureStack enemy, Vector2Int standPosition)
         {
-            active.GetDamageEstimation(enemy, isMelee: true, out int minDmg, out int maxDmg, out int minKills, out int maxKills);
+            active.GetDamageEstimation(enemy, isMelee: true, out int minDmg, out int maxDmg, out int minKills, out int maxKills, standPosition);
             float avgDmg = (minDmg + maxDmg) / 2f;
-
-            // Ranged units suffer melee penalty
-            if (active.Data.IsRanged)
-            {
-                avgDmg /= 2f;
-            }
 
             // Large base boost for attacking, and damage scaled by target's design power value
             float score = baseAttackUtility + avgDmg * weightDealtDamageMultiplier * (enemy.Data.AIValue / 100f);
@@ -677,7 +671,6 @@ namespace HommClone.AI
             {
                 if (stack != null && !stack.IsDead)
                 {
-                    bool noRangePen = stack.HasAbility<NoRangePenaltyAbility>();
                     bool hasFear = stack.Data != null && stack.Data.HasFearAttack;
                     float fearChance = hasFear ? stack.Data.GetFearAttackTriggerChance() : 0f;
                     vState.stacks.Add(new VirtualStackState
@@ -691,8 +684,9 @@ namespace HommClone.AI
                         currentHealth = stack.CurrentHealth,
                         currentAmmo = stack.CurrentAmmo,
                         maxHealth = stack.Data.MaxHealth,
-                        attack = stack.Attack,
-                        defense = stack.Defense,
+                        traits = stack.Traits,
+                        attack = stack.AttackBeforeAuras,
+                        defense = stack.DefenseBeforeAuras,
                         speed = stack.Speed,
                         initiative = stack.Initiative,
                         atb = stack.ATB,
@@ -701,19 +695,17 @@ namespace HommClone.AI
                         maxDamage = stack.MaxDamage,
                         luckDamageMultiplier = GetExpectedLuckMultiplier(stack.Luck),
                         moraleBeforeAura = stack.MoraleBeforeAura,
-                        isUndead = stack.IsUndead,
                         deathStarePenalty = stack.Data.GetDeathStareMoralePenalty(),
                         isGoodMoraleTurn = stack.HasHadGoodMoraleExtraTurn,
                         hasJustWaited = _waitedStacks.Contains(stack),
                         isRanged = stack.Data.IsRanged,
                         isFlying = stack.Data.IsFlying,
                         isLarge = stack.IsLarge,
-                        hasNoRangePenalty = noRangePen,
+                        hasMoved = stack.HasMoved,
+                        hasPendingManaRaid = stack.HasPendingManaRaid,
                         hasRetaliatedThisRound = stack.HasRetaliatedThisRound,
                         hasUnlimitedRetaliation = stack.HasUnlimitedRetaliation,
                         hasNoEnemyRetaliation = stack.HasNoEnemyRetaliation,
-                        isImmuneToMagic = stack.IsImmuneToMagic,
-                        isImmuneToMindMagic = stack.IsImmuneToMindMagic,
                         hasFearAttack = hasFear,
                         fearTriggerChance = fearChance,
                         aiValuePerUnit = stack.Data.AIValue,
@@ -768,6 +760,7 @@ namespace HommClone.AI
                 {
                     name = spell.SpellName,
                     kind = spell.EffectKind,
+                    element = spell.Element,
                     magnitude = spell.GetMagnitude(getMastery(spell)),
                     manaCost = spell.ManaCost,
                     isArea = spell.IsAreaOfEffect,
@@ -803,7 +796,7 @@ namespace HommClone.AI
         private IEnumerator ExecuteHeroActionCoroutine(Heroes.Hero hero, MinimaxAction action)
         {
             if (action != null && action.actionType == MinimaxActionType.CastSpell &&
-                TryResolveCast(hero.Spells, hero.CurrentMana, action, out Spell spell, out CreatureStack spellTarget))
+                TryResolveCast(hero, hero.Spells, hero.CurrentMana, action, out Spell spell, out CreatureStack spellTarget))
             {
                 yield return StartCoroutine(spell.IsAreaOfEffect
                     ? hero.CastSpellAtTileCoroutine(spell, action.targetTile, null)
@@ -828,7 +821,7 @@ namespace HommClone.AI
                 if (stack == null || stack.IsDead || stack.PlayerIndex == hero.PlayerIndex) continue;
                 int maxHealth = Mathf.Max(1, stack.Data.MaxHealth);
                 int health = (stack.Count - 1) * maxHealth + stack.CurrentHealth;
-                int damage = CreatureStack.CalculateRealDamage(10 * hero.Attack, hero.Attack, stack.Defense);
+                int damage = CombatRules.GetHeroStrikeDamage(hero.Attack, stack.Defense);
                 float value = (float)Mathf.Min(damage, health) / maxHealth * stack.Data.AIValue;
                 if (value > bestValue)
                 {
@@ -842,11 +835,11 @@ namespace HommClone.AI
         /// <summary>
         /// Looks up the real spell and target of a cast, and checks that it can still be paid for and take effect.
         /// </summary>
-        private bool TryResolveCast(List<Spell> spells, int currentMana, MinimaxAction action, out Spell spell, out CreatureStack target)
+        private bool TryResolveCast(ITimelineParticipant caster, List<Spell> spells, int currentMana, MinimaxAction action, out Spell spell, out CreatureStack target)
         {
             spell = action.spellIndex >= 0 && action.spellIndex < spells.Count ? spells[action.spellIndex] : null;
             target = FindLiveStack(action.targetStackId);
-            if (spell == null || currentMana < spell.ManaCost) return false;
+            if (spell == null || currentMana < spell.GetManaCost(caster)) return false;
             return spell.IsAreaOfEffect || spell.CanAffect(target);
         }
 
@@ -879,7 +872,7 @@ namespace HommClone.AI
             CreatureStack targetStack = FindLiveStack(action.targetStackId);
 
             if (action.actionType == MinimaxActionType.CastSpell &&
-                TryResolveCast(activeStack.Spells, activeStack.CurrentMana, action, out Spell spell, out CreatureStack spellTarget))
+                TryResolveCast(activeStack, activeStack.Spells, activeStack.CurrentMana, action, out Spell spell, out CreatureStack spellTarget))
             {
                 activeStack.LastAction = CreatureStack.StackLastActionType.None;
                 yield return StartCoroutine(spell.IsAreaOfEffect

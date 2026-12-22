@@ -2953,7 +2953,8 @@ namespace HommClone.UI
             HommClone.World.HeroData heroData,
             int currentMana)
         {
-            bool canAfford = currentMana >= spell.ManaCost;
+            int manaCost = spell.GetManaCost(active);
+            bool canAfford = currentMana >= manaCost;
             Color schoolAccent = GetSchoolAccentColor(spell.School);
             SpellMastery castMastery = ResolveActiveCastMastery(active, spell, heroData);
             string effectSummary = BuildSpellEffectSummary(spell, active.SpellPower, castMastery);
@@ -3062,7 +3063,7 @@ namespace HommClone.UI
                 ? new Color(0.231f, 0.141f, 0.071f, 1f) // #3B2412
                 : new Color(0.608f, 0.110f, 0.110f, 1f); // #9B1C1C
             costTxt.raycastTarget = false;
-            costTxt.text = $"Mana: {spell.ManaCost}";
+            costTxt.text = $"Mana: {manaCost}";
 
             // Hover Tooltip with Live SpellPower-Scaled Effect Description & Subtle Frame Highlight
             string schoolHex = ColorUtility.ToHtmlStringRGB(schoolAccent);
@@ -3070,7 +3071,7 @@ namespace HommClone.UI
                 $"<color={MedievalUITheme.HexGold}><b>{MedievalUITheme.SanitizeAscii(spell.SpellName)}</b></color> " +
                 $"<color=#{schoolHex}>[{spell.School}]</color>\n" +
                 $"{effectSummary}\n" +
-                $"Cost: <color={(canAfford ? MedievalUITheme.HexAzure : MedievalUITheme.HexCrimson)}><b>{spell.ManaCost} Mana</b></color>" +
+                $"Cost: <color={(canAfford ? MedievalUITheme.HexAzure : MedievalUITheme.HexCrimson)}><b>{manaCost} Mana</b></color>" +
                 (canAfford ? "" : $" <color={MedievalUITheme.HexCrimson}>(Insufficient Mana)</color>");
 
             EventTrigger trigger = entryObj.AddComponent<EventTrigger>();
@@ -4012,10 +4013,15 @@ namespace HommClone.UI
 
         private static readonly Dictionary<string, string> KnownAbilityDescriptions = new Dictionary<string, string>(System.StringComparer.OrdinalIgnoreCase)
         {
+            { "Armoured", "Immune to spells and effects that reduce Defense." },
             { "Assault", "Attacks twice when striking in melee." },
+            { "Aura of Bravery", "Morale of adjacent friendly stacks is never below +1." },
+            { "Aura of Fire, Ice, Lightning Vulnerability", "This creature and all adjacent stacks, including allies, take 50% more damage from Fire, Ice and Lightning spells." },
+            { "Aura of Magic Resistance", "This creature and adjacent friendly stacks take 30% less damage from spells." },
             { "Bash", "Melee attacks can stun the target and push back its turn." },
             { "Battle Dive", "Can dive from above onto a target tile for bonus damage." },
             { "Battle Frenzy", "Gains increased Attack each time it is struck in combat." },
+            { "Bravery", "Morale is never below +1." },
             { "Caster", "Can cast combat spells using its Mana pool." },
             { "Champion Charge", "Gains bonus damage for every tile traveled before attacking." },
             { "Cleave", "Can strike again immediately after slaying an enemy stack." },
@@ -4023,32 +4029,53 @@ namespace HommClone.UI
             { "Death Cloud", "Ranged attacks deal area damage to living units around the target." },
             { "Death Stare", "This creature decreases all enemy stacks' Morale by -1." },
             { "Death Wail", "Unleashes a wail that damages nearby enemies and lowers Morale." },
+            { "Defensive Stance", "+5 Defense until the stack moves from its starting tile." },
+            { "Demonic", "This creature is a demon. It is immune to Chain Shot." },
+            { "Elemental", "Immune to Poison-, Blind- and Mind-related magic. Cannot be resurrected or healed by a First Aid Tent." },
+            { "Energy Channel", "While this creature is alive, its hero pays 25% less mana for spells." },
             { "Enraged", "Becomes stronger when friendly stacks fall in battle." },
             { "Fear Attack", "There's a chance the enemy attacked by this creature panics and tries to run to the edge of the arena to get as far away from the creature as possible, losing all initiative accumulated by this time. (Doesn't affect creatures immune to Mind-related spells). The target's ATB value is reset to 0." },
-            { "Festering Aura", "Lowers the Attack and Defense of adjacent enemy units." },
+            { "Festering Aura", "All adjacent stacks except Undead, friend or foe, get -3 Attack, -2 Defense and -1 Morale." },
+            { "Fire Proof 50%", "Takes 50% less damage from Fire spells." },
             { "Flyer", "Flies over obstacles and other creatures during movement." },
             { "Flying", "Flies over obstacles and other creatures during movement." },
+            { "Frightful Aura", "Adjacent enemy stacks get -3 Morale." },
+            { "Giant Slayer", "+4 Attack and +4 Defense when fighting a Large Creature." },
             { "Harm Touch", "Strikes with a lethal touch that slays a target unit and strips buffs." },
+            { "Hold Ground", "Cannot be forced off its starting tile by enemies." },
+            { "Immune to Air", "Damaging Air spells cannot harm this creature." },
             { "Immune to Blind", "Cannot be blinded by spells or creature abilities." },
+            { "Immune to Earth", "Damaging Earth spells cannot harm this creature." },
+            { "Immune to Fire", "Damaging Fire spells cannot harm this creature." },
             { "Immune to Frenzy", "Cannot be driven into frenzy by dark magic." },
             { "Immune to Magic", "Creature is immune to all magical impact (including friendly spells)." },
-            { "Incorporeal", "Has a chance to evade physical melee and ranged attacks." },
+            { "Immune to Slow", "Cannot be slowed." },
+            { "Immune to Water", "Damaging Water spells cannot harm this creature." },
+            { "Incorporeal", "Non-magical attacks have a 50% chance to miss, but never miss or hit more than twice in a row." },
             { "Jousting", "Deals bonus melee damage based on distance charged." },
             { "Large Creature", "Occupies a 2x2 footprint on the battlefield." },
-            { "Large Shield", "Reduces incoming ranged damage from enemy shooters." },
+            { "Large Shield", "Takes 50% less damage from non-magical shooting attacks." },
             { "Lay Hands", "Can heal and cure an allied stack once per battle." },
             { "Life Drain", "Restores lost health and revives slain Vampires from living targets." },
-            { "Magic-proof 25%", "Has a 25% chance to resist hostile spells." },
+            { "Magic Attack", "Attacks count as magical: they ignore shields and never miss Incorporeal creatures." },
+            { "Magic-proof 25%", "Takes 25% less damage from spells." },
+            { "Magic-proof 50%", "Takes 50% less damage from spells." },
+            { "Magic-proof 75%", "Takes 75% less damage from spells." },
+            { "Mana Destroyer", "On its first turn, destroys enemy hero mana equal to a quarter of the stack size." },
             { "Mana Drain", "Drains Mana from enemy spellcasters." },
+            { "Mana Stealer", "On its first turn, steals enemy hero mana equal to a quarter of the stack size for its own hero." },
+            { "Mechanical", "Morale is always neutral. Immune to Poison-, Blind- and Mind-related magic. Cannot be resurrected or healed by a First Aid Tent." },
             { "No Enemy Retaliation", "Targets cannot retaliate against this creature's attacks." },
             { "No Melee Penalty", "Deals full damage even when forced to fight in melee." },
             { "No Range Penalty", "Deals full ranged damage at any distance across the arena." },
-            { "Precise Shot", "Ignores part of the target's Defense on short-range shots." },
+            { "Precise Shot", "Ignores the target's Defense when shooting from less than 3 tiles away." },
             { "Purge", "Dispels positive enchantments from struck enemy stacks." },
+            { "Range Penalty", "Always deals 50% damage when shooting, but has no melee penalty." },
             { "Resurrect Allies", "Can restore fallen creatures in an allied stack." },
             { "Rush Dive", "Dives through enemies in a line for heavy damage." },
             { "Scatter Shot", "Fires an area volley striking a 3x3 zone." },
-            { "Shield Allies", "Reduces damage taken by adjacent friendly stacks." },
+            { "Searing Aura", "Adjacent enemies take 10 Fire damage per creature in this stack at the start of their turn." },
+            { "Shield Allies", "Adjacent friendly stacks take 50% less damage from non-magical shooting attacks." },
             { "Shooter", "Attacks from afar while unblocked and holding ammunition." },
             { "Sorrow Strike", "Reduces the target's Morale and Luck on impact." },
             { "Steal Ammunition", "Drains ammunition from enemy ranged units." },
@@ -4348,7 +4375,7 @@ namespace HommClone.UI
             string rangeVal;
             if (stack.Data.IsRanged)
             {
-                string rangeType = stack.HasAbility<NoRangePenaltyAbility>() ? "Full" : "Half";
+                string rangeType = CombatRules.HasRangePenalty(stack.Traits, int.MaxValue) ? "Half" : "Full";
                 rangeVal = $"<b>{rangeType} ({stack.CurrentAmmo}/{stack.Data.MaxAmmo})</b>";
             }
             else

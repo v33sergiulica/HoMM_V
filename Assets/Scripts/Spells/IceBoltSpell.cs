@@ -8,6 +8,7 @@ namespace HommClone.Spells
     public class IceBoltSpell : Spell
     {
         public override SpellEffectKind EffectKind => SpellEffectKind.Damage;
+        public override SpellElement Element => SpellElement.Water;
 
         /// <summary>
         /// cst^2 * 20, where cst is Basic = 1, Intermediate = 1.2, Advanced = 1.5, Expert = 2.
@@ -28,7 +29,7 @@ namespace HommClone.Spells
         {
             if (caster == null || !CanAffect(target)) return;
 
-            int spellDamage = SpellFormulas.GetDamage(caster.SpellPower, GetMagnitude(mastery));
+            int spellDamage = GetDamage(caster, target, mastery);
 
             Debug.Log($"[Spell Cast] {caster.Name} casts Ice Bolt on {target.gameObject.name}. SpellPower: {caster.SpellPower}, Mastery: {mastery}, Damage: {spellDamage}");
             

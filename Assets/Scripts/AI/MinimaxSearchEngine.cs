@@ -324,7 +324,7 @@ namespace HommClone.AI
             float fearChance = 0f;
             if (action.actionType == MinimaxActionType.MeleeAttack)
             {
-                fearChance = VirtualBattleState.GetFearChance(state.GetStackById(action.activeStackId), state.GetStackById(action.targetStackId));
+                fearChance = state.GetFearChance(state.GetStackById(action.activeStackId), state.GetStackById(action.targetStackId), action.destinationTile);
             }
 
             if (fearChance <= 0f || fearChance >= 1f)
@@ -368,6 +368,8 @@ namespace HommClone.AI
             }
 
             VirtualStackState activeStack = state.AdvanceToNextTurn();
+            if (activeStack == null) return state.Evaluate(context.aiPlayerIndex, context.settings);
+
             bool isMaximizing = activeStack.playerIndex == context.aiPlayerIndex;
             float best = isMaximizing ? float.NegativeInfinity : float.PositiveInfinity;
 
@@ -514,7 +516,7 @@ namespace HommClone.AI
             VirtualBattleState outcome = SimulateAction(0, action, false, context);
             if (!outcome.GetStackById(action.activeStackId).IsDead) return 0f;
 
-            return 1f - VirtualBattleState.GetFearChance(state.GetStackById(action.activeStackId), state.GetStackById(action.targetStackId));
+            return 1f - state.GetFearChance(state.GetStackById(action.activeStackId), state.GetStackById(action.targetStackId), action.destinationTile);
         }
 
         private static float GetAdvanceDistance(VirtualBattleState state, VirtualStackState mover, Vector2Int destination, VirtualStackState target, int[] distMap)
@@ -548,7 +550,7 @@ namespace HommClone.AI
             {
                 VirtualStackState target = state.GetStackById(action.targetStackId);
                 // Move first to destination tile if different
-                active.gridPosition = action.destinationTile;
+                active.MoveTo(action.destinationTile);
                 if (target != null && !target.IsDead)
                 {
                     state.SimulateMeleeAttack(active, target, fearTriggers);
@@ -556,7 +558,7 @@ namespace HommClone.AI
             }
             else if (action.actionType == MinimaxActionType.MoveOnly)
             {
-                active.gridPosition = action.destinationTile;
+                active.MoveTo(action.destinationTile);
             }
             else if (action.actionType == MinimaxActionType.Defend)
             {
@@ -565,7 +567,7 @@ namespace HommClone.AI
             else if (action.actionType == MinimaxActionType.HeroStrike)
             {
                 VirtualStackState target = state.GetStackById(action.targetStackId);
-                target.TakeDamage(VirtualBattleState.CalculateHeroStrikeDamage(active, target));
+                target.TakeDamage(state.CalculateHeroStrikeDamage(active, target));
             }
             else if (action.actionType == MinimaxActionType.CastSpell)
             {
@@ -605,7 +607,7 @@ namespace HommClone.AI
                 {
                     if (enemy.IsDead || enemy.playerIndex != enemyPlayerIndex) continue;
                     MinimaxAction shot = candidates.Add(MinimaxActionType.RangedAttack, activeStack.id, enemy.id, activeStack.gridPosition);
-                    SetAttackOrder(shot, VirtualBattleState.CalculateRangedDamage(activeStack, enemy), enemy, 3);
+                    SetAttackOrder(shot, state.CalculateRangedDamage(activeStack, enemy), enemy, 3);
                 }
             }
 
@@ -620,7 +622,7 @@ namespace HommClone.AI
                 if (includeDelayingActions && threatMap == null) threatMap = state.CalculateThreatMap(activeStack, reach);
                 tileCount = KeepBestMeleeTiles(state, activeStack, enemy, reach, threatMap, context, tileCount);
 
-                int damage = VirtualBattleState.CalculateMeleeDamage(activeStack, enemy);
+                int damage = state.CalculateMeleeDamage(activeStack, enemy);
                 for (int i = 0; i < tileCount; i++)
                 {
                     MinimaxAction strike = candidates.Add(MinimaxActionType.MeleeAttack, activeStack.id, enemy.id, context.meleeTiles[i].tile);
@@ -663,7 +665,7 @@ namespace HommClone.AI
             {
                 if (enemy.IsDead || enemy.playerIndex == hero.playerIndex) continue;
                 MinimaxAction strike = candidates.Add(MinimaxActionType.HeroStrike, hero.id, enemy.id, hero.gridPosition);
-                SetAttackOrder(strike, VirtualBattleState.CalculateHeroStrikeDamage(hero, enemy), enemy, 3);
+                SetAttackOrder(strike, state.CalculateHeroStrikeDamage(hero, enemy), enemy, 3);
             }
             candidates.KeepBest(0, Mathf.Max(1, context.settings.maxSpellTargets));
         }
@@ -682,7 +684,7 @@ namespace HommClone.AI
             for (int index = 0; index < caster.spells.Length; index++)
             {
                 VirtualSpell spell = caster.spells[index];
-                if (spell.kind == SpellEffectKind.Unsupported || caster.currentMana < spell.manaCost) continue;
+                if (spell.kind == SpellEffectKind.Unsupported || caster.currentMana < state.GetManaCost(caster, spell)) continue;
 
                 bool isDamage = spell.kind == SpellEffectKind.Damage;
                 if (spell.isArea)
@@ -694,7 +696,6 @@ namespace HommClone.AI
                 if (!isDamage && !includeEffects) continue;
 
                 int start = candidates.Count;
-                int damage = isDamage ? VirtualBattleState.CalculateSpellDamage(caster, spell) : 0;
                 foreach (var target in state.stacks)
                 {
                     bool isFriendly = target.playerIndex == caster.playerIndex;
@@ -702,8 +703,9 @@ namespace HommClone.AI
 
                     if (isDamage)
                     {
-                        int freeDamage = caster.isHero ? VirtualBattleState.CalculateHeroStrikeDamage(caster, target)
-                            : canShoot ? VirtualBattleState.CalculateRangedDamage(caster, target) : 0;
+                        int damage = state.CalculateSpellDamage(caster, spell, target);
+                        int freeDamage = caster.isHero ? state.CalculateHeroStrikeDamage(caster, target)
+                            : canShoot ? state.CalculateRangedDamage(caster, target) : 0;
                         if (freeDamage >= Mathf.Min(damage, target.TotalHealth)) continue;
                         SetAttackOrder(AddSpell(candidates, caster, index, target.id, true), damage, target, 3);
                     }
@@ -914,8 +916,7 @@ namespace HommClone.AI
                     if (canShoot)
                     {
                         isBlocked |= VirtualBattleState.AreAdjacent(tile, active.isLarge, enemy.gridPosition, enemy.isLarge);
-                        int range = VirtualBattleState.GetRangedDistance(tile, enemy.gridPosition);
-                        int damage = Mathf.Min(enemy.TotalHealth, VirtualBattleState.CalculateShotDamage(active, enemy, range));
+                        int damage = Mathf.Min(enemy.TotalHealth, state.CalculateRangedDamage(active, enemy, tile));
                         bestShot = Mathf.Max(bestShot, (float)damage / Mathf.Max(1, enemy.maxHealth) * enemy.aiValuePerUnit);
                     }
                 }

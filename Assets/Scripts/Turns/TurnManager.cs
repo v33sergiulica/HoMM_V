@@ -26,6 +26,7 @@ namespace HommClone.Turns
         private readonly List<BattleStackSnapshot> _initialStackSnapshots = new List<BattleStackSnapshot>();
         private Heroes.Hero _participatingHeroP1;
         private Heroes.Hero _participatingHeroP2;
+        private int _incorporealStreak; // Hits (positive) or misses (negative) in a row on Incorporeal stacks
 
         public ITimelineParticipant ActiveUnit => _activeParticipant;
         
@@ -322,6 +323,7 @@ namespace HommClone.Turns
 
             _participatingHeroP1 = heroes.Find(h => h.PlayerIndex == 1);
             _participatingHeroP2 = heroes.Find(h => h.PlayerIndex == 2);
+            _incorporealStreak = 0;
 
             // Snapshot starting stacks before combat begins so wiped stacks remain in Post-Battle Summary
             _initialStackSnapshots.Clear();
@@ -500,14 +502,53 @@ namespace HommClone.Turns
                     }
                 }
 
+                if (nextParticipant is CreatureStack scorchedStack)
+                {
+                    scorchedStack.SufferSearingAuras();
+                    if (scorchedStack.IsDead)
+                    {
+                        AdvanceTimeToNextTurn();
+                        return;
+                    }
+                }
+
                 // Set as active participant
                 _activeParticipant = nextParticipant;
                 Debug.Log($"[TurnManager] Turn starts for: {_activeParticipant.Name} (Player {_activeParticipant.PlayerIndex}) with Initiative {_activeParticipant.Initiative}");
 
                 // Step 4: Tick status effects, clear defend bonuses, and reset retaliation for the stack starting its turn
                 _activeParticipant.OnTurnStart();
+                if (_activeParticipant is CreatureStack startingStack) RaidEnemyMana(startingStack);
                 OnTurnChanged?.Invoke();
             }
+        }
+
+        /// <summary>
+        /// Mana Destroyer and Mana Stealer: on its first turn the stack burns enemy hero mana or hands it to its own hero.
+        /// </summary>
+        private void RaidEnemyMana(CreatureStack stack)
+        {
+            int amount = stack.TakeManaRaid();
+            Heroes.Hero victim = GetParticipatingHero(stack.PlayerIndex == 1 ? 2 : 1);
+            if (victim == null) return;
+            amount = Mathf.Min(amount, victim.CurrentMana);
+            if (amount <= 0) return;
+
+            victim.ConsumeMana(amount);
+            Heroes.Hero ownHero = GetParticipatingHero(stack.PlayerIndex);
+            bool isStolen = stack.Traits.Has(CreatureTrait.ManaStealer) && ownHero != null;
+            if (isStolen) ownHero.GainMana(amount);
+            UI.BattleUIManager.LogCombatEvent(
+                $"{UI.BattleUIManager.FormatParticipantTag(stack.Name, stack.PlayerIndex)} {(isStolen ? "steals" : "destroys")} <b>{amount}</b> mana of {UI.BattleUIManager.FormatParticipantTag(victim.Name, victim.PlayerIndex)}.");
+        }
+
+        /// <summary>
+        /// Rolls whether an attack on any Incorporeal stack misses. Shared by the whole battle, so that neither
+        /// hits nor misses can come more than twice in a row.
+        /// </summary>
+        public bool RollIncorporealMiss()
+        {
+            return CombatRules.RollMiss(BattleRng.Shared.NextFloat(), ref _incorporealStreak);
         }
 
         /// <summary>

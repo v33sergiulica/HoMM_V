@@ -6,6 +6,7 @@ namespace HommClone.Spells
 {
     public enum SpellType { Damage, Buff, Debuff }
     public enum MagicSchool { Light, Dark, Destructive }
+    public enum SpellElement { None, Fire, Water, Air, Earth }
     public enum SpellMastery { Basic, Intermediate, Advanced, Expert }
 
     /// <summary>
@@ -57,6 +58,11 @@ namespace HommClone.Spells
         public virtual int AreaRadius => 0;
         public virtual bool IsMindMagic => false;
 
+        /// <summary>
+        /// Element that creature immunities, resistances and vulnerabilities to damaging spells refer to.
+        /// </summary>
+        public virtual SpellElement Element => SpellElement.None;
+
         public virtual SpellEffectKind EffectKind => SpellEffectKind.Unsupported;
 
         /// <summary>
@@ -69,8 +75,28 @@ namespace HommClone.Spells
         /// </summary>
         public bool CanAffect(CreatureStack target)
         {
-            if (target == null || target.IsDead || target.IsImmuneToMagic) return false;
+            if (target == null || target.IsDead || CombatRules.IsImmuneToSpell(target.Traits, EffectKind, Element)) return false;
             return !IsMindMagic || !target.IsImmuneToMindMagic;
+        }
+
+        /// <summary>
+        /// Damage this spell deals to the stack, including its resistances and the auras around it.
+        /// </summary>
+        public int GetDamage(ITimelineParticipant caster, CreatureStack target, SpellMastery mastery)
+        {
+            int spellPower = IsAreaOfEffect ? Mathf.Max(1, caster.SpellPower) : caster.SpellPower;
+            target.GetNeighbourTraits(out CreatureTrait allies, out CreatureTrait enemies);
+            return CombatRules.GetSpellDamage(SpellFormulas.GetDamage(spellPower, GetMagnitude(mastery)), Element, target.Traits, allies, enemies);
+        }
+
+        /// <summary>
+        /// Mana the caster pays. Heroes get a discount from Energy Channel.
+        /// </summary>
+        public int GetManaCost(ITimelineParticipant caster)
+        {
+            return caster is Heroes.Hero
+                ? CombatRules.GetHeroSpellCost(manaCost, CreatureStack.HasLivingStackWith(caster.PlayerIndex, CreatureTrait.EnergyChannel))
+                : manaCost;
         }
 
         /// <summary>

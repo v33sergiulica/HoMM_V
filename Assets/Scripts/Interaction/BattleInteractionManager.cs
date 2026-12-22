@@ -482,17 +482,17 @@ namespace HommClone.Interaction
                     if (_cursorManager != null) _cursorManager.SetRanged();
 
                     // Estimate damage using Hero values
-                    int rawDamage = 10 * hero.Attack;
-                    int finalDamage = CreatureStack.CalculateRealDamage(rawDamage, hero.Attack, hitStack.Defense);
+                    int finalDamage = CombatRules.GetHeroStrikeDamage(hero.Attack, hitStack.Defense);
                     int casualties = hitStack.CalculateCasualties(hitStack, finalDamage);
 
                     if (_uiManager != null)
                     {
+                        string missNote = GetMissNote(CreatureTrait.None, hitStack);
                         string tooltip =
                             $"Kills: <color=#FF4444>{casualties}</color>\n" +
-                            "Retaliation: No";
+                            "Retaliation: No" + missNote;
                         _uiManager.ShowHoverTooltip(Mouse.current.position.ReadValue(), tooltip);
-                        _uiManager.SetCombatLogHoverPreview($"Hero Strike. Damage: {finalDamage}-{finalDamage} (Kills: {casualties}-{casualties}).");
+                        _uiManager.SetCombatLogHoverPreview($"Hero Strike. Damage: {finalDamage}-{finalDamage} (Kills: {casualties}-{casualties}).{missNote.Replace('\n', ' ')}");
                     }
 
                     if (Mouse.current.leftButton.wasPressedThisFrame)
@@ -563,14 +563,9 @@ namespace HommClone.Interaction
                 int allyHits = 0;
                 int totalEstimatedKills = 0;
 
-                float multiplier = mastery switch
-                {
-                    SpellMastery.Intermediate => 20f,
-                    SpellMastery.Advanced => 25f,
-                    SpellMastery.Expert => 35f,
-                    _ => 15f
-                };
-                int spellDamage = Mathf.RoundToInt(Mathf.Max(1, activeUnit.SpellPower) * multiplier);
+                bool isDamageSpell = _selectedSpell.EffectKind == Spells.SpellEffectKind.Damage;
+                int minSpellDamage = int.MaxValue;
+                int maxSpellDamage = 0;
 
                 Color emptyBlastColor = new Color(1.0f, 0.50f, 0.14f, 0.78f);
                 Color enemyHitColor = new Color(1.0f, 0.22f, 0.12f, 0.96f);
@@ -588,21 +583,24 @@ namespace HommClone.Interaction
                         if (t == null) continue;
 
                         CreatureStack occ = _gridManager.GetCreatureAt(pos);
-                        if (occ != null && !occ.IsDead && !occ.IsHero && !occ.IsImmuneToMagic)
+                        if (occ != null && !occ.IsHero && _selectedSpell.CanAffect(occ))
                         {
                             if (affectedStacks.Add(occ))
                             {
                                 if (occ.PlayerIndex == activeUnit.PlayerIndex) allyHits++;
                                 else enemyHits++;
 
-                                if (_selectedSpell is Spells.FireballSpell)
+                                if (isDamageSpell)
                                 {
-                                    totalEstimatedKills += occ.CalculateCasualties(occ, spellDamage);
+                                    int damage = _selectedSpell.GetDamage(activeUnit, occ, mastery);
+                                    minSpellDamage = Mathf.Min(minSpellDamage, damage);
+                                    maxSpellDamage = Mathf.Max(maxSpellDamage, damage);
+                                    totalEstimatedKills += occ.CalculateCasualties(occ, damage);
                                 }
                             }
                             t.SetColor(occ.PlayerIndex == activeUnit.PlayerIndex ? allyHitColor : enemyHitColor);
                         }
-                        else if (occ != null && !occ.IsDead && !occ.IsHero && occ.IsImmuneToMagic)
+                        else if (occ != null && !occ.IsDead && !occ.IsHero)
                         {
                             t.SetColor(new Color(0.55f, 0.62f, 0.72f, 0.72f));
                         }
@@ -630,9 +628,11 @@ namespace HommClone.Interaction
                     string tooltip =
                         $"<color={UI.MedievalUITheme.HexGold}><b>Cast {_selectedSpell.SpellName}</b></color> <color={UI.MedievalUITheme.HexMuted}>({mastery})</color>\n";
 
-                    if (_selectedSpell is Spells.FireballSpell)
+                    if (isDamageSpell)
                     {
-                        tooltip += $"AoE: <b>{gridSpan}x{gridSpan} Grid</b> | Damage: <b>{spellDamage}</b>\n";
+                        tooltip += $"AoE: <b>{gridSpan}x{gridSpan} Grid</b>";
+                        if (affectedStacks.Count > 0) tooltip += $" | Damage: <b>{FormatRange(minSpellDamage, maxSpellDamage)}</b>";
+                        tooltip += "\n";
                         if (affectedStacks.Count > 0)
                         {
                             tooltip += $"Targets: <b>{enemyHits}</b> enemy, <b>{allyHits}</b> ally | Est. Kills: <b>{totalEstimatedKills}</b>";
@@ -648,7 +648,7 @@ namespace HommClone.Interaction
                     }
                     else
                     {
-                        tooltip += $"AoE: <b>{gridSpan}x{gridSpan} Grid</b> | Cost: <color={UI.MedievalUITheme.HexAzure}><b>{_selectedSpell.ManaCost} MP</b></color>";
+                        tooltip += $"AoE: <b>{gridSpan}x{gridSpan} Grid</b> | Cost: <color={UI.MedievalUITheme.HexAzure}><b>{_selectedSpell.GetManaCost(activeUnit)} MP</b></color>";
                     }
 
                     _uiManager.ShowHoverTooltip(Mouse.current.position.ReadValue(), tooltip);
@@ -712,13 +712,13 @@ namespace HommClone.Interaction
 
             if (hitStack != null && !hitStack.IsDead && !hitStack.IsHero)
             {
-                if (hitStack.IsImmuneToMagic)
+                if (!_selectedSpell.CanAffect(hitStack))
                 {
                     if (_uiManager != null)
                     {
                         _uiManager.ShowHoverTooltip(
                             Mouse.current.position.ReadValue(),
-                            $"<color={UI.MedievalUITheme.HexGold}><b>{hitStack.Name}</b></color>\n<color={UI.MedievalUITheme.HexCrimson}>Immune to Magic</color>");
+                            $"<color={UI.MedievalUITheme.HexGold}><b>{hitStack.Name}</b></color>\n<color={UI.MedievalUITheme.HexCrimson}>Immune to {(hitStack.IsImmuneToMagic ? "Magic" : _selectedSpell.SpellName)}</color>");
                     }
                     return;
                 }
@@ -751,14 +751,7 @@ namespace HommClone.Interaction
                         string tooltip = "";
                         if (_selectedSpell is Spells.IceBoltSpell)
                         {
-                            float cst = mastery switch
-                            {
-                                SpellMastery.Intermediate => 1.2f,
-                                SpellMastery.Advanced => 1.5f,
-                                SpellMastery.Expert => 2.0f,
-                                _ => 1.0f
-                            };
-                            int spellDamage = Mathf.RoundToInt(Mathf.Max(1, activeUnit.SpellPower) * (cst * cst * 20f));
+                            int spellDamage = _selectedSpell.GetDamage(activeUnit, hitStack, mastery);
                             int kills = hitStack.CalculateCasualties(hitStack, spellDamage);
 
                             tooltip =
@@ -802,7 +795,7 @@ namespace HommClone.Interaction
                         {
                             tooltip =
                                 $"<color={UI.MedievalUITheme.HexGold}><b>Cast {_selectedSpell.SpellName}</b></color> <color={UI.MedievalUITheme.HexMuted}>({mastery})</color>\n" +
-                                $"Cost: <color={UI.MedievalUITheme.HexAzure}><b>{_selectedSpell.ManaCost} MP</b></color>";
+                                $"Cost: <color={UI.MedievalUITheme.HexAzure}><b>{_selectedSpell.GetManaCost(activeUnit)} MP</b></color>";
                         }
 
                         _uiManager.ShowHoverTooltip(Mouse.current.position.ReadValue(), tooltip);
@@ -1019,11 +1012,12 @@ namespace HommClone.Interaction
                         if (_uiManager != null)
                         {
                             string killsStr = FormatRange(minKills, maxKills);
+                            string missNote = GetMissNote(activeStack.Traits, hitStack);
                             string tooltip =
                                 $"Kills: <color=#FF4444>{killsStr}</color>\n" +
-                                "Retaliation: No";
+                                "Retaliation: No" + missNote;
                             _uiManager.ShowHoverTooltip(Mouse.current.position.ReadValue(), tooltip);
-                            _uiManager.SetCombatLogHoverPreview($"Shoot. Damage: {minDmg}-{maxDmg} (Kills: {minKills}-{maxKills}).");
+                            _uiManager.SetCombatLogHoverPreview($"Shoot. Damage: {minDmg}-{maxDmg} (Kills: {minKills}-{maxKills}).{missNote.Replace('\n', ' ')}");
                         }
 
                         if (Mouse.current.leftButton.wasPressedThisFrame)
@@ -1149,7 +1143,7 @@ namespace HommClone.Interaction
                             }
 
                             // Calculate and display HoMM V Melee Hover Text + Bottom Combat Log Preview
-                            activeStack.GetDamageEstimation(hitStack, isMelee: true, out int minDmg, out int maxDmg, out int minKills, out int maxKills);
+                            activeStack.GetDamageEstimation(hitStack, isMelee: true, out int minDmg, out int maxDmg, out int minKills, out int maxKills, bestTile.GridPosition);
                             if (_uiManager != null)
                             {
                                 bool fearGuaranteesNoRetal = activeStack.Data != null &&
@@ -1158,13 +1152,14 @@ namespace HommClone.Interaction
                                     activeStack.Data.GetFearAttackTriggerChance() >= 0.99f;
                                 bool canRetaliate = !fearGuaranteesNoRetal && hitStack.CanRetaliateAgainst(activeStack);
                                 string killsStr = FormatRange(minKills, maxKills);
+                                string missNote = GetMissNote(activeStack.Traits, hitStack);
                                 string tooltip =
                                     $"Kills: <color=#FF4444>{killsStr}</color>\n" +
-                                    $"Retaliation: {(canRetaliate ? "Yes" : "No")}";
+                                    $"Retaliation: {(canRetaliate ? "Yes" : "No")}" + missNote;
                                 _uiManager.ShowHoverTooltip(Mouse.current.position.ReadValue(), tooltip);
 
                                 string retalNote = canRetaliate ? "Will retaliate" : "Will not retaliate";
-                                _uiManager.SetCombatLogHoverPreview($"Attack. Damage: {minDmg}-{maxDmg} (Kills: {minKills}-{maxKills}). {retalNote}");
+                                _uiManager.SetCombatLogHoverPreview($"Attack. Damage: {minDmg}-{maxDmg} (Kills: {minKills}-{maxKills}). {retalNote}{missNote.Replace('\n', ' ')}");
                             }
 
                             // Find path to attack-from tile
@@ -1534,6 +1529,11 @@ namespace HommClone.Interaction
             }
         }
 
+        private static string GetMissNote(CreatureTrait attacker, CreatureStack target)
+        {
+            return CombatRules.CanMiss(attacker, target.Traits) ? $"\nChance to miss: {CombatRules.IncorporealMissChance:P0}" : "";
+        }
+
         private void EndTurn()
         {
             InvalidateSecondaryRangeCache();
@@ -1811,7 +1811,7 @@ namespace HommClone.Interaction
                         return BattleActionRejectReason.InvalidActor;
                     }
 
-                    if (!knowsSpell || casterMana < spell.ManaCost)
+                    if (!knowsSpell || casterMana < spell.GetManaCost(activeUnit))
                     {
                         return BattleActionRejectReason.InvalidActionState;
                     }
