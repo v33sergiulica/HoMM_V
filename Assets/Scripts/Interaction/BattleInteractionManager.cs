@@ -76,6 +76,8 @@ namespace HommClone.Interaction
         private static readonly Color MoveDestinationColor = new Color(1.0f, 0.80f, 0.12f, 0.98f);
         private static readonly Color MovePathStepColor = new Color(1.0f, 0.86f, 0.28f, 0.82f);
         private static readonly Color AttackTargetColor = new Color(1.0f, 0.20f, 0.18f, 0.98f);
+        private static readonly Color SplashTileColor = new Color(1.0f, 0.50f, 0.14f, 0.70f);
+        private static readonly Color SplashAllyColor = new Color(1.0f, 0.78f, 0.14f, 0.98f);
         private static readonly Color MeleeAttackFromColor = new Color(1.0f, 0.45f, 0.12f, 0.94f);
         private static readonly Color MeleeApproachStepColor = new Color(1.0f, 0.34f, 0.14f, 0.80f);
 
@@ -1001,6 +1003,7 @@ namespace HommClone.Interaction
                     if (activeStack.CanShoot() && !forceMelee)
                     {
                         // --- RANGED SHOT MODE ---
+                        string sideHits = ShowSideHits(activeStack, hitStack, false, activeStack.GridPosition, 0, null);
                         foreach (Vector2Int pos in hitStack.GetOccupiedTiles())
                         {
                             Tile enemyTile = _gridManager.GetTileAt(pos);
@@ -1016,7 +1019,7 @@ namespace HommClone.Interaction
                         if (_uiManager != null)
                         {
                             string killsStr = FormatRange(minKills, maxKills);
-                            string effects = activeStack.DescribeAttackEffects(hitStack, false, 0);
+                            string effects = activeStack.DescribeAttackEffects(hitStack, false, 0) + sideHits;
                             string tooltip =
                                 $"Kills: <color=#FF4444>{killsStr}</color>\n" +
                                 $"Retaliation: {(hitStack.CanShootBackAt(activeStack) ? "Yes" : "No")}" + effects;
@@ -1147,15 +1150,17 @@ namespace HommClone.Interaction
                             }
 
                             // Calculate and display HoMM V Melee Hover Text + Bottom Combat Log Preview
-                            int tilesWalked = 0;
+                            List<Vector2Int> path = new List<Vector2Int>();
                             if (bestTile.GridPosition != activeStack.GridPosition)
                             {
-                                List<Vector2Int> approach = _reachableTiles[bestTile.GridPosition];
-                                for (int i = 1; i < approach.Count; i++)
-                                {
-                                    tilesWalked += Mathf.Abs(approach[i].x - approach[i - 1].x) + Mathf.Abs(approach[i].y - approach[i - 1].y);
-                                }
+                                path = _reachableTiles[bestTile.GridPosition];
                             }
+                            int tilesWalked = 0;
+                            for (int i = 1; i < path.Count; i++)
+                            {
+                                tilesWalked += Mathf.Abs(path[i].x - path[i - 1].x) + Mathf.Abs(path[i].y - path[i - 1].y);
+                            }
+                            string sideHits = ShowSideHits(activeStack, hitStack, true, bestTile.GridPosition, tilesWalked, path);
                             activeStack.GetDamageEstimation(hitStack, isMelee: true, out int minDmg, out int maxDmg, out int minKills, out int maxKills, bestTile.GridPosition, tilesWalked);
                             if (_uiManager != null)
                             {
@@ -1165,7 +1170,7 @@ namespace HommClone.Interaction
                                     activeStack.Data.GetFearAttackTriggerChance() >= 0.99f;
                                 bool canRetaliate = !fearGuaranteesNoRetal && hitStack.CanRetaliateAgainst(activeStack, tilesWalked);
                                 string killsStr = FormatRange(minKills, maxKills);
-                                string effects = activeStack.DescribeAttackEffects(hitStack, true, tilesWalked);
+                                string effects = activeStack.DescribeAttackEffects(hitStack, true, tilesWalked) + sideHits;
                                 string tooltip =
                                     $"Kills: <color=#FF4444>{killsStr}</color>\n" +
                                     $"Retaliation: {(canRetaliate ? "Yes" : "No")}" + effects;
@@ -1173,13 +1178,6 @@ namespace HommClone.Interaction
 
                                 string retalNote = canRetaliate ? "Will retaliate" : "Will not retaliate";
                                 _uiManager.SetCombatLogHoverPreview($"Attack. Damage: {minDmg}-{maxDmg} (Kills: {minKills}-{maxKills}). {retalNote}{effects.Replace("\n", " | ")}");
-                            }
-
-                            // Find path to attack-from tile
-                            List<Vector2Int> path = new List<Vector2Int>();
-                            if (bestTile.GridPosition != activeStack.GridPosition)
-                            {
-                                path = _reachableTiles[bestTile.GridPosition];
                             }
 
                             // Layer 3: Compact melee approach path markers (skipping final attack-from cells & start cell)
@@ -1540,6 +1538,38 @@ namespace HommClone.Interaction
                     _cachedTiles[i].ClearFocusHighlight();
                 }
             }
+        }
+
+        /// <summary>
+        /// Marks every tile an attack may reach besides its target, and returns tooltip lines for the stacks it would hit.
+        /// </summary>
+        private string ShowSideHits(CreatureStack attacker, CreatureStack target, bool isMelee, Vector2Int attackFrom, int tilesWalked, List<Vector2Int> route)
+        {
+            var tiles = new HashSet<Vector2Int>();
+            List<CreatureStack.SideHit> hits = attacker.PreviewSideHits(target, isMelee, attackFrom, tilesWalked, route, tiles);
+            foreach (Vector2Int position in tiles) FocusTile(position, SplashTileColor);
+
+            var notes = new System.Text.StringBuilder();
+            bool hitsFriend = false;
+            foreach (CreatureStack.SideHit hit in hits)
+            {
+                CreatureStack stack = hit.stack;
+                bool isFriend = stack.PlayerIndex == attacker.PlayerIndex;
+                hitsFriend |= isFriend && hit.maxDamage > 0;
+                foreach (Vector2Int position in stack.GetOccupiedTiles()) FocusTile(position, isFriend ? SplashAllyColor : AttackTargetColor);
+
+                string kills = FormatRange(stack.CalculateCasualties(stack, hit.minDamage), stack.CalculateCasualties(stack, hit.maxDamage));
+                notes.Append($"\nAlso hits: {stack.Name}, kills {kills}");
+                if (hit.chance < 1f) notes.Append($" ({hit.chance:P0})");
+            }
+            if (hitsFriend) notes.Append($"\n<color={UI.MedievalUITheme.HexCrimson}><b>Warning: Friendly Fire!</b></color>");
+            return notes.ToString();
+        }
+
+        private void FocusTile(Vector2Int position, Color color)
+        {
+            Tile tile = _gridManager.GetTileAt(position);
+            if (tile != null) tile.SetFocusHighlight(color, isPathStep: false);
         }
 
         private static string GetMissNote(CreatureTrait attacker, CreatureStack target)

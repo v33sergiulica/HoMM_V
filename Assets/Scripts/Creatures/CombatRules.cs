@@ -18,7 +18,7 @@ namespace HommClone.Creatures
         Undead = 1UL << 1,
         Mechanical = 1UL << 2,
         Elemental = 1UL << 3,
-        Demonic = 1UL << 4, // No effect yet: Chain Shot must skip it, Holy Word must hit it
+        Demonic = 1UL << 4, // Safe from Chain Shot; Holy Word must hit it once it exists
 
         // Spells
         ImmuneToMagic = 1UL << 5,
@@ -37,7 +37,7 @@ namespace HommClone.Creatures
         ManaStealer = 1UL << 18,
 
         // Attack and defense
-        MagicAttack = 1UL << 19, // Its attacks count as magical: they ignore shields and never miss Incorporeal stacks
+        MagicAttack = 1UL << 19, // Its attacks count as magical (they ignore shields and never miss Incorporeal stacks), and its shots hit everyone on their way
         NoMeleePenalty = 1UL << 20,
         NoRangePenalty = 1UL << 21,
         RangePenalty = 1UL << 22,
@@ -58,11 +58,12 @@ namespace HommClone.Creatures
         FrightfulAura = 1UL << 35,
         FesteringAura = 1UL << 36,
         SearingAura = 1UL << 37,
+        DampenMagic = 1UL << 38,
 
         /// <summary>Not alive: immune to Mind magic now, and to Poison, Blind and First Aid once those exist.</summary>
         NotLiving = Undead | Mechanical | Elemental,
 
-        AnyAura = ShieldAllies | AuraOfBravery | AuraOfMagicResistance | AuraOfVulnerability | FrightfulAura | FesteringAura | SearingAura
+        AnyAura = ShieldAllies | AuraOfBravery | AuraOfMagicResistance | AuraOfVulnerability | FrightfulAura | FesteringAura | SearingAura | DampenMagic
     }
 
     /// <summary>
@@ -116,6 +117,34 @@ namespace HommClone.Creatures
         BearRoar = 1UL << 32,
         Torpor = 1UL << 33,
 
+        // Melee attacks that hit more than their target
+        FireBreath = 1UL << 34,       // Also Acid Breath
+        ChampionCharge = 1UL << 35,
+        SprayAttack = 1UL << 36,      // 3 adjacent tiles, also the Three-headed Attack of hell hounds
+        Whirlwind = 1UL << 37,        // 6 front tiles, also the Three-headed Attack of the Hydra
+        SixHeadedAttack = 1UL << 38,  // Every adjacent tile
+        WarDance = 1UL << 39,
+        WeakSideHits = 1UL << 40,     // Firehound: everyone but the target takes 75% damage
+        StormStrike = 1UL << 41,
+        Flamewave = 1UL << 42,
+        PrismaticBreath = 1UL << 43,
+        LiquidFlame = 1UL << 44,
+
+        // Shots that hit more than their target
+        DeathCloud = 1UL << 45,
+        ChainShot = 1UL << 46,
+        Crossfire = 1UL << 47,
+
+        // Reactions and teamwork
+        AcidBlood = 1UL << 48,
+        EntanglingRoots = 1UL << 49,
+        LizardBite = 1UL << 50,
+        PackHunter = 1UL << 51,
+        WheelingAttack = 1UL << 52,
+
+        MeleeArea = FireBreath | ChampionCharge | SprayAttack | Whirlwind | SixHeadedAttack | WarDance | StormStrike | Flamewave | PrismaticBreath,
+        ShotArea = DeathCloud | ChainShot | Crossfire,
+
         /// <summary>The attacker's own damage depends on how far it walked.</summary>
         ChangedByWalking = Jousting | RiderCharge | Incinerate
     }
@@ -151,6 +180,114 @@ namespace HommClone.Creatures
     }
 
     /// <summary>
+    /// One attack, as the rules for areas see it.
+    /// </summary>
+    public struct AttackArea
+    {
+        public const int AnySide = 2;
+
+        public CreatureTrait traits;
+        public CombatAbility abilities;
+        public bool isMelee;
+        public Vector2Int attacker;
+        public bool isAttackerLarge;
+        public Vector2Int target;
+        public bool isTargetLarge;
+        public int tilesWalked;
+        public int luck;
+
+        // Random parts. A battle rolls them first; previews and the AI keep the chance of every outcome.
+        public float flamewaveChance;
+        public int breathSide;  // Prismatic Breath: -1, 0 or 1 once rolled, otherwise AnySide
+        public int breathTiles; // Prismatic Breath: 1 to 5 once rolled, target included
+    }
+
+    /// <summary>
+    /// A stack that an attack on somebody else may also hit.
+    /// </summary>
+    public struct AreaStack
+    {
+        public Vector2Int position;
+        public bool isLarge;
+        public bool isAlive;
+        public bool isFriendly; // To the attacker
+        public CreatureTrait traits;
+
+        // Results
+        public float share;  // Part of the attack's damage it takes, 0 if it is not hit
+        public float chance; // Chance of being hit at all
+    }
+
+    /// <summary>
+    /// Burning ground left by Liquid Flame Breath. Time is measured in ticks of the ATB timeline. Every tile
+    /// remembers only the newest fire, and whoever ends its turn in several of them takes the strongest.
+    /// </summary>
+    public sealed class FireGround
+    {
+        private readonly int _width;
+        private readonly int[] _damage;
+        private readonly float[] _ticksLeft;
+        private int _burningTiles;
+
+        public FireGround(int width, int height)
+        {
+            _width = width;
+            _damage = new int[width * height];
+            _ticksLeft = new float[width * height];
+        }
+
+        public bool IsEmpty => _burningTiles == 0;
+        public bool IsBurning(Vector2Int tile) => _burningTiles > 0 && _damage[tile.x + tile.y * _width] > 0;
+
+        public void Ignite(Vector2Int origin, bool isLarge, int damage, float ticks)
+        {
+            int span = isLarge ? 1 : 0;
+            for (int y = origin.y; y <= origin.y + span; y++)
+            {
+                for (int x = origin.x; x <= origin.x + span; x++)
+                {
+                    int cell = x + y * _width;
+                    if (_damage[cell] == 0) _burningTiles++;
+                    _damage[cell] = damage;
+                    _ticksLeft[cell] = ticks;
+                }
+            }
+        }
+
+        public void Advance(float ticks)
+        {
+            if (_burningTiles == 0) return;
+            for (int cell = 0; cell < _damage.Length; cell++)
+            {
+                if (_damage[cell] == 0) continue;
+                _ticksLeft[cell] -= ticks;
+                if (_ticksLeft[cell] > 0.001f) continue;
+                _damage[cell] = 0;
+                _burningTiles--;
+            }
+        }
+
+        /// <summary>
+        /// Fire damage, before resistances, waiting for a stack that ends its turn here.
+        /// </summary>
+        public int GetDamage(Vector2Int origin, bool isLarge)
+        {
+            if (_burningTiles == 0) return 0;
+            int cell = origin.x + origin.y * _width;
+            if (!isLarge) return _damage[cell];
+            return Mathf.Max(Mathf.Max(_damage[cell], _damage[cell + 1]), Mathf.Max(_damage[cell + _width], _damage[cell + _width + 1]));
+        }
+
+        public void CopyFrom(FireGround source)
+        {
+            if (_burningTiles == 0 && source._burningTiles == 0) return;
+            Array.Copy(source._damage, _damage, _damage.Length);
+            Array.Copy(source._ticksLeft, _ticksLeft, _ticksLeft.Length);
+            _burningTiles = source._burningTiles;
+        }
+    }
+
+    /// <summary>
     /// Combat arithmetic shared by the real battle and the AI's simulation, so that both always agree.
     /// Neighbours are passed as the combined traits of adjacent stacks: several identical auras never add up.
     /// </summary>
@@ -178,6 +315,12 @@ namespace HommClone.Creatures
         public const float CripplingInitiativeLoss = 0.2f;
         public const float RoarHealthBonus = 0.1f;
         public const int EffectTurns = 2;        // Battle Rage, Crippling Wound, Mark of Fire, Bear Roar and Torpor
+        public const int FlamewaveRows = 5;
+        public const int PrismaticTiles = 5;     // At most, target included
+        public const int ChainShotHops = 3;
+        public const float LizardBiteShare = 0.5f;
+        public const float WheelingShare = 0.25f;
+        public const float AcidBloodShare = 0.25f;
 
         private static readonly Dictionary<string, CreatureTrait> TraitsByAbilityKey = new Dictionary<string, CreatureTrait>
         {
@@ -219,7 +362,8 @@ namespace HommClone.Creatures
             { "auraoffireicelightningvulnerability", CreatureTrait.AuraOfVulnerability },
             { "frightfulaura", CreatureTrait.FrightfulAura },
             { "festeringaura", CreatureTrait.FesteringAura },
-            { "searingaura", CreatureTrait.SearingAura }
+            { "searingaura", CreatureTrait.SearingAura },
+            { "dampenmagic", CreatureTrait.DampenMagic }
         };
 
         private static readonly Dictionary<string, CombatAbility> CombatAbilitiesByKey = new Dictionary<string, CombatAbility>
@@ -256,7 +400,27 @@ namespace HommClone.Creatures
             { "poisonousattack", CombatAbility.Poison },
             { "markoffire", CombatAbility.MarkOfFire },
             { "bearroar", CombatAbility.BearRoar },
-            { "torpor", CombatAbility.Torpor }
+            { "torpor", CombatAbility.Torpor },
+            { "firebreath", CombatAbility.FireBreath },
+            { "acidbreath", CombatAbility.FireBreath },
+            { "championcharge", CombatAbility.ChampionCharge },
+            { "sprayattack", CombatAbility.SprayAttack },
+            { "threeheadedattack", CombatAbility.SprayAttack },
+            { "whirlwind", CombatAbility.Whirlwind },
+            { "sixheadedattack", CombatAbility.SixHeadedAttack },
+            { "wardancecombo", CombatAbility.WarDance },
+            { "stormstrike", CombatAbility.StormStrike },
+            { "flamewave", CombatAbility.Flamewave },
+            { "prismaticbreath", CombatAbility.PrismaticBreath },
+            { "liquidflamebreath", CombatAbility.LiquidFlame },
+            { "deathcloud", CombatAbility.DeathCloud },
+            { "chainshot", CombatAbility.ChainShot },
+            { "crossfire", CombatAbility.Crossfire },
+            { "acidblood", CombatAbility.AcidBlood },
+            { "entanglingroots", CombatAbility.EntanglingRoots },
+            { "lizardbite", CombatAbility.LizardBite },
+            { "packhunter", CombatAbility.PackHunter },
+            { "wheelingattack", CombatAbility.WheelingAttack }
         };
 
         /// <summary>
@@ -309,15 +473,29 @@ namespace HommClone.Creatures
         /// </summary>
         public static bool IsInFront(Vector2Int creature, bool isLarge, Vector2Int target, bool isTargetLarge, Vector2Int other, bool isOtherLarge)
         {
+            return TouchesFacingSide(creature, isLarge, target, isTargetLarge, other, isOtherLarge, 0);
+        }
+
+        /// <summary>
+        /// Whether Acid Blood splashes a stack: it stands on the row of 4 tiles on the attacker's side of the creature.
+        /// </summary>
+        public static bool IsInAcidSplash(Vector2Int creature, bool isLarge, Vector2Int attacker, bool isAttackerLarge, Vector2Int other, bool isOtherLarge)
+        {
+            return TouchesFacingSide(creature, isLarge, attacker, isAttackerLarge, other, isOtherLarge, 1);
+        }
+
+        /// <param name="rowsAhead">0 counts from the creature's own front row, 1 from the row ahead of it.</param>
+        private static bool TouchesFacingSide(Vector2Int creature, bool isLarge, Vector2Int faced, bool isFacedLarge, Vector2Int other, bool isOtherLarge, int rowsAhead)
+        {
             if (GetFootprintDistance(creature, isLarge, other, isOtherLarge) > 1) return false;
-            Vector2Int facing = GetCentreOffset(creature, isLarge, target, isTargetLarge);
+            Vector2Int facing = GetCentreOffset(creature, isLarge, faced, isFacedLarge);
             int span = isLarge ? 1 : 0;
             int otherSpan = isOtherLarge ? 1 : 0;
             if (Mathf.Abs(facing.x) > Mathf.Abs(facing.y))
             {
-                return facing.x > 0 ? other.x + otherSpan >= creature.x + span : other.x <= creature.x;
+                return facing.x > 0 ? other.x + otherSpan >= creature.x + span + rowsAhead : other.x <= creature.x - rowsAhead;
             }
-            return facing.y > 0 ? other.y + otherSpan >= creature.y + span : other.y <= creature.y;
+            return facing.y > 0 ? other.y + otherSpan >= creature.y + span + rowsAhead : other.y <= creature.y - rowsAhead;
         }
 
         /// <summary>
@@ -328,6 +506,314 @@ namespace HommClone.Creatures
             int span = (isToLarge ? 1 : 0) - (isFromLarge ? 1 : 0);
             return new Vector2Int(2 * (to.x - from.x) + span, 2 * (to.y - from.y) + span);
         }
+
+        // --- Attacks that hit several stacks ---
+
+        public static bool HasArea(CombatAbility abilities, CreatureTrait traits, bool isMelee)
+        {
+            return isMelee ? abilities.Has(CombatAbility.MeleeArea) : abilities.Has(CombatAbility.ShotArea) || traits.Has(CreatureTrait.MagicAttack);
+        }
+
+        /// <summary>
+        /// Works out who else an attack hits, and how hard, by filling in `share` and `chance` of the first `count` stacks.
+        /// The attacker and the target always get 0: the target is hit separately, with full damage.
+        /// </summary>
+        public static void FindVictims(in AttackArea area, AreaStack[] stacks, int count, int attackerIndex, int targetIndex)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                stacks[i].share = 0f;
+                stacks[i].chance = 0f;
+                if (i == attackerIndex || i == targetIndex || !stacks[i].isAlive) continue;
+                if (!area.isMelee && area.abilities.Has(CombatAbility.DeathCloud) && stacks[i].traits.Has(CreatureTrait.Undead)) continue;
+                FindShare(area, ref stacks[i]);
+            }
+
+            if (area.isMelee && area.abilities.Has(CombatAbility.StormStrike)) SpreadStormStrike(stacks, count, attackerIndex, targetIndex);
+            if (!area.isMelee && area.abilities.Has(CombatAbility.ChainShot)) SpreadChainShot(stacks, count, attackerIndex, targetIndex);
+        }
+
+        private static void FindShare(in AttackArea area, ref AreaStack stack)
+        {
+            int span = stack.isLarge ? 1 : 0;
+            for (int dx = 0; dx <= span; dx++)
+            {
+                for (int dy = 0; dy <= span; dy++)
+                {
+                    float share = GetTileShare(area, new Vector2Int(stack.position.x + dx, stack.position.y + dy), stack.isFriendly, out float chance);
+                    if (share <= stack.share) continue;
+                    stack.share = share;
+                    stack.chance = chance;
+                }
+            }
+            if (!area.isMelee || !area.abilities.Has(CombatAbility.PrismaticBreath)) return;
+            stack.chance = GetPrismaticChance(area, stack.position, stack.isLarge);
+            if (stack.chance > 0f) stack.share = 1f;
+        }
+
+        /// <summary>
+        /// Whether an attack may hit a stack standing on this tile, not counting the target's own tiles, Storm Strike
+        /// and Chain Shot, which jump from stack to stack.
+        /// </summary>
+        public static bool IsTileInArea(in AttackArea area, Vector2Int tile)
+        {
+            if (GetFootprintDistance(area.target, area.isTargetLarge, tile, false) == 0) return false;
+            if (GetTileShare(area, tile, false, out _) > 0f) return true;
+            return area.isMelee && area.abilities.Has(CombatAbility.PrismaticBreath) && GetPrismaticChance(area, tile, false) > 0f;
+        }
+
+        /// <summary>
+        /// Part of the attack's damage that reaches a tile. Only breaths, charges, clouds and magical bolts hit friends.
+        /// </summary>
+        private static float GetTileShare(in AttackArea area, Vector2Int tile, bool isFriendly, out float chance)
+        {
+            chance = 1f;
+            CombatAbility abilities = area.abilities;
+            int distanceToTarget = GetFootprintDistance(area.target, area.isTargetLarge, tile, false);
+            if (!area.isMelee)
+            {
+                if (area.traits.Has(CreatureTrait.MagicAttack) && IsOnLineOfFire(area, tile)) return 1f;
+                if (distanceToTarget > 1) return 0f;
+                if (abilities.Has(CombatAbility.DeathCloud)) return 0.5f;
+                return abilities.Has(CombatAbility.Crossfire) && !isFriendly && IsBesideFootprint(area.target, area.isTargetLarge, tile) ? 1f : 0f;
+            }
+
+            float share = 0f;
+            float sideShare = abilities.Has(CombatAbility.WeakSideHits) ? 0.75f : 1f;
+            if (abilities.Has(CombatAbility.FireBreath | CombatAbility.ChampionCharge))
+            {
+                Vector2Int behind = area.target + GetPushStep(area.attacker, area.isAttackerLarge, area.target, area.isTargetLarge);
+                if (GetFootprintDistance(behind, area.isTargetLarge, tile, false) == 0)
+                {
+                    if (abilities.Has(CombatAbility.FireBreath)) share = sideShare;
+                    else if (area.tilesWalked > 2) share = 0.5f;
+                }
+            }
+            if (isFriendly || share > 0f) return share;
+
+            if (GetFootprintDistance(area.attacker, area.isAttackerLarge, tile, false) == 1)
+            {
+                if (abilities.Has(CombatAbility.SixHeadedAttack)) return sideShare;
+                if (abilities.Has(CombatAbility.WarDance)) return 0.5f;
+                if (abilities.Has(CombatAbility.Whirlwind) &&
+                    IsInFront(area.attacker, area.isAttackerLarge, area.target, area.isTargetLarge, tile, false)) return sideShare;
+                if (abilities.Has(CombatAbility.SprayAttack))
+                {
+                    Vector2Int middle = GetContactTile(area);
+                    if (Mathf.Abs(tile.x - middle.x) + Mathf.Abs(tile.y - middle.y) == 1) return sideShare;
+                }
+            }
+            if (!abilities.Has(CombatAbility.Flamewave)) return 0f;
+
+            int row = GetFlamewaveRow(area, tile);
+            chance = area.flamewaveChance;
+            return row > 0 && chance > 0f ? 1f / row : 0f;
+        }
+
+        /// <summary>
+        /// Tile of the target closest to the middle of the attacker, where a melee attack lands.
+        /// </summary>
+        private static Vector2Int GetContactTile(in AttackArea area)
+        {
+            Vector2Int best = area.target;
+            int bestDistance = int.MaxValue;
+            int span = area.isTargetLarge ? 1 : 0;
+            for (int dy = 0; dy <= span; dy++)
+            {
+                for (int dx = 0; dx <= span; dx++)
+                {
+                    Vector2Int tile = new Vector2Int(area.target.x + dx, area.target.y + dy);
+                    Vector2Int offset = GetCentreOffset(area.attacker, area.isAttackerLarge, tile, false);
+                    int distance = offset.x * offset.x + offset.y * offset.y;
+                    if (distance >= bestDistance) continue;
+                    bestDistance = distance;
+                    best = tile;
+                }
+            }
+            return best;
+        }
+
+        private static bool IsBesideFootprint(Vector2Int origin, bool isLarge, Vector2Int tile)
+        {
+            int span = isLarge ? 1 : 0;
+            return (tile.x >= origin.x && tile.x <= origin.x + span) || (tile.y >= origin.y && tile.y <= origin.y + span);
+        }
+
+        /// <summary>
+        /// Whether the straight line between the centres of shooter and target passes through the inside of a tile.
+        /// Measured in half tiles, so it is exact.
+        /// </summary>
+        private static bool IsOnLineOfFire(in AttackArea area, Vector2Int tile)
+        {
+            Vector2Int line = GetCentreOffset(area.attacker, area.isAttackerLarge, area.target, area.isTargetLarge);
+            Vector2Int offset = GetCentreOffset(area.attacker, area.isAttackerLarge, tile, false);
+            if (offset.x + 1 <= Mathf.Min(0, line.x) || offset.x - 1 >= Mathf.Max(0, line.x)) return false;
+            if (offset.y + 1 <= Mathf.Min(0, line.y) || offset.y - 1 >= Mathf.Max(0, line.y)) return false;
+            return Mathf.Abs(line.x * offset.y - line.y * offset.x) < Mathf.Abs(line.x) + Mathf.Abs(line.y);
+        }
+
+        /// <summary>
+        /// Row (1 to 5) of the Flamewave cone a tile lies in, or 0. Each row is 2 tiles wider than the one before.
+        /// </summary>
+        private static int GetFlamewaveRow(in AttackArea area, Vector2Int tile)
+        {
+            Vector2Int away = GetPushStep(area.attacker, area.isAttackerLarge, area.target, area.isTargetLarge);
+            int span = area.isTargetLarge ? 1 : 0;
+            int right = tile.x - area.target.x - span;
+            int left = area.target.x - tile.x;
+            int up = tile.y - area.target.y - span;
+            int down = area.target.y - tile.y;
+            int beyondX = away.x > 0 ? right : left;
+            int beyondY = away.y > 0 ? up : down;
+
+            int row;
+            if (away.x != 0 && away.y != 0)
+            {
+                row = beyondX >= 1 && beyondY >= 1 ? Mathf.Max(beyondX, beyondY) : 0;
+            }
+            else
+            {
+                row = away.x != 0 ? beyondX : beyondY;
+                int sideways = Mathf.Max(0, away.x != 0 ? Mathf.Max(up, down) : Mathf.Max(right, left));
+                if (sideways >= row) row = 0;
+            }
+            return row >= 1 && row <= FlamewaveRows ? row : 0;
+        }
+
+        /// <summary>
+        /// Length of a Prismatic Breath in tiles, target included, from a roll of 1 to 10.
+        /// </summary>
+        public static int GetPrismaticTiles(int roll, int luck)
+        {
+            return Mathf.Clamp(1 + Mathf.FloorToInt((roll + luck) / 2f), 1, PrismaticTiles);
+        }
+
+        /// <summary>
+        /// Chance that Prismatic Breath reaches a footprint. It runs from the target straight away from the attacker, or
+        /// along one of the diagonals beside that, each as likely as the others.
+        /// </summary>
+        private static float GetPrismaticChance(in AttackArea area, Vector2Int origin, bool isLarge)
+        {
+            Vector2Int away = GetPushStep(area.attacker, area.isAttackerLarge, area.target, area.isTargetLarge);
+            Vector2Int start = GetContactTile(area);
+            float chance = 0f;
+            for (int side = -1; side <= 1; side++)
+            {
+                if (area.breathSide != AttackArea.AnySide && area.breathSide != side) continue;
+                Vector2Int step = side == 0 ? away : new Vector2Int(Math.Sign(away.x - side * away.y), Math.Sign(away.y + side * away.x));
+                for (int i = 1; i < PrismaticTiles; i++)
+                {
+                    if (GetFootprintDistance(origin, isLarge, start + step * i, false) > 0) continue;
+                    if (area.breathSide == AttackArea.AnySide) chance += GetPrismaticReachChance(i, area.luck) / 3f;
+                    else if (i < area.breathTiles) chance = 1f;
+                    break;
+                }
+            }
+            return chance;
+        }
+
+        private static float GetPrismaticReachChance(int tilesBeyond, int luck)
+        {
+            int hits = 0;
+            for (int roll = 1; roll <= 10; roll++)
+            {
+                if (GetPrismaticTiles(roll, luck) > tilesBeyond) hits++;
+            }
+            return hits / 10f;
+        }
+
+        /// <summary>
+        /// Storm Strike jumps from every enemy it hits to all enemies next to it.
+        /// </summary>
+        private static void SpreadStormStrike(AreaStack[] stacks, int count, int attackerIndex, int targetIndex)
+        {
+            bool spreads = true;
+            while (spreads)
+            {
+                spreads = false;
+                for (int i = 0; i < count; i++)
+                {
+                    if (i == attackerIndex || i == targetIndex || !stacks[i].isAlive || stacks[i].isFriendly || stacks[i].share > 0f) continue;
+                    for (int j = 0; j < count; j++)
+                    {
+                        if (j != targetIndex && stacks[j].share <= 0f) continue;
+                        if (GetFootprintDistance(stacks[i].position, stacks[i].isLarge, stacks[j].position, stacks[j].isLarge) > 1) continue;
+                        stacks[i].share = 1f;
+                        stacks[i].chance = 1f;
+                        spreads = true;
+                        break;
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// Chain Shot jumps to the nearest stack it has not hit yet, friend or foe, losing half its damage every time.
+        /// Demons neither start a chain nor continue it.
+        /// </summary>
+        private static void SpreadChainShot(AreaStack[] stacks, int count, int attackerIndex, int targetIndex)
+        {
+            if (stacks[targetIndex].traits.Has(CreatureTrait.Demonic)) return;
+            int last = targetIndex;
+            float share = 1f;
+            for (int hop = 0; hop < ChainShotHops; hop++)
+            {
+                int next = -1;
+                for (int i = 0; i < count; i++)
+                {
+                    if (i == attackerIndex || i == targetIndex || !stacks[i].isAlive || stacks[i].share > 0f) continue;
+                    if (stacks[i].traits.Has(CreatureTrait.Demonic)) continue;
+                    if (next < 0 || IsCloser(stacks[last], stacks[i], stacks[next])) next = i;
+                }
+                if (next < 0) return;
+                share *= 0.5f;
+                stacks[next].share = share;
+                stacks[next].chance = 1f;
+                last = next;
+            }
+        }
+
+        /// <summary>
+        /// Compares gaps between footprints, then between centres, then board positions, so that ties never depend on
+        /// the order of the list.
+        /// </summary>
+        private static bool IsCloser(in AreaStack from, in AreaStack a, in AreaStack b)
+        {
+            int gap = GetFootprintDistance(from.position, from.isLarge, a.position, a.isLarge) - GetFootprintDistance(from.position, from.isLarge, b.position, b.isLarge);
+            if (gap != 0) return gap < 0;
+            Vector2Int offsetA = GetCentreOffset(from.position, from.isLarge, a.position, a.isLarge);
+            Vector2Int offsetB = GetCentreOffset(from.position, from.isLarge, b.position, b.isLarge);
+            gap = offsetA.x * offsetA.x + offsetA.y * offsetA.y - offsetB.x * offsetB.x - offsetB.y * offsetB.y;
+            if (gap != 0) return gap < 0;
+            return a.position.y != b.position.y ? a.position.y < b.position.y : a.position.x < b.position.x;
+        }
+
+        /// <summary>
+        /// Raw damage left for somebody who only takes part of an attack.
+        /// </summary>
+        public static int GetPartialDamage(int rawDamage, float share)
+        {
+            return share >= 1f ? rawDamage : Mathf.Max(1, Mathf.FloorToInt(rawDamage * share + 0.01f));
+        }
+
+        /// <summary>
+        /// Part of its damage a stack deals when a friendly stack attacks an enemy beside it, 0 if it does not join in.
+        /// </summary>
+        public static float GetAssistShare(CombatAbility helper, bool isSameCreature)
+        {
+            if (isSameCreature && helper.Has(CombatAbility.PackHunter)) return 1f;
+            return helper.Has(CombatAbility.LizardBite) ? LizardBiteShare : 0f;
+        }
+
+        /// <summary>
+        /// Fire damage a Liquid Flame Breath leaves on the tiles of its target, before resistances.
+        /// </summary>
+        public static int GetGroundFireDamage(int attackerCount) => 10 * attackerCount;
+
+        /// <summary>
+        /// How long ground fire burns, on the ATB timeline: 2 turns of the dragon that lit it.
+        /// </summary>
+        public static float GetGroundFireTicks(float initiative) => 200f / Mathf.Max(1f, initiative);
 
         // --- Stats ---
 
@@ -407,9 +893,11 @@ namespace HommClone.Creatures
 
         /// <summary>
         /// Damage of a shot. `distance` decides the range penalty, `footprintDistance` Precise Shot.
+        /// It is 0 for a Magic Attack on a stack protected by Dampen Magic.
         /// </summary>
         public static int GetShotDamage(int rawDamage, in Combatant attacker, in Combatant target, int distance, int footprintDistance)
         {
+            if (IsDampened(attacker.traits, target)) return 0;
             if (HasRangePenalty(attacker.traits, distance)) rawDamage = Halve(rawDamage);
 
             bool isShielded = target.traits.Has(CreatureTrait.LargeShield) || target.allies.Has(CreatureTrait.ShieldAllies);
@@ -419,6 +907,14 @@ namespace HommClone.Creatures
             if (attacker.traits.Has(CreatureTrait.PreciseShot) && footprintDistance <= PreciseShotRange) defense = Mathf.Min(0, defense);
             if (attacker.abilities.Has(CombatAbility.ForceArrow) && defense > 0) defense -= defense / 2;
             return ScaleDamage(rawDamage, attacker.attack + GetGiantSlayerBonus(attacker, target), defense);
+        }
+
+        /// <summary>
+        /// Whether a Battle Mage beside the target absorbs a magical shot.
+        /// </summary>
+        public static bool IsDampened(CreatureTrait shooter, in Combatant target)
+        {
+            return shooter.Has(CreatureTrait.MagicAttack) && target.allies.Has(CreatureTrait.DampenMagic);
         }
 
         /// <summary>

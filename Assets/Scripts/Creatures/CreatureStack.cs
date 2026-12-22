@@ -225,6 +225,7 @@ namespace HommClone.Creatures
             _bonusHealth = 0;
             _retaliationsSinceTurn = 0;
             _returnPath = null;
+            _entanglers.Clear();
             // Agility starts the battle as if the stack had just walked as far as it can
             _tilesWalked = CombatAbilities.Has(CombatAbility.Agility) ? Speed : 0;
             activeEffects.Clear();
@@ -1124,6 +1125,7 @@ namespace HommClone.Creatures
         private int _bonusHealth = 0;
         private int _retaliationsSinceTurn = 0;
         private List<Vector2Int> _returnPath;
+        private readonly List<CreatureStack> _entanglers = new List<CreatureStack>();
 
         /// <summary>
         /// Tiles walked since this stack's last turn started.
@@ -1173,6 +1175,20 @@ namespace HommClone.Creatures
         /// True until the first turn of a Mana Destroyer or Mana Stealer stack.
         /// </summary>
         public bool HasPendingManaRaid => !_hasRaidedMana && Traits.Has(CreatureTrait.ManaDestroyer | CreatureTrait.ManaStealer);
+
+        /// <summary>
+        /// Held in place by the roots of a treant that still touches it.
+        /// </summary>
+        public bool IsEntangled => _entanglers.Count > 0 && _entanglers.Exists(IsHeldBy);
+        public bool IsHeldBy(CreatureStack treant) => treant != null && !treant.IsDead && _entanglers.Contains(treant) && IsAdjacentTo(treant);
+
+        /// <summary>
+        /// Forgets the roots this stack has got away from, so that they do not grip again when it comes back.
+        /// </summary>
+        public void ShedBrokenRoots()
+        {
+            if (_entanglers.Count > 0) _entanglers.RemoveAll(treant => !IsHeldBy(treant));
+        }
 
         public bool IsAdjacentTo(CreatureStack other)
         {
@@ -1274,6 +1290,17 @@ namespace HommClone.Creatures
         }
 
         /// <summary>
+        /// Takes the damage of the burning ground this stack ends its turn on.
+        /// </summary>
+        public void SufferGroundFire(FireGround fire)
+        {
+            int damage = fire.GetDamage(gridPosition, IsLarge);
+            if (IsDead || damage <= 0) return;
+            GetNeighbourTraits(out CreatureTrait allies, out CreatureTrait enemies);
+            SufferEffectDamage(CombatRules.GetSpellDamage(damage, SpellElement.Fire, Traits, allies, enemies, FireMark), "burns in the <color=#FF7733>liquid flame</color>");
+        }
+
+        /// <summary>
         /// Uses up the once-per-battle mana raid and returns how much enemy hero mana it removes.
         /// </summary>
         public int TakeManaRaid()
@@ -1330,7 +1357,8 @@ namespace HommClone.Creatures
         public int DefenseBeforeAuras => (creatureData != null ? creatureData.Defense : 0) + _defenseBonus;
         public int Attack => ToCombatant().attack;
         public int Defense => ToCombatant().defense;
-        public int Speed => Mathf.Max(1, (creatureData != null ? creatureData.Speed : 0) + _speedModifier);
+        public int Speed => IsEntangled ? 0 : SpeedBeforeRoots;
+        public int SpeedBeforeRoots => Mathf.Max(1, (creatureData != null ? creatureData.Speed : 0) + _speedModifier);
         /// <summary>
         /// Morale before every aura and ability, all of which the AI simulates itself.
         /// </summary>
@@ -1700,7 +1728,16 @@ namespace HommClone.Creatures
 
         private int GetShotDamage(int rawDamage, CreatureStack target)
         {
-            int distance = Mathf.Max(Mathf.Abs(gridPosition.x - target.GridPosition.x), Mathf.Abs(gridPosition.y - target.GridPosition.y));
+            return GetShotDamage(rawDamage, target, GetRangedDistance(target));
+        }
+
+        private int GetRangedDistance(CreatureStack target)
+        {
+            return Mathf.Max(Mathf.Abs(gridPosition.x - target.gridPosition.x), Mathf.Abs(gridPosition.y - target.gridPosition.y));
+        }
+
+        private int GetShotDamage(int rawDamage, CreatureStack target, int distance)
+        {
             int footprintDistance = CombatRules.GetFootprintDistance(gridPosition, IsLarge, target.GridPosition, target.IsLarge);
             return CombatRules.GetShotDamage(rawDamage, ToCombatant(), target.ToCombatant(), distance, footprintDistance);
         }
@@ -2037,7 +2074,8 @@ namespace HommClone.Creatures
         }
 
         /// <summary>
-        /// Exchanges the blows of a melee attack: strike, Cleave, Fear, retaliation and the second strike.
+        /// Exchanges the blows of a melee attack: Wheeling Attack on the way in, strike, Cleave, helpers, Acid Blood,
+        /// Fear, retaliation and the second strike.
         /// </summary>
         private System.Collections.IEnumerator FightInMeleeCoroutine(CreatureStack target)
         {
@@ -2050,11 +2088,21 @@ namespace HommClone.Creatures
             int tilesWalked = _tilesWalked;
             bool canRetaliate = target.CanRetaliateAgainst(this, tilesWalked);
 
+            List<CreatureStack> passed = FindStacksAlongRoute(target, _returnPath);
+            if (passed.Count > 0)
+            {
+                yield return PlaySwingCoroutine();
+                StrikeInPassing(passed, tilesWalked);
+                yield return new WaitForSeconds(0.9f);
+                if (IsDead) yield break;
+            }
+
             yield return PlaySwingCoroutine();
             if (target == null || target.IsDead) yield break;
 
             if (RoarAtEnemies(target)) canRetaliate = false;
-            if (StrikeInMelee(target, tilesWalked, out int kills)) canRetaliate = false;
+            // A target put to sleep stays unable to answer this attack, even if a helper wakes it
+            if (StrikeInMelee(target, tilesWalked, out int kills) || target.IsAsleep) canRetaliate = false;
 
             if (kills > 0 && !IsDead && !target.IsDead && CombatAbilities.Has(CombatAbility.Cleave))
             {
@@ -2062,6 +2110,9 @@ namespace HommClone.Creatures
                 yield return PlaySwingCoroutine();
                 StrikeInMelee(target, tilesWalked, out _);
             }
+
+            yield return CallHelpersCoroutine(target);
+            target.SplashAcid(this);
 
             if (kills >= 0 && TriggersFear(target))
             {
@@ -2122,20 +2173,26 @@ namespace HommClone.Creatures
         {
             float chance = GetTriggerChance(target);
             int rawDamage = CalculateRawDamage(DealsMaximumDamageTo(target));
+            List<SideHit> sideHits = MeasureSideHits(target, true, tilesWalked, rawDamage);
             int damage = target.DodgesAttack(Traits) ? 0 : CombatRules.GetMeleeDamage(rawDamage, ToCombatant(), target.ToCombatant(), tilesWalked);
             if (damage > 0 && CombatAbilities.Has(CombatAbility.DeadlyStrike) && Triggers(CombatRules.DeadlyStrikeChance))
             {
                 damage = CombatRules.GetDeadlyStrikeDamage(damage, target.count, target.creatureData.MaxHealth);
                 ShowEffect("Deadly Strike!", UI.MedievalUITheme.HexCrimson, "lands a", "Deadly Strike");
             }
+            if (CombatAbilities.Has(CombatAbility.LiquidFlame)) IgniteGroundUnder(target);
 
+            bool isStunned = false;
             int dealt = Hit(target, damage, "strikes", out kills);
-            if (dealt == 0) return false;
-
-            ApplyLastingEffects(target, dealt, chance);
-            DrainMana(target);
-            bool isStunned = ApplyMeleeControl(target, chance, tilesWalked);
-            SufferFireShield(target, dealt);
+            if (dealt > 0)
+            {
+                ApplyLastingEffects(target, dealt, chance);
+                DrainMana(target);
+                Entangle(target);
+                isStunned = ApplyMeleeControl(target, chance, tilesWalked);
+                SufferFireShield(target, dealt);
+            }
+            LandSideHits(sideHits, true, "also hits");
             return isStunned;
         }
 
@@ -2153,6 +2210,281 @@ namespace HommClone.Creatures
             UI.BattleUIManager.LogCombatEvent(
                 $"{UI.BattleUIManager.FormatParticipantTag(Name, playerIndex)} {verb} {UI.BattleUIManager.FormatParticipantTag(target.Name, target.PlayerIndex)}{FormatAttackOutcome(damage, kills)}.");
             return healthBefore - target.TotalHealth - target._bonusHealth;
+        }
+
+        // --- Attacks that hit several stacks ---
+
+        /// <summary>
+        /// Somebody other than the target whom an attack hits.
+        /// </summary>
+        public struct SideHit
+        {
+            public CreatureStack stack;
+            public float share;
+            public float chance;
+            public int minDamage;
+            public int maxDamage;
+        }
+
+        /// <summary>
+        /// This attack as the area rules see it, with nothing rolled yet.
+        /// </summary>
+        private AttackArea GetAttackArea(CreatureStack target, bool isMelee, int tilesWalked)
+        {
+            return new AttackArea
+            {
+                traits = Traits,
+                abilities = CombatAbilities,
+                isMelee = isMelee,
+                attacker = gridPosition,
+                isAttackerLarge = IsLarge,
+                target = target.gridPosition,
+                isTargetLarge = target.IsLarge,
+                tilesWalked = tilesWalked,
+                luck = Luck,
+                flamewaveChance = GetTriggerChance(target),
+                breathSide = AttackArea.AnySide
+            };
+        }
+
+        private List<SideHit> FindSideHits(in AttackArea area, CreatureStack target)
+        {
+            var hits = new List<SideHit>();
+            var stacks = new AreaStack[_allBattleStacks.Count];
+            for (int i = 0; i < stacks.Length; i++)
+            {
+                CreatureStack stack = _allBattleStacks[i];
+                if (stack == null) continue;
+                stacks[i] = new AreaStack
+                {
+                    position = stack.gridPosition,
+                    isLarge = stack.IsLarge,
+                    isAlive = !stack.IsDead,
+                    isFriendly = stack.playerIndex == playerIndex,
+                    traits = stack.Traits
+                };
+            }
+            CombatRules.FindVictims(area, stacks, stacks.Length, _allBattleStacks.IndexOf(this), _allBattleStacks.IndexOf(target));
+            for (int i = 0; i < stacks.Length; i++)
+            {
+                if (stacks[i].share > 0f) hits.Add(new SideHit { stack = _allBattleStacks[i], share = stacks[i].share, chance = stacks[i].chance });
+            }
+            return hits;
+        }
+
+        /// <summary>
+        /// Rolls the random parts of the attack's area and measures everyone in it, before anybody gets hurt or moves.
+        /// </summary>
+        private List<SideHit> MeasureSideHits(CreatureStack target, bool isMelee, int tilesWalked, int rawDamage)
+        {
+            if (!CombatRules.HasArea(CombatAbilities, Traits, isMelee)) return null;
+
+            AttackArea area = GetAttackArea(target, isMelee, tilesWalked);
+            if (CombatAbilities.Has(CombatAbility.Flamewave))
+            {
+                bool isWave = Triggers(area.flamewaveChance);
+                area.flamewaveChance = isWave ? 1f : 0f;
+                if (isWave) ShowEffect("Flamewave!", "#ff7733", "unleashes a", "Flamewave");
+            }
+            if (CombatAbilities.Has(CombatAbility.PrismaticBreath))
+            {
+                area.breathSide = BattleRng.Shared.NextInt(-1, 2);
+                area.breathTiles = CombatRules.GetPrismaticTiles(BattleRng.Shared.NextInt(1, 11), area.luck);
+            }
+
+            int distance = GetRangedDistance(target);
+            List<SideHit> hits = FindSideHits(area, target);
+            for (int i = 0; i < hits.Count; i++)
+            {
+                SideHit hit = hits[i];
+                hit.maxDamage = hit.stack.DodgesAttack(Traits) ? 0 : GetSideDamage(hit, rawDamage, isMelee, tilesWalked, distance);
+                hits[i] = hit;
+            }
+            return hits;
+        }
+
+        private int GetSideDamage(in SideHit hit, int rawDamage, bool isMelee, int tilesWalked, int distance)
+        {
+            int raw = CombatRules.GetPartialDamage(rawDamage, hit.share);
+            return isMelee
+                ? CombatRules.GetMeleeDamage(raw, ToCombatant(), hit.stack.ToCombatant(), tilesWalked)
+                : GetShotDamage(raw, hit.stack, distance);
+        }
+
+        private void LandSideHits(List<SideHit> hits, bool isMelee, string verb)
+        {
+            if (hits == null) return;
+            foreach (SideHit hit in hits)
+            {
+                if (!isMelee && ShowDampening(hit.stack)) continue;
+                float chance = GetTriggerChance(hit.stack);
+                int dealt = Hit(hit.stack, hit.maxDamage, verb, out _);
+                if (dealt == 0) continue;
+                ApplyLastingEffects(hit.stack, dealt, chance);
+                if (isMelee) SufferFireShield(hit.stack, dealt);
+            }
+        }
+
+        /// <summary>
+        /// Shows that Dampen Magic absorbed this stack's shot. Returns false if it did not.
+        /// </summary>
+        private bool ShowDampening(CreatureStack target)
+        {
+            if (!CombatRules.IsDampened(Traits, target.ToCombatant())) return false;
+            target.ShowEffect("Protected!", "#88ccff", "is protected by", "Dampen Magic");
+            return true;
+        }
+
+        /// <summary>
+        /// Who else an attack would hit, for the previews. `route` is the walk to the attack tile, and `tiles` receives
+        /// every tile the attack can reach besides the target's.
+        /// </summary>
+        public List<SideHit> PreviewSideHits(CreatureStack target, bool isMelee, Vector2Int attackFrom, int tilesWalked, List<Vector2Int> route, HashSet<Vector2Int> tiles)
+        {
+            Vector2Int realPosition = gridPosition;
+            bool hadMoved = _hasMoved;
+            gridPosition = attackFrom;
+            _hasMoved |= attackFrom != realPosition;
+
+            var hits = new List<SideHit>();
+            if (CombatRules.HasArea(CombatAbilities, Traits, isMelee))
+            {
+                AttackArea area = GetAttackArea(target, isMelee, tilesWalked);
+                hits = FindSideHits(area, target);
+                var gridManager = FindFirstObjectByType<GridManager>();
+                for (int x = 0; gridManager != null && x < gridManager.Width; x++)
+                {
+                    for (int y = 0; y < gridManager.Height; y++)
+                    {
+                        if (CombatRules.IsTileInArea(area, new Vector2Int(x, y))) tiles.Add(new Vector2Int(x, y));
+                    }
+                }
+            }
+            if (isMelee)
+            {
+                foreach (CreatureStack passed in FindStacksAlongRoute(target, route))
+                {
+                    hits.Add(new SideHit { stack = passed, share = CombatRules.WheelingShare, chance = 1f });
+                }
+            }
+
+            int distance = GetRangedDistance(target);
+            for (int i = 0; i < hits.Count; i++)
+            {
+                SideHit hit = hits[i];
+                hit.minDamage = GetSideDamage(hit, MinDamage * count, isMelee, tilesWalked, distance);
+                hit.maxDamage = GetSideDamage(hit, MaxDamage * count, isMelee, tilesWalked, distance);
+                hits[i] = hit;
+            }
+
+            gridPosition = realPosition;
+            _hasMoved = hadMoved;
+            return hits;
+        }
+
+        /// <summary>
+        /// Enemies a Wheeling Attack hits on its way to the target.
+        /// </summary>
+        private List<CreatureStack> FindStacksAlongRoute(CreatureStack target, List<Vector2Int> route)
+        {
+            var passed = new List<CreatureStack>();
+            if (route == null || !CombatAbilities.Has(CombatAbility.WheelingAttack)) return passed;
+            foreach (CreatureStack other in _allBattleStacks)
+            {
+                if (other == null || other == target || other.IsDead || other.playerIndex == playerIndex) continue;
+                if (route.Exists(tile => CombatRules.GetFootprintDistance(tile, IsLarge, other.gridPosition, other.IsLarge) <= 1)) passed.Add(other);
+            }
+            return passed;
+        }
+
+        private void StrikeInPassing(List<CreatureStack> passed, int tilesWalked)
+        {
+            int rawDamage = CalculateRawDamage();
+            var hits = new List<SideHit>();
+            foreach (CreatureStack stack in passed)
+            {
+                var hit = new SideHit { stack = stack, share = CombatRules.WheelingShare };
+                hit.maxDamage = stack.DodgesAttack(Traits) ? 0 : GetSideDamage(hit, rawDamage, true, tilesWalked, 0);
+                hits.Add(hit);
+            }
+            LandSideHits(hits, true, "strikes in passing");
+        }
+
+        /// <summary>
+        /// Friendly stacks that join an attack on an enemy beside them: Pack Hunter and Lizard Bite.
+        /// </summary>
+        private List<CreatureStack> FindHelpers(CreatureStack target)
+        {
+            return _allBattleStacks.FindAll(stack => stack != null && stack != this && !stack.IsDead && !stack.IsAsleep &&
+                stack.playerIndex == playerIndex && GetAssistShare(stack) > 0f && stack.IsAdjacentTo(target));
+        }
+
+        private float GetAssistShare(CreatureStack helper) => CombatRules.GetAssistShare(helper.CombatAbilities, helper.creatureData == creatureData);
+
+        private System.Collections.IEnumerator CallHelpersCoroutine(CreatureStack target)
+        {
+            if (target.IsDead) yield break;
+            foreach (CreatureStack helper in FindHelpers(target))
+            {
+                if (target.IsDead) yield break;
+                helper.FaceTarget(target.transform.position);
+                yield return new WaitForSeconds(0.5f);
+                yield return helper.PlaySwingCoroutine();
+                helper.JoinAttack(target, GetAssistShare(helper));
+                yield return new WaitForSeconds(0.6f);
+                helper.FaceDefaultDirection();
+            }
+        }
+
+        private void JoinAttack(CreatureStack target, float share)
+        {
+            float chance = GetTriggerChance(target);
+            int rawDamage = CombatRules.GetPartialDamage(CalculateRawDamage(), share);
+            int damage = target.DodgesAttack(Traits) ? 0 : CombatRules.GetMeleeDamage(rawDamage, ToCombatant(), target.ToCombatant(), 0);
+            int dealt = Hit(target, damage, share < 1f ? "bites" : "joins the attack on", out _);
+            if (dealt > 0) ApplyLastingEffects(target, dealt, chance);
+        }
+
+        /// <summary>
+        /// Acid Blood: a surviving stack that was attacked splashes the enemies on the attacker's side.
+        /// </summary>
+        private void SplashAcid(CreatureStack attacker)
+        {
+            if (IsDead || !CombatAbilities.Has(CombatAbility.AcidBlood)) return;
+            List<CreatureStack> victims = FindAcidVictims(attacker);
+            if (victims.Count == 0) return;
+
+            int rawDamage = CombatRules.GetPartialDamage(CalculateRawDamage(), CombatRules.AcidBloodShare);
+            int[] damage = new int[victims.Count];
+            for (int i = 0; i < damage.Length; i++)
+            {
+                damage[i] = victims[i].DodgesAttack(Traits) ? 0 : CombatRules.GetRetaliationDamage(rawDamage, ToCombatant(), victims[i].ToCombatant(), 0);
+            }
+            for (int i = 0; i < damage.Length; i++) Hit(victims[i], damage[i], "splashes acid on", out _);
+        }
+
+        private List<CreatureStack> FindAcidVictims(CreatureStack attacker)
+        {
+            return _allBattleStacks.FindAll(stack => stack != null && !stack.IsDead && stack.playerIndex != playerIndex &&
+                CombatRules.IsInAcidSplash(gridPosition, IsLarge, attacker.gridPosition, attacker.IsLarge, stack.gridPosition, stack.IsLarge));
+        }
+
+        private void IgniteGroundUnder(CreatureStack target)
+        {
+            var turnManager = FindFirstObjectByType<Turns.TurnManager>();
+            if (turnManager == null) return;
+            turnManager.IgniteGround(target.gridPosition, target.IsLarge, CombatRules.GetGroundFireDamage(count), CombatRules.GetGroundFireTicks(Initiative));
+            target.ShowEffect("Liquid Flame!", "#ff7733", "stands in", "liquid flame");
+        }
+
+        /// <summary>
+        /// Entangling Roots hold whoever this stack hits in melee until the two are apart.
+        /// </summary>
+        private void Entangle(CreatureStack target)
+        {
+            if (target.IsDead || !CombatAbilities.Has(CombatAbility.EntanglingRoots) || target.IsHeldBy(this)) return;
+            if (!target._entanglers.Contains(this)) target._entanglers.Add(this);
+            target.ShowEffect("Entangled!", "#66aa44", "is held by", "Entangling Roots");
         }
 
         /// <summary>
@@ -2205,14 +2537,21 @@ namespace HommClone.Creatures
             if (abilities.Has(CombatAbility.CripplingWound)) notes.Append($"\nCrippling Wound: {chance:P0}");
             if (abilities.Has(CombatAbility.MarkOfFire)) notes.Append($"\nMark of Fire: {chance:P0}");
 
+            if (abilities.Has(CombatAbility.Flamewave)) notes.Append($"\nFlamewave: {chance:P0}");
+            if (target.CombatAbilities.Has(CombatAbility.AcidBlood)) notes.Append("\nSplashes Acid Blood when attacked");
+            foreach (CreatureStack helper in FindHelpers(target)) notes.Append($"\nJoined by: {helper.Name}");
+
             if (!isMelee)
             {
+                if (CombatRules.IsDampened(Traits, target.ToCombatant())) notes.Append("\nProtected by Dampen Magic");
                 if (abilities.Has(CombatAbility.DoubleShot)) notes.Append("\nShoots twice");
                 if (abilities.Has(CombatAbility.WardingArrows)) notes.Append($"\nWarding Arrows: {chance:P0}");
                 if (abilities.Has(CombatAbility.ForceArrow)) notes.Append($"\nForce Arrow: {chance:P0}");
                 return notes.ToString();
             }
 
+            if (abilities.Has(CombatAbility.EntanglingRoots)) notes.Append("\nEntangles the target");
+            if (abilities.Has(CombatAbility.LiquidFlame)) notes.Append($"\nSets the ground on fire ({CombatRules.GetGroundFireDamage(count)} damage)");
             if (abilities.Has(CombatAbility.DoubleAttack)) notes.Append("\nStrikes twice");
             if (abilities.Has(CombatAbility.Cleave)) notes.Append("\nStrikes again after a kill");
             if (abilities.Has(CombatAbility.Assault)) notes.Append($"\nSecond strike: {chance:P0}");
@@ -2453,7 +2792,7 @@ namespace HommClone.Creatures
         private void SufferCripplingWound()
         {
             RemoveEffect(CrippledEffect);
-            int speedLoss = CombatRules.GetCripplingSpeedLoss(Speed);
+            int speedLoss = CombatRules.GetCripplingSpeedLoss(SpeedBeforeRoots);
             CrippledSpeedLoss = speedLoss;
             float initiativeLoss = Initiative * CombatRules.CripplingInitiativeLoss;
             AddSpeedModifier(-speedLoss);
@@ -2587,6 +2926,9 @@ namespace HommClone.Creatures
                     yield return new WaitForSeconds(shots > 1 ? 0.7f : 1.8f);
                 }
 
+                yield return CallHelpersCoroutine(target);
+                target.SplashAcid(this);
+
                 if (canRetaliate && target != null && target.CanShootBackAt(this))
                 {
                     target.FaceTarget(transform.position);
@@ -2642,17 +2984,25 @@ namespace HommClone.Creatures
         }
 
         /// <summary>
-        /// Lands one shot. Returns true if the target is stunned and cannot shoot back.
+        /// Lands one shot. Only a stack's own attacks spread to others, not its answers to somebody else's.
+        /// Returns true if the target is stunned and cannot shoot back.
         /// </summary>
-        private bool Shoot(CreatureStack target, string verb)
+        private bool Shoot(CreatureStack target, string verb, bool isAnswer = false)
         {
             float chance = GetTriggerChance(target);
             int rawDamage = CalculateRawDamage();
+            List<SideHit> sideHits = isAnswer ? null : MeasureSideHits(target, false, 0, rawDamage);
             int damage = target.DodgesAttack(Traits) ? 0 : GetShotDamage(rawDamage, target);
-            int dealt = Hit(target, damage, verb, out _);
-            if (dealt == 0) return false;
-            ApplyLastingEffects(target, dealt, chance);
-            return ApplyShotControl(target, chance);
+
+            bool isStunned = false;
+            int dealt = ShowDampening(target) ? 0 : Hit(target, damage, verb, out _);
+            if (dealt > 0)
+            {
+                ApplyLastingEffects(target, dealt, chance);
+                isStunned = ApplyShotControl(target, chance);
+            }
+            LandSideHits(sideHits, false, "also hits");
+            return isStunned;
         }
 
         /// <summary>
@@ -2667,7 +3017,7 @@ namespace HommClone.Creatures
         {
             SpendRetaliation();
             currentAmmo--;
-            Shoot(attacker, "shoots back at");
+            Shoot(attacker, "shoots back at", isAnswer: true);
         }
 
         private void SpendRetaliation()
@@ -2759,7 +3109,11 @@ namespace HommClone.Creatures
             int rawDamage = CalculateRawDamage();
             int damage = attacker.DodgesAttack(Traits) ? 0 : CombatRules.GetRetaliationDamage(rawDamage, ToCombatant(), attacker.ToCombatant(), earlierRetaliations);
             int dealt = Hit(attacker, damage, "retaliates against", out _);
-            if (dealt > 0) ApplyLastingEffects(attacker, dealt, chance);
+            if (dealt > 0)
+            {
+                ApplyLastingEffects(attacker, dealt, chance);
+                Entangle(attacker);
+            }
 
             // Vanguard Valor Perk: Troops gain positive morale bonus on retaliation (+33 ATB)
             if (Morale > 0 && HasHeroSpecialPerk("vanguard_valor") && !hasHadVanguardRetaliationThisRound)

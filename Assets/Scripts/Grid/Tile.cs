@@ -17,6 +17,7 @@ namespace HommClone.Grid
         private const float PrimaryRangeWorldY = 0.505f;
         private const float SecondaryRangeWorldY = 0.508f;
         private const float FocusOverlayWorldY = 0.511f;
+        private const float FireWorldY = 0.514f;
 
         private const float BaseBorderScale = 0.995f;
         private const float PrimaryRangeScale = 0.965f;
@@ -48,10 +49,12 @@ namespace HommClone.Grid
         private Renderer _highlightRenderer;
         private Renderer _secondaryRangeRenderer;
         private Renderer _focusRenderer;
+        private Renderer _fireRenderer;
 
         private MaterialPropertyBlock _highlightPropBlock;
         private MaterialPropertyBlock _secondaryPropBlock;
         private MaterialPropertyBlock _focusPropBlock;
+        private MaterialPropertyBlock _firePropBlock;
 
         private static Texture2D _sharedGridBorderTexture;
         private static Texture2D _sharedPrimaryFrameTexture;
@@ -277,6 +280,24 @@ namespace HommClone.Grid
             {
                 _focusRenderer.enabled = false;
             }
+        }
+
+        /// <summary>
+        /// Marks a tile that burns whoever ends its turn on it. Not a highlight: it stays until the fire goes out.
+        /// </summary>
+        public void SetBurning(bool isBurning)
+        {
+            if (!isBurning)
+            {
+                if (_fireRenderer != null) _fireRenderer.enabled = false;
+                return;
+            }
+            if (_fireRenderer == null)
+            {
+                GameObject quad = CreateOverlayQuad("TileFireQuad", FireWorldY, FocusPathStepScale, GetSharedFocusMaterial());
+                _fireRenderer = quad.GetComponent<MeshRenderer>();
+            }
+            ApplyLayerTint(_fireRenderer, ref _firePropBlock, new Color(1f, 0.38f, 0.05f, 0.95f));
         }
 
         /// <summary>

@@ -28,7 +28,14 @@ namespace HommClone.Turns
         private Heroes.Hero _participatingHeroP2;
         private int _incorporealStreak; // Hits (positive) or misses (negative) in a row on Incorporeal stacks
 
+        private FireGround _fireGround;
+
         public ITimelineParticipant ActiveUnit => _activeParticipant;
+
+        /// <summary>
+        /// Tiles set on fire by Liquid Flame Breath; null until the first one burns.
+        /// </summary>
+        public FireGround FireGround => _fireGround;
         
         // Backward compatibility getters
         public CreatureStack ActiveStack => _activeParticipant as CreatureStack;
@@ -324,6 +331,7 @@ namespace HommClone.Turns
             _participatingHeroP1 = heroes.Find(h => h.PlayerIndex == 1);
             _participatingHeroP2 = heroes.Find(h => h.PlayerIndex == 2);
             _incorporealStreak = 0;
+            _fireGround = null;
 
             // Snapshot starting stacks before combat begins so wiped stacks remain in Post-Battle Summary
             _initialStackSnapshots.Clear();
@@ -430,6 +438,8 @@ namespace HommClone.Turns
                 return;
             }
 
+            foreach (CreatureStack troop in troops) troop.ShedBrokenRoots();
+
             float minTicks = float.MaxValue;
             ITimelineParticipant nextParticipant = null;
 
@@ -469,6 +479,8 @@ namespace HommClone.Turns
                         participant.ATB += participant.Initiative * minTicks;
                     }
                 }
+
+                AdvanceGroundFire(minTicks);
 
                 // Step 3: Clamp the active participant to exactly 100 to prevent float precision drift
                 nextParticipant.ATB = 100f;
@@ -555,6 +567,47 @@ namespace HommClone.Turns
         }
 
         /// <summary>
+        /// Sets a stack's tiles on fire for a number of ATB ticks.
+        /// </summary>
+        public void IgniteGround(Vector2Int origin, bool isLarge, int damage, float ticks)
+        {
+            var gridManager = FindFirstObjectByType<GridManager>();
+            if (gridManager == null) return;
+            _fireGround ??= new FireGround(gridManager.Width, gridManager.Height);
+            _fireGround.Ignite(origin, isLarge, damage, ticks);
+            ShowGroundFire(gridManager);
+        }
+
+        private void AdvanceGroundFire(float ticks)
+        {
+            if (_fireGround == null || _fireGround.IsEmpty) return;
+            _fireGround.Advance(ticks);
+            var gridManager = FindFirstObjectByType<GridManager>();
+            if (gridManager != null) ShowGroundFire(gridManager);
+        }
+
+        private void ShowGroundFire(GridManager gridManager)
+        {
+            for (int x = 0; x < gridManager.Width; x++)
+            {
+                for (int y = 0; y < gridManager.Height; y++)
+                {
+                    Vector2Int position = new Vector2Int(x, y);
+                    Tile tile = gridManager.GetTileAt(position);
+                    if (tile != null) tile.SetBurning(_fireGround.IsBurning(position));
+                }
+            }
+        }
+
+        /// <summary>
+        /// A stack that ends its turn on burning ground takes fire damage. Waiting does not end a turn.
+        /// </summary>
+        private void BurnActiveStack()
+        {
+            if (_fireGround != null && _activeParticipant is CreatureStack stack) stack.SufferGroundFire(_fireGround);
+        }
+
+        /// <summary>
         /// Rolls whether an attack on any Incorporeal stack misses. Shared by the whole battle, so that neither
         /// hits nor misses can come more than twice in a row.
         /// </summary>
@@ -569,11 +622,12 @@ namespace HommClone.Turns
         public void ExecuteAction()
         {
             if (_activeParticipant == null) return;
+            BurnActiveStack();
 
             var gdm = HommClone.World.GameDataManager.Instance;
             bool isPvP = gdm != null && gdm.isPvPBattle;
 
-            if (!isPvP && _activeParticipant is CreatureStack activeStack && activeStack.Morale > 0 && !activeStack.HasHadGoodMoraleExtraTurn)
+            if (!isPvP && _activeParticipant is CreatureStack activeStack && !activeStack.IsDead && activeStack.Morale > 0 && !activeStack.HasHadGoodMoraleExtraTurn)
             {
                 float moraleChance = Mathf.Clamp(activeStack.Morale * 0.1f, 0f, 1f);
                 if (BattleRng.Shared.NextFloat() < moraleChance)
@@ -691,8 +745,9 @@ namespace HommClone.Turns
 
                 stack.LastAction = CreatureStack.StackLastActionType.Defend;
                 stack.ApplyDefendBonus(defendBonusAmount);
+                BurnActiveStack();
 
-                if (!isPvP && stack.Morale > 0 && !stack.HasHadGoodMoraleExtraTurn)
+                if (!isPvP && !stack.IsDead && stack.Morale > 0 && !stack.HasHadGoodMoraleExtraTurn)
                 {
                     float moraleChance = Mathf.Clamp(stack.Morale * 0.1f, 0f, 1f);
                     if (BattleRng.Shared.NextFloat() < moraleChance)

@@ -555,10 +555,10 @@ namespace HommClone.AI
                 VirtualStackState target = state.GetStackById(action.targetStackId);
                 // Move first to destination tile if different
                 Vector2Int origin = active.gridPosition;
-                active.MoveTo(action.destinationTile, action.tilesWalked);
+                ulong passed = state.MoveToAttack(active, target, action.destinationTile, action.tilesWalked);
                 if (target != null && !target.IsDead)
                 {
-                    state.SimulateMeleeAttack(active, target, fearTriggers, action.tilesWalked);
+                    state.SimulateMeleeAttack(active, target, fearTriggers, action.tilesWalked, passed);
                 }
                 if (active.abilities.Has(CombatAbility.StrikeAndReturn)) active.MoveTo(origin, action.tilesWalked);
             }
@@ -605,19 +605,23 @@ namespace HommClone.AI
             int enemyPlayerIndex = (activeStack.playerIndex == 1) ? 2 : 1;
             ReachMap reach = state.GetActiveReach(activeStack);
             float[] threatMap = null;
+            float killBonus = context.settings.weightKillShot * 0.01f;
 
             // 1. Ranged Attack Options (if shooter, has ammo, and NOT blocked by adjacent enemies)
             if (activeStack.isRanged && activeStack.currentAmmo > 0 && !state.IsShooterBlocked(activeStack))
             {
+                bool spreads = VirtualBattleState.HasSideHits(activeStack, false);
                 foreach (var enemy in state.stacks)
                 {
                     if (enemy.IsDead || enemy.playerIndex != enemyPlayerIndex) continue;
                     MinimaxAction shot = candidates.Add(MinimaxActionType.RangedAttack, activeStack.id, enemy.id, activeStack.gridPosition);
                     SetAttackOrder(shot, state.CalculateRangedDamage(activeStack, enemy), enemy, 3);
+                    if (spreads) shot.orderValue += state.CalculateSideValue(activeStack, enemy, activeStack.gridPosition, false, 0, reach, killBonus);
                 }
             }
 
             // 2. Melee Attack Options, from tiles reachable this turn or the current one
+            bool hitsOthers = VirtualBattleState.HasSideHits(activeStack, true);
             foreach (var enemy in state.stacks)
             {
                 if (enemy.IsDead || enemy.playerIndex != enemyPlayerIndex) continue;
@@ -637,6 +641,7 @@ namespace HommClone.AI
                     MinimaxAction strike = candidates.Add(MinimaxActionType.MeleeAttack, activeStack.id, enemy.id, context.meleeTiles[i].tile);
                     strike.tilesWalked = tilesWalked;
                     SetAttackOrder(strike, damage, enemy, 2);
+                    if (hitsOthers) strike.orderValue += state.CalculateSideValue(activeStack, enemy, strike.destinationTile, true, tilesWalked, reach, killBonus);
                 }
             }
 
@@ -839,6 +844,10 @@ namespace HommClone.AI
             if (VirtualBattleState.IsChangedByWalking(attacker, target))
             {
                 value += VirtualBattleState.GetDamageValue(target, state.CalculateMeleeAttackDamage(attacker, target, reach.steps[cell]), 0f);
+            }
+            if (VirtualBattleState.HasSideHits(attacker, true))
+            {
+                value += state.CalculateSideValue(attacker, target, tile, true, reach.steps[cell], reach, settings.weightKillShot * 0.01f);
             }
             if (attacker.abilities.Has(CombatAbility.StrikeAndReturn)) return value; // It does not stay there
 

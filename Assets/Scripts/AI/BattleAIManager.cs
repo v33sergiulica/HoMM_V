@@ -691,12 +691,13 @@ namespace HommClone.AI
                         abilities = stack.CombatAbilities,
                         attack = stack.AttackBeforeAuras,
                         defense = stack.DefenseBeforeAuras,
-                        speed = stack.Speed,
+                        speed = stack.SpeedBeforeRoots,
                         initiative = stack.Initiative,
                         atb = stack.ATB,
                         defendBonus = stack.ExpiringDefenseBonus,
                         minDamage = stack.MinDamage,
                         maxDamage = stack.MaxDamage,
+                        luck = stack.Luck,
                         luckDamageMultiplier = GetExpectedLuckMultiplier(stack.Luck),
                         moraleBeforeAura = stack.MoraleBeforeAura,
                         deathStarePenalty = stack.Data.GetDeathStareMoralePenalty(),
@@ -717,6 +718,7 @@ namespace HommClone.AI
                         hasFearAttack = hasFear,
                         fearTriggerChance = fearChance,
                         aiValuePerUnit = stack.Data.AIValue,
+                        creatureType = stack.Data,
                         weeklyGrowth = stack.Data.WeeklyGrowth,
                         spells = stack.IsSpellCaster ? BuildVirtualSpells(stack.Spells, stack.GetMasteryForSpell) : null,
                         maxMana = stack.IsSpellCaster ? stack.MaxMana : 0,
@@ -726,6 +728,8 @@ namespace HommClone.AI
                     AddActiveEffects(vState.stacks[vState.stacks.Count - 1], stack);
                 }
             }
+            AddRoots(vState);
+            AddGroundFire(vState);
 
             foreach (var participant in _turnManager.ActiveParticipants)
             {
@@ -777,6 +781,27 @@ namespace HommClone.AI
                 };
             }
             return result;
+        }
+
+        private void AddRoots(VirtualBattleState vState)
+        {
+            foreach (CreatureStack held in _turnManager.ActiveStacks)
+            {
+                if (held == null || !held.IsEntangled) continue;
+                VirtualStackState vStack = vState.GetStackById(held.GetInstanceID());
+                foreach (CreatureStack treant in _turnManager.ActiveStacks)
+                {
+                    if (vStack != null && held.IsHeldBy(treant)) vStack.entanglers |= 1UL << vState.stacks.FindIndex(s => s.id == treant.GetInstanceID());
+                }
+            }
+        }
+
+        private void AddGroundFire(VirtualBattleState vState)
+        {
+            FireGround fire = _turnManager.FireGround;
+            if (fire == null && !vState.stacks.Exists(s => s.abilities.Has(CombatAbility.LiquidFlame))) return;
+            vState.fire = new FireGround(vState.gridWidth, vState.gridHeight);
+            if (fire != null) vState.fire.CopyFrom(fire);
         }
 
         private static void AddActiveEffects(VirtualStackState vStack, CreatureStack stack)

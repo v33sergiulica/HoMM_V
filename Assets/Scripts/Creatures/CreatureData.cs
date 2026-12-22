@@ -206,12 +206,18 @@ namespace HommClone.Creatures
                 result |= CombatRules.GetCombatAbility(NormalizeAbilityKey(ability.name));
             }
 
-            // All poisonous creatures share one ability asset, but the Manticore's poison is far stronger
-            if (result.Has(CombatAbility.Poison) && NormalizeAbilityKey(creatureName) == "manticore")
+            // Some creatures have their own version of an ability they share with others
+            switch (NormalizeAbilityKey(creatureName))
             {
-                result = (result & ~CombatAbility.Poison) | CombatAbility.StrongPoison;
+                case "manticore" when result.Has(CombatAbility.Poison):
+                    return (result & ~CombatAbility.Poison) | CombatAbility.StrongPoison;
+                case "hydra" when result.Has(CombatAbility.SprayAttack): // Its three heads cover 6 tiles instead of 3
+                    return (result & ~CombatAbility.SprayAttack) | CombatAbility.Whirlwind;
+                case "firehound":
+                    return result | CombatAbility.WeakSideHits;
+                default:
+                    return result;
             }
-            return result;
         }
 
         private CreatureTrait ResolveTraits()

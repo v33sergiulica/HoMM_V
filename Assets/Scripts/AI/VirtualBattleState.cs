@@ -67,6 +67,8 @@ namespace HommClone.AI
         public bool hasFearAttack;
         public float fearTriggerChance;
         public int aiValuePerUnit;
+        public int luck;            // Only steers Prismatic Breath; `luckDamageMultiplier` covers damage
+        public object creatureType; // The same object for all stacks of one creature
 
         // Casting. `spells` lists the caster's real spells in the same order.
         public bool isHero;
@@ -97,6 +99,7 @@ namespace HommClone.AI
         public int rageTurns;        // Battle Rage; its Attack is already part of `attack`
         public int roarMorale;       // Bear Roar, already part of `moraleBeforeAura`
         public int roarTurns;
+        public ulong entanglers;     // Treants whose roots hold this stack, one bit per index in the state's stacks
 
         public bool IsDead => count <= 0;
 
@@ -348,6 +351,7 @@ namespace HommClone.AI
             rageTurns = source.rageTurns;
             roarMorale = source.roarMorale;
             roarTurns = source.roarTurns;
+            entanglers = source.entanglers;
         }
 
         /// <param name="maximumChance">Chance of dealing maximum damage instead of a random amount.</param>
@@ -418,12 +422,14 @@ namespace HommClone.AI
     public class ReachMap
     {
         public readonly int[] steps;  // Move cost per cell; 0 on the stack's own tile, -1 where it cannot stop
+        public readonly int[] from;   // Previous cell of the walk to a reached cell
         public readonly int[] tiles;  // Reached cells in discovery order, without the stack's own tile
         public int count;
 
         public ReachMap(int cells)
         {
             steps = new int[cells];
+            from = new int[cells];
             tiles = new int[cells];
         }
     }
@@ -443,7 +449,8 @@ namespace HommClone.AI
         public readonly int[][] distanceMaps;  // Filled on demand; obstacles never change during a search
         public readonly float[] blastValue;    // Net value of an area spell centred on each cell
         public readonly ulong[] blastVictims;  // Which stacks it would hit, one bit per index in `stacks`
-        public readonly int[] blastDamage;     // Damage of the area spell being cast, per index in `stacks`
+        public readonly int[] blastDamage;     // Damage of the area spell or attack being resolved, per index in `stacks`
+        public readonly AreaStack[] areaStacks; // The stacks, as the rules for attacks that hit several of them see them
         public readonly CreatureTrait traitsInBattle; // Every trait any stack has, to skip looking for absent auras
         public readonly CombatAbility abilitiesInBattle;
 
@@ -464,6 +471,7 @@ namespace HommClone.AI
             blastValue = new float[cells];
             blastVictims = new ulong[cells];
             blastDamage = new int[state.stacks.Count];
+            areaStacks = new AreaStack[state.stacks.Count];
             foreach (var stack in state.stacks)
             {
                 traitsInBattle |= stack.traits;
@@ -485,6 +493,7 @@ namespace HommClone.AI
         public int gridHeight = 12;
         public bool[,] obstacles;
         public bool usesMorale;
+        public FireGround fire; // Only set in battles with a Liquid Flame Breath
 
         private SearchScratch _scratch;
         private SearchScratch Scratch => _scratch ??= new SearchScratch(this);
@@ -499,6 +508,11 @@ namespace HommClone.AI
                 obstacles = this.obstacles, // Shared immutable reference
                 _scratch = this.Scratch
             };
+            if (fire != null)
+            {
+                clone.fire = new FireGround(gridWidth, gridHeight);
+                clone.fire.CopyFrom(fire);
+            }
             foreach (var s in this.stacks)
             {
                 clone.stacks.Add(s.Clone());
@@ -523,6 +537,7 @@ namespace HommClone.AI
             {
                 heroes[i].CopyMutableFrom(source.heroes[i]);
             }
+            fire?.CopyFrom(source.fire);
         }
 
         public int ToCell(Vector2Int pos) => pos.x + pos.y * gridWidth;
@@ -644,10 +659,12 @@ namespace HommClone.AI
         }
 
         /// <summary>
-        /// Ends a normal action: ATB returns to 0, or to its expected value when Good Morale (50 ATB) may roll.
+        /// Ends a normal action: burning ground hurts whoever stands on it, and ATB returns to 0, or to its expected
+        /// value when Good Morale (50 ATB) may roll.
         /// </summary>
         public void EndAction(VirtualStackState stack)
         {
+            if (fire != null && !stack.isHero && !stack.IsDead) Damage(stack, GetGroundFireDamage(stack, stack.gridPosition));
             float goodMoraleChance = stack.isGoodMoraleTurn ? 0f : Mathf.Clamp01(GetMorale(stack) * 0.1f);
             stack.atb = 50f * goodMoraleChance;
             stack.isGoodMoraleTurn = false;
@@ -670,6 +687,13 @@ namespace HommClone.AI
         /// </summary>
         public VirtualStackState AdvanceToNextTurn()
         {
+            if (Scratch.abilitiesInBattle.Has(CombatAbility.EntanglingRoots))
+            {
+                foreach (var s in stacks)
+                {
+                    if (s.entanglers != 0UL) s.entanglers = GetHolders(s);
+                }
+            }
             while (true)
             {
                 float minTicks = float.MaxValue;
@@ -680,6 +704,7 @@ namespace HommClone.AI
                 foreach (var s in stacks) ConsiderNextTurn(s, ref next, ref minTicks);
                 if (next == null) return null;
 
+                fire?.Advance(minTicks);
                 foreach (var hero in heroes) hero.atb += hero.initiative * minTicks;
                 foreach (var s in stacks)
                 {
@@ -753,6 +778,32 @@ namespace HommClone.AI
                 total += CombatRules.GetSearingDamage(other.count, stack.traits, allies, enemies, stack.fireMark);
             }
             return total;
+        }
+
+        /// <summary>
+        /// Damage a stack takes for ending its turn on this tile while the ground burns.
+        /// </summary>
+        private int GetGroundFireDamage(VirtualStackState stack, Vector2Int tile)
+        {
+            int damage = fire.GetDamage(tile, stack.isLarge);
+            if (damage == 0) return 0;
+            GetNeighbourTraits(stack, out CreatureTrait allies, out CreatureTrait enemies);
+            return CombatRules.GetSpellDamage(damage, SpellElement.Fire, stack.traits, allies, enemies, stack.fireMark);
+        }
+
+        /// <summary>
+        /// Which living treants still touch a stack their roots hold, one bit per index in `stacks`.
+        /// </summary>
+        private ulong GetHolders(VirtualStackState stack, VirtualStackState ignored = null)
+        {
+            ulong holders = 0UL;
+            for (int i = 0; i < stacks.Count; i++)
+            {
+                VirtualStackState treant = stacks[i];
+                if ((stack.entanglers & (1UL << i)) == 0UL || treant.IsDead || treant == ignored) continue;
+                if (AreAdjacent(stack.gridPosition, stack.isLarge, treant.gridPosition, treant.isLarge)) holders |= 1UL << i;
+            }
+            return holders;
         }
 
         /// <summary>
@@ -1068,7 +1119,9 @@ namespace HommClone.AI
         /// </summary>
         private void ScanReach(VirtualStackState stack, VirtualStackState ignored, ReachMap reach)
         {
+            int speed = stack.entanglers != 0UL && GetHolders(stack, ignored) != 0UL ? 0 : stack.speed;
             int[] steps = reach.steps;
+            int[] from = reach.from;
             for (int cell = 0; cell < steps.Length; cell++) steps[cell] = -1;
 
             int self = stacks.IndexOf(stack) + 1;
@@ -1079,17 +1132,19 @@ namespace HommClone.AI
             int[] tiles = reach.tiles;
             int count = 0;
             steps[start] = 0;
+            from[start] = -1;
 
             if (stack.isFlying)
             {
-                for (int x = Mathf.Max(0, startX - stack.speed); x <= Mathf.Min(gridWidth - 1, startX + stack.speed); x++)
+                for (int x = Mathf.Max(0, startX - speed); x <= Mathf.Min(gridWidth - 1, startX + speed); x++)
                 {
-                    int range = stack.speed - Mathf.Abs(x - startX);
+                    int range = speed - Mathf.Abs(x - startX);
                     for (int y = Mathf.Max(0, startY - range); y <= Mathf.Min(gridHeight - 1, startY + range); y++)
                     {
                         int cell = x + y * gridWidth;
                         if (cell == start || !IsFree(x, y, stack.isLarge, self, other)) continue;
                         steps[cell] = Mathf.Abs(x - startX) + Mathf.Abs(y - startY);
+                        from[cell] = start;
                         tiles[count++] = cell;
                     }
                 }
@@ -1103,7 +1158,7 @@ namespace HommClone.AI
             {
                 int cell = head < 0 ? start : tiles[head];
                 int nextCost = steps[cell] + 1;
-                if (nextCost > stack.speed) break;
+                if (nextCost > speed) break;
 
                 for (int side = 0; side < 4; side++)
                 {
@@ -1113,6 +1168,7 @@ namespace HommClone.AI
                     int next = x + y * gridWidth;
                     if (steps[next] >= 0) continue;
                     steps[next] = nextCost;
+                    from[next] = cell;
                     tiles[count++] = next;
                 }
             }
@@ -1195,6 +1251,15 @@ namespace HommClone.AI
                         threat[cell] += meleeDamage;
                     }
                     if (isSearing && footprintDistance <= 1) threat[cell] += searingDamage;
+                }
+            }
+
+            if (fire != null && !fire.IsEmpty)
+            {
+                for (int i = -1; i < moverReach.count; i++)
+                {
+                    int cell = i < 0 ? ownCell : moverReach.tiles[i];
+                    threat[cell] += GetGroundFireDamage(mover, ToPosition(cell));
                 }
             }
 
@@ -1317,11 +1382,19 @@ namespace HommClone.AI
         /// Resolves a melee attack in the order of CreatureStack.FightInMeleeCoroutine, with every random effect at its
         /// expected value. Only Fear is decided by the caller: a panicking target loses its ATB, flees and does not retaliate.
         /// </summary>
-        public void SimulateMeleeAttack(VirtualStackState attacker, VirtualStackState target, bool fearTriggers, int tilesWalked)
+        /// <param name="passed">Stacks hit on the way by a Wheeling Attack, from FindStacksAlongRoute.</param>
+        public void SimulateMeleeAttack(VirtualStackState attacker, VirtualStackState target, bool fearTriggers, int tilesWalked, ulong passed = 0UL)
         {
             if (attacker == null || target == null || attacker.IsDead || target.IsDead) return;
 
             bool canRetaliate = target.CanRetaliateAgainst(attacker) && !CombatRules.PreventsRetaliation(attacker.abilities, tilesWalked);
+            if (passed != 0UL)
+            {
+                MarkPassedStacks(passed);
+                MeasureSideHits(attacker, true, tilesWalked, 0, attacker.CalculateRawDamage());
+                LandSideHits(attacker, true, 1f);
+                if (attacker.IsDead) return;
+            }
             float retaliationChance = canRetaliate ? 1f - target.sleepChance : 0f;
             if (attacker.abilities.Has(CombatAbility.BearRoar)) retaliationChance *= RoarAtEnemies(attacker, target);
 
@@ -1331,6 +1404,9 @@ namespace HommClone.AI
             {
                 Strike(attacker, target, tilesWalked, 1f);
             }
+            if (target.IsDead) return;
+            CallHelpers(attacker, target);
+            SplashAcid(target, attacker);
             if (target.IsDead) return;
 
             if (fearTriggers)
@@ -1361,22 +1437,262 @@ namespace HommClone.AI
             float trigger = GetTriggerChance(attacker, target);
             int damage = CalculateMeleeDamage(attacker, target, tilesWalked);
             if (likelihood < 1f) damage = Mathf.RoundToInt(damage * likelihood);
-            int dealt = Damage(target, damage);
-            if (dealt == 0) return 1f;
+
+            bool hasArea = CombatRules.HasArea(attacker.abilities, attacker.traits, true);
+            if (hasArea)
+            {
+                FindSideHits(attacker, target, true, tilesWalked);
+                MeasureSideHits(attacker, true, tilesWalked, 0, attacker.CalculateRawDamage());
+            }
+            if (fire != null && attacker.abilities.Has(CombatAbility.LiquidFlame))
+            {
+                fire.Ignite(target.gridPosition, target.isLarge, CombatRules.GetGroundFireDamage(attacker.count), CombatRules.GetGroundFireTicks(attacker.initiative));
+            }
 
             float calmChance = 1f;
-            if (attacker.abilities != CombatAbility.None)
+            int dealt = Damage(target, damage);
+            if (dealt > 0)
             {
-                ApplyLastingEffects(attacker, target, dealt, hitChance, trigger);
-                if (attacker.abilities.Has(CombatAbility.ManaDrain)) DrainMana(attacker, target, hitChance);
-                if (!target.IsDead) calmChance = ApplyMeleeControl(attacker, target, hitChance, trigger, tilesWalked);
+                if (attacker.abilities != CombatAbility.None)
+                {
+                    ApplyLastingEffects(attacker, target, dealt, hitChance, trigger);
+                    if (attacker.abilities.Has(CombatAbility.ManaDrain)) DrainMana(attacker, target, hitChance);
+                    if (attacker.abilities.Has(CombatAbility.EntanglingRoots)) Entangle(attacker, target, hitChance);
+                    if (!target.IsDead) calmChance = ApplyMeleeControl(attacker, target, hitChance, trigger, tilesWalked);
+                }
+                SufferFireShield(attacker, target, dealt);
             }
-            if (target.abilities.Has(CombatAbility.FireShield | CombatAbility.MagmaShield))
-            {
-                GetNeighbourTraits(attacker, out CreatureTrait allies, out CreatureTrait enemies);
-                Damage(attacker, CombatRules.GetFireShieldDamage(dealt, target.abilities, attacker.traits, allies, enemies, attacker.fireMark));
-            }
+            if (hasArea) LandSideHits(attacker, true, likelihood);
             return calmChance;
+        }
+
+        private void SufferFireShield(VirtualStackState attacker, VirtualStackState target, int dealt)
+        {
+            if (!target.abilities.Has(CombatAbility.FireShield | CombatAbility.MagmaShield)) return;
+            GetNeighbourTraits(attacker, out CreatureTrait allies, out CreatureTrait enemies);
+            Damage(attacker, CombatRules.GetFireShieldDamage(dealt, target.abilities, attacker.traits, allies, enemies, attacker.fireMark));
+        }
+
+        /// <summary>
+        /// Lets the shared rules mark, in the scratch list, everyone an attack hits besides its target.
+        /// </summary>
+        private void FindSideHits(VirtualStackState attacker, VirtualStackState target, bool isMelee, int tilesWalked)
+        {
+            AreaStack[] areaStacks = Scratch.areaStacks;
+            int attackerIndex = -1;
+            int targetIndex = -1;
+            for (int i = 0; i < stacks.Count; i++)
+            {
+                VirtualStackState stack = stacks[i];
+                if (stack == attacker) attackerIndex = i;
+                if (stack == target) targetIndex = i;
+                areaStacks[i].position = stack.gridPosition;
+                areaStacks[i].isLarge = stack.isLarge;
+                areaStacks[i].isAlive = !stack.IsDead;
+                areaStacks[i].isFriendly = stack.playerIndex == attacker.playerIndex;
+                areaStacks[i].traits = stack.traits;
+            }
+
+            AttackArea area = new AttackArea
+            {
+                traits = attacker.traits,
+                abilities = attacker.abilities,
+                isMelee = isMelee,
+                attacker = attacker.gridPosition,
+                isAttackerLarge = attacker.isLarge,
+                target = target.gridPosition,
+                isTargetLarge = target.isLarge,
+                tilesWalked = tilesWalked,
+                luck = attacker.luck,
+                flamewaveChance = attacker.abilities.Has(CombatAbility.Flamewave) ? GetTriggerChance(attacker, target) : 0f,
+                breathSide = AttackArea.AnySide
+            };
+            CombatRules.FindVictims(area, areaStacks, stacks.Count, attackerIndex, targetIndex);
+        }
+
+        private void MarkPassedStacks(ulong passed)
+        {
+            AreaStack[] areaStacks = Scratch.areaStacks;
+            for (int i = 0; i < stacks.Count; i++)
+            {
+                areaStacks[i].share = (passed & (1UL << i)) != 0UL ? CombatRules.WheelingShare : 0f;
+                areaStacks[i].chance = 1f;
+            }
+        }
+
+        /// <summary>
+        /// Expected damage for everyone marked in the scratch list, provided the attack takes place at all.
+        /// </summary>
+        private void MeasureSideHits(VirtualStackState attacker, bool isMelee, int tilesWalked, int distance, int rawDamage)
+        {
+            AreaStack[] areaStacks = Scratch.areaStacks;
+            Combatant striker = GetCombatant(attacker);
+            for (int i = 0; i < stacks.Count; i++)
+            {
+                VirtualStackState victim = stacks[i];
+                Scratch.blastDamage[i] = 0;
+                if (areaStacks[i].share <= 0f) continue;
+                int raw = CombatRules.GetPartialDamage(rawDamage, areaStacks[i].share);
+                int damage = isMelee
+                    ? CombatRules.GetMeleeDamage(raw, striker, GetCombatant(victim), tilesWalked)
+                    : CombatRules.GetShotDamage(raw, striker, GetCombatant(victim), distance,
+                        CombatRules.GetFootprintDistance(attacker.gridPosition, attacker.isLarge, victim.gridPosition, victim.isLarge));
+                damage = GetExpectedDamage(damage, attacker.traits, victim);
+                Scratch.blastDamage[i] = areaStacks[i].chance < 1f ? Mathf.RoundToInt(damage * areaStacks[i].chance) : damage;
+            }
+        }
+
+        private void LandSideHits(VirtualStackState attacker, bool isMelee, float likelihood)
+        {
+            for (int i = 0; i < stacks.Count; i++)
+            {
+                int damage = Scratch.blastDamage[i];
+                if (damage == 0) continue;
+                VirtualStackState victim = stacks[i];
+                float hitChance = likelihood * Scratch.areaStacks[i].chance * GetHitChance(attacker, victim);
+                float trigger = GetTriggerChance(attacker, victim);
+                int dealt = Damage(victim, likelihood < 1f ? Mathf.RoundToInt(damage * likelihood) : damage);
+                if (dealt == 0) continue;
+                ApplyLastingEffects(attacker, victim, dealt, hitChance, trigger);
+                if (isMelee) SufferFireShield(attacker, victim, dealt);
+            }
+        }
+
+        /// <summary>
+        /// Enemies a Wheeling Attack passes on its way to `destination`, one bit per index in `stacks`. `reach` must have
+        /// been scanned for the attacker, who still stands where it starts.
+        /// </summary>
+        private ulong FindStacksAlongRoute(VirtualStackState attacker, VirtualStackState target, Vector2Int destination, ReachMap reach)
+        {
+            ulong passed = 0UL;
+            if (destination == attacker.gridPosition) return passed;
+            for (int cell = ToCell(destination); cell >= 0; cell = reach.from[cell])
+            {
+                Vector2Int tile = ToPosition(cell);
+                for (int i = 0; i < stacks.Count; i++)
+                {
+                    VirtualStackState other = stacks[i];
+                    if (other == target || other.IsDead || other.playerIndex == attacker.playerIndex) continue;
+                    if (AreAdjacent(tile, attacker.isLarge, other.gridPosition, other.isLarge)) passed |= 1UL << i;
+                }
+            }
+            return passed;
+        }
+
+        /// <summary>
+        /// Walks the attacker to `destination` and returns the enemies its Wheeling Attack passes, if it has one.
+        /// </summary>
+        public ulong MoveToAttack(VirtualStackState attacker, VirtualStackState target, Vector2Int destination, int tilesWalked)
+        {
+            ulong passed = 0UL;
+            if (attacker.abilities.Has(CombatAbility.WheelingAttack) && destination != attacker.gridPosition)
+            {
+                RefreshOccupants();
+                ScanReach(attacker, null, Scratch.probeReach);
+                passed = FindStacksAlongRoute(attacker, target, destination, Scratch.probeReach);
+            }
+            attacker.MoveTo(destination, tilesWalked);
+            return passed;
+        }
+
+        /// <summary>
+        /// Whether an attack may hurt anyone besides its target.
+        /// </summary>
+        public static bool HasSideHits(VirtualStackState attacker, bool isMelee)
+        {
+            return CombatRules.HasArea(attacker.abilities, attacker.traits, isMelee) || (isMelee && attacker.abilities.Has(CombatAbility.WheelingAttack));
+        }
+
+        /// <summary>
+        /// Enemy power minus own power that an attack from `tile` removes besides its target. `reach` is only needed
+        /// for melee attacks.
+        /// </summary>
+        public float CalculateSideValue(VirtualStackState attacker, VirtualStackState target, Vector2Int tile, bool isMelee, int tilesWalked, ReachMap reach, float killBonus)
+        {
+            ulong passed = isMelee && attacker.abilities.Has(CombatAbility.WheelingAttack) ? FindStacksAlongRoute(attacker, target, tile, reach) : 0UL;
+            Vector2Int realPosition = attacker.gridPosition;
+            attacker.gridPosition = tile;
+
+            float value = 0f;
+            int rawDamage = attacker.CalculateRawDamage();
+            if (passed != 0UL)
+            {
+                MarkPassedStacks(passed);
+                MeasureSideHits(attacker, true, tilesWalked, 0, rawDamage);
+                value += SumSideHits(attacker, killBonus);
+            }
+            if (CombatRules.HasArea(attacker.abilities, attacker.traits, isMelee))
+            {
+                FindSideHits(attacker, target, isMelee, tilesWalked);
+                MeasureSideHits(attacker, isMelee, tilesWalked, GetRangedDistance(tile, target.gridPosition), rawDamage);
+                value += SumSideHits(attacker, killBonus);
+            }
+            attacker.gridPosition = realPosition;
+            return value;
+        }
+
+        private float SumSideHits(VirtualStackState attacker, float killBonus)
+        {
+            float value = 0f;
+            for (int i = 0; i < stacks.Count; i++)
+            {
+                if (Scratch.blastDamage[i] == 0) continue;
+                float loss = GetDamageValue(stacks[i], Scratch.blastDamage[i], killBonus);
+                value += stacks[i].playerIndex == attacker.playerIndex ? -loss : loss;
+            }
+            return value;
+        }
+
+        /// <summary>
+        /// Pack Hunter and Lizard Bite: friendly stacks beside the target join the attack.
+        /// </summary>
+        private void CallHelpers(VirtualStackState attacker, VirtualStackState target)
+        {
+            if (!Scratch.abilitiesInBattle.Has(CombatAbility.PackHunter | CombatAbility.LizardBite)) return;
+            foreach (var helper in stacks)
+            {
+                if (helper == attacker || helper.IsDead || helper.playerIndex != attacker.playerIndex || target.IsDead) continue;
+                float share = CombatRules.GetAssistShare(helper.abilities, helper.creatureType == attacker.creatureType);
+                float likelihood = 1f - helper.sleepChance;
+                if (share <= 0f || likelihood <= 0f) continue;
+                if (!AreAdjacent(helper.gridPosition, helper.isLarge, target.gridPosition, target.isLarge)) continue;
+
+                float trigger = GetTriggerChance(helper, target);
+                int raw = CombatRules.GetPartialDamage(helper.CalculateRawDamage(), share);
+                int damage = GetExpectedDamage(CombatRules.GetMeleeDamage(raw, GetCombatant(helper), GetCombatant(target), 0), helper.traits, target);
+                if (likelihood < 1f) damage = Mathf.RoundToInt(damage * likelihood);
+                int dealt = Damage(target, damage);
+                if (dealt > 0) ApplyLastingEffects(helper, target, dealt, likelihood * GetHitChance(helper, target), trigger);
+            }
+        }
+
+        /// <summary>
+        /// Mirrors CreatureStack.SplashAcid.
+        /// </summary>
+        private void SplashAcid(VirtualStackState bleeding, VirtualStackState attacker)
+        {
+            if (bleeding.IsDead || !bleeding.abilities.Has(CombatAbility.AcidBlood)) return;
+            int raw = CombatRules.GetPartialDamage(bleeding.CalculateRawDamage(), CombatRules.AcidBloodShare);
+            Combatant striker = GetCombatant(bleeding);
+            int[] damage = Scratch.blastDamage;
+            for (int i = 0; i < stacks.Count; i++)
+            {
+                VirtualStackState victim = stacks[i];
+                damage[i] = 0;
+                if (victim.IsDead || victim.playerIndex == bleeding.playerIndex) continue;
+                if (!CombatRules.IsInAcidSplash(bleeding.gridPosition, bleeding.isLarge, attacker.gridPosition, attacker.isLarge, victim.gridPosition, victim.isLarge)) continue;
+                damage[i] = GetExpectedDamage(CombatRules.GetRetaliationDamage(raw, striker, GetCombatant(victim), 0), bleeding.traits, victim);
+            }
+            for (int i = 0; i < stacks.Count; i++) Damage(stacks[i], damage[i]);
+        }
+
+        /// <summary>
+        /// Entangling Roots after a melee hit; roots that probably missed do not hold.
+        /// </summary>
+        private void Entangle(VirtualStackState treant, VirtualStackState target, float hitChance)
+        {
+            if (target.IsDead || hitChance < 0.5f) return;
+            target.entanglers |= 1UL << stacks.IndexOf(treant);
         }
 
         private void Retaliate(VirtualStackState defender, VirtualStackState attacker, float likelihood)
@@ -1389,7 +1705,9 @@ namespace HommClone.AI
             int dealt = Damage(attacker, damage);
             if (dealt > 0 && defender.abilities != CombatAbility.None)
             {
-                ApplyLastingEffects(defender, attacker, dealt, likelihood * GetHitChance(defender, attacker), trigger);
+                float hitChance = likelihood * GetHitChance(defender, attacker);
+                ApplyLastingEffects(defender, attacker, dealt, hitChance, trigger);
+                if (defender.abilities.Has(CombatAbility.EntanglingRoots)) Entangle(defender, attacker, hitChance);
             }
         }
 
@@ -1555,13 +1873,16 @@ namespace HommClone.AI
             float answerChance = CanShootBackAt(target, attacker) ? 1f - target.sleepChance : 0f;
             for (int shots = GetShotsPerAttack(attacker); shots > 0 && !target.IsDead; shots--)
             {
-                answerChance *= Shoot(attacker, target, 1f);
+                answerChance *= Shoot(attacker, target, 1f, true);
             }
+            if (target.IsDead) return;
+            CallHelpers(attacker, target);
+            SplashAcid(target, attacker);
 
             if (answerChance <= 0f || !CanShootBackAt(target, attacker)) return;
             SpendRetaliation(target, answerChance);
             if (answerChance >= 0.5f) target.currentAmmo--;
-            Shoot(target, attacker, answerChance);
+            Shoot(target, attacker, answerChance, false);
         }
 
         private bool CanShootBackAt(VirtualStackState stack, VirtualStackState attacker)
@@ -1574,25 +1895,46 @@ namespace HommClone.AI
         /// Lands one shot that happens with the given likelihood. Returns the chance that the target can still shoot back.
         /// A target that may be pushed by a Force Arrow stays where it is.
         /// </summary>
-        private float Shoot(VirtualStackState shooter, VirtualStackState target, float likelihood)
+        /// <param name="canSpread">Whether the shot may hit others too; answers to a shot never do.</param>
+        private float Shoot(VirtualStackState shooter, VirtualStackState target, float likelihood, bool canSpread)
         {
             float hitChance = likelihood * GetHitChance(shooter, target);
             float trigger = GetTriggerChance(shooter, target);
-            int damage = CalculateShotDamage(shooter, target, GetRangedDistance(shooter.gridPosition, target.gridPosition),
+            int distance = GetRangedDistance(shooter.gridPosition, target.gridPosition);
+            int damage = CalculateShotDamage(shooter, target, distance,
                 CombatRules.GetFootprintDistance(shooter.gridPosition, shooter.isLarge, target.gridPosition, target.isLarge));
             if (likelihood < 1f) damage = Mathf.RoundToInt(damage * likelihood);
-            int dealt = Damage(target, damage);
-            if (dealt == 0 || shooter.abilities == CombatAbility.None) return 1f;
 
-            ApplyLastingEffects(shooter, target, dealt, hitChance, trigger);
-            if (target.IsDead) return 1f;
+            canSpread = canSpread && CombatRules.HasArea(shooter.abilities, shooter.traits, false);
+            if (canSpread)
+            {
+                FindSideHits(shooter, target, false, 0);
+                MeasureSideHits(shooter, false, 0, distance, shooter.CalculateRawDamage());
+            }
+
+            float calmChance = 1f;
+            int dealt = Damage(target, damage);
+            if (dealt > 0 && shooter.abilities != CombatAbility.None)
+            {
+                ApplyLastingEffects(shooter, target, dealt, hitChance, trigger);
+                if (!target.IsDead) calmChance = ApplyShotControl(shooter, target, hitChance * trigger);
+            }
+            if (canSpread) LandSideHits(shooter, false, likelihood);
+            return calmChance;
+        }
+
+        /// <summary>
+        /// Warding Arrows and Force Arrow. Returns the chance that the target can still shoot back.
+        /// </summary>
+        private static float ApplyShotControl(VirtualStackState shooter, VirtualStackState target, float chance)
+        {
             if (shooter.abilities.Has(CombatAbility.WardingArrows) && target.atb > 0f)
             {
-                target.atb = Mathf.Lerp(target.atb, Mathf.Max(0f, target.atb - CombatRules.WardingAtbLoss), hitChance * trigger);
+                target.atb = Mathf.Lerp(target.atb, Mathf.Max(0f, target.atb - CombatRules.WardingAtbLoss), chance);
             }
             if (!shooter.abilities.Has(CombatAbility.ForceArrow)) return 1f;
-            target.LoseATB(hitChance * trigger);
-            return 1f - hitChance * trigger;
+            target.LoseATB(chance);
+            return 1f - chance;
         }
 
         /// <summary>
