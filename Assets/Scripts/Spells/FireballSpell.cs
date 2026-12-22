@@ -10,6 +10,18 @@ namespace HommClone.Spells
     {
         public override bool IsAreaOfEffect => true;
         public override int AreaRadius => 1;
+        public override SpellEffectKind EffectKind => SpellEffectKind.Damage;
+
+        public override float GetMagnitude(SpellMastery mastery)
+        {
+            switch (mastery)
+            {
+                case SpellMastery.Intermediate: return 20f;
+                case SpellMastery.Advanced: return 25f;
+                case SpellMastery.Expert: return 35f;
+                default: return 15f;
+            }
+        }
 
         public override void ApplyEffect(ITimelineParticipant caster, CreatureStack target, SpellMastery mastery)
         {
@@ -27,17 +39,7 @@ namespace HommClone.Spells
             Grid.Tile centerTileObj = gridManager.GetTileAt(centerTile);
             if (centerTileObj == null) return;
 
-            // Mastery multiplier: Basic = 15, Intermediate = 20, Advanced = 25, Expert = 35
-            float multiplier = 15f;
-            switch (mastery)
-            {
-                case SpellMastery.Basic: multiplier = 15f; break;
-                case SpellMastery.Intermediate: multiplier = 20f; break;
-                case SpellMastery.Advanced: multiplier = 25f; break;
-                case SpellMastery.Expert: multiplier = 35f; break;
-            }
-
-            int spellDamage = Mathf.RoundToInt(Mathf.Max(1, caster.SpellPower) * multiplier);
+            int spellDamage = SpellFormulas.GetDamage(Mathf.Max(1, caster.SpellPower), GetMagnitude(mastery));
             int radius = Mathf.Max(0, AreaRadius);
 
             // Collect unique living stacks (BOTH allies and enemies -- full friendly fire!)
@@ -56,7 +58,7 @@ namespace HommClone.Spells
                     CreatureStack occupant = gridManager.GetCreatureAt(pos);
                     if (occupant != null && !occupant.IsDead && !occupant.IsHero && seenVictims.Add(occupant))
                     {
-                        if (occupant.IsImmuneToMagic)
+                        if (!CanAffect(occupant))
                         {
                             immuneStacks.Add(occupant);
                         }

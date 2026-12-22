@@ -7,22 +7,28 @@ namespace HommClone.Spells
     [CreateAssetMenu(fileName = "IceBoltSpell", menuName = "HOMM/Spells/Ice Bolt")]
     public class IceBoltSpell : Spell
     {
-        public override void ApplyEffect(ITimelineParticipant caster, CreatureStack target, SpellMastery mastery)
-        {
-            if (caster == null || target == null || target.IsDead || target.IsImmuneToMagic) return;
+        public override SpellEffectKind EffectKind => SpellEffectKind.Damage;
 
-            // Mastery multiplier cst: Basic = 1, Intermediate = 1.2, Advanced = 1.5, Expert = 2.0
+        /// <summary>
+        /// cst^2 * 20, where cst is Basic = 1, Intermediate = 1.2, Advanced = 1.5, Expert = 2.
+        /// </summary>
+        public override float GetMagnitude(SpellMastery mastery)
+        {
             float cst = 1.0f;
             switch (mastery)
             {
-                case SpellMastery.Basic: cst = 1.0f; break;
                 case SpellMastery.Intermediate: cst = 1.2f; break;
                 case SpellMastery.Advanced: cst = 1.5f; break;
                 case SpellMastery.Expert: cst = 2.0f; break;
             }
+            return cst * cst * 20f;
+        }
 
-            // Formula: sp * (cst^2 * 20)
-            int spellDamage = Mathf.RoundToInt(caster.SpellPower * (cst * cst * 20f));
+        public override void ApplyEffect(ITimelineParticipant caster, CreatureStack target, SpellMastery mastery)
+        {
+            if (caster == null || !CanAffect(target)) return;
+
+            int spellDamage = SpellFormulas.GetDamage(caster.SpellPower, GetMagnitude(mastery));
 
             Debug.Log($"[Spell Cast] {caster.Name} casts Ice Bolt on {target.gameObject.name}. SpellPower: {caster.SpellPower}, Mastery: {mastery}, Damage: {spellDamage}");
             

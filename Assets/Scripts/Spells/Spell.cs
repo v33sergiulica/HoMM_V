@@ -9,6 +9,30 @@ namespace HommClone.Spells
     public enum SpellMastery { Basic, Intermediate, Advanced, Expert }
 
     /// <summary>
+    /// What a spell does to each stack it affects. The battle AI only casts kinds it can simulate.
+    /// </summary>
+    public enum SpellEffectKind { Unsupported, Damage, Haste, Slow }
+
+    /// <summary>
+    /// Spell arithmetic shared by the real spells and the AI's battle simulation.
+    /// </summary>
+    public static class SpellFormulas
+    {
+        public static int GetDamage(int spellPower, float damagePerPower)
+        {
+            return Mathf.RoundToInt(spellPower * damagePerPower);
+        }
+
+        /// <summary>
+        /// Initiative gained or lost: a share of the current value, rounded to 1 decimal place, at least 1.
+        /// </summary>
+        public static float GetInitiativeChange(float initiative, float share)
+        {
+            return Mathf.Max(1f, Mathf.Round(initiative * share * 10f) / 10f);
+        }
+    }
+
+    /// <summary>
     /// Base class for castable spells. Blueprints are created as ScriptableObjects.
     /// </summary>
     public abstract class Spell : ScriptableObject
@@ -31,6 +55,23 @@ namespace HommClone.Spells
 
         public virtual bool IsAreaOfEffect => false;
         public virtual int AreaRadius => 0;
+        public virtual bool IsMindMagic => false;
+
+        public virtual SpellEffectKind EffectKind => SpellEffectKind.Unsupported;
+
+        /// <summary>
+        /// Strength at the given mastery: damage per point of Spell Power, or the share of initiative changed.
+        /// </summary>
+        public virtual float GetMagnitude(SpellMastery mastery) => 0f;
+
+        /// <summary>
+        /// Whether this spell, hostile or friendly, has any effect on the stack.
+        /// </summary>
+        public bool CanAffect(CreatureStack target)
+        {
+            if (target == null || target.IsDead || target.IsImmuneToMagic) return false;
+            return !IsMindMagic || !target.IsImmuneToMindMagic;
+        }
 
         /// <summary>
         /// Executes the spell effect on the target stack.

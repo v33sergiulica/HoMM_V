@@ -7,23 +7,24 @@ namespace HommClone.Spells
     [CreateAssetMenu(fileName = "HasteSpell", menuName = "HOMM/Spells/Haste")]
     public class HasteSpell : Spell
     {
-        public override void ApplyEffect(ITimelineParticipant caster, CreatureStack target, SpellMastery mastery)
-        {
-            if (caster == null || target == null || target.IsDead || target.IsImmuneToMagic) return;
+        public override SpellEffectKind EffectKind => SpellEffectKind.Haste;
 
-            // Mastery speed boost percent: Basic = 20%, Intermediate = 30%, Advanced = 45%, Expert = 60%
-            float boostPercent = 0.20f;
+        public override float GetMagnitude(SpellMastery mastery)
+        {
             switch (mastery)
             {
-                case SpellMastery.Basic: boostPercent = 0.20f; break;
-                case SpellMastery.Intermediate: boostPercent = 0.30f; break;
-                case SpellMastery.Advanced: boostPercent = 0.45f; break;
-                case SpellMastery.Expert: boostPercent = 0.60f; break;
+                case SpellMastery.Intermediate: return 0.30f;
+                case SpellMastery.Advanced: return 0.45f;
+                case SpellMastery.Expert: return 0.60f;
+                default: return 0.20f;
             }
+        }
 
-            // Calculate actual initiative increase amount (minimum 1)
-            float initBoostRaw = target.Initiative * boostPercent;
-            float initiativeIncrease = Mathf.Max(1f, Mathf.Round(initBoostRaw * 10f) / 10f); // Round to 1 decimal place
+        public override void ApplyEffect(ITimelineParticipant caster, CreatureStack target, SpellMastery mastery)
+        {
+            if (caster == null || !CanAffect(target)) return;
+
+            float initiativeIncrease = SpellFormulas.GetInitiativeChange(target.Initiative, GetMagnitude(mastery));
             int duration = caster.SpellPower; // Duration is equal to SpellPower
 
             Debug.Log($"[Spell Cast] {caster.Name} casts Haste on {target.gameObject.name}. Initiative: {target.Initiative} -> {target.Initiative + initiativeIncrease}. Duration: {duration} rounds.");
@@ -36,6 +37,7 @@ namespace HommClone.Spells
             {
                 effectName = "Haste",
                 duration = duration,
+                initiativeChange = initiativeIncrease,
                 onRemove = (s) =>
                 {
                     s.AddInitiativeModifier(-initiativeIncrease);

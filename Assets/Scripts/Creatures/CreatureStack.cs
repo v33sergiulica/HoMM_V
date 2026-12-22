@@ -1381,7 +1381,7 @@ namespace HommClone.Creatures
                 yield break;
             }
 
-            if (target == null || target.IsDead || target.IsImmuneToMagic)
+            if (!spell.CanAffect(target))
             {
                 onComplete?.Invoke();
                 yield break;
@@ -2538,6 +2538,7 @@ namespace HommClone.Creatures
     {
         public string effectName;
         public int duration; // Remaining duration in rounds
+        public float initiativeChange; // Initiative added (or removed, if negative) while active
         public System.Action<CreatureStack> onRemove;
     }
 }

@@ -7,23 +7,24 @@ namespace HommClone.Spells
     [CreateAssetMenu(fileName = "SlowSpell", menuName = "HOMM/Spells/Slow")]
     public class SlowSpell : Spell
     {
-        public override void ApplyEffect(ITimelineParticipant caster, CreatureStack target, SpellMastery mastery)
-        {
-            if (caster == null || target == null || target.IsDead || target.IsImmuneToMagic) return;
+        public override SpellEffectKind EffectKind => SpellEffectKind.Slow;
 
-            // Mastery speed reduction percent: Basic = 20%, Intermediate = 30%, Advanced = 45%, Expert = 60%
-            float reductionPercent = 0.20f;
+        public override float GetMagnitude(SpellMastery mastery)
+        {
             switch (mastery)
             {
-                case SpellMastery.Basic: reductionPercent = 0.20f; break;
-                case SpellMastery.Intermediate: reductionPercent = 0.30f; break;
-                case SpellMastery.Advanced: reductionPercent = 0.45f; break;
-                case SpellMastery.Expert: reductionPercent = 0.60f; break;
+                case SpellMastery.Intermediate: return 0.30f;
+                case SpellMastery.Advanced: return 0.45f;
+                case SpellMastery.Expert: return 0.60f;
+                default: return 0.20f;
             }
+        }
 
-            // Calculate actual initiative reduction amount (minimum 1)
-            float initReductionRaw = target.Initiative * reductionPercent;
-            float initiativeReduction = Mathf.Max(1f, Mathf.Round(initReductionRaw * 10f) / 10f); // Round to 1 decimal place
+        public override void ApplyEffect(ITimelineParticipant caster, CreatureStack target, SpellMastery mastery)
+        {
+            if (caster == null || !CanAffect(target)) return;
+
+            float initiativeReduction = SpellFormulas.GetInitiativeChange(target.Initiative, GetMagnitude(mastery));
             int duration = caster.SpellPower; // Duration is equal to SpellPower
 
             Debug.Log($"[Spell Cast] {caster.Name} casts Slow on {target.gameObject.name}. Initiative: {target.Initiative} -> {target.Initiative - initiativeReduction}. Duration: {duration} rounds.");
@@ -36,6 +37,7 @@ namespace HommClone.Spells
             {
                 effectName = "Slow",
                 duration = duration,
+                initiativeChange = -initiativeReduction,
                 onRemove = (s) =>
                 {
                     s.AddInitiativeModifier(initiativeReduction);

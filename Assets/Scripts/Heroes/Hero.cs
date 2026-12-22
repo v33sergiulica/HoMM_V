@@ -210,7 +210,7 @@ namespace HommClone.Heroes
                 yield break;
             }
 
-            if (target == null || target.IsDead || target.IsImmuneToMagic)
+            if (!spell.CanAffect(target))
             {
                 onComplete?.Invoke();
                 yield break;
