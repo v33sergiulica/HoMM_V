@@ -26,6 +26,11 @@ namespace HommClone.AI
         public int minDamage;
         public int maxDamage;
         public float luckDamageMultiplier = 1f; // Expected value of the Good/Bad Luck roll
+        public int moraleBeforeAura;  // Everything except the Undead lock and the enemy Death Stare aura
+        public bool isUndead;
+        public int deathStarePenalty; // Morale this stack's aura removes from every enemy stack
+        public bool isGoodMoraleTurn; // Playing (or waiting to play) a Good Morale extra turn, which cannot roll again
+        public bool hasJustWaited;    // Limits the search to one Wait between two real actions
         public bool isRanged;
         public bool isFlying;
         public bool isLarge;
@@ -174,11 +179,13 @@ namespace HommClone.AI
     public class VirtualBattleState
     {
         public const int DefendDefenseBonus = 5;
+        public const int FullDamageRange = 6; // Shots beyond this many tiles deal half damage
 
         public List<VirtualStackState> stacks = new List<VirtualStackState>();
         public int gridWidth = 10;
         public int gridHeight = 12;
         public bool[,] obstacles;
+        public bool usesMorale;
 
         public VirtualBattleState Clone()
         {
@@ -186,6 +193,7 @@ namespace HommClone.AI
             {
                 gridWidth = this.gridWidth,
                 gridHeight = this.gridHeight,
+                usesMorale = this.usesMorale,
                 obstacles = this.obstacles // Shared immutable reference (zero GC allocation per node)
             };
             foreach (var s in this.stacks)
@@ -256,6 +264,57 @@ namespace HommClone.AI
         }
 
         /// <summary>
+        /// Mirrors CreatureStack.Morale: neutral for Undead, otherwise reduced by the strongest living enemy
+        /// Death Stare. Always 0 when the battle does not roll morale.
+        /// </summary>
+        public int GetMorale(VirtualStackState stack)
+        {
+            if (!usesMorale || stack.isUndead) return 0;
+
+            int auraPenalty = 0;
+            foreach (var other in stacks)
+            {
+                if (other != null && !other.IsDead && other.playerIndex != stack.playerIndex)
+                {
+                    auraPenalty = Mathf.Max(auraPenalty, other.deathStarePenalty);
+                }
+            }
+            return Mathf.Max(-3, stack.moraleBeforeAura - auraPenalty);
+        }
+
+        /// <summary>
+        /// Expected extra ATB a stack must gain before it really acts. Each Bad Morale roll (10% per point)
+        /// throws it back by 50 ATB, and it can fail repeatedly.
+        /// </summary>
+        private float GetExpectedBadMoraleDelay(VirtualStackState stack)
+        {
+            int morale = GetMorale(stack);
+            if (morale >= 0) return 0f;
+            float skipChance = -morale * 0.1f;
+            return 50f * skipChance / (1f - skipChance);
+        }
+
+        /// <summary>
+        /// Ends a normal action: ATB returns to 0, or to its expected value when Good Morale (50 ATB) may roll.
+        /// </summary>
+        public void EndAction(VirtualStackState stack)
+        {
+            float goodMoraleChance = stack.isGoodMoraleTurn ? 0f : Mathf.Clamp01(GetMorale(stack) * 0.1f);
+            stack.atb = 50f * goodMoraleChance;
+            stack.isGoodMoraleTurn = false;
+            stack.hasJustWaited = false;
+        }
+
+        /// <summary>
+        /// Mirrors TurnManager's Wait: ATB 50, no morale roll.
+        /// </summary>
+        public void EndWait(VirtualStackState stack)
+        {
+            stack.atb = 50f;
+            stack.hasJustWaited = true;
+        }
+
+        /// <summary>
         /// Advances the ATB timeline to the next acting stack and starts its turn, using the same
         /// selection and tie-break rules as TurnManager.AdvanceTimeToNextTurn. Heroes are not simulated,
         /// which does not affect the relative order of the stacks.
@@ -268,7 +327,7 @@ namespace HommClone.AI
             foreach (var s in stacks)
             {
                 if (s == null || s.IsDead) continue;
-                float ticksNeeded = (100f - s.atb) / s.initiative;
+                float ticksNeeded = Mathf.Max(0f, 100f + GetExpectedBadMoraleDelay(s) - s.atb) / s.initiative;
 
                 if (ticksNeeded < minTicks)
                 {
@@ -557,49 +616,16 @@ namespace HommClone.AI
                 }
 
                 float power = s.Power;
+                if (s.isRanged && s.currentAmmo > 0)
+                {
+                    float pressure = EvaluateShooterPressure(s, blockShootersWeight * 0.01f);
+                    if (s.playerIndex == aiPlayerIndex) aiPower += pressure;
+                    else aiPower -= pressure;
+                }
+
                 if (s.playerIndex == aiPlayerIndex)
                 {
                     aiPower += power;
-
-                    // Positional heuristic bonus for blocking enemy shooters vs danger zone penalty
-                    if (!s.isRanged)
-                    {
-                        foreach (var other in stacks)
-                        {
-                            if (other != null && !other.IsDead && other.playerIndex != aiPlayerIndex && other.isRanged)
-                            {
-                                bool isAdjacent = false;
-                                foreach (var posA in s.GetOccupiedTiles())
-                                {
-                                    foreach (var posB in other.GetOccupiedTiles())
-                                    {
-                                        if (Mathf.Abs(posA.x - posB.x) <= 1 && Mathf.Abs(posA.y - posB.y) <= 1)
-                                        {
-                                            isAdjacent = true;
-                                            break;
-                                        }
-                                    }
-                                    if (isAdjacent) break;
-                                }
-
-                                if (isAdjacent)
-                                {
-                                    // Bonus scaled by neutralizing the ENEMY SHOOTER's power!
-                                    float shooterPower = other.Power;
-                                    aiPower += shooterPower * (blockShootersWeight * 0.01f);
-                                }
-                                else
-                                {
-                                    // Shooter Full-Damage Danger Zone Penalty (distance <= 5 tiles)
-                                    int dist = Mathf.Max(Mathf.Abs(s.gridPosition.x - other.gridPosition.x), Mathf.Abs(s.gridPosition.y - other.gridPosition.y));
-                                    if (dist <= 5)
-                                    {
-                                        aiPower -= power * 0.05f; // Penalty for standing in full-damage ranged line without blocking
-                                    }
-                                }
-                            }
-                        }
-                    }
 
                     // Forward Progress Tie-Breaker Bonus: Small reward for advancing closer to enemy army
                     float minDistToEnemy = float.MaxValue;
@@ -631,29 +657,212 @@ namespace HommClone.AI
         }
 
         /// <summary>
-        /// Calculates all tiles threatened by opponent melee units on their next turn.
+        /// Value of a shooter's position to its own side: negative while pinned in melee, otherwise a small gain
+        /// for every enemy melee stack standing inside its full-damage range.
         /// </summary>
-        public HashSet<Vector2Int> CalculateEnemyThreatMap(int aiPlayerIndex)
+        private float EvaluateShooterPressure(VirtualStackState shooter, float blockedWeight)
         {
-            HashSet<Vector2Int> threatMap = new HashSet<Vector2Int>();
-            foreach (var enemy in stacks)
-            {
-                if (enemy == null || enemy.IsDead || enemy.playerIndex == aiPlayerIndex) continue;
+            if (IsShooterBlocked(shooter)) return -shooter.Power * blockedWeight;
 
-                // Expand reach around enemy based on their speed
-                int reach = enemy.speed + 1;
-                for (int x = enemy.gridPosition.x - reach; x <= enemy.gridPosition.x + reach; x++)
+            float pressure = 0f;
+            foreach (var other in stacks)
+            {
+                if (other == null || other.IsDead || other.isRanged || other.playerIndex == shooter.playerIndex) continue;
+                if (shooter.hasNoRangePenalty || GetRangedDistance(shooter.gridPosition, other.gridPosition) <= FullDamageRange)
                 {
-                    for (int y = enemy.gridPosition.y - reach; y <= enemy.gridPosition.y + reach; y++)
+                    pressure += other.Power * 0.05f;
+                }
+            }
+            return pressure;
+        }
+
+        /// <summary>
+        /// 8-way adjacency between two footprints, each identified by its origin tile and size.
+        /// </summary>
+        public static bool AreAdjacent(Vector2Int originA, bool isLargeA, Vector2Int originB, bool isLargeB)
+        {
+            int spanA = isLargeA ? 1 : 0;
+            int spanB = isLargeB ? 1 : 0;
+            return originB.x <= originA.x + spanA + 1 && originB.x + spanB >= originA.x - 1 &&
+                   originB.y <= originA.y + spanA + 1 && originB.y + spanB >= originA.y - 1;
+        }
+
+        public bool IsShooterBlocked(VirtualStackState shooter, VirtualStackState ignored = null)
+        {
+            foreach (var other in stacks)
+            {
+                if (other == null || other == ignored || other.IsDead || other.playerIndex == shooter.playerIndex) continue;
+                if (AreAdjacent(shooter.gridPosition, shooter.isLarge, other.gridPosition, other.isLarge)) return true;
+            }
+            return false;
+        }
+
+        // Scratch buffers for grid scans. The search runs on a worker thread, hence one set per thread.
+        [System.ThreadStatic] private static bool[] _solid;
+        [System.ThreadStatic] private static int[] _steps;
+        [System.ThreadStatic] private static int[] _queue;
+
+        /// <summary>
+        /// Fills _steps (index x + y * gridWidth) with the move cost to every origin tile the stack can end on
+        /// this turn, its current tile included, and -1 elsewhere. `ignored` is treated as not on the board.
+        /// </summary>
+        private void ScanReach(VirtualStackState stack, VirtualStackState ignored)
+        {
+            int cells = gridWidth * gridHeight;
+            if (_solid == null || _solid.Length < cells)
+            {
+                _solid = new bool[cells];
+                _steps = new int[cells];
+                _queue = new int[cells];
+            }
+
+            for (int y = 0; y < gridHeight; y++)
+            {
+                for (int x = 0; x < gridWidth; x++)
+                {
+                    int cell = x + y * gridWidth;
+                    _solid[cell] = IsObstacle(x, y);
+                    _steps[cell] = -1;
+                }
+            }
+            foreach (var other in stacks)
+            {
+                if (other == null || other.IsDead || other == stack || other == ignored) continue;
+                int span = other.isLarge ? 1 : 0;
+                for (int dx = 0; dx <= span; dx++)
+                {
+                    for (int dy = 0; dy <= span; dy++)
                     {
-                        if (x >= 0 && x < gridWidth && y >= 0 && y < gridHeight && !IsObstacle(x, y))
-                        {
-                            threatMap.Add(new Vector2Int(x, y));
-                        }
+                        int x = other.gridPosition.x + dx;
+                        int y = other.gridPosition.y + dy;
+                        if (x < gridWidth && y < gridHeight) _solid[x + y * gridWidth] = true;
                     }
                 }
             }
-            return threatMap;
+
+            int startX = stack.gridPosition.x;
+            int startY = stack.gridPosition.y;
+            _steps[startX + startY * gridWidth] = 0;
+
+            if (stack.isFlying)
+            {
+                for (int y = 0; y < gridHeight; y++)
+                {
+                    for (int x = 0; x < gridWidth; x++)
+                    {
+                        int distance = Mathf.Abs(x - startX) + Mathf.Abs(y - startY);
+                        if (distance > 0 && distance <= stack.speed && IsScanClear(x, y, stack.isLarge))
+                        {
+                            _steps[x + y * gridWidth] = distance;
+                        }
+                    }
+                }
+                return;
+            }
+
+            int head = 0;
+            int tail = 0;
+            _queue[tail++] = startX + startY * gridWidth;
+            while (head < tail)
+            {
+                int cell = _queue[head++];
+                int nextCost = _steps[cell] + 1;
+                if (nextCost > stack.speed) break;
+
+                for (int side = 0; side < 4; side++)
+                {
+                    int x = cell % gridWidth + (side == 0 ? -1 : side == 3 ? 1 : 0);
+                    int y = cell / gridWidth + (side == 1 ? -1 : side == 2 ? 1 : 0);
+                    if (!IsScanClear(x, y, stack.isLarge)) continue;
+                    int next = x + y * gridWidth;
+                    if (_steps[next] >= 0) continue;
+                    _steps[next] = nextCost;
+                    _queue[tail++] = next;
+                }
+            }
+        }
+
+        private bool IsScanClear(int x, int y, bool isLarge)
+        {
+            int span = isLarge ? 1 : 0;
+            if (x < 0 || y < 0 || x + span >= gridWidth || y + span >= gridHeight) return false;
+            int cell = x + y * gridWidth;
+            if (_solid[cell]) return false;
+            return !isLarge || !(_solid[cell + 1] || _solid[cell + gridWidth] || _solid[cell + gridWidth + 1]);
+        }
+
+        /// <summary>
+        /// Finds a tile from which the attacker can strike the target this turn, preferring the shortest walk.
+        /// </summary>
+        public bool TryFindMeleeTile(VirtualStackState attacker, VirtualStackState target, out Vector2Int tile)
+        {
+            ScanReach(attacker, null);
+            tile = attacker.gridPosition;
+            int bestCost = int.MaxValue;
+            for (int y = 0; y < gridHeight; y++)
+            {
+                for (int x = 0; x < gridWidth; x++)
+                {
+                    int cost = _steps[x + y * gridWidth];
+                    Vector2Int origin = new Vector2Int(x, y);
+                    if (cost < 0 || cost >= bestCost || !AreAdjacent(origin, attacker.isLarge, target.gridPosition, target.isLarge)) continue;
+                    bestCost = cost;
+                    tile = origin;
+                }
+            }
+            return bestCost < int.MaxValue;
+        }
+
+        /// <summary>
+        /// Expected damage the mover would face from every enemy's next turn, for each origin tile it could stand on.
+        /// Uses real movement (speed, obstacles, flying, 2x2 footprints) for melee, and range, ammo and blocking for
+        /// shooters.
+        /// </summary>
+        public float[,] CalculateThreatMap(VirtualStackState mover)
+        {
+            float[,] threat = new float[gridWidth, gridHeight];
+            int moverSpan = mover.isLarge ? 1 : 0;
+
+            foreach (var enemy in stacks)
+            {
+                if (enemy == null || enemy.IsDead || enemy.playerIndex == mover.playerIndex) continue;
+
+                float meleeDamage = CalculateMeleeDamage(enemy, mover);
+                bool canShoot = enemy.isRanged && enemy.currentAmmo > 0 && !IsShooterBlocked(enemy, mover);
+                float nearShot = canShoot ? CalculateShotDamage(enemy, mover, 0) : 0f;
+                float farShot = canShoot ? CalculateShotDamage(enemy, mover, FullDamageRange + 1) : 0f;
+
+                ScanReach(enemy, mover);
+                int reach = moverSpan + 1;
+                int enemyReach = (enemy.isLarge ? 1 : 0) + 1;
+
+                for (int y = 0; y < gridHeight; y++)
+                {
+                    for (int x = 0; x < gridWidth; x++)
+                    {
+                        Vector2Int origin = new Vector2Int(x, y);
+                        if (canShoot && !AreAdjacent(origin, mover.isLarge, enemy.gridPosition, enemy.isLarge))
+                        {
+                            threat[x, y] += GetRangedDistance(enemy.gridPosition, origin) <= FullDamageRange ? nearShot : farShot;
+                            continue;
+                        }
+
+                        // Any enemy landing tile whose footprint touches the mover's footprint
+                        bool isReached = false;
+                        for (int ey = Mathf.Max(0, y - enemyReach); ey <= Mathf.Min(gridHeight - 1, y + reach) && !isReached; ey++)
+                        {
+                            for (int ex = Mathf.Max(0, x - enemyReach); ex <= Mathf.Min(gridWidth - 1, x + reach); ex++)
+                            {
+                                if (_steps[ex + ey * gridWidth] < 0) continue;
+                                isReached = true;
+                                break;
+                            }
+                        }
+                        if (isReached) threat[x, y] += meleeDamage;
+                    }
+                }
+            }
+            return threat;
         }
 
         /// <summary>
@@ -670,13 +879,25 @@ namespace HommClone.AI
         }
 
         /// <summary>
-        /// Expected damage of a shot, including the 50% penalty beyond 6 tiles.
+        /// Expected damage of a shot from the attacker's current tile.
         /// </summary>
         public static int CalculateRangedDamage(VirtualStackState attacker, VirtualStackState target)
         {
+            return CalculateShotDamage(attacker, target, GetRangedDistance(attacker.gridPosition, target.gridPosition));
+        }
+
+        private static int GetRangedDistance(Vector2Int a, Vector2Int b)
+        {
+            return Mathf.Max(Mathf.Abs(a.x - b.x), Mathf.Abs(a.y - b.y));
+        }
+
+        /// <summary>
+        /// Expected damage of a shot at the given distance, including the 50% penalty beyond full-damage range.
+        /// </summary>
+        public static int CalculateShotDamage(VirtualStackState attacker, VirtualStackState target, int distance)
+        {
             int rawDamage = attacker.CalculateRawDamage();
-            int distance = Mathf.Max(Mathf.Abs(attacker.gridPosition.x - target.gridPosition.x), Mathf.Abs(attacker.gridPosition.y - target.gridPosition.y));
-            if (distance > 6 && !attacker.hasNoRangePenalty)
+            if (distance > FullDamageRange && !attacker.hasNoRangePenalty)
             {
                 rawDamage = Mathf.Max(1, rawDamage / 2);
             }

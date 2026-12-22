@@ -38,7 +38,8 @@ namespace HommClone.AI
         private bool _autoCombatForPlayer1 = false;
         private bool _aiActionCommitted = false;
         private int _aiTurnToken = 0;
-        private int _passiveTurns = 0; // Consecutive AI Defends with no AI attack in between
+        private int _passiveTurns = 0; // AI turns spent holding back since its last attack
+        private readonly HashSet<CreatureStack> _waitedStacks = new HashSet<CreatureStack>(); // Waited on their last AI turn, so they must act now
 
         public bool IsAutoCombatEnabled => _autoCombatForPlayer1;
 
@@ -203,12 +204,13 @@ namespace HommClone.AI
             }
         }
 
-        private void FinishAITurn(int turnToken)
+        private void FinishAITurn(int turnToken, bool waited = false)
         {
             ClearTurnExecutionState(turnToken);
             if (_turnManager != null)
             {
-                _turnManager.ExecuteAction();
+                if (waited) _turnManager.ExecuteAIWait();
+                else _turnManager.ExecuteAction();
             }
         }
 
@@ -351,10 +353,20 @@ namespace HommClone.AI
                     if (bestMinimaxAction != null)
                     {
                         _aiActionCommitted = true;
-                        if (bestMinimaxAction.actionType == MinimaxActionType.Defend) _passiveTurns++;
-                        else if (bestMinimaxAction.actionType != MinimaxActionType.MoveOnly) _passiveTurns = 0;
-                        yield return StartCoroutine(ExecuteMinimaxActionCoroutine(activeStack, bestMinimaxAction));
-                        FinishAITurn(turnToken);
+                        if (bestMinimaxAction.IsAttack) _passiveTurns = 0;
+                        else if (bestMinimaxAction.isHoldingBack) _passiveTurns++;
+
+                        bool isWaiting = bestMinimaxAction.actionType == MinimaxActionType.Wait;
+                        if (isWaiting)
+                        {
+                            _waitedStacks.Add(activeStack);
+                        }
+                        else
+                        {
+                            _waitedStacks.Remove(activeStack);
+                            yield return StartCoroutine(ExecuteMinimaxActionCoroutine(activeStack, bestMinimaxAction));
+                        }
+                        FinishAITurn(turnToken, isWaiting);
                         yield break;
                     }
                 }
@@ -639,7 +651,12 @@ namespace HommClone.AI
                 _gridManager = FindFirstObjectByType<GridManager>();
             }
 
-            VirtualBattleState vState = new VirtualBattleState();
+            // Same rule as TurnManager: morale rolls only happen outside PvP battles
+            var gameData = World.GameDataManager.Instance;
+            VirtualBattleState vState = new VirtualBattleState
+            {
+                usesMorale = gameData == null || !gameData.isPvPBattle
+            };
             if (_gridManager != null)
             {
                 vState.gridWidth = _gridManager.Width;
@@ -682,6 +699,11 @@ namespace HommClone.AI
                         minDamage = stack.MinDamage,
                         maxDamage = stack.MaxDamage,
                         luckDamageMultiplier = GetExpectedLuckMultiplier(stack.Luck),
+                        moraleBeforeAura = stack.MoraleBeforeAura,
+                        isUndead = stack.IsUndead,
+                        deathStarePenalty = stack.Data.GetDeathStareMoralePenalty(),
+                        isGoodMoraleTurn = stack.HasHadGoodMoraleExtraTurn,
+                        hasJustWaited = _waitedStacks.Contains(stack),
                         isRanged = stack.Data.IsRanged,
                         isFlying = stack.Data.IsFlying,
                         isLarge = stack.IsLarge,
