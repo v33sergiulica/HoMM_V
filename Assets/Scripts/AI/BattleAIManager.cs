@@ -6,6 +6,7 @@ using HommClone.Grid;
 using HommClone.Creatures;
 using HommClone.Turns;
 using HommClone.Interaction;
+using HommClone.Spells;
 
 namespace HommClone.AI
 {
@@ -264,13 +265,21 @@ namespace HommClone.AI
                 if (activeUnit is Heroes.Hero hero)
                 {
                     Debug.Log($"[AI Hero] Thinking for active Hero: {hero.Name} (Player {actingPlayerIndex})...");
-                    var targets = _turnManager.ActiveStacks.Where(s => s != null && s.PlayerIndex != actingPlayerIndex && !s.IsDead).ToList();
-                    _aiActionCommitted = true;
-                    if (targets.Count > 0)
+                    MinimaxAction heroAction = null;
+                    if (useMinimax)
                     {
-                        CreatureStack target = targets[Random.Range(0, targets.Count)];
-                        yield return StartCoroutine(hero.DirectAttackCoroutine(target, null));
+                        yield return StartCoroutine(SearchBestActionCoroutine(hero.GetInstanceID(), result => heroAction = result));
+
+                        // Auto-Combat may have been switched off while the search was running
+                        if (hero == null || !ReferenceEquals(_turnManager.ActiveUnit, hero) || !IsPlayerControlledByAI(hero.PlayerIndex))
+                        {
+                            AbortBeforeCommit(turnToken);
+                            yield break;
+                        }
                     }
+
+                    _aiActionCommitted = true;
+                    yield return StartCoroutine(ExecuteHeroActionCoroutine(hero, heroAction));
                     FinishAITurn(turnToken);
                     yield break;
                 }
@@ -305,43 +314,8 @@ namespace HommClone.AI
                 // --- MINIMAX SEARCH ENGINE INTEGRATION (ASYNC NON-BLOCKING THREAD) ---
                 if (useMinimax)
                 {
-                    VirtualBattleState initialState = BuildVirtualBattleState();
-                    MinimaxSettings settings = new MinimaxSettings
-                    {
-                        maxThinkingTimeSeconds = this.maxThinkingTimeSeconds,
-                        attackTieBreaker = this.attackTieBreaker,
-                        passiveTurns = _passiveTurns,
-                        weightKillShot = this.weightKillShot,
-                        weightBlockShooters = this.weightBlockShooters,
-                        allowKitingWhenAttackAvailable = this.allowKitingWhenAttackAvailable
-                    };
-
                     MinimaxAction bestMinimaxAction = null;
-                    bool isMinimaxCompleted = false;
-                    int activeStackId = activeStack.GetInstanceID();
-
-                    // Launch Minimax calculation asynchronously on background thread to keep UI & Camera 60 FPS responsive!
-                    System.Threading.Tasks.Task.Run(() =>
-                    {
-                        try
-                        {
-                            bestMinimaxAction = MinimaxSearchEngine.FindBestAction(initialState, activeStackId, settings);
-                        }
-                        catch (System.Exception ex)
-                        {
-                            Debug.LogError($"[AI Minimax Async Exception] {ex.Message}");
-                        }
-                        finally
-                        {
-                            isMinimaxCompleted = true;
-                        }
-                    });
-
-                    // Yield control to main Unity loop so player can pan camera, click UI & toggle Auto-Combat smoothly
-                    while (!isMinimaxCompleted)
-                    {
-                        yield return null;
-                    }
+                    yield return StartCoroutine(SearchBestActionCoroutine(activeStack.GetInstanceID(), result => bestMinimaxAction = result));
 
                     // If player toggled Auto-Combat OFF while Minimax was thinking on P1's turn, hand back manual control cleanly
                     if (activeStack == null || activeStack.IsDead || !ReferenceEquals(_turnManager.ActiveUnit, activeStack) || !IsPlayerControlledByAI(activeStack.PlayerIndex))
@@ -639,6 +613,33 @@ namespace HommClone.AI
             return score;
         }
 
+        /// <summary>
+        /// Runs the search on a background thread, so the UI and camera stay responsive.
+        /// Reports null if the search found nothing or failed.
+        /// </summary>
+        private IEnumerator SearchBestActionCoroutine(int activeId, System.Action<MinimaxAction> onResult)
+        {
+            VirtualBattleState initialState = BuildVirtualBattleState();
+            MinimaxSettings settings = new MinimaxSettings
+            {
+                maxThinkingTimeSeconds = this.maxThinkingTimeSeconds,
+                attackTieBreaker = this.attackTieBreaker,
+                passiveTurns = _passiveTurns,
+                weightKillShot = this.weightKillShot,
+                weightBlockShooters = this.weightBlockShooters,
+                allowKitingWhenAttackAvailable = this.allowKitingWhenAttackAvailable
+            };
+
+            var search = System.Threading.Tasks.Task.Run(() => MinimaxSearchEngine.FindBestAction(initialState, activeId, settings));
+            while (!search.IsCompleted)
+            {
+                yield return null;
+            }
+
+            if (search.IsFaulted) Debug.LogError($"[AI Minimax Async Exception] {search.Exception.GetBaseException()}");
+            onResult(search.IsFaulted ? null : search.Result);
+        }
+
         private int GetGridDistance(Vector2Int a, Vector2Int b)
         {
             return Mathf.Max(Mathf.Abs(a.x - b.x), Mathf.Abs(a.y - b.y));
@@ -715,11 +716,148 @@ namespace HommClone.AI
                         isImmuneToMindMagic = stack.IsImmuneToMindMagic,
                         hasFearAttack = hasFear,
                         fearTriggerChance = fearChance,
-                        aiValuePerUnit = stack.Data.AIValue
+                        aiValuePerUnit = stack.Data.AIValue,
+                        weeklyGrowth = stack.Data.WeeklyGrowth,
+                        spells = stack.IsSpellCaster ? BuildVirtualSpells(stack.Spells, stack.GetMasteryForSpell) : null,
+                        maxMana = stack.IsSpellCaster ? stack.MaxMana : 0,
+                        currentMana = stack.IsSpellCaster ? stack.CurrentMana : 0,
+                        initiativeBeforeEffects = stack.Initiative
+                    });
+                    AddActiveEffects(vState.stacks[vState.stacks.Count - 1], stack);
+                }
+            }
+
+            foreach (var participant in _turnManager.ActiveParticipants)
+            {
+                if (participant is Heroes.Hero hero && hero != null)
+                {
+                    vState.heroes.Add(new VirtualStackState
+                    {
+                        id = hero.GetInstanceID(),
+                        name = hero.Name,
+                        isHero = true,
+                        playerIndex = hero.PlayerIndex,
+                        count = 1,
+                        initialCount = 1,
+                        currentHealth = 1,
+                        maxHealth = 1,
+                        attack = hero.Attack,
+                        heroSpellPower = hero.SpellPower,
+                        initiative = hero.Initiative,
+                        initiativeBeforeEffects = hero.Initiative,
+                        atb = hero.ATB,
+                        spells = BuildVirtualSpells(hero.Spells, hero.ResolveMasteryForSpell),
+                        maxMana = hero.MaxMana,
+                        currentMana = hero.CurrentMana
                     });
                 }
             }
             return vState;
+        }
+
+        /// <summary>
+        /// Converts a spell list, keeping its order so that MinimaxAction.spellIndex also points into the real list.
+        /// </summary>
+        private static VirtualSpell[] BuildVirtualSpells(List<Spell> spells, System.Func<Spell, SpellMastery> getMastery)
+        {
+            VirtualSpell[] result = new VirtualSpell[spells.Count];
+            for (int i = 0; i < result.Length; i++)
+            {
+                Spell spell = spells[i];
+                result[i] = new VirtualSpell
+                {
+                    name = spell.SpellName,
+                    kind = spell.EffectKind,
+                    magnitude = spell.GetMagnitude(getMastery(spell)),
+                    manaCost = spell.ManaCost,
+                    isArea = spell.IsAreaOfEffect,
+                    radius = Mathf.Max(0, spell.AreaRadius),
+                    isMindMagic = spell.IsMindMagic
+                };
+            }
+            return result;
+        }
+
+        private static void AddActiveEffects(VirtualStackState vStack, CreatureStack stack)
+        {
+            foreach (var effect in stack.ActiveEffects)
+            {
+                vStack.initiativeBeforeEffects -= effect.initiativeChange;
+                if (effect.initiativeChange > 0f)
+                {
+                    vStack.hasteBonus += effect.initiativeChange;
+                    vStack.hasteTurns = Mathf.Max(1, effect.duration);
+                }
+                else if (effect.initiativeChange < 0f)
+                {
+                    vStack.slowPenalty -= effect.initiativeChange;
+                    vStack.slowTurns = Mathf.Max(1, effect.duration);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Plays the hero action picked by the search. Without a usable one, the hero strikes the stack
+        /// that loses the most value to it, so the turn always ends.
+        /// </summary>
+        private IEnumerator ExecuteHeroActionCoroutine(Heroes.Hero hero, MinimaxAction action)
+        {
+            if (action != null && action.actionType == MinimaxActionType.CastSpell &&
+                TryResolveCast(hero.Spells, hero.CurrentMana, action, out Spell spell, out CreatureStack spellTarget))
+            {
+                yield return StartCoroutine(spell.IsAreaOfEffect
+                    ? hero.CastSpellAtTileCoroutine(spell, action.targetTile, null)
+                    : hero.CastSpellCoroutine(spell, spellTarget, null));
+                yield break;
+            }
+
+            CreatureStack target = action != null && action.actionType == MinimaxActionType.HeroStrike ? FindLiveStack(action.targetStackId) : null;
+            if (target == null) target = ChooseHeroStrikeTarget(hero);
+            if (target != null)
+            {
+                yield return StartCoroutine(hero.DirectAttackCoroutine(target, null));
+            }
+        }
+
+        private CreatureStack ChooseHeroStrikeTarget(Heroes.Hero hero)
+        {
+            CreatureStack best = null;
+            float bestValue = float.NegativeInfinity;
+            foreach (var stack in _turnManager.ActiveStacks)
+            {
+                if (stack == null || stack.IsDead || stack.PlayerIndex == hero.PlayerIndex) continue;
+                int maxHealth = Mathf.Max(1, stack.Data.MaxHealth);
+                int health = (stack.Count - 1) * maxHealth + stack.CurrentHealth;
+                int damage = CreatureStack.CalculateRealDamage(10 * hero.Attack, hero.Attack, stack.Defense);
+                float value = (float)Mathf.Min(damage, health) / maxHealth * stack.Data.AIValue;
+                if (value > bestValue)
+                {
+                    bestValue = value;
+                    best = stack;
+                }
+            }
+            return best;
+        }
+
+        /// <summary>
+        /// Looks up the real spell and target of a cast, and checks that it can still be paid for and take effect.
+        /// </summary>
+        private bool TryResolveCast(List<Spell> spells, int currentMana, MinimaxAction action, out Spell spell, out CreatureStack target)
+        {
+            spell = action.spellIndex >= 0 && action.spellIndex < spells.Count ? spells[action.spellIndex] : null;
+            target = FindLiveStack(action.targetStackId);
+            if (spell == null || currentMana < spell.ManaCost) return false;
+            return spell.IsAreaOfEffect || spell.CanAffect(target);
+        }
+
+        private CreatureStack FindLiveStack(int instanceId)
+        {
+            if (instanceId == 0) return null;
+            foreach (var stack in _turnManager.ActiveStacks)
+            {
+                if (stack != null && !stack.IsDead && stack.GetInstanceID() == instanceId) return stack;
+            }
+            return null;
         }
 
         /// <summary>
@@ -738,17 +876,16 @@ namespace HommClone.AI
                 _gridManager = FindFirstObjectByType<GridManager>();
             }
 
-            CreatureStack targetStack = null;
-            if (action.targetStackId != 0)
+            CreatureStack targetStack = FindLiveStack(action.targetStackId);
+
+            if (action.actionType == MinimaxActionType.CastSpell &&
+                TryResolveCast(activeStack.Spells, activeStack.CurrentMana, action, out Spell spell, out CreatureStack spellTarget))
             {
-                foreach (var s in _turnManager.ActiveStacks)
-                {
-                    if (s != null && s.GetInstanceID() == action.targetStackId)
-                    {
-                        targetStack = s;
-                        break;
-                    }
-                }
+                activeStack.LastAction = CreatureStack.StackLastActionType.None;
+                yield return StartCoroutine(spell.IsAreaOfEffect
+                    ? activeStack.CastSpellAtTileCoroutine(spell, action.targetTile, null)
+                    : activeStack.CastSpellCoroutine(spell, spellTarget, null));
+                yield break;
             }
 
             if (action.actionType == MinimaxActionType.RangedAttack && targetStack != null && !targetStack.IsDead)

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text;
 using UnityEngine;
+using HommClone.Spells;
 
 namespace HommClone.AI
 {
@@ -10,20 +11,26 @@ namespace HommClone.AI
         MeleeAttack,
         MoveOnly,
         Defend,
-        Wait
+        Wait,
+        HeroStrike,
+        CastSpell
     }
 
     public class MinimaxAction
     {
         public MinimaxActionType actionType;
         public int activeStackId;
-        public int targetStackId;
-        public Vector2Int destinationTile;
+        public int targetStackId;         // 0 for an area spell, which has a target tile instead
+        public Vector2Int destinationTile; // Where the acting stack ends up
+        public int spellIndex;            // Index in the caster's spell list
+        public Vector2Int targetTile;     // Centre of an area spell
+        public bool isDamageSpell;
         public float score;
         public int searchDepthReached;
         public bool isHoldingBack; // Neither attacks nor closes in: Defend, Wait, or a move that passes up an attack
 
-        public bool IsAttack => actionType == MinimaxActionType.RangedAttack || actionType == MinimaxActionType.MeleeAttack;
+        public bool IsAttack => IsCreatureAttack || actionType == MinimaxActionType.HeroStrike || isDamageSpell;
+        internal bool IsCreatureAttack => actionType == MinimaxActionType.RangedAttack || actionType == MinimaxActionType.MeleeAttack;
 
         // Move ordering: higher class first, then higher value, then generation order
         internal int orderClass;
@@ -55,6 +62,9 @@ namespace HommClone.AI
             action.activeStackId = activeStackId;
             action.targetStackId = targetStackId;
             action.destinationTile = destination;
+            action.spellIndex = -1;
+            action.targetTile = destination;
+            action.isDamageSpell = false;
             action.score = 0f;
             action.searchDepthReached = 0;
             action.isHoldingBack = type == MinimaxActionType.Defend || type == MinimaxActionType.Wait;
@@ -75,15 +85,24 @@ namespace HommClone.AI
         }
 
         /// <summary>
+        /// Sorts the entries from `start` onwards and drops all but the first `limit` of them.
+        /// </summary>
+        public void KeepBest(int start, int limit)
+        {
+            SortForPruning(start);
+            Count = Mathf.Min(Count, start + limit);
+        }
+
+        /// <summary>
         /// Insertion sort: higher class, then higher value, then generation order. Short lists, no allocation.
         /// </summary>
-        public void SortForPruning()
+        public void SortForPruning(int start = 0)
         {
-            for (int i = 1; i < Count; i++)
+            for (int i = start + 1; i < Count; i++)
             {
                 MinimaxAction action = _items[i];
                 int j = i - 1;
-                while (j >= 0 && ComesBefore(action, _items[j]))
+                while (j >= start && ComesBefore(action, _items[j]))
                 {
                     _items[j + 1] = _items[j];
                     j--;
@@ -139,6 +158,12 @@ namespace HommClone.AI
 
         public int maxKillExtension = 0; // Extra plies searched past the horizon, for killing blows only (0 = off)
         public int maxMeleeTilesPerTarget = 3; // Best approach tiles searched per melee target
+        public int maxSpellTargets = 3;        // Best targets (or area spell tiles) searched per spell
+
+        // Worth of a full mana pool, as a share of the caster's own power (for a hero, of the army's). Keeps casts
+        // that gain nothing over a free action from being chosen.
+        public float manaReserveValue = 0.1f;
+        public float weightTempo = 0.25f;      // Power gained per share of extra turns from Haste (lost from Slow)
     }
 
     /// <summary>
@@ -162,6 +187,8 @@ namespace HommClone.AI
             public MinimaxSettings settings;
             public SearchNode[] nodes; // nodes[0] is the real position, nodes[n] the board after n simulated actions
             public readonly MeleeTile[] meleeTiles = new MeleeTile[32];
+            public Vector2Int[] blastCenters;
+            public float[] blastValues;
             public Stopwatch stopwatch;
             public long timeBudgetMs;
 
@@ -181,19 +208,26 @@ namespace HommClone.AI
                 settings = settings,
                 nodes = new SearchNode[settings.maxDepth + settings.maxKillExtension + 1],
                 stopwatch = Stopwatch.StartNew(),
-                timeBudgetMs = (long)(settings.maxThinkingTimeSeconds * 1000f)
+                timeBudgetMs = (long)(settings.maxThinkingTimeSeconds * 1000f),
+                blastCenters = new Vector2Int[Mathf.Max(1, settings.maxSpellTargets)],
+                blastValues = new float[Mathf.Max(1, settings.maxSpellTargets)]
             };
+            SetManaValues(initialState, settings);
             for (int i = 0; i < context.nodes.Length; i++)
             {
                 context.nodes[i] = new SearchNode { state = i == 0 ? initialState : initialState.Clone() };
             }
 
             ActionBuffer candidates = context.nodes[0].actions;
-            float[] threatMap = GenerateCandidateActions(context.nodes[0], activeStack, true, context)
-                ?? initialState.CalculateThreatMap(activeStack, initialState.GetActiveReach(activeStack));
+            float[] threatMap = GenerateCandidateActions(context.nodes[0], activeStack, true, context);
             if (candidates.Count == 0) return null;
 
-            CalculateRootBonuses(context, activeStack, candidates, threatMap);
+            // A hero stands off the board, so none of the positional preferences apply
+            if (!activeStack.isHero)
+            {
+                threatMap ??= initialState.CalculateThreatMap(activeStack, initialState.GetActiveReach(activeStack));
+                CalculateRootBonuses(context, activeStack, candidates, threatMap);
+            }
 
             MinimaxAction bestAction = candidates[0];
             int maxDepthReached = 0;
@@ -238,6 +272,26 @@ namespace HommClone.AI
             return bestAction;
         }
 
+        /// <summary>
+        /// Prices each caster's mana so that its whole pool is worth a fixed share of the power behind it.
+        /// </summary>
+        private static void SetManaValues(VirtualBattleState state, MinimaxSettings settings)
+        {
+            foreach (var s in state.stacks)
+            {
+                s.powerPerMana = s.maxMana > 0 ? settings.manaReserveValue * s.Power / s.maxMana : 0f;
+            }
+            foreach (var hero in state.heroes)
+            {
+                float armyPower = 0f;
+                foreach (var s in state.stacks)
+                {
+                    if (s.playerIndex == hero.playerIndex) armyPower += s.Power;
+                }
+                hero.powerPerMana = hero.maxMana > 0 ? settings.manaReserveValue * armyPower / hero.maxMana : 0f;
+            }
+        }
+
         private static void LogCandidates(VirtualBattleState state, VirtualStackState activeStack, ActionBuffer candidates, MinimaxAction bestAction, int depthReached, long elapsedMs)
         {
             StringBuilder debugMsg = new StringBuilder(4096);
@@ -255,7 +309,8 @@ namespace HommClone.AI
                 }
 
                 string isChosen = (cand == bestAction) ? " <color=yellow>* SELECTED *</color>" : "";
-                debugMsg.Append($"- <b>{cand.actionType}</b> | Target: {targetName} | Tile: {cand.destinationTile} | Score: <b>{cand.score:F1}</b>{isChosen}\n");
+                string actionName = cand.actionType == MinimaxActionType.CastSpell ? activeStack.spells[cand.spellIndex].name : cand.actionType.ToString();
+                debugMsg.Append($"- <b>{actionName}</b> | Target: {targetName} | Tile: {cand.targetTile} | Score: <b>{cand.score:F1}</b>{isChosen}\n");
             }
 
             UnityEngine.Debug.Log(debugMsg.ToString());
@@ -356,6 +411,7 @@ namespace HommClone.AI
             if (remaining <= 0 || context.IsOutOfTime || !state.HasLivingStacks(1) || !state.HasLivingStacks(2)) return best;
 
             VirtualStackState activeStack = state.AdvanceToNextTurn();
+            if (activeStack.isHero) return best;
             bool isMaximizing = activeStack.playerIndex == context.aiPlayerIndex;
             if (isMaximizing) alpha = Mathf.Max(alpha, best);
             else beta = Mathf.Min(beta, best);
@@ -465,7 +521,7 @@ namespace HommClone.AI
             float ownShare = active.Power / Mathf.Max(1f, enemyPower) * 100f;
 
             bool hasAttack = false;
-            for (int i = 0; i < candidates.Count; i++) hasAttack |= candidates[i].IsAttack;
+            for (int i = 0; i < candidates.Count; i++) hasAttack |= candidates[i].IsCreatureAttack;
 
             FindNearestEnemyWithDistanceMap(state, active, enemyPlayerIndex, out VirtualStackState moveTarget, out int[] moveDistMap);
             float impatience = settings.impatiencePerPassiveTurn * settings.passiveTurns;
@@ -483,6 +539,10 @@ namespace HommClone.AI
                         // Between equal trades, prefer the higher-offense target
                         float offense = Mathf.Min(1f, state.GetStackById(action.targetStackId).attack * 0.05f);
                         fraction = settings.attackTieBreaker * (1f + offense) - settings.sacrificePenalty * GetRetaliationDeathChance(action, context);
+                        break;
+
+                    case MinimaxActionType.CastSpell:
+                        if (action.isDamageSpell) fraction = settings.attackTieBreaker;
                         break;
 
                     case MinimaxActionType.MoveOnly:
@@ -564,13 +624,22 @@ namespace HommClone.AI
             {
                 active.Defend(VirtualBattleState.DefendDefenseBonus);
             }
+            else if (action.actionType == MinimaxActionType.HeroStrike)
+            {
+                VirtualStackState target = state.GetStackById(action.targetStackId);
+                target.TakeDamage(VirtualBattleState.CalculateHeroStrikeDamage(active, target));
+            }
+            else if (action.actionType == MinimaxActionType.CastSpell)
+            {
+                state.SimulateSpell(active, active.spells[action.spellIndex], state.GetStackById(action.targetStackId), action.targetTile);
+            }
 
             if (action.actionType == MinimaxActionType.Wait) state.EndWait(active);
             else state.EndAction(active);
         }
 
         /// <summary>
-        /// Fills the node's action list: Ranged, Melee, approach or retreat tiles, Defend and Wait.
+        /// Fills the node's action list: Ranged, Melee, approach or retreat tiles, spells, Defend and Wait.
         /// Returns the threat map if it was needed (delaying actions included and an attack available), otherwise null.
         /// </summary>
         private static float[] GenerateCandidateActions(SearchNode node, VirtualStackState activeStack, bool includeDelayingActions, SearchContext context)
@@ -578,6 +647,14 @@ namespace HommClone.AI
             VirtualBattleState state = node.state;
             ActionBuffer candidates = node.actions;
             candidates.Clear();
+
+            if (activeStack.isHero)
+            {
+                AddHeroStrikes(state, activeStack, candidates, context);
+                AddSpellCandidates(state, activeStack, includeDelayingActions, candidates, context);
+                candidates.SortForPruning();
+                return null;
+            }
 
             int enemyPlayerIndex = (activeStack.playerIndex == 1) ? 2 : 1;
             ReachMap reach = state.GetActiveReach(activeStack);
@@ -628,7 +705,10 @@ namespace HommClone.AI
                 AddRepositionCandidates(state, activeStack, enemyPlayerIndex, reach, threatMap, candidates);
             }
 
-            // 5. Hold Position Options
+            // 5. Spells
+            if (activeStack.currentMana > 0) AddSpellCandidates(state, activeStack, includeDelayingActions, candidates, context);
+
+            // 6. Hold Position Options
             candidates.Add(MinimaxActionType.Defend, activeStack.id, 0, activeStack.gridPosition);
             if (includeDelayingActions && !activeStack.hasJustWaited)
             {
@@ -637,6 +717,90 @@ namespace HommClone.AI
 
             candidates.SortForPruning();
             return threatMap;
+        }
+
+        private static void AddHeroStrikes(VirtualBattleState state, VirtualStackState hero, ActionBuffer candidates, SearchContext context)
+        {
+            foreach (var enemy in state.stacks)
+            {
+                if (enemy.IsDead || enemy.playerIndex == hero.playerIndex) continue;
+                MinimaxAction strike = candidates.Add(MinimaxActionType.HeroStrike, hero.id, enemy.id, hero.gridPosition);
+                SetAttackOrder(strike, VirtualBattleState.CalculateHeroStrikeDamage(hero, enemy), enemy, 3);
+            }
+            candidates.KeepBest(0, Mathf.Max(1, context.settings.maxSpellTargets));
+        }
+
+        /// <summary>
+        /// Adds the best few targets of every affordable spell. Only stacks the spell can affect are considered,
+        /// and damage a free attack would deal anyway is never bought with mana.
+        /// </summary>
+        private static void AddSpellCandidates(VirtualBattleState state, VirtualStackState caster, bool includeEffects, ActionBuffer candidates, SearchContext context)
+        {
+            if (caster.spells == null) return;
+
+            int limit = Mathf.Max(1, context.settings.maxSpellTargets);
+            bool canShoot = caster.isRanged && caster.currentAmmo > 0 && !state.IsShooterBlocked(caster);
+
+            for (int index = 0; index < caster.spells.Length; index++)
+            {
+                VirtualSpell spell = caster.spells[index];
+                if (spell.kind == SpellEffectKind.Unsupported || caster.currentMana < spell.manaCost) continue;
+
+                bool isDamage = spell.kind == SpellEffectKind.Damage;
+                if (spell.isArea)
+                {
+                    if (isDamage) AddBlastCandidates(state, caster, index, candidates, context);
+                    continue;
+                }
+                // Haste and Slow only pay off on later turns, so replies on the last ply skip them
+                if (!isDamage && !includeEffects) continue;
+
+                int start = candidates.Count;
+                int damage = isDamage ? VirtualBattleState.CalculateSpellDamage(caster, spell) : 0;
+                foreach (var target in state.stacks)
+                {
+                    bool isFriendly = target.playerIndex == caster.playerIndex;
+                    if (isFriendly != (spell.kind == SpellEffectKind.Haste) || !target.CanBeAffectedBySpell(spell)) continue;
+
+                    if (isDamage)
+                    {
+                        int freeDamage = caster.isHero ? VirtualBattleState.CalculateHeroStrikeDamage(caster, target)
+                            : canShoot ? VirtualBattleState.CalculateRangedDamage(caster, target) : 0;
+                        if (freeDamage >= Mathf.Min(damage, target.TotalHealth)) continue;
+                        SetAttackOrder(AddSpell(candidates, caster, index, target.id, true), damage, target, 3);
+                    }
+                    else
+                    {
+                        // Renewing an effect that still has turns left would mostly waste the cast
+                        if ((isFriendly ? target.hasteTurns : target.slowTurns) > 1) continue;
+                        MinimaxAction cast = AddSpell(candidates, caster, index, target.id, false);
+                        cast.orderClass = 2;
+                        cast.orderValue = target.Power * spell.magnitude;
+                    }
+                }
+                candidates.KeepBest(start, limit);
+            }
+        }
+
+        private static void AddBlastCandidates(VirtualBattleState state, VirtualStackState caster, int spellIndex, ActionBuffer candidates, SearchContext context)
+        {
+            int count = state.FindBestBlasts(caster, caster.spells[spellIndex], context.settings.weightKillShot * 0.01f,
+                context.blastCenters, context.blastValues, context.blastCenters.Length);
+            for (int i = 0; i < count; i++)
+            {
+                MinimaxAction cast = AddSpell(candidates, caster, spellIndex, 0, true);
+                cast.targetTile = context.blastCenters[i];
+                cast.orderClass = 3;
+                cast.orderValue = context.blastValues[i];
+            }
+        }
+
+        private static MinimaxAction AddSpell(ActionBuffer candidates, VirtualStackState caster, int spellIndex, int targetId, bool isDamageSpell)
+        {
+            MinimaxAction cast = candidates.Add(MinimaxActionType.CastSpell, caster.id, targetId, caster.gridPosition);
+            cast.spellIndex = spellIndex;
+            cast.isDamageSpell = isDamageSpell;
+            return cast;
         }
 
         /// <summary>

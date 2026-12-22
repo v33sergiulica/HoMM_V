@@ -1,10 +1,26 @@
 using System.Collections.Generic;
 using UnityEngine;
+using HommClone.Spells;
 
 namespace HommClone.AI
 {
     /// <summary>
-    /// Represents a lightweight virtual stack snapshot for AI simulation.
+    /// A spell as one caster casts it, with its mastery already applied. Never changes during a search.
+    /// </summary>
+    public sealed class VirtualSpell
+    {
+        public string name;
+        public SpellEffectKind kind;
+        public float magnitude; // Damage per point of Spell Power, or the share of initiative changed
+        public int manaCost;
+        public bool isArea;
+        public int radius;
+        public bool isMindMagic;
+    }
+
+    /// <summary>
+    /// Represents a lightweight virtual stack snapshot for AI simulation. Also stands for a sideline hero
+    /// (`isHero`), who takes turns but is never on the board and cannot be targeted.
     /// </summary>
     public class VirtualStackState
     {
@@ -44,7 +60,37 @@ namespace HommClone.AI
         public float fearTriggerChance;
         public int aiValuePerUnit;
 
+        // Casting. `spells` lists the caster's real spells in the same order.
+        public bool isHero;
+        public int heroSpellPower;
+        public int weeklyGrowth = 1; // A stack's Spell Power depends on how many weeks of growth it holds
+        public VirtualSpell[] spells;
+        public int maxMana;
+        public int currentMana;
+        public float powerPerMana;   // Worth of unspent mana in the evaluation
+
+        // Haste and Slow. Both can be active at once; recasting one replaces it.
+        public float initiativeBeforeEffects;
+        public float hasteBonus;
+        public int hasteTurns;
+        public float slowPenalty;
+        public int slowTurns;
+
         public bool IsDead => count <= 0;
+
+        /// <summary>
+        /// Mirrors CreatureStack.SpellPower and Hero.SpellPower.
+        /// </summary>
+        public int SpellPower
+        {
+            get
+            {
+                if (isHero) return heroSpellPower;
+                if (count <= 0) return 1;
+                float weeks = (float)count / Mathf.Max(1, weeklyGrowth);
+                return Mathf.Max(1, Mathf.RoundToInt(4f * Mathf.Sqrt(weeks) + weeks - 0.75f));
+            }
+        }
 
         public bool CanRetaliateAgainst(VirtualStackState attacker)
         {
@@ -53,9 +99,13 @@ namespace HommClone.AI
             return hasUnlimitedRetaliation || !hasRetaliatedThisRound;
         }
 
-        public bool CanBeAffectedBySpell()
+        /// <summary>
+        /// Mirrors Spell.CanAffect. Immunity to Magic blocks hostile, friendly and area spells alike.
+        /// </summary>
+        public bool CanBeAffectedBySpell(VirtualSpell spell)
         {
-            return !IsDead && !isImmuneToMagic;
+            if (IsDead || isImmuneToMagic) return false;
+            return !spell.isMindMagic || !isImmuneToMindMagic;
         }
 
         /// <summary>
@@ -66,13 +116,46 @@ namespace HommClone.AI
         public int TotalHealth => IsDead ? 0 : (count - 1) * maxHealth + currentHealth;
 
         /// <summary>
-        /// Mirrors CreatureStack.OnTurnStart: retaliation is restored and defend bonuses expire.
+        /// Mirrors CreatureStack.OnTurnStart: retaliation is restored, defend bonuses expire and effects tick down.
         /// </summary>
         public void BeginTurn()
         {
             hasRetaliatedThisRound = false;
             defense -= defendBonus;
             defendBonus = 0;
+            if (hasteTurns > 0 || slowTurns > 0) TickEffects();
+        }
+
+        private void TickEffects()
+        {
+            if (hasteTurns > 0 && --hasteTurns == 0) hasteBonus = 0f;
+            if (slowTurns > 0 && --slowTurns == 0) slowPenalty = 0f;
+            RefreshInitiative();
+        }
+
+        /// <summary>
+        /// Applies Haste or Slow. As in the real spells, the change is a share of the current initiative,
+        /// measured before an earlier cast of the same spell wears off.
+        /// </summary>
+        public void ApplyInitiativeSpell(VirtualSpell spell, int duration)
+        {
+            float change = SpellFormulas.GetInitiativeChange(initiative, spell.magnitude);
+            if (spell.kind == SpellEffectKind.Haste)
+            {
+                hasteBonus = change;
+                hasteTurns = Mathf.Max(1, duration);
+            }
+            else
+            {
+                slowPenalty = change;
+                slowTurns = Mathf.Max(1, duration);
+            }
+            RefreshInitiative();
+        }
+
+        private void RefreshInitiative()
+        {
+            initiative = Mathf.Max(1f, initiativeBeforeEffects + hasteBonus - slowPenalty);
         }
 
         public void Defend(int bonus)
@@ -83,7 +166,7 @@ namespace HommClone.AI
 
         public VirtualStackState Clone()
         {
-            return (VirtualStackState)MemberwiseClone(); // Value-type and string fields only
+            return (VirtualStackState)MemberwiseClone(); // Value types, plus strings and spells that never change
         }
 
         /// <summary>
@@ -103,6 +186,12 @@ namespace HommClone.AI
             hasRetaliatedThisRound = source.hasRetaliatedThisRound;
             isGoodMoraleTurn = source.isGoodMoraleTurn;
             hasJustWaited = source.hasJustWaited;
+            currentMana = source.currentMana;
+            initiative = source.initiative;
+            hasteBonus = source.hasteBonus;
+            hasteTurns = source.hasteTurns;
+            slowPenalty = source.slowPenalty;
+            slowTurns = source.slowTurns;
         }
 
         public int CalculateRawDamage()
@@ -197,6 +286,8 @@ namespace HommClone.AI
         public readonly ReachMap probeReach;   // Any other stack
         public readonly float[] threat;
         public readonly int[][] distanceMaps;  // Filled on demand; obstacles never change during a search
+        public readonly float[] blastValue;    // Net value of an area spell centred on each cell
+        public readonly ulong[] blastVictims;  // Which stacks it would hit, one bit per index in `stacks`
 
         public SearchScratch(VirtualBattleState state)
         {
@@ -212,6 +303,8 @@ namespace HommClone.AI
             probeReach = new ReachMap(cells);
             threat = new float[cells];
             distanceMaps = new int[cells * 8][];
+            blastValue = new float[cells];
+            blastVictims = new ulong[cells];
         }
     }
 
@@ -224,6 +317,7 @@ namespace HommClone.AI
         public const int FullDamageRange = 6; // Shots beyond this many tiles deal half damage
 
         public List<VirtualStackState> stacks = new List<VirtualStackState>();
+        public List<VirtualStackState> heroes = new List<VirtualStackState>(); // Sideline heroes taking part in the turn order
         public int gridWidth = 10;
         public int gridHeight = 12;
         public bool[,] obstacles;
@@ -246,6 +340,10 @@ namespace HommClone.AI
             {
                 clone.stacks.Add(s.Clone());
             }
+            foreach (var hero in this.heroes)
+            {
+                clone.heroes.Add(hero.Clone());
+            }
             return clone;
         }
 
@@ -257,6 +355,10 @@ namespace HommClone.AI
             for (int i = 0; i < stacks.Count; i++)
             {
                 stacks[i].CopyMutableFrom(source.stacks[i]);
+            }
+            for (int i = 0; i < heroes.Count; i++)
+            {
+                heroes[i].CopyMutableFrom(source.heroes[i]);
             }
         }
 
@@ -288,11 +390,18 @@ namespace HommClone.AI
             return true;
         }
 
+        /// <summary>
+        /// Finds a stack, or a hero, by id.
+        /// </summary>
         public VirtualStackState GetStackById(int id)
         {
             foreach (var s in stacks)
             {
                 if (s != null && s.id == id) return s;
+            }
+            foreach (var hero in heroes)
+            {
+                if (hero.id == id) return hero;
             }
             return null;
         }
@@ -312,7 +421,7 @@ namespace HommClone.AI
         /// </summary>
         public int GetMorale(VirtualStackState stack)
         {
-            if (!usesMorale || stack.isUndead) return 0;
+            if (!usesMorale || stack.isUndead || stack.isHero) return 0;
 
             int auraPenalty = 0;
             foreach (var other in stacks)
@@ -358,37 +467,20 @@ namespace HommClone.AI
         }
 
         /// <summary>
-        /// Advances the ATB timeline to the next acting stack and starts its turn, using the same
-        /// selection and tie-break rules as TurnManager.AdvanceTimeToNextTurn. Heroes are not simulated,
-        /// which does not affect the relative order of the stacks.
+        /// Advances the ATB timeline to the next acting stack or hero and starts its turn, using the same
+        /// selection and tie-break rules as TurnManager.AdvanceTimeToNextTurn.
         /// </summary>
         public VirtualStackState AdvanceToNextTurn()
         {
             float minTicks = float.MaxValue;
             VirtualStackState next = null;
 
-            foreach (var s in stacks)
-            {
-                if (s == null || s.IsDead) continue;
-                float ticksNeeded = Mathf.Max(0f, 100f + GetExpectedBadMoraleDelay(s) - s.atb) / s.initiative;
-
-                if (ticksNeeded < minTicks)
-                {
-                    minTicks = ticksNeeded;
-                    next = s;
-                }
-                else if (next != null && Mathf.Approximately(ticksNeeded, minTicks))
-                {
-                    if (s.initiative > next.initiative ||
-                        (s.initiative == next.initiative && s.playerIndex < next.playerIndex))
-                    {
-                        next = s;
-                    }
-                }
-            }
-
+            // Heroes are registered before the stacks in a real battle, so they win complete ties
+            foreach (var hero in heroes) ConsiderNextTurn(hero, ref next, ref minTicks);
+            foreach (var s in stacks) ConsiderNextTurn(s, ref next, ref minTicks);
             if (next == null) return null;
 
+            foreach (var hero in heroes) hero.atb += hero.initiative * minTicks;
             foreach (var s in stacks)
             {
                 if (s != null && !s.IsDead) s.atb += s.initiative * minTicks;
@@ -396,6 +488,26 @@ namespace HommClone.AI
             next.atb = 100f;
             next.BeginTurn();
             return next;
+        }
+
+        private void ConsiderNextTurn(VirtualStackState candidate, ref VirtualStackState next, ref float minTicks)
+        {
+            if (candidate == null || candidate.IsDead) return;
+            float ticksNeeded = Mathf.Max(0f, 100f + GetExpectedBadMoraleDelay(candidate) - candidate.atb) / candidate.initiative;
+
+            if (ticksNeeded < minTicks)
+            {
+                minTicks = ticksNeeded;
+                next = candidate;
+            }
+            else if (next != null && Mathf.Approximately(ticksNeeded, minTicks))
+            {
+                if (candidate.initiative > next.initiative ||
+                    (candidate.initiative == next.initiative && candidate.playerIndex < next.playerIndex))
+                {
+                    next = candidate;
+                }
+            }
         }
 
         /// <summary>
@@ -484,6 +596,9 @@ namespace HommClone.AI
 
             float killShotWeight = settings != null ? settings.weightKillShot : 25f; // % bonus of killed stack power
             float blockShootersWeight = settings != null ? settings.weightBlockShooters : 15f;
+            float tempoWeight = settings != null ? settings.weightTempo : 0f;
+            float aiMana = 0f;
+            float enemyMana = 0f;
 
             foreach (var s in stacks)
             {
@@ -505,6 +620,10 @@ namespace HommClone.AI
                 }
 
                 float power = s.Power;
+                if (s.hasteTurns > 0 || s.slowTurns > 0) power *= 1f + tempoWeight * GetTempoGain(s);
+                if (s.playerIndex == aiPlayerIndex) aiMana += s.currentMana * s.powerPerMana;
+                else enemyMana += s.currentMana * s.powerPerMana;
+
                 if (s.isRanged && s.currentAmmo > 0)
                 {
                     float pressure = EvaluateShooterPressure(s, blockShootersWeight * 0.01f);
@@ -537,12 +656,32 @@ namespace HommClone.AI
                 }
             }
 
-            // Own losses only matter while the battle is undecided; a win must stay the best outcome
-            if (enemyPower > 0f) enemyPower += lostAiPower;
+            // Own losses and unspent mana only matter while the battle is undecided; a win must stay the best outcome
+            if (enemyPower > 0f)
+            {
+                foreach (var hero in heroes)
+                {
+                    if (hero.playerIndex == aiPlayerIndex) aiMana += hero.currentMana * hero.powerPerMana;
+                    else enemyMana += hero.currentMana * hero.powerPerMana;
+                }
+                aiPower += aiMana;
+                enemyPower += lostAiPower + enemyMana;
+            }
 
             // 100-based Power Ratio Normalization (100 = equal power, 150 = 50% AI advantage, 75 = 25% AI disadvantage)
             float ratioScore = (aiPower / Mathf.Max(1f, enemyPower)) * 100f;
             return ratioScore;
+        }
+
+        /// <summary>
+        /// Share of extra (or lost) turns a stack gets from Haste and Slow, fading out over their last turns.
+        /// </summary>
+        private static float GetTempoGain(VirtualStackState stack)
+        {
+            const float fullValueTurns = 3f;
+            float change = stack.hasteBonus * Mathf.Min(1f, stack.hasteTurns / fullValueTurns) -
+                           stack.slowPenalty * Mathf.Min(1f, stack.slowTurns / fullValueTurns);
+            return change / Mathf.Max(1f, stack.initiativeBeforeEffects);
         }
 
         /// <summary>
@@ -902,6 +1041,120 @@ namespace HommClone.AI
 
             attacker.currentAmmo--;
             target.TakeDamage(CalculateRangedDamage(attacker, target));
+        }
+
+        /// <summary>
+        /// Mirrors Hero.DirectAttackCoroutine: 10 damage per point of Attack, any range, no retaliation.
+        /// </summary>
+        public static int CalculateHeroStrikeDamage(VirtualStackState hero, VirtualStackState target)
+        {
+            return hero.CalculateRealDamage(10 * hero.attack, target.defense);
+        }
+
+        /// <summary>
+        /// Damage of a spell to every stack it hits. Attack and Defense play no part.
+        /// </summary>
+        public static int CalculateSpellDamage(VirtualStackState caster, VirtualSpell spell)
+        {
+            // As in the real spells, only area damage treats a Spell Power of 0 as 1
+            int spellPower = spell.isArea ? Mathf.Max(1, caster.SpellPower) : caster.SpellPower;
+            return SpellFormulas.GetDamage(spellPower, spell.magnitude);
+        }
+
+        private static bool IsInBlast(VirtualStackState stack, Vector2Int center, int radius)
+        {
+            int span = stack.isLarge ? 1 : 0;
+            return stack.gridPosition.x <= center.x + radius && stack.gridPosition.x + span >= center.x - radius &&
+                   stack.gridPosition.y <= center.y + radius && stack.gridPosition.y + span >= center.y - radius;
+        }
+
+        /// <summary>
+        /// Spends the mana and applies the spell. Area spells hit every stack around `center`, friend or foe;
+        /// other spells affect only `target`.
+        /// </summary>
+        public void SimulateSpell(VirtualStackState caster, VirtualSpell spell, VirtualStackState target, Vector2Int center)
+        {
+            if (caster.IsDead || caster.currentMana < spell.manaCost) return;
+
+            int spellPower = caster.SpellPower; // Read first: the caster may be caught in its own blast
+            int damage = spell.kind == SpellEffectKind.Damage ? CalculateSpellDamage(caster, spell) : 0;
+
+            if (spell.isArea)
+            {
+                caster.currentMana -= spell.manaCost;
+                foreach (var stack in stacks)
+                {
+                    if (stack.CanBeAffectedBySpell(spell) && IsInBlast(stack, center, spell.radius)) stack.TakeDamage(damage);
+                }
+                return;
+            }
+
+            if (target == null || !target.CanBeAffectedBySpell(spell)) return;
+            caster.currentMana -= spell.manaCost;
+            if (spell.kind == SpellEffectKind.Damage) target.TakeDamage(damage);
+            else target.ApplyInitiativeSpell(spell, spellPower);
+        }
+
+        /// <summary>
+        /// Finds the best tiles to centre a damaging area spell on, by enemy power removed minus own power removed.
+        /// Only tiles with a positive net value count, and each one hits a different set of stacks.
+        /// Returns how many of `centers` were filled, best first.
+        /// </summary>
+        public int FindBestBlasts(VirtualStackState caster, VirtualSpell spell, float killBonus, Vector2Int[] centers, float[] values, int limit)
+        {
+            float[] blastValue = Scratch.blastValue;
+            ulong[] blastVictims = Scratch.blastVictims;
+            System.Array.Clear(blastValue, 0, blastValue.Length);
+            System.Array.Clear(blastVictims, 0, blastVictims.Length);
+            int damage = CalculateSpellDamage(caster, spell);
+
+            for (int i = 0; i < stacks.Count; i++)
+            {
+                VirtualStackState stack = stacks[i];
+                if (!stack.CanBeAffectedBySpell(spell)) continue;
+
+                float value = GetDamageValue(stack, damage, killBonus);
+                if (stack.playerIndex == caster.playerIndex) value = -value;
+                int reach = spell.radius + (stack.isLarge ? 1 : 0);
+                for (int y = Mathf.Max(0, stack.gridPosition.y - spell.radius); y <= Mathf.Min(gridHeight - 1, stack.gridPosition.y + reach); y++)
+                {
+                    for (int x = Mathf.Max(0, stack.gridPosition.x - spell.radius); x <= Mathf.Min(gridWidth - 1, stack.gridPosition.x + reach); x++)
+                    {
+                        blastValue[x + y * gridWidth] += value;
+                        blastVictims[x + y * gridWidth] |= 1UL << i;
+                    }
+                }
+            }
+
+            int count = 0;
+            while (count < limit)
+            {
+                int best = -1;
+                for (int cell = 0; cell < blastValue.Length; cell++)
+                {
+                    if (blastValue[cell] > 0f && (best < 0 || blastValue[cell] > blastValue[best])) best = cell;
+                }
+                if (best < 0) break;
+
+                centers[count] = ToPosition(best);
+                values[count++] = blastValue[best];
+                ulong victims = blastVictims[best];
+                for (int cell = 0; cell < blastValue.Length; cell++)
+                {
+                    if (blastVictims[cell] == victims) blastValue[cell] = 0f;
+                }
+            }
+            return count;
+        }
+
+        /// <summary>
+        /// Power a stack loses to the given damage, plus a bonus share of its starting power if it is wiped out.
+        /// </summary>
+        public static float GetDamageValue(VirtualStackState target, int damage, float killBonus)
+        {
+            int health = target.TotalHealth;
+            float value = (float)Mathf.Min(damage, health) / Mathf.Max(1, target.maxHealth) * target.aiValuePerUnit;
+            return damage >= health ? value + killBonus * target.initialCount * target.aiValuePerUnit : value;
         }
     }
 }
