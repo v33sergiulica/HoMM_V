@@ -202,6 +202,7 @@ namespace HommClone.Creatures
             count = initialCount;
             playerIndex = pIndex;
             gridPosition = position;
+            _startingCount = initialCount;
 
             if (creatureData != null)
             {
@@ -221,6 +222,11 @@ namespace HommClone.Creatures
             _hasDefendedBonus = false;
             _hasMoved = false;
             _hasRaidedMana = false;
+            _bonusHealth = 0;
+            _retaliationsSinceTurn = 0;
+            _returnPath = null;
+            // Agility starts the battle as if the stack had just walked as far as it can
+            _tilesWalked = CombatAbilities.Has(CombatAbility.Agility) ? Speed : 0;
             activeEffects.Clear();
 
             ApplyHeroModifiers();
@@ -989,12 +995,12 @@ namespace HommClone.Creatures
             return hero != null && hero.HasUnlockedPerk(perkId);
         }
 
-        public int CalculateRawDamage()
+        public int CalculateRawDamage(bool isMaximum = false)
         {
             if (creatureData == null || count <= 0) return 0;
 
             // Roll a single random value for the entire stack between MinDamage * count and MaxDamage * count
-            int raw = BattleRng.Shared.NextInt(MinDamage * count, (MaxDamage * count) + 1);
+            int raw = isMaximum ? MaxDamage * count : BattleRng.Shared.NextInt(MinDamage * count, (MaxDamage * count) + 1);
 
             int luckScore = Luck;
             if (luckScore > 0)
@@ -1109,8 +1115,54 @@ namespace HommClone.Creatures
 
         public CreatureTrait Traits => creatureData != null ? creatureData.Traits : CreatureTrait.None;
 
+        public CombatAbility CombatAbilities => creatureData != null ? creatureData.CombatAbilities : CombatAbility.None;
+
         private bool _hasMoved = false;
         private bool _hasRaidedMana = false;
+        private int _tilesWalked = 0;
+        private int _startingCount = 0;
+        private int _bonusHealth = 0;
+        private int _retaliationsSinceTurn = 0;
+        private List<Vector2Int> _returnPath;
+
+        /// <summary>
+        /// Tiles walked since this stack's last turn started.
+        /// </summary>
+        public int TilesWalked => _tilesWalked;
+
+        /// <summary>
+        /// Stack size at the start of the battle, which healing never exceeds.
+        /// </summary>
+        public int StartingCount => Mathf.Max(_startingCount, count);
+        public float StartingPower => (float)StartingCount * (creatureData != null ? creatureData.AIValue : 0);
+
+        /// <summary>
+        /// Temporary health from Bear Roar, lost before any real health.
+        /// </summary>
+        public int BonusHealth => _bonusHealth;
+        public int TotalHealth => count <= 0 || creatureData == null ? 0 : (count - 1) * creatureData.MaxHealth + currentHealth;
+        public int RetaliationsSinceTurn => _retaliationsSinceTurn;
+        public int CrippledSpeedLoss { get; private set; }
+
+        public const string AsleepEffect = "Asleep";
+        public const string PoisonEffect = "Poisoned";
+        public const string CrippledEffect = "Crippled";
+        public const string FireMarkEffect = "Mark of Fire";
+        public const string RageEffect = "Battle Rage";
+        public const string RoarEffect = "Bear Roar";
+
+        public bool IsAsleep => FindEffect(AsleepEffect) != null;
+        public float FireMark => FindEffect(FireMarkEffect) != null ? 1f : 0f;
+
+        public ActiveStatusEffect FindEffect(string effectName) => activeEffects.Find(e => e.effectName == effectName);
+
+        private void RemoveEffect(string effectName)
+        {
+            ActiveStatusEffect effect = FindEffect(effectName);
+            if (effect == null) return;
+            activeEffects.Remove(effect);
+            effect.onRemove?.Invoke(this);
+        }
 
         /// <summary>
         /// True once the stack has left its starting tile, by its own move or by fleeing. Ends Defensive Stance and Hold Ground.
@@ -1150,7 +1202,8 @@ namespace HommClone.Creatures
         private Combatant ToCombatant()
         {
             GetNeighbourTraits(out CreatureTrait allies, out CreatureTrait enemies);
-            return new Combatant(Traits, allies, enemies, creatureData != null && creatureData.IsRanged, AttackBeforeAuras, DefenseBeforeAuras, _hasMoved);
+            return new Combatant(Traits, CombatAbilities, allies, enemies, creatureData != null && creatureData.IsRanged,
+                AttackBeforeAuras, DefenseBeforeAuras, _hasMoved, _tilesWalked, count, creatureData != null ? creatureData.MaxHealth : 1);
         }
 
         /// <summary>
@@ -1215,12 +1268,8 @@ namespace HommClone.Creatures
                 if (IsDead) return;
                 if (other == null || other.IsDead || other.playerIndex == playerIndex || !other.Traits.Has(CreatureTrait.SearingAura) || !IsAdjacentTo(other)) continue;
 
-                int damage = CombatRules.GetSearingDamage(other.count, Traits, allies, enemies);
-                if (damage <= 0) continue;
-                int countBefore = count;
-                TakeDamage(damage);
-                UI.BattleUIManager.LogCombatEvent(
-                    $"{UI.BattleUIManager.FormatParticipantTag(Name, playerIndex)} is scorched by the <color=#FF7733>Searing Aura</color> of {UI.BattleUIManager.FormatParticipantTag(other.Name, other.playerIndex)}{FormatAttackOutcome(damage, countBefore - count)}.");
+                int damage = CombatRules.GetSearingDamage(other.count, Traits, allies, enemies, FireMark);
+                SufferEffectDamage(damage, $"is scorched by the <color=#FF7733>Searing Aura</color> of {UI.BattleUIManager.FormatParticipantTag(other.Name, other.playerIndex)}");
             }
         }
 
@@ -1237,12 +1286,17 @@ namespace HommClone.Creatures
         public bool IsUndead => creatureData != null && creatureData.IsUndead;
         public bool IsImmuneToMagic => creatureData != null && creatureData.IsImmuneToMagic;
         public bool IsImmuneToMindMagic => creatureData != null && creatureData.IsImmuneToMindMagic;
-        public bool HasUnlimitedRetaliation => creatureData != null && creatureData.HasUnlimitedRetaliation;
+        public bool HasUnlimitedRetaliation => (creatureData != null && creatureData.HasUnlimitedRetaliation) || IsRooted;
+        public bool IsRooted => _hasDefendedBonus && CombatAbilities.Has(CombatAbility.TakeRoots);
         public bool HasNoEnemyRetaliation => creatureData != null && creatureData.HasNoEnemyRetaliation;
 
-        public bool CanRetaliateAgainst(CreatureStack attacker)
+        /// <summary>
+        /// Whether the stack would strike back at an attacker that walks `tilesWalked` tiles before it strikes.
+        /// </summary>
+        public bool CanRetaliateAgainst(CreatureStack attacker, int tilesWalked)
         {
-            if (IsDead || attacker == null || attacker.IsDead) return false;
+            if (IsDead || attacker == null || attacker.IsDead || IsAsleep) return false;
+            if (CombatRules.PreventsRetaliation(attacker.CombatAbilities, tilesWalked)) return false;
             if (attacker.HasNoEnemyRetaliation) return false;
             return HasUnlimitedRetaliation || !hasRetaliatedThisRound;
         }
@@ -1332,6 +1386,7 @@ namespace HommClone.Creatures
         {
             if (!_hasDefendedBonus)
             {
+                amount = CombatRules.GetDefendBonus(amount, DefenseBeforeAuras, CombatAbilities, HasHeroSpecialPerk("stand_your_ground"));
                 _hasDefendedBonus = true;
                 _defendBonusAmount = amount;
                 AddDefenseBonus(amount);
@@ -1453,6 +1508,8 @@ namespace HommClone.Creatures
         {
             // Reset retaliation status
             ResetRetaliation();
+            _tilesWalked = 0;
+            _returnPath = null;
 
             // Clear defend and Leadership perk bonuses
             if (_hasDefendedBonus)
@@ -1488,6 +1545,7 @@ namespace HommClone.Creatures
             for (int i = activeEffects.Count - 1; i >= 0; i--)
             {
                 var effect = activeEffects[i];
+                if (effect.damagePerTurn > 0) continue; // Runs down in SufferPoison
                 effect.duration--;
                 Debug.Log($"[Status Effect] {effect.effectName} on {gameObject.name} ticked down. Remaining: {effect.duration} rounds.");
                 
@@ -1649,9 +1707,10 @@ namespace HommClone.Creatures
 
         /// <summary>
         /// Calculates the damage range and casualties of attacking a target stack, if the attack does not miss.
-        /// Auras count from `attackFrom`, the tile a melee attacker would strike from (its current one by default).
+        /// Double Attack and Double Shot count both strikes. Auras count from `attackFrom`, the tile a melee attacker
+        /// would strike from (its current one by default) after walking `tilesWalked` tiles (a straight walk by default).
         /// </summary>
-        public void GetDamageEstimation(CreatureStack target, bool isMelee, out int minDamage, out int maxDamage, out int minKills, out int maxKills, Vector2Int? attackFrom = null)
+        public void GetDamageEstimation(CreatureStack target, bool isMelee, out int minDamage, out int maxDamage, out int minKills, out int maxKills, Vector2Int? attackFrom = null, int? tilesWalked = null)
         {
             minDamage = 0;
             maxDamage = 0;
@@ -1667,16 +1726,17 @@ namespace HommClone.Creatures
             _hasMoved |= gridPosition != realPosition;
 
             // 2. Min and Max raw damage rolls based on stack count
-            int minRaw = MinDamage * count;
             int maxRaw = MaxDamage * count;
+            int minRaw = DealsMaximumDamageTo(target) ? maxRaw : MinDamage * count;
 
             // 3. Apply penalties, abilities, Attack and Defense
             if (isMelee)
             {
                 Combatant attacker = ToCombatant();
                 Combatant defender = target.ToCombatant();
-                minDamage = CombatRules.GetMeleeDamage(minRaw, attacker, defender);
-                maxDamage = CombatRules.GetMeleeDamage(maxRaw, attacker, defender);
+                int tiles = tilesWalked ?? Mathf.Abs(gridPosition.x - realPosition.x) + Mathf.Abs(gridPosition.y - realPosition.y);
+                minDamage = CombatRules.GetMeleeDamage(minRaw, attacker, defender, tiles);
+                maxDamage = CombatRules.GetMeleeDamage(maxRaw, attacker, defender, tiles);
             }
             else
             {
@@ -1685,6 +1745,11 @@ namespace HommClone.Creatures
             }
             gridPosition = realPosition;
             _hasMoved = hadMoved;
+            if (CombatAbilities.Has(isMelee ? CombatAbility.DoubleAttack : CombatAbility.DoubleShot))
+            {
+                minDamage *= 2;
+                maxDamage *= 2;
+            }
 
             // 4. Calculate casualties
             minKills = CalculateCasualties(target, minDamage);
@@ -1695,6 +1760,7 @@ namespace HommClone.Creatures
         {
             if (target == null || target.Data == null) return 0;
 
+            damageDealt = Mathf.Max(0, damageDealt - target._bonusHealth);
             int totalHealthBefore = (target.Count - 1) * target.Data.MaxHealth + target.CurrentHealth;
             if (damageDealt >= totalHealthBefore)
             {
@@ -1714,11 +1780,26 @@ namespace HommClone.Creatures
         }
 
         /// <summary>
-        /// Applies damage to the stack, killing individual creatures sequentially.
+        /// Applies damage to the stack, killing individual creatures sequentially. A hit wakes a sleeping stack.
         /// </summary>
-        public void TakeDamage(int damageDealt)
+        public void TakeDamage(int damageDealt, bool isHit = true)
         {
-            if (damageDealt <= 0 || creatureData == null) return;
+            if (damageDealt <= 0 || creatureData == null || count <= 0) return;
+
+            if (isHit) RemoveEffect(AsleepEffect);
+            if (_bonusHealth > 0)
+            {
+                int absorbed = Mathf.Min(_bonusHealth, damageDealt);
+                _bonusHealth -= absorbed;
+                damageDealt -= absorbed;
+                if (damageDealt == 0)
+                {
+                    NotifyUIDamage(absorbed, 0);
+                    TriggerHitFeedback();
+                    StartBattleRage();
+                    return;
+                }
+            }
 
             int initialCount = count;
 
@@ -1770,6 +1851,7 @@ namespace HommClone.Creatures
                 int casualties = initialCount - count;
                 NotifyUIDamage(damageDealt, casualties);
                 TriggerHitFeedback();
+                StartBattleRage();
             }
         }
 
@@ -1820,6 +1902,7 @@ namespace HommClone.Creatures
         {
             hasRetaliatedThisRound = false;
             hasHadVanguardRetaliationThisRound = false;
+            _retaliationsSinceTurn = 0;
             Debug.Log($"[CreatureStack] Retaliation reset for {gameObject.name}");
         }
 
@@ -1918,162 +2001,7 @@ namespace HommClone.Creatures
                     camController.StartCinematicStrike(transform.position, target.transform.position);
                 }
 
-                // 1. Face target
-                FaceTarget(target.transform.position);
-
-                // Wait a short moment (0.5s) for the camera to zoom in before applying damage
-                yield return new WaitForSeconds(0.5f);
-
-                // Re-check target and self in case they were destroyed during the camera wait
-                if (target == null || target.IsDead || this == null)
-                {
-                    if (camController != null && _useCinematicCameraForCurrentAttack) camController.StopCinematicStrike();
-                    _hasRolledCameraThisAction = false;
-                    EndAnimation();
-                    animEnded = true;
-                    onComplete?.Invoke();
-                    yield break;
-                }
-
-                // 2. Play Animator "Attack" clip with synced hit timing, or fall back to classic melee lunge
-                if (_animationDriver != null && _animationDriver.PlayAttack(0.35f))
-                {
-                    yield return new WaitForSeconds(_animationDriver.LastAttackHitDelay);
-                    if (target == null || target.IsDead || this == null)
-                    {
-                        if (camController != null && _useCinematicCameraForCurrentAttack) camController.StopCinematicStrike();
-                        _hasRolledCameraThisAction = false;
-                        EndAnimation();
-                        animEnded = true;
-                        onComplete?.Invoke();
-                        yield break;
-                    }
-                }
-                else if (isActiveAndEnabled)
-                {
-                    StartCoroutine(PlayVisualLungeCoroutine(0.28f, 0.24f));
-                }
-
-                if (HommClone.Audio.AudioManager.Instance != null)
-                {
-                    HommClone.Audio.AudioManager.Instance.PlayMeleeSound();
-                }
-
-                int rawDamage = CalculateRawDamage();
-                int finalDamage = target.DodgesAttack(Traits) ? 0 : CombatRules.GetMeleeDamage(rawDamage, ToCombatant(), target.ToCombatant());
-                Debug.Log($"[Melee Attack] {gameObject.name} (Player {playerIndex}) attacks {target.gameObject.name} (Player {target.PlayerIndex}). Raw: {rawDamage}, Final: {finalDamage}");
-                // Turn target toward attacker so Hit / Die animations face the incoming strike
-                target.FaceTarget(transform.position);
-                int targetCountBefore = target.Count;
-                target.TakeDamage(finalDamage);
-                int kills = Mathf.Max(0, targetCountBefore - target.Count);
-                UI.BattleUIManager.LogCombatEvent(
-                    $"{UI.BattleUIManager.FormatParticipantTag(Name, playerIndex)} strikes {UI.BattleUIManager.FormatParticipantTag(target.Name, target.PlayerIndex)}{FormatAttackOutcome(finalDamage, kills)}.");
-
-                // 3. Handle Fear Attack and Retaliation if target survives
-                if (target != null && !target.IsDead)
-                {
-                    bool targetPanicked = false;
-                    if (finalDamage > 0 && creatureData != null && creatureData.HasFearAttack && !target.IsImmuneToMindMagic)
-                    {
-                        float fearChance = creatureData.GetFearAttackTriggerChance();
-                        bool triggered = (fearChance >= 1.0f) || (BattleRng.Shared.NextFloat() < fearChance);
-                        if (triggered)
-                        {
-                            targetPanicked = true;
-                            target.SetATB(0f);
-
-                            Debug.Log($"[Fear Attack] {Name} strikes fear into {target.Name} (chance {fearChance:P0})! Retaliation cancelled, ATB reset to 0.");
-                            UI.BattleUIManager.LogCombatEvent(
-                                $"{UI.BattleUIManager.FormatParticipantTag(target.Name, target.PlayerIndex)} panics in fear!");
-
-                            var uiManager = FindFirstObjectByType<UI.BattleUIManager>();
-                            if (uiManager != null)
-                            {
-                                uiManager.SpawnDamageText(
-                                    target.transform.position + Vector3.up * 2.1f,
-                                    "Fear!\n<color=#c080ff><size=75%>ATB Reset</size></color>",
-                                    new Color(0.78f, 0.35f, 1.0f));
-                            }
-
-                            List<Vector2Int> fleePath = FindFearFleePath(target, this);
-                            if (fleePath != null && fleePath.Count > 1)
-                            {
-                                yield return new WaitForSeconds(0.25f);
-                                if (target != null && !target.IsDead)
-                                {
-                                    yield return StartCoroutine(target.MoveAlongPathCoroutine(fleePath, null, attackTarget: null));
-                                }
-                            }
-                            else
-                            {
-                                yield return new WaitForSeconds(0.9f);
-                            }
-                        }
-                    }
-
-                    if (!targetPanicked && target != null && !target.IsDead)
-                    {
-                        if (target.CanRetaliateAgainst(this))
-                        {
-                            // Delay between attack and retaliation (e.g. 1.5 seconds)
-                            yield return new WaitForSeconds(1.5f);
-
-                            // Re-check target and self in case they were destroyed during the wait delay
-                            if (target == null || target.IsDead || this == null)
-                            {
-                                if (camController != null && _useCinematicCameraForCurrentAttack) camController.StopCinematicStrike();
-                                _hasRolledCameraThisAction = false;
-                                EndAnimation();
-                                animEnded = true;
-                                onComplete?.Invoke();
-                                yield break;
-                            }
-
-                            // Target faces attacker
-                            target.FaceTarget(transform.position);
-
-                            // Execute retaliation
-                            target.Retaliate(this);
-
-                            if (this == null)
-                            {
-                                if (camController != null && _useCinematicCameraForCurrentAttack) camController.StopCinematicStrike();
-                                _hasRolledCameraThisAction = false;
-                                EndAnimation();
-                                animEnded = true;
-                                onComplete?.Invoke();
-                                yield break;
-                            }
-
-                            // Wait another short moment to let numbers float up before ending turn
-                            yield return new WaitForSeconds(1.3f);
-
-                            if (this == null)
-                            {
-                                if (camController != null && _useCinematicCameraForCurrentAttack) camController.StopCinematicStrike();
-                                _hasRolledCameraThisAction = false;
-                                EndAnimation();
-                                animEnded = true;
-                                onComplete?.Invoke();
-                                yield break;
-                            }
-                        }
-                        else
-                        {
-                            string reason = HasNoEnemyRetaliation
-                                ? "attacker prevents enemy retaliation"
-                                : "already retaliated this round";
-                            Debug.Log($"[Melee Attack] {target.gameObject.name} cannot retaliate ({reason}).");
-                            yield return new WaitForSeconds(1.2f);
-                        }
-                    }
-                }
-                else
-                {
-                    // Wait briefly for death visuals to float up
-                    yield return new WaitForSeconds(1.2f);
-                }
+                yield return FightInMeleeCoroutine(target);
 
                 // Restore default facing directions for both if they still exist
                 if (this != null)
@@ -2092,6 +2020,11 @@ namespace HommClone.Creatures
                     yield return new WaitForSeconds(0.8f);
                 }
 
+                if (CanReturnToOrigin())
+                {
+                    yield return MoveAlongPathCoroutine(_returnPath, null);
+                }
+
                 _hasRolledCameraThisAction = false;
                 EndAnimation();
                 animEnded = true;
@@ -2104,8 +2037,506 @@ namespace HommClone.Creatures
         }
 
         /// <summary>
-        /// Performs a ranged shot against a target stack.
-        /// Consumes ammo, deals full damage, and triggers no retaliation.
+        /// Exchanges the blows of a melee attack: strike, Cleave, Fear, retaliation and the second strike.
+        /// </summary>
+        private System.Collections.IEnumerator FightInMeleeCoroutine(CreatureStack target)
+        {
+            FaceTarget(target.transform.position);
+
+            // Wait a short moment for the camera to zoom in before applying damage
+            yield return new WaitForSeconds(0.5f);
+            if (target == null || target.IsDead) yield break;
+
+            int tilesWalked = _tilesWalked;
+            bool canRetaliate = target.CanRetaliateAgainst(this, tilesWalked);
+
+            yield return PlaySwingCoroutine();
+            if (target == null || target.IsDead) yield break;
+
+            if (RoarAtEnemies(target)) canRetaliate = false;
+            if (StrikeInMelee(target, tilesWalked, out int kills)) canRetaliate = false;
+
+            if (kills > 0 && !IsDead && !target.IsDead && CombatAbilities.Has(CombatAbility.Cleave))
+            {
+                yield return new WaitForSeconds(0.9f);
+                yield return PlaySwingCoroutine();
+                StrikeInMelee(target, tilesWalked, out _);
+            }
+
+            if (kills >= 0 && TriggersFear(target))
+            {
+                canRetaliate = false;
+                List<Vector2Int> fleePath = FindFearFleePath(target, this);
+                if (fleePath != null && fleePath.Count > 1)
+                {
+                    yield return new WaitForSeconds(0.25f);
+                    yield return target.MoveAlongPathCoroutine(fleePath, null);
+                }
+            }
+
+            if (canRetaliate && !IsDead && target.CanRetaliateAgainst(this, tilesWalked) && IsAdjacentTo(target))
+            {
+                yield return new WaitForSeconds(1.5f);
+                target.Retaliate(this);
+                yield return new WaitForSeconds(1.3f);
+            }
+            else
+            {
+                yield return new WaitForSeconds(1.2f);
+            }
+
+            if (StrikesAgain(target))
+            {
+                FaceTarget(target.transform.position);
+                yield return PlaySwingCoroutine();
+                StrikeInMelee(target, tilesWalked, out _);
+                yield return new WaitForSeconds(1.2f);
+            }
+        }
+
+        /// <summary>
+        /// Plays the attack animation up to the moment the blow lands.
+        /// </summary>
+        private System.Collections.IEnumerator PlaySwingCoroutine()
+        {
+            if (_animationDriver != null && _animationDriver.PlayAttack(0.35f))
+            {
+                yield return new WaitForSeconds(_animationDriver.LastAttackHitDelay);
+            }
+            else if (isActiveAndEnabled)
+            {
+                StartCoroutine(PlayVisualLungeCoroutine(0.28f, 0.24f));
+            }
+
+            if (HommClone.Audio.AudioManager.Instance != null)
+            {
+                HommClone.Audio.AudioManager.Instance.PlayMeleeSound();
+            }
+        }
+
+        /// <summary>
+        /// Lands one blow of this stack's own melee attack. `kills` is -1 when it misses.
+        /// Returns true if the target is stunned and cannot strike back.
+        /// </summary>
+        private bool StrikeInMelee(CreatureStack target, int tilesWalked, out int kills)
+        {
+            float chance = GetTriggerChance(target);
+            int rawDamage = CalculateRawDamage(DealsMaximumDamageTo(target));
+            int damage = target.DodgesAttack(Traits) ? 0 : CombatRules.GetMeleeDamage(rawDamage, ToCombatant(), target.ToCombatant(), tilesWalked);
+            if (damage > 0 && CombatAbilities.Has(CombatAbility.DeadlyStrike) && Triggers(CombatRules.DeadlyStrikeChance))
+            {
+                damage = CombatRules.GetDeadlyStrikeDamage(damage, target.count, target.creatureData.MaxHealth);
+                ShowEffect("Deadly Strike!", UI.MedievalUITheme.HexCrimson, "lands a", "Deadly Strike");
+            }
+
+            int dealt = Hit(target, damage, "strikes", out kills);
+            if (dealt == 0) return false;
+
+            ApplyLastingEffects(target, dealt, chance);
+            DrainMana(target);
+            bool isStunned = ApplyMeleeControl(target, chance, tilesWalked);
+            SufferFireShield(target, dealt);
+            return isStunned;
+        }
+
+        /// <summary>
+        /// Deals the damage of one blow and logs it. Returns the health the target really lost, 0 for a miss.
+        /// </summary>
+        private int Hit(CreatureStack target, int damage, string verb, out int kills)
+        {
+            // Turn target toward attacker so Hit / Die animations face the incoming strike
+            target.FaceTarget(transform.position);
+            int countBefore = target.count;
+            int healthBefore = target.TotalHealth + target._bonusHealth;
+            target.TakeDamage(damage);
+            kills = damage > 0 ? countBefore - target.count : -1;
+            UI.BattleUIManager.LogCombatEvent(
+                $"{UI.BattleUIManager.FormatParticipantTag(Name, playerIndex)} {verb} {UI.BattleUIManager.FormatParticipantTag(target.Name, target.PlayerIndex)}{FormatAttackOutcome(damage, kills)}.");
+            return healthBefore - target.TotalHealth - target._bonusHealth;
+        }
+
+        /// <summary>
+        /// Rolls Fear Attack after a strike that did not miss. A panicking target loses its ATB and flees.
+        /// </summary>
+        private bool TriggersFear(CreatureStack target)
+        {
+            if (target.IsDead || creatureData == null || !creatureData.HasFearAttack || target.IsImmuneToMindMagic) return false;
+            if (!Triggers(creatureData.GetFearAttackTriggerChance())) return false;
+
+            target.SetATB(0f);
+            target.ShowEffect("Fear!\n<size=75%>ATB Reset</size>", "#c080ff", "panics in", "fear");
+            return true;
+        }
+
+        /// <summary>
+        /// Whether Double Attack or a lucky Assault grants another strike once the target has retaliated.
+        /// </summary>
+        private bool StrikesAgain(CreatureStack target)
+        {
+            if (IsDead || target.IsDead || !IsAdjacentTo(target)) return false;
+            if (CombatAbilities.Has(CombatAbility.DoubleAttack)) return true;
+            return CombatAbilities.Has(CombatAbility.Assault) && Triggers(GetTriggerChance(target));
+        }
+
+        private bool CanReturnToOrigin()
+        {
+            return !IsDead && _returnPath != null && CombatAbilities.Has(CombatAbility.StrikeAndReturn) && IsFree(_returnPath[_returnPath.Count - 1]);
+        }
+
+        private bool IsFree(Vector2Int position)
+        {
+            var gridManager = FindFirstObjectByType<GridManager>();
+            if (gridManager == null) return false;
+            if (IsLarge) return gridManager.IsAreaClearForLarge(position, this);
+            Tile tile = gridManager.GetTileAt(position);
+            CreatureStack occupant = gridManager.GetCreatureAt(position);
+            return tile != null && !tile.IsObstacle && (occupant == null || occupant == this);
+        }
+
+        /// <summary>
+        /// What to expect of an attack beyond its damage, one line per ability, for the attack tooltips.
+        /// </summary>
+        public string DescribeAttackEffects(CreatureStack target, bool isMelee, int tilesWalked)
+        {
+            CombatAbility abilities = CombatAbilities;
+            float chance = GetTriggerChance(target);
+            var notes = new System.Text.StringBuilder();
+            if (CombatRules.CanMiss(Traits, target.Traits)) notes.Append($"\nChance to miss: {CombatRules.IncorporealMissChance:P0}");
+            if (abilities.Has(CombatAbility.CripplingWound)) notes.Append($"\nCrippling Wound: {chance:P0}");
+            if (abilities.Has(CombatAbility.MarkOfFire)) notes.Append($"\nMark of Fire: {chance:P0}");
+
+            if (!isMelee)
+            {
+                if (abilities.Has(CombatAbility.DoubleShot)) notes.Append("\nShoots twice");
+                if (abilities.Has(CombatAbility.WardingArrows)) notes.Append($"\nWarding Arrows: {chance:P0}");
+                if (abilities.Has(CombatAbility.ForceArrow)) notes.Append($"\nForce Arrow: {chance:P0}");
+                return notes.ToString();
+            }
+
+            if (abilities.Has(CombatAbility.DoubleAttack)) notes.Append("\nStrikes twice");
+            if (abilities.Has(CombatAbility.Cleave)) notes.Append("\nStrikes again after a kill");
+            if (abilities.Has(CombatAbility.Assault)) notes.Append($"\nSecond strike: {chance:P0}");
+            if (abilities.Has(CombatAbility.DeadlyStrike)) notes.Append($"\nDeadly Strike: {CombatRules.DeadlyStrikeChance:P0}");
+            if (abilities.Has(CombatAbility.Bash) && !CombatRules.IsImmuneToHitEffect(CombatAbility.Bash, target.Traits)) notes.Append($"\nBash: {chance:P0}");
+            if (abilities.Has(CombatAbility.PawStrike)) notes.Append($"\nPaw Strike: {CombatRules.GetPawStrikeChance(chance, tilesWalked):P0}");
+            if (abilities.Has(CombatAbility.BearRoar)) notes.Append($"\nBear Roar: {CombatRules.GetRoarChance(chance, target.IsLarge):P0}");
+            if (abilities.Has(CombatAbility.Torpor) && !CombatRules.IsImmuneToHitEffect(CombatAbility.Torpor, target.Traits)) notes.Append($"\nTorpor: {chance:P0}");
+            if (target.CombatAbilities.Has(CombatAbility.FireShield | CombatAbility.MagmaShield) &&
+                !CombatRules.IsImmuneToSpell(Traits, SpellEffectKind.Damage, SpellElement.Fire))
+            {
+                notes.Append("\nBurned by its Fire Shield");
+            }
+            return notes.ToString();
+        }
+
+        // --- On-hit abilities ---
+
+        /// <summary>
+        /// Chance of this stack's on-hit abilities to trigger against the target.
+        /// </summary>
+        public float GetTriggerChance(CreatureStack target) => CombatRules.GetTriggerChance(TotalHealth, target.TotalHealth);
+
+        private static bool Triggers(float chance) => chance >= 1f || BattleRng.Shared.NextFloat() < chance;
+
+        private bool RollsEffect(CombatAbility ability, CreatureStack target, float chance)
+        {
+            return CombatAbilities.Has(ability) && !CombatRules.IsImmuneToHitEffect(ability, target.Traits) && Triggers(chance);
+        }
+
+        /// <summary>
+        /// Vampires deal their maximum damage to sleeping stacks.
+        /// </summary>
+        private bool DealsMaximumDamageTo(CreatureStack target) => target.IsAsleep && CombatAbilities.Has(CombatAbility.LifeDrain);
+
+        /// <summary>
+        /// Shows an effect on this stack as floating text and in the combat log.
+        /// </summary>
+        private void ShowEffect(string floatingText, string hexColor, string logText, string logHighlight)
+        {
+            var uiManager = FindFirstObjectByType<UI.BattleUIManager>();
+            if (uiManager != null)
+            {
+                uiManager.SpawnDamageText(transform.position + Vector3.up * 2.2f, $"<color={hexColor}>{floatingText}</color>", Color.white);
+            }
+            UI.BattleUIManager.LogCombatEvent($"{UI.BattleUIManager.FormatParticipantTag(Name, playerIndex)} {logText} <color={hexColor}>{logHighlight}</color>.");
+        }
+
+        /// <summary>
+        /// Effects of every hit, whether from an attack, a shot or a retaliation.
+        /// </summary>
+        private void ApplyLastingEffects(CreatureStack target, int dealt, float chance)
+        {
+            CombatAbility abilities = CombatAbilities;
+            if (abilities.Has(CombatAbility.LifeDrain)) Heal(Mathf.RoundToInt(dealt * CombatRules.LifeDrainShare));
+            if (target.IsDead) return;
+
+            if (abilities.Has(CombatAbility.WeakeningStrike))
+            {
+                target.AddAttackBonus(-CombatRules.GetWeakening(target.AttackBeforeAuras));
+                if (!target.Traits.Has(CreatureTrait.Armoured))
+                {
+                    target.AddDefenseBonus(-CombatRules.GetWeakening(target.DefenseBeforeAuras - target.ExpiringDefenseBonus));
+                }
+                target.ShowEffect("Weakened!", "#c0a060", "is", "weakened");
+            }
+            if (abilities.Has(CombatAbility.Poison | CombatAbility.StrongPoison) && !CombatRules.IsImmuneToHitEffect(CombatAbility.Poison, target.Traits))
+            {
+                target.TakePoison(CombatRules.GetPoisonDamage(abilities, count, out int turns), turns);
+            }
+            if (RollsEffect(CombatAbility.CripplingWound, target, chance)) target.SufferCripplingWound();
+            if (RollsEffect(CombatAbility.MarkOfFire, target, chance))
+            {
+                target.AddStatusEffect(new ActiveStatusEffect { effectName = FireMarkEffect, duration = CombatRules.EffectTurns });
+                target.ShowEffect("Mark of Fire!", "#ff7733", "bears a", "Mark of Fire");
+            }
+        }
+
+        /// <summary>
+        /// Bash, Paw Strike and Torpor. Returns true if the target is stunned and cannot strike back.
+        /// </summary>
+        private bool ApplyMeleeControl(CreatureStack target, float chance, int tilesWalked)
+        {
+            if (target.IsDead) return false;
+            bool isStunned = false;
+            if (RollsEffect(CombatAbility.Bash, target, chance))
+            {
+                isStunned = true;
+                target.SetATB(0f);
+                target.ShowEffect("Bashed!", "#ffcc66", "is", "stunned");
+            }
+            if (RollsEffect(CombatAbility.PawStrike, target, CombatRules.GetPawStrikeChance(chance, tilesWalked)))
+            {
+                target.SetATB(0f);
+                target.PushAwayFrom(this);
+                target.ShowEffect("Paw Strike!", "#ffcc66", "is thrown back by a", "Paw Strike");
+            }
+            if (RollsEffect(CombatAbility.Torpor, target, chance))
+            {
+                target.AddStatusEffect(new ActiveStatusEffect { effectName = AsleepEffect, duration = CombatRules.EffectTurns });
+                target.ShowEffect("Asleep!", "#9999ff", "falls", "asleep");
+            }
+            return isStunned;
+        }
+
+        /// <summary>
+        /// Warding Arrows and Force Arrow. Returns true if the target is stunned and cannot shoot back.
+        /// </summary>
+        private bool ApplyShotControl(CreatureStack target, float chance)
+        {
+            if (target.IsDead) return false;
+            if (RollsEffect(CombatAbility.WardingArrows, target, chance))
+            {
+                target.SetATB(Mathf.Max(0f, target.ATB - CombatRules.WardingAtbLoss));
+                target.ShowEffect("Delayed!", "#ffcc66", "is delayed by", "Warding Arrows");
+            }
+            if (!RollsEffect(CombatAbility.ForceArrow, target, chance)) return false;
+            target.SetATB(0f);
+            target.PushAwayFrom(this);
+            target.ShowEffect("Stunned!", "#ffcc66", "is stunned by a", "Force Arrow");
+            return true;
+        }
+
+        /// <summary>
+        /// Bear Roar: every enemy in front may lose its ATB. If any does, nobody strikes back and the bear is emboldened.
+        /// </summary>
+        private bool RoarAtEnemies(CreatureStack target)
+        {
+            if (!CombatAbilities.Has(CombatAbility.BearRoar)) return false;
+
+            bool hasFrightened = false;
+            foreach (CreatureStack other in _allBattleStacks)
+            {
+                if (other == null || other.IsDead || other.playerIndex == playerIndex) continue;
+                if (!CombatRules.IsInFront(gridPosition, IsLarge, target.gridPosition, target.IsLarge, other.gridPosition, other.IsLarge)) continue;
+                if (!Triggers(CombatRules.GetRoarChance(GetTriggerChance(other), other.IsLarge))) continue;
+                hasFrightened = true;
+                other.SetATB(0f);
+                other.ShowEffect("Frightened!", "#c080ff", "is frightened by the", "Bear Roar");
+            }
+            if (!hasFrightened) return false;
+
+            AddStatusEffect(new ActiveStatusEffect
+            {
+                effectName = RoarEffect,
+                duration = CombatRules.EffectTurns,
+                onRemove = stack =>
+                {
+                    stack.AddMoraleModifier(-1);
+                    stack._bonusHealth = 0;
+                }
+            });
+            AddMoraleModifier(1);
+            _bonusHealth = Mathf.RoundToInt(TotalHealth * CombatRules.RoarHealthBonus);
+            return true;
+        }
+
+        private void DrainMana(CreatureStack target)
+        {
+            if (!CombatAbilities.Has(CombatAbility.ManaDrain)) return;
+            int drained = Mathf.Min(count, target.currentMana);
+            if (drained <= 0) return;
+            target.ConsumeMana(drained);
+            UI.BattleUIManager.LogCombatEvent(
+                $"{UI.BattleUIManager.FormatParticipantTag(Name, playerIndex)} drains <b>{drained}</b> mana from {UI.BattleUIManager.FormatParticipantTag(target.Name, target.PlayerIndex)}.");
+            Heal(drained * CombatRules.HealthPerDrainedMana);
+        }
+
+        /// <summary>
+        /// Burns this stack for striking a Fire Shield or Magma Shield in melee.
+        /// </summary>
+        private void SufferFireShield(CreatureStack target, int dealt)
+        {
+            if (!target.CombatAbilities.Has(CombatAbility.FireShield | CombatAbility.MagmaShield)) return;
+            GetNeighbourTraits(out CreatureTrait allies, out CreatureTrait enemies);
+            int damage = CombatRules.GetFireShieldDamage(dealt, target.CombatAbilities, Traits, allies, enemies, FireMark);
+            SufferEffectDamage(damage, $"is burned by the <color=#FF7733>Fire Shield</color> of {UI.BattleUIManager.FormatParticipantTag(target.Name, target.PlayerIndex)}");
+        }
+
+        /// <summary>
+        /// Damage from an effect instead of a hit, so it does not wake the stack.
+        /// </summary>
+        private void SufferEffectDamage(int damage, string logText)
+        {
+            if (damage <= 0) return;
+            int countBefore = count;
+            TakeDamage(damage, isHit: false);
+            UI.BattleUIManager.LogCombatEvent(
+                $"{UI.BattleUIManager.FormatParticipantTag(Name, playerIndex)} {logText}{FormatAttackOutcome(damage, countBefore - count)}.");
+        }
+
+        /// <summary>
+        /// Restores health and revives fallen creatures, up to the starting stack size.
+        /// </summary>
+        private void Heal(int amount)
+        {
+            if (IsDead || creatureData == null) return;
+            int healthBefore = TotalHealth;
+            int countBefore = count;
+            CombatRules.Heal(ref count, ref currentHealth, creatureData.MaxHealth, StartingCount, amount);
+            int healed = TotalHealth - healthBefore;
+            if (healed <= 0) return;
+
+            UpdateVisualLabels();
+            string revived = count > countBefore ? $" ({count - countBefore} revived)" : "";
+            ShowEffect($"+{healed}", UI.MedievalUITheme.HexEmerald, "recovers", $"{healed} health{revived}");
+        }
+
+        /// <summary>
+        /// Regeneration heals the wounded top creature at the start of the stack's turn, but revives nobody.
+        /// </summary>
+        public void Regenerate()
+        {
+            if (!CombatAbilities.Has(CombatAbility.Regeneration) || currentHealth >= creatureData.MaxHealth) return;
+            int amount = BattleRng.Shared.NextInt(CombatRules.MinRegeneration, CombatRules.MaxRegeneration + 1);
+            Heal(Mathf.Min(amount, creatureData.MaxHealth - currentHealth));
+        }
+
+        private void TakePoison(int damage, int turns)
+        {
+            ActiveStatusEffect current = FindEffect(PoisonEffect);
+            if (current != null && !CombatRules.ReplacesPoison(damage, turns, current.damagePerTurn, current.duration)) return;
+            AddStatusEffect(new ActiveStatusEffect { effectName = PoisonEffect, duration = turns, damagePerTurn = damage });
+            ShowEffect("Poisoned!", "#88cc44", "is", "poisoned");
+        }
+
+        /// <summary>
+        /// Takes one dose of poison at the start of the stack's turn.
+        /// </summary>
+        public void SufferPoison()
+        {
+            ActiveStatusEffect poison = FindEffect(PoisonEffect);
+            if (poison == null) return;
+            if (--poison.duration <= 0) activeEffects.Remove(poison);
+            SufferEffectDamage(poison.damagePerTurn, "suffers from <color=#88cc44>poison</color>");
+        }
+
+        private void SufferCripplingWound()
+        {
+            RemoveEffect(CrippledEffect);
+            int speedLoss = CombatRules.GetCripplingSpeedLoss(Speed);
+            CrippledSpeedLoss = speedLoss;
+            float initiativeLoss = Initiative * CombatRules.CripplingInitiativeLoss;
+            AddSpeedModifier(-speedLoss);
+            AddInitiativeModifier(-initiativeLoss);
+            AddStatusEffect(new ActiveStatusEffect
+            {
+                effectName = CrippledEffect,
+                duration = CombatRules.EffectTurns,
+                initiativeChange = -initiativeLoss,
+                onRemove = stack =>
+                {
+                    stack.AddSpeedModifier(speedLoss);
+                    stack.AddInitiativeModifier(initiativeLoss);
+                }
+            });
+            ShowEffect("Crippled!", "#cc6666", "suffers a", "Crippling Wound");
+        }
+
+        /// <summary>
+        /// Battle Rage starts, or starts over, whenever the stack survives damage. It never adds up.
+        /// </summary>
+        private void StartBattleRage()
+        {
+            if (!CombatAbilities.Has(CombatAbility.BattleRage)) return;
+            RemoveEffect(RageEffect);
+            AddAttackBonus(CombatRules.BattleRageAttack);
+            AddInitiativeModifier(CombatRules.BattleRageInitiative);
+            AddStatusEffect(new ActiveStatusEffect
+            {
+                effectName = RageEffect,
+                duration = CombatRules.EffectTurns,
+                initiativeChange = CombatRules.BattleRageInitiative,
+                onRemove = stack =>
+                {
+                    stack.AddAttackBonus(-CombatRules.BattleRageAttack);
+                    stack.AddInitiativeModifier(-CombatRules.BattleRageInitiative);
+                }
+            });
+        }
+
+        /// <summary>
+        /// Gives every friendly Enraged stack its Attack for the death of this one.
+        /// </summary>
+        private void EnrageAllies()
+        {
+            foreach (CreatureStack ally in _allBattleStacks)
+            {
+                if (ally == null || ally == this || ally.IsDead || ally.playerIndex != playerIndex || !ally.CombatAbilities.Has(CombatAbility.Enraged)) continue;
+                int bonus = CombatRules.GetEnragedBonus(StartingPower, ally.StartingPower);
+                ally.AddAttackBonus(bonus);
+                ally.ShowEffect($"Enraged! +{bonus} Attack", UI.MedievalUITheme.HexCrimson, "is", $"enraged (+{bonus} Attack)");
+            }
+        }
+
+        /// <summary>
+        /// Knocks the stack back one tile, unless something is in the way or it holds its ground.
+        /// </summary>
+        private void PushAwayFrom(CreatureStack attacker)
+        {
+            if (Traits.Has(CreatureTrait.HoldGround) && !_hasMoved) return;
+            Vector2Int destination = gridPosition + CombatRules.GetPushStep(attacker.gridPosition, attacker.IsLarge, gridPosition, IsLarge);
+            if (destination == gridPosition || !IsFree(destination)) return;
+            gridPosition = destination;
+            _hasMoved = true;
+            if (isActiveAndEnabled) StartCoroutine(SlideToGridPositionCoroutine());
+            else SnapToGridPosition();
+        }
+
+        private System.Collections.IEnumerator SlideToGridPositionCoroutine()
+        {
+            Vector3 start = transform.position;
+            Vector3 end = GetWorldPositionForGrid(gridPosition);
+            for (float elapsed = 0f; elapsed < 0.25f; elapsed += Time.deltaTime)
+            {
+                transform.position = Vector3.Lerp(start, end, elapsed / 0.25f);
+                yield return null;
+            }
+            SnapToGridPosition();
+        }
+
+        /// <summary>
+        /// Performs a ranged attack against a target stack: one shot, or two with Double Shot, for one unit of ammo.
+        /// Only creatures with Ranged Retaliation answer it.
         /// </summary>
         public System.Collections.IEnumerator RangedAttackCoroutine(CreatureStack target, System.Action onComplete)
         {
@@ -2144,49 +2575,25 @@ namespace HommClone.Creatures
                     yield break;
                 }
 
-                // 1. Consume ammo
+                bool canRetaliate = target.CanShootBackAt(this);
+                Debug.Log($"[Ranged Attack] {gameObject.name} attacks {target.gameObject.name}. Ammo remaining: {currentAmmo - 1}/{creatureData.MaxAmmo}");
                 currentAmmo--;
-                if (HommClone.Audio.AudioManager.Instance != null)
+                for (int shots = CombatAbilities.Has(CombatAbility.DoubleShot) ? 2 : 1; shots > 0 && !target.IsDead; shots--)
                 {
-                    HommClone.Audio.AudioManager.Instance.PlayRangedSound();
-                }
-                Debug.Log($"[Ranged Attack] {gameObject.name} fired a shot. Ammo remaining: {currentAmmo}/{creatureData.MaxAmmo}");
-
-                // 2. Face target
-                FaceTarget(target.transform.position);
-
-                // Play Animator "Attack" clip with synced release delay, or fall back to classic shot recoil
-                if (_animationDriver != null && _animationDriver.PlayAttack(0.30f))
-                {
-                    yield return new WaitForSeconds(_animationDriver.LastAttackHitDelay);
-                    if (target == null || target.IsDead || this == null)
-                    {
-                        if (camController != null && _useCinematicCameraForCurrentAttack) camController.StopCinematicStrike();
-                        EndAnimation();
-                        animEnded = true;
-                        onComplete?.Invoke();
-                        yield break;
-                    }
-                }
-                else if (isActiveAndEnabled)
-                {
-                    StartCoroutine(PlayVisualLungeCoroutine(-0.10f, 0.20f));
+                    FaceTarget(target.transform.position);
+                    yield return PlayShotCoroutine(this);
+                    if (target == null || target.IsDead) break;
+                    if (Shoot(target, "shoots")) canRetaliate = false;
+                    yield return new WaitForSeconds(shots > 1 ? 0.7f : 1.8f);
                 }
 
-                // 3. Apply damage
-                int rawDamage = CalculateRawDamage();
-                int finalDamage = target.DodgesAttack(Traits) ? 0 : GetShotDamage(rawDamage, target);
-                Debug.Log($"[Ranged Attack] {gameObject.name} shoots {target.gameObject.name} (No Retaliation). Raw: {rawDamage}, Final: {finalDamage}");
-                // Turn target toward shooter so Hit / Die animations face the incoming shot
-                target.FaceTarget(transform.position);
-                int targetCountBefore = target.Count;
-                target.TakeDamage(finalDamage);
-                int kills = Mathf.Max(0, targetCountBefore - target.Count);
-                UI.BattleUIManager.LogCombatEvent(
-                    $"{UI.BattleUIManager.FormatParticipantTag(Name, playerIndex)} shoots {UI.BattleUIManager.FormatParticipantTag(target.Name, target.PlayerIndex)}{FormatAttackOutcome(finalDamage, kills)}.");
-
-                // 4. Wait briefly for numbers to float up
-                yield return new WaitForSeconds(1.8f);
+                if (canRetaliate && target != null && target.CanShootBackAt(this))
+                {
+                    target.FaceTarget(transform.position);
+                    yield return PlayShotCoroutine(target);
+                    target.ShootBack(this);
+                    yield return new WaitForSeconds(1.8f);
+                }
 
                 // 5. Restore default facing directions if they still exist
                 if (this != null)
@@ -2213,6 +2620,61 @@ namespace HommClone.Creatures
             {
                 if (!animEnded) EndAnimation();
             }
+        }
+
+        /// <summary>
+        /// Plays the shooting animation up to the moment the shot lands.
+        /// </summary>
+        private static System.Collections.IEnumerator PlayShotCoroutine(CreatureStack shooter)
+        {
+            if (HommClone.Audio.AudioManager.Instance != null)
+            {
+                HommClone.Audio.AudioManager.Instance.PlayRangedSound();
+            }
+            if (shooter._animationDriver != null && shooter._animationDriver.PlayAttack(0.30f))
+            {
+                yield return new WaitForSeconds(shooter._animationDriver.LastAttackHitDelay);
+            }
+            else if (shooter.isActiveAndEnabled)
+            {
+                shooter.StartCoroutine(shooter.PlayVisualLungeCoroutine(-0.10f, 0.20f));
+            }
+        }
+
+        /// <summary>
+        /// Lands one shot. Returns true if the target is stunned and cannot shoot back.
+        /// </summary>
+        private bool Shoot(CreatureStack target, string verb)
+        {
+            float chance = GetTriggerChance(target);
+            int rawDamage = CalculateRawDamage();
+            int damage = target.DodgesAttack(Traits) ? 0 : GetShotDamage(rawDamage, target);
+            int dealt = Hit(target, damage, verb, out _);
+            if (dealt == 0) return false;
+            ApplyLastingEffects(target, dealt, chance);
+            return ApplyShotControl(target, chance);
+        }
+
+        /// <summary>
+        /// Whether Ranged Retaliation lets this stack answer a shot.
+        /// </summary>
+        public bool CanShootBackAt(CreatureStack attacker)
+        {
+            return CombatAbilities.Has(CombatAbility.RangedRetaliation) && CanRetaliateAgainst(attacker, 0) && CanShoot();
+        }
+
+        private void ShootBack(CreatureStack attacker)
+        {
+            SpendRetaliation();
+            currentAmmo--;
+            Shoot(attacker, "shoots back at");
+        }
+
+        private void SpendRetaliation()
+        {
+            if (!HasUnlimitedRetaliation) hasRetaliatedThisRound = true;
+            _retaliationsSinceTurn++;
+            _lastAction = StackLastActionType.Retaliate;
         }
 
         private static List<Vector2Int> FindFearFleePath(CreatureStack fleeingStack, CreatureStack attacker)
@@ -2276,11 +2738,8 @@ namespace HommClone.Creatures
         {
             if (attacker == null || attacker.IsDead || this.IsDead) return;
 
-            if (!HasUnlimitedRetaliation)
-            {
-                hasRetaliatedThisRound = true;
-            }
-            _lastAction = StackLastActionType.Retaliate;
+            int earlierRetaliations = _retaliationsSinceTurn;
+            SpendRetaliation();
 
             // Face attacker BEFORE starting the retaliation swing animation
             FaceTarget(attacker.transform.position);
@@ -2296,16 +2755,11 @@ namespace HommClone.Creatures
                 HommClone.Audio.AudioManager.Instance.PlayRetaliationSound();
             }
 
+            float chance = GetTriggerChance(attacker);
             int rawDamage = CalculateRawDamage();
-            int finalDamage = attacker.DodgesAttack(Traits) ? 0 : CombatRules.GetRetaliationDamage(rawDamage, ToCombatant(), attacker.ToCombatant());
-
-            Debug.Log($"[Retaliation] {gameObject.name} strikes back at {attacker.gameObject.name} for {finalDamage} damage!");
-            attacker.FaceTarget(transform.position);
-            int attackerCountBefore = attacker.Count;
-            attacker.TakeDamage(finalDamage);
-            int retalKills = Mathf.Max(0, attackerCountBefore - attacker.Count);
-            UI.BattleUIManager.LogCombatEvent(
-                $"{UI.BattleUIManager.FormatParticipantTag(Name, playerIndex)} retaliates against {UI.BattleUIManager.FormatParticipantTag(attacker.Name, attacker.PlayerIndex)}{FormatAttackOutcome(finalDamage, retalKills)}.");
+            int damage = attacker.DodgesAttack(Traits) ? 0 : CombatRules.GetRetaliationDamage(rawDamage, ToCombatant(), attacker.ToCombatant(), earlierRetaliations);
+            int dealt = Hit(attacker, damage, "retaliates against", out _);
+            if (dealt > 0) ApplyLastingEffects(attacker, dealt, chance);
 
             // Vanguard Valor Perk: Troops gain positive morale bonus on retaliation (+33 ATB)
             if (Morale > 0 && HasHeroSpecialPerk("vanguard_valor") && !hasHadVanguardRetaliationThisRound)
@@ -2404,6 +2858,12 @@ namespace HommClone.Creatures
                 }
 
                 int startIndex = (path.Count > 0 && path[0] == gridPosition) ? 1 : 0;
+                if (attackTarget != null && startIndex < path.Count)
+                {
+                    _returnPath = new List<Vector2Int>(path);
+                    _returnPath.Reverse();
+                    if (startIndex == 0) _returnPath.Add(gridPosition);
+                }
 
                 if (startIndex < path.Count)
                 {
@@ -2451,6 +2911,7 @@ namespace HommClone.Creatures
                         }
                         transform.position = targetPos;
                         _hasMoved |= gridPosition != node;
+                        _tilesWalked += Mathf.Abs(node.x - gridPosition.x) + Mathf.Abs(node.y - gridPosition.y);
                         gridPosition = node;
                     }
                 }
@@ -2484,6 +2945,7 @@ namespace HommClone.Creatures
         private void Die()
         {
             Debug.Log($"[CreatureStack] {gameObject.name} (Player {playerIndex}) has been set to dead state (hidden).");
+            EnrageAllies();
 
             if (_hitFeedbackCoroutine != null)
             {
@@ -2606,6 +3068,7 @@ namespace HommClone.Creatures
         public string effectName;
         public int duration; // Remaining duration in rounds
         public float initiativeChange; // Initiative added (or removed, if negative) while active
+        public int damagePerTurn; // Damage taken at the start of each of the stack's turns
         public System.Action<CreatureStack> onRemove;
     }
 }

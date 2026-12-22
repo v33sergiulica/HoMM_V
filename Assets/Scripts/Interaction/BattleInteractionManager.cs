@@ -1016,12 +1016,12 @@ namespace HommClone.Interaction
                         if (_uiManager != null)
                         {
                             string killsStr = FormatRange(minKills, maxKills);
-                            string missNote = GetMissNote(activeStack.Traits, hitStack);
+                            string effects = activeStack.DescribeAttackEffects(hitStack, false, 0);
                             string tooltip =
                                 $"Kills: <color=#FF4444>{killsStr}</color>\n" +
-                                "Retaliation: No" + missNote;
+                                $"Retaliation: {(hitStack.CanShootBackAt(activeStack) ? "Yes" : "No")}" + effects;
                             _uiManager.ShowHoverTooltip(Mouse.current.position.ReadValue(), tooltip);
-                            _uiManager.SetCombatLogHoverPreview($"Shoot. Damage: {minDmg}-{maxDmg} (Kills: {minKills}-{maxKills}).{missNote.Replace('\n', ' ')}");
+                            _uiManager.SetCombatLogHoverPreview($"Shoot. Damage: {minDmg}-{maxDmg} (Kills: {minKills}-{maxKills}).{effects.Replace("\n", " | ")}");
                         }
 
                         if (Mouse.current.leftButton.wasPressedThisFrame)
@@ -1147,23 +1147,32 @@ namespace HommClone.Interaction
                             }
 
                             // Calculate and display HoMM V Melee Hover Text + Bottom Combat Log Preview
-                            activeStack.GetDamageEstimation(hitStack, isMelee: true, out int minDmg, out int maxDmg, out int minKills, out int maxKills, bestTile.GridPosition);
+                            int tilesWalked = 0;
+                            if (bestTile.GridPosition != activeStack.GridPosition)
+                            {
+                                List<Vector2Int> approach = _reachableTiles[bestTile.GridPosition];
+                                for (int i = 1; i < approach.Count; i++)
+                                {
+                                    tilesWalked += Mathf.Abs(approach[i].x - approach[i - 1].x) + Mathf.Abs(approach[i].y - approach[i - 1].y);
+                                }
+                            }
+                            activeStack.GetDamageEstimation(hitStack, isMelee: true, out int minDmg, out int maxDmg, out int minKills, out int maxKills, bestTile.GridPosition, tilesWalked);
                             if (_uiManager != null)
                             {
                                 bool fearGuaranteesNoRetal = activeStack.Data != null &&
                                     activeStack.Data.HasFearAttack &&
                                     !hitStack.IsImmuneToMindMagic &&
                                     activeStack.Data.GetFearAttackTriggerChance() >= 0.99f;
-                                bool canRetaliate = !fearGuaranteesNoRetal && hitStack.CanRetaliateAgainst(activeStack);
+                                bool canRetaliate = !fearGuaranteesNoRetal && hitStack.CanRetaliateAgainst(activeStack, tilesWalked);
                                 string killsStr = FormatRange(minKills, maxKills);
-                                string missNote = GetMissNote(activeStack.Traits, hitStack);
+                                string effects = activeStack.DescribeAttackEffects(hitStack, true, tilesWalked);
                                 string tooltip =
                                     $"Kills: <color=#FF4444>{killsStr}</color>\n" +
-                                    $"Retaliation: {(canRetaliate ? "Yes" : "No")}" + missNote;
+                                    $"Retaliation: {(canRetaliate ? "Yes" : "No")}" + effects;
                                 _uiManager.ShowHoverTooltip(Mouse.current.position.ReadValue(), tooltip);
 
                                 string retalNote = canRetaliate ? "Will retaliate" : "Will not retaliate";
-                                _uiManager.SetCombatLogHoverPreview($"Attack. Damage: {minDmg}-{maxDmg} (Kills: {minKills}-{maxKills}). {retalNote}{missNote.Replace('\n', ' ')}");
+                                _uiManager.SetCombatLogHoverPreview($"Attack. Damage: {minDmg}-{maxDmg} (Kills: {minKills}-{maxKills}). {retalNote}{effects.Replace("\n", " | ")}");
                             }
 
                             // Find path to attack-from tile

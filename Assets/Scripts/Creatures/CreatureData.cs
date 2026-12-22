@@ -182,9 +182,36 @@ namespace HommClone.Creatures
         /// </summary>
         public CreatureTrait Traits => _traits ??= ResolveTraits();
 
+        [System.NonSerialized] private CombatAbility? _combatAbilities;
+
+        /// <summary>
+        /// Attack, retaliation and on-hit abilities of this creature type, looked up once and then cached.
+        /// </summary>
+        public CombatAbility CombatAbilities => _combatAbilities ??= ResolveCombatAbilities();
+
         private void OnValidate()
         {
             _traits = null;
+            _combatAbilities = null;
+        }
+
+        private CombatAbility ResolveCombatAbilities()
+        {
+            CombatAbility result = CombatAbility.None;
+            if (abilities == null) return result;
+            foreach (CreatureAbility ability in abilities)
+            {
+                if (ability == null) continue;
+                result |= CombatRules.GetCombatAbility(NormalizeAbilityKey(ability.AbilityName));
+                result |= CombatRules.GetCombatAbility(NormalizeAbilityKey(ability.name));
+            }
+
+            // All poisonous creatures share one ability asset, but the Manticore's poison is far stronger
+            if (result.Has(CombatAbility.Poison) && NormalizeAbilityKey(creatureName) == "manticore")
+            {
+                result = (result & ~CombatAbility.Poison) | CombatAbility.StrongPoison;
+            }
+            return result;
         }
 
         private CreatureTrait ResolveTraits()

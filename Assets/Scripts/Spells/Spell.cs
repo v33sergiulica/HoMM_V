@@ -86,7 +86,7 @@ namespace HommClone.Spells
         {
             int spellPower = IsAreaOfEffect ? Mathf.Max(1, caster.SpellPower) : caster.SpellPower;
             target.GetNeighbourTraits(out CreatureTrait allies, out CreatureTrait enemies);
-            return CombatRules.GetSpellDamage(SpellFormulas.GetDamage(spellPower, GetMagnitude(mastery)), Element, target.Traits, allies, enemies);
+            return CombatRules.GetSpellDamage(SpellFormulas.GetDamage(spellPower, GetMagnitude(mastery)), Element, target.Traits, allies, enemies, target.FireMark);
         }
 
         /// <summary>

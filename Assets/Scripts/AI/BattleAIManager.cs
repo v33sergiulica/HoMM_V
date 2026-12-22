@@ -552,7 +552,8 @@ namespace HommClone.AI
                                         active.Data.HasFearAttack &&
                                         !enemy.IsImmuneToMindMagic &&
                                         active.Data.GetFearAttackTriggerChance() >= 0.99f;
-            if (!guaranteedFearCancel && enemy.CanRetaliateAgainst(active))
+            int tilesWalked = Mathf.Abs(standPosition.x - active.GridPosition.x) + Mathf.Abs(standPosition.y - active.GridPosition.y);
+            if (!guaranteedFearCancel && enemy.CanRetaliateAgainst(active, tilesWalked))
             {
                 enemy.GetDamageEstimation(active, isMelee: true, out int retMin, out int retMax, out int retKills, out int retMaxKills);
                 float avgRetDmg = (retMin + retMax) / 2f;
@@ -681,10 +682,13 @@ namespace HommClone.AI
                         gridPosition = stack.GridPosition,
                         count = stack.Count,
                         initialCount = stack.Count,
+                        startingCount = stack.StartingCount,
                         currentHealth = stack.CurrentHealth,
+                        bonusHealth = stack.BonusHealth,
                         currentAmmo = stack.CurrentAmmo,
                         maxHealth = stack.Data.MaxHealth,
                         traits = stack.Traits,
+                        abilities = stack.CombatAbilities,
                         attack = stack.AttackBeforeAuras,
                         defense = stack.DefenseBeforeAuras,
                         speed = stack.Speed,
@@ -704,7 +708,11 @@ namespace HommClone.AI
                         hasMoved = stack.HasMoved,
                         hasPendingManaRaid = stack.HasPendingManaRaid,
                         hasRetaliatedThisRound = stack.HasRetaliatedThisRound,
-                        hasUnlimitedRetaliation = stack.HasUnlimitedRetaliation,
+                        retaliationsSinceTurn = stack.RetaliationsSinceTurn,
+                        hasUnlimitedRetaliation = stack.Data.HasUnlimitedRetaliation,
+                        isRooted = stack.IsRooted,
+                        hasStandYourGround = stack.HasHeroSpecialPerk("stand_your_ground"),
+                        tilesWalked = stack.TilesWalked,
                         hasNoEnemyRetaliation = stack.HasNoEnemyRetaliation,
                         hasFearAttack = hasFear,
                         fearTriggerChance = fearChance,
@@ -775,16 +783,45 @@ namespace HommClone.AI
         {
             foreach (var effect in stack.ActiveEffects)
             {
+                int turns = Mathf.Max(1, effect.duration);
                 vStack.initiativeBeforeEffects -= effect.initiativeChange;
-                if (effect.initiativeChange > 0f)
+                switch (effect.effectName)
                 {
-                    vStack.hasteBonus += effect.initiativeChange;
-                    vStack.hasteTurns = Mathf.Max(1, effect.duration);
-                }
-                else if (effect.initiativeChange < 0f)
-                {
-                    vStack.slowPenalty -= effect.initiativeChange;
-                    vStack.slowTurns = Mathf.Max(1, effect.duration);
+                    case CreatureStack.AsleepEffect:
+                        vStack.FallAsleep(1f, turns);
+                        break;
+                    case CreatureStack.PoisonEffect:
+                        vStack.poisonDamage = effect.damagePerTurn;
+                        vStack.poisonTurns = turns;
+                        break;
+                    case CreatureStack.CrippledEffect:
+                        vStack.woundSpeedLoss = stack.CrippledSpeedLoss;
+                        vStack.woundPenalty = -effect.initiativeChange;
+                        vStack.woundTurns = turns;
+                        break;
+                    case CreatureStack.FireMarkEffect:
+                        vStack.fireMark = 1f;
+                        vStack.fireMarkTurns = turns;
+                        break;
+                    case CreatureStack.RageEffect:
+                        vStack.rageTurns = turns;
+                        break;
+                    case CreatureStack.RoarEffect:
+                        vStack.roarMorale = 1;
+                        vStack.roarTurns = turns;
+                        break;
+                    default:
+                        if (effect.initiativeChange > 0f)
+                        {
+                            vStack.hasteBonus += effect.initiativeChange;
+                            vStack.hasteTurns = turns;
+                        }
+                        else if (effect.initiativeChange < 0f)
+                        {
+                            vStack.slowPenalty -= effect.initiativeChange;
+                            vStack.slowTurns = turns;
+                        }
+                        break;
                 }
             }
         }

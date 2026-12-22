@@ -32,10 +32,13 @@ namespace HommClone.AI
         public Vector2Int gridPosition;
         public int count;
         public int initialCount;  // Count when the search started; used to value fully destroyed stacks
+        public int startingCount; // Count when the battle started; healing never goes beyond it
         public int currentHealth;
+        public int bonusHealth;   // Temporary health from Bear Roar, lost first
         public int currentAmmo;
         public int maxHealth;
         public CreatureTrait traits;
+        public CombatAbility abilities;
         public int attack;        // Attack and Defense without adjacent auras and Defensive Stance
         public int defense;
         public int speed;
@@ -55,6 +58,10 @@ namespace HommClone.AI
         public bool hasMoved;           // Left its starting tile, which ends Defensive Stance and Hold Ground
         public bool hasPendingManaRaid; // Mana Destroyer or Mana Stealer whose first turn is still to come
         public bool hasRetaliatedThisRound;
+        public int retaliationsSinceTurn;
+        public int tilesWalked;         // Since its last turn started
+        public bool isRooted;           // Take Roots: unlimited retaliation until the next turn
+        public bool hasStandYourGround;
         public bool hasUnlimitedRetaliation;
         public bool hasNoEnemyRetaliation;
         public bool hasFearAttack;
@@ -77,6 +84,20 @@ namespace HommClone.AI
         public float slowPenalty;
         public int slowTurns;
 
+        // On-hit effects. Whatever only triggers by chance is stored at its expected strength.
+        public float sleepChance;    // Chance that the stack is asleep
+        public float sleepDelay;     // ATB it is expected to sleep away, already taken off `atb`
+        public int poisonDamage;
+        public int poisonTurns;
+        public int woundSpeedLoss;   // Crippling Wound, already taken off `speed`
+        public float woundPenalty;
+        public int woundTurns;
+        public float fireMark;       // Extra share of Fire damage taken
+        public int fireMarkTurns;
+        public int rageTurns;        // Battle Rage; its Attack is already part of `attack`
+        public int roarMorale;       // Bear Roar, already part of `moraleBeforeAura`
+        public int roarTurns;
+
         public bool IsDead => count <= 0;
 
         /// <summary>
@@ -97,7 +118,7 @@ namespace HommClone.AI
         {
             if (IsDead || attacker == null || attacker.IsDead) return false;
             if (attacker.hasNoEnemyRetaliation) return false;
-            return hasUnlimitedRetaliation || !hasRetaliatedThisRound;
+            return hasUnlimitedRetaliation || isRooted || !hasRetaliatedThisRound;
         }
 
         /// <summary>
@@ -122,15 +143,34 @@ namespace HommClone.AI
         public void BeginTurn()
         {
             hasRetaliatedThisRound = false;
+            retaliationsSinceTurn = 0;
+            tilesWalked = 0;
+            isRooted = false;
+            sleepChance = 0f;
+            sleepDelay = 0f;
             defense -= defendBonus;
             defendBonus = 0;
-            if (hasteTurns > 0 || slowTurns > 0) TickEffects();
+            if ((hasteTurns | slowTurns | woundTurns | fireMarkTurns | rageTurns | roarTurns) != 0) TickEffects();
         }
 
         private void TickEffects()
         {
             if (hasteTurns > 0 && --hasteTurns == 0) hasteBonus = 0f;
             if (slowTurns > 0 && --slowTurns == 0) slowPenalty = 0f;
+            if (fireMarkTurns > 0 && --fireMarkTurns == 0) fireMark = 0f;
+            if (rageTurns > 0 && --rageTurns == 0) attack -= CombatRules.BattleRageAttack;
+            if (woundTurns > 0 && --woundTurns == 0)
+            {
+                speed += woundSpeedLoss;
+                woundSpeedLoss = 0;
+                woundPenalty = 0f;
+            }
+            if (roarTurns > 0 && --roarTurns == 0)
+            {
+                moraleBeforeAura -= roarMorale;
+                roarMorale = 0;
+                bonusHealth = 0;
+            }
             RefreshInitiative();
         }
 
@@ -156,11 +196,105 @@ namespace HommClone.AI
 
         private void RefreshInitiative()
         {
-            initiative = Mathf.Max(1f, initiativeBeforeEffects + hasteBonus - slowPenalty);
+            float rage = rageTurns > 0 ? CombatRules.BattleRageInitiative : 0f;
+            initiative = Mathf.Max(1f, initiativeBeforeEffects + hasteBonus - slowPenalty - woundPenalty + rage);
+        }
+
+        /// <summary>
+        /// Crippling Wound that triggers with the given chance. As in the real game, a new one replaces the old.
+        /// </summary>
+        public void SufferCripplingWound(float chance)
+        {
+            int oldLoss = woundSpeedLoss;
+            float oldPenalty = woundPenalty;
+            speed += oldLoss;
+            woundPenalty = 0f;
+            RefreshInitiative();
+
+            woundSpeedLoss = Mathf.RoundToInt(Mathf.Lerp(oldLoss, CombatRules.GetCripplingSpeedLoss(speed), chance));
+            woundPenalty = Mathf.Lerp(oldPenalty, initiative * CombatRules.CripplingInitiativeLoss, chance);
+            RenewEffect(ref woundTurns, chance);
+            speed -= woundSpeedLoss;
+            RefreshInitiative();
+        }
+
+        public void SufferFireMark(float chance)
+        {
+            fireMark = Mathf.Lerp(fireMark, 1f, chance);
+            RenewEffect(ref fireMarkTurns, chance);
+        }
+
+        /// <summary>
+        /// An effect that is already active only starts over if triggering it again is likely.
+        /// </summary>
+        private static void RenewEffect(ref int turns, float chance)
+        {
+            if (turns == 0 || chance >= 0.5f) turns = CombatRules.EffectTurns;
+        }
+
+        private void StartBattleRage()
+        {
+            if (rageTurns == 0) attack += CombatRules.BattleRageAttack;
+            rageTurns = CombatRules.EffectTurns;
+            RefreshInitiative();
+        }
+
+        /// <summary>
+        /// Bear Roar that frightened somebody with the given chance.
+        /// </summary>
+        public void Embolden(float chance)
+        {
+            if (chance >= 0.5f)
+            {
+                moraleBeforeAura += 1 - roarMorale;
+                roarMorale = 1;
+            }
+            bonusHealth = Mathf.RoundToInt(Mathf.Lerp(bonusHealth, TotalHealth * CombatRules.RoarHealthBonus, chance));
+            RenewEffect(ref roarTurns, chance);
+        }
+
+        /// <summary>
+        /// Every turn slept through costs a full bar of ATB, so sleep is a delay of its expected length.
+        /// </summary>
+        public void FallAsleep(float chance, int turns)
+        {
+            sleepChance = chance;
+            sleepDelay = 100f * turns * chance;
+            atb -= sleepDelay;
+        }
+
+        /// <summary>
+        /// Gives back the turns a sleeping stack has not yet missed.
+        /// </summary>
+        private void WakeUp()
+        {
+            while (atb < 0f && sleepDelay > 0f)
+            {
+                float turn = Mathf.Min(100f, sleepDelay);
+                atb += turn;
+                sleepDelay -= turn;
+            }
+            sleepChance = 0f;
+            sleepDelay = 0f;
+        }
+
+        /// <summary>
+        /// Resets the ATB with the given chance. The delay of a sleeping stack stays.
+        /// </summary>
+        public void LoseATB(float chance)
+        {
+            if (atb > 0f) atb *= 1f - chance;
+        }
+
+        public void Heal(int amount)
+        {
+            if (!IsDead) CombatRules.Heal(ref count, ref currentHealth, maxHealth, Mathf.Max(startingCount, count), amount);
         }
 
         public void Defend(int bonus)
         {
+            bonus = CombatRules.GetDefendBonus(bonus, defense, abilities, hasStandYourGround);
+            isRooted = abilities.Has(CombatAbility.TakeRoots);
             defendBonus += bonus;
             defense += bonus;
         }
@@ -181,10 +315,17 @@ namespace HommClone.AI
             count = source.count;
             currentHealth = source.currentHealth;
             currentAmmo = source.currentAmmo;
+            bonusHealth = source.bonusHealth;
+            attack = source.attack;
+            speed = source.speed;
+            moraleBeforeAura = source.moraleBeforeAura;
             defense = source.defense;
             defendBonus = source.defendBonus;
             atb = source.atb;
             hasRetaliatedThisRound = source.hasRetaliatedThisRound;
+            retaliationsSinceTurn = source.retaliationsSinceTurn;
+            tilesWalked = source.tilesWalked;
+            isRooted = source.isRooted;
             isGoodMoraleTurn = source.isGoodMoraleTurn;
             hasJustWaited = source.hasJustWaited;
             hasMoved = source.hasMoved;
@@ -195,23 +336,47 @@ namespace HommClone.AI
             hasteTurns = source.hasteTurns;
             slowPenalty = source.slowPenalty;
             slowTurns = source.slowTurns;
+            sleepChance = source.sleepChance;
+            sleepDelay = source.sleepDelay;
+            poisonDamage = source.poisonDamage;
+            poisonTurns = source.poisonTurns;
+            woundSpeedLoss = source.woundSpeedLoss;
+            woundPenalty = source.woundPenalty;
+            woundTurns = source.woundTurns;
+            fireMark = source.fireMark;
+            fireMarkTurns = source.fireMarkTurns;
+            rageTurns = source.rageTurns;
+            roarMorale = source.roarMorale;
+            roarTurns = source.roarTurns;
         }
 
-        public int CalculateRawDamage()
+        /// <param name="maximumChance">Chance of dealing maximum damage instead of a random amount.</param>
+        public int CalculateRawDamage(float maximumChance = 0f)
         {
-            float avgDmg = (minDamage + maxDamage) / 2f;
+            float avgDmg = Mathf.Lerp((minDamage + maxDamage) / 2f, maxDamage, maximumChance);
             return Mathf.Max(1, Mathf.RoundToInt(avgDmg * count * luckDamageMultiplier));
         }
 
-        public void MoveTo(Vector2Int tile)
+        public void MoveTo(Vector2Int tile, int steps)
         {
+            tilesWalked += steps;
             hasMoved |= tile != gridPosition;
             gridPosition = tile;
         }
 
+        /// <summary>
+        /// Damages this stack alone. During a simulation use VirtualBattleState.Damage, so its allies notice its death.
+        /// </summary>
         public void TakeDamage(int damageDealt)
         {
             if (damageDealt <= 0 || count <= 0) return;
+            if (sleepChance > 0f) WakeUp();
+            if (bonusHealth > 0)
+            {
+                int absorbed = Mathf.Min(bonusHealth, damageDealt);
+                bonusHealth -= absorbed;
+                damageDealt -= absorbed;
+            }
             int totalHealthBefore = (count - 1) * maxHealth + currentHealth;
 
             if (damageDealt >= totalHealthBefore)
@@ -239,6 +404,10 @@ namespace HommClone.AI
             {
                 count = 0;
                 currentHealth = 0;
+            }
+            else if (abilities.Has(CombatAbility.BattleRage))
+            {
+                StartBattleRage();
             }
         }
     }
@@ -276,6 +445,7 @@ namespace HommClone.AI
         public readonly ulong[] blastVictims;  // Which stacks it would hit, one bit per index in `stacks`
         public readonly int[] blastDamage;     // Damage of the area spell being cast, per index in `stacks`
         public readonly CreatureTrait traitsInBattle; // Every trait any stack has, to skip looking for absent auras
+        public readonly CombatAbility abilitiesInBattle;
 
         public SearchScratch(VirtualBattleState state)
         {
@@ -294,7 +464,11 @@ namespace HommClone.AI
             blastValue = new float[cells];
             blastVictims = new ulong[cells];
             blastDamage = new int[state.stacks.Count];
-            foreach (var stack in state.stacks) traitsInBattle |= stack.traits;
+            foreach (var stack in state.stacks)
+            {
+                traitsInBattle |= stack.traits;
+                abilitiesInBattle |= stack.abilities;
+            }
         }
     }
 
@@ -445,7 +619,8 @@ namespace HommClone.AI
         private Combatant GetCombatant(VirtualStackState stack)
         {
             GetNeighbourTraits(stack, out CreatureTrait allies, out CreatureTrait enemies);
-            return new Combatant(stack.traits, allies, enemies, stack.isRanged, stack.attack, stack.defense, stack.hasMoved);
+            return new Combatant(stack.traits, stack.abilities, allies, enemies, stack.isRanged, stack.attack, stack.defense,
+                stack.hasMoved, stack.tilesWalked, stack.count, stack.maxHealth);
         }
 
         /// <summary>
@@ -510,19 +685,56 @@ namespace HommClone.AI
                 {
                     if (s != null && !s.IsDead) s.atb += s.initiative * minTicks;
                 }
-                next.atb = 100f;
-                next.BeginTurn();
-                if (next.isHero) return next;
-
-                if (Scratch.traitsInBattle.Has(CreatureTrait.SearingAura)) next.TakeDamage(GetSearingDamage(next, next.gridPosition));
+                if (!next.isHero) SufferTurnStart(next);
                 if (next.IsDead)
                 {
                     if (!HasLivingStacks(next.playerIndex)) return null;
                     continue;
                 }
+                next.atb = 100f;
+                next.BeginTurn();
                 if (next.hasPendingManaRaid) RaidEnemyMana(next);
                 return next;
             }
+        }
+
+        /// <summary>
+        /// Regeneration, poison and Searing Auras, in the order TurnManager applies them.
+        /// </summary>
+        private void SufferTurnStart(VirtualStackState stack)
+        {
+            if (stack.abilities.Has(CombatAbility.Regeneration))
+            {
+                const int expectedHealing = (CombatRules.MinRegeneration + CombatRules.MaxRegeneration) / 2;
+                stack.currentHealth = Mathf.Min(stack.maxHealth, stack.currentHealth + expectedHealing);
+            }
+            if (stack.poisonTurns > 0)
+            {
+                stack.poisonTurns--;
+                Damage(stack, stack.poisonDamage);
+            }
+            if (Scratch.traitsInBattle.Has(CreatureTrait.SearingAura)) Damage(stack, GetSearingDamage(stack, stack.gridPosition));
+        }
+
+        /// <summary>
+        /// Damages a stack and returns the health it really lost. Its death makes Enraged allies stronger.
+        /// </summary>
+        public int Damage(VirtualStackState stack, int damage)
+        {
+            if (stack.IsDead) return 0;
+            int healthBefore = stack.TotalHealth + stack.bonusHealth;
+            stack.TakeDamage(damage);
+            if (!stack.IsDead) return healthBefore - stack.TotalHealth - stack.bonusHealth;
+
+            if (Scratch.abilitiesInBattle.Has(CombatAbility.Enraged))
+            {
+                foreach (var ally in stacks)
+                {
+                    if (ally.IsDead || ally.playerIndex != stack.playerIndex || !ally.abilities.Has(CombatAbility.Enraged)) continue;
+                    ally.attack += CombatRules.GetEnragedBonus((float)stack.startingCount * stack.aiValuePerUnit, (float)ally.startingCount * ally.aiValuePerUnit);
+                }
+            }
+            return healthBefore;
         }
 
         /// <summary>
@@ -538,7 +750,7 @@ namespace HommClone.AI
                 if (!other.traits.Has(CreatureTrait.SearingAura) || other.IsDead || other.playerIndex == stack.playerIndex) continue;
                 if (!AreAdjacent(tile, stack.isLarge, other.gridPosition, other.isLarge)) continue;
                 if (total == 0) GetNeighbourTraits(stack, out allies, out enemies);
-                total += CombatRules.GetSearingDamage(other.count, stack.traits, allies, enemies);
+                total += CombatRules.GetSearingDamage(other.count, stack.traits, allies, enemies, stack.fireMark);
             }
             return total;
         }
@@ -712,7 +924,14 @@ namespace HommClone.AI
                 }
 
                 float power = s.Power;
-                if (s.hasteTurns > 0 || s.slowTurns > 0) power *= 1f + tempoWeight * GetTempoGain(s);
+                if ((s.hasteTurns | s.slowTurns | s.woundTurns) != 0) power *= 1f + tempoWeight * GetTempoGain(s);
+                if (s.sleepDelay > 0f) power *= 1f - tempoWeight * Mathf.Min(1f, s.sleepDelay / 200f);
+                if (s.poisonTurns > 0)
+                {
+                    // Health the poison will still take
+                    float poisonLoss = (float)s.poisonDamage * s.poisonTurns / Mathf.Max(1, s.maxHealth) * s.aiValuePerUnit;
+                    power = Mathf.Max(0.1f * power, power - poisonLoss);
+                }
                 if (s.playerIndex == aiPlayerIndex) aiMana += s.currentMana * s.powerPerMana;
                 else enemyMana += s.currentMana * s.powerPerMana;
 
@@ -766,13 +985,14 @@ namespace HommClone.AI
         }
 
         /// <summary>
-        /// Share of extra (or lost) turns a stack gets from Haste and Slow, fading out over their last turns.
+        /// Share of extra (or lost) turns a stack gets from Haste, Slow and wounds, fading out over their last turns.
         /// </summary>
         private static float GetTempoGain(VirtualStackState stack)
         {
             const float fullValueTurns = 3f;
             float change = stack.hasteBonus * Mathf.Min(1f, stack.hasteTurns / fullValueTurns) -
-                           stack.slowPenalty * Mathf.Min(1f, stack.slowTurns / fullValueTurns);
+                           stack.slowPenalty * Mathf.Min(1f, stack.slowTurns / fullValueTurns) -
+                           stack.woundPenalty * Mathf.Min(1f, stack.woundTurns / fullValueTurns);
             return change / Mathf.Max(1f, stack.initiativeBeforeEffects);
         }
 
@@ -948,13 +1168,14 @@ namespace HommClone.AI
             {
                 if (enemy.IsDead || enemy.playerIndex == mover.playerIndex) continue;
 
-                float meleeDamage = CalculateMeleeDamage(enemy, mover);
+                float meleeDamage = CalculateMeleeAttackDamage(enemy, mover, enemy.speed / 2); // A typical charge
                 bool canShoot = enemy.isRanged && enemy.currentAmmo > 0 && !IsShooterBlocked(enemy, mover);
-                float pointBlankShot = canShoot ? CalculateShotDamage(enemy, mover, 0, 0) : 0f;
-                float nearShot = canShoot ? CalculateShotDamage(enemy, mover, 0, CombatRules.FullDamageRange) : 0f;
-                float farShot = canShoot ? CalculateShotDamage(enemy, mover, CombatRules.FullDamageRange + 1, CombatRules.FullDamageRange) : 0f;
+                int shots = GetShotsPerAttack(enemy);
+                float pointBlankShot = canShoot ? shots * CalculateShotDamage(enemy, mover, 0, 0) : 0f;
+                float nearShot = canShoot ? shots * CalculateShotDamage(enemy, mover, 0, CombatRules.FullDamageRange) : 0f;
+                float farShot = canShoot ? shots * CalculateShotDamage(enemy, mover, CombatRules.FullDamageRange + 1, CombatRules.FullDamageRange) : 0f;
                 bool isSearing = enemy.traits.Has(CreatureTrait.SearingAura);
-                int searingDamage = isSearing ? CombatRules.GetSearingDamage(enemy.count, mover.traits, moverAllies, moverEnemies) : 0;
+                int searingDamage = isSearing ? CombatRules.GetSearingDamage(enemy.count, mover.traits, moverAllies, moverEnemies, mover.fireMark) : 0;
                 int reachLeft = (enemy.isLarge ? 1 : 0) + 1;
 
                 ScanReach(enemy, mover, enemyReach);
@@ -974,6 +1195,16 @@ namespace HommClone.AI
                         threat[cell] += meleeDamage;
                     }
                     if (isSearing && footprintDistance <= 1) threat[cell] += searingDamage;
+                }
+            }
+
+            if (mover.abilities.Has(CombatAbility.Agility))
+            {
+                // The Defense gained by walking takes off roughly a tenth of the damage per tile
+                for (int i = 0; i < moverReach.count; i++)
+                {
+                    int cell = moverReach.tiles[i];
+                    threat[cell] /= 1f + 0.1f * moverReach.steps[cell];
                 }
             }
             return threat;
@@ -996,16 +1227,51 @@ namespace HommClone.AI
         }
 
         /// <summary>
-        /// Expected damage of a melee strike with both stacks where they stand now.
+        /// Expected damage of one melee strike with both stacks where they stand now.
         /// </summary>
-        public int CalculateMeleeDamage(VirtualStackState attacker, VirtualStackState target)
+        public int CalculateMeleeDamage(VirtualStackState attacker, VirtualStackState target, int tilesWalked)
         {
-            int damage = CombatRules.GetMeleeDamage(attacker.CalculateRawDamage(), GetCombatant(attacker), GetCombatant(target));
+            int raw = attacker.CalculateRawDamage(attacker.abilities.Has(CombatAbility.LifeDrain) ? target.sleepChance : 0f);
+            int damage = CombatRules.GetMeleeDamage(raw, GetCombatant(attacker), GetCombatant(target), tilesWalked);
+            if (attacker.abilities.Has(CombatAbility.DeadlyStrike))
+            {
+                int deadly = CombatRules.GetDeadlyStrikeDamage(damage, target.count, target.maxHealth);
+                damage = Mathf.RoundToInt(Mathf.Lerp(damage, deadly, CombatRules.DeadlyStrikeChance));
+            }
             return GetExpectedDamage(damage, attacker.traits, target);
         }
 
         /// <summary>
-        /// Expected damage of a shot from the attacker's current tile.
+        /// Expected damage of a whole melee attack, with the second strike of Double Attack or Assault.
+        /// </summary>
+        public int CalculateMeleeAttackDamage(VirtualStackState attacker, VirtualStackState target, int tilesWalked)
+        {
+            int damage = CalculateMeleeDamage(attacker, target, tilesWalked);
+            if (attacker.abilities.Has(CombatAbility.DoubleAttack)) return 2 * damage;
+            if (attacker.abilities.Has(CombatAbility.Assault)) return Mathf.RoundToInt(damage * (1f + GetTriggerChance(attacker, target)));
+            return damage;
+        }
+
+        /// <summary>
+        /// Whether the damage of a strike depends on how far the attacker walks first.
+        /// </summary>
+        public static bool IsChangedByWalking(VirtualStackState attacker, VirtualStackState target)
+        {
+            return attacker.abilities.Has(CombatAbility.ChangedByWalking) || target.abilities.Has(CombatAbility.ShieldWall);
+        }
+
+        private static float GetTriggerChance(VirtualStackState attacker, VirtualStackState target)
+        {
+            return CombatRules.GetTriggerChance(attacker.TotalHealth, target.TotalHealth);
+        }
+
+        private static int GetShotsPerAttack(VirtualStackState shooter)
+        {
+            return shooter.abilities.Has(CombatAbility.DoubleShot) ? 2 : 1;
+        }
+
+        /// <summary>
+        /// Expected damage of a ranged attack, with every shot it fires, from the attacker's current tile.
         /// </summary>
         public int CalculateRangedDamage(VirtualStackState attacker, VirtualStackState target)
         {
@@ -1013,11 +1279,11 @@ namespace HommClone.AI
         }
 
         /// <summary>
-        /// Expected damage of a shot from another tile, with the auras both stacks have now.
+        /// Expected damage of a ranged attack from another tile, with the auras both stacks have now.
         /// </summary>
         public int CalculateRangedDamage(VirtualStackState attacker, VirtualStackState target, Vector2Int tile)
         {
-            return CalculateShotDamage(attacker, target, GetRangedDistance(tile, target.gridPosition),
+            return GetShotsPerAttack(attacker) * CalculateShotDamage(attacker, target, GetRangedDistance(tile, target.gridPosition),
                 CombatRules.GetFootprintDistance(tile, attacker.isLarge, target.gridPosition, target.isLarge));
         }
 
@@ -1035,45 +1301,214 @@ namespace HommClone.AI
         /// <summary>
         /// Chance that a melee strike from `tile` triggers Fear Attack: 0 when it cannot (no ability, immune or killed target).
         /// </summary>
-        public float GetFearChance(VirtualStackState attacker, VirtualStackState target, Vector2Int tile)
+        public float GetFearChance(VirtualStackState attacker, VirtualStackState target, Vector2Int tile, int tilesWalked)
         {
             if (!attacker.hasFearAttack || target.traits.Has(CreatureTrait.ImmuneToMind)) return 0f;
 
             // Auras count from the tile the strike is made from
             Vector2Int realPosition = attacker.gridPosition;
             attacker.gridPosition = tile;
-            bool isKilled = CalculateMeleeDamage(attacker, target) >= target.TotalHealth;
+            bool isKilled = CalculateMeleeDamage(attacker, target, tilesWalked) >= target.TotalHealth + target.bonusHealth;
             attacker.gridPosition = realPosition;
             return isKilled ? 0f : attacker.fearTriggerChance;
         }
 
         /// <summary>
-        /// Resolves a melee strike. When Fear triggers, a surviving target loses its ATB, flees and does not retaliate.
+        /// Resolves a melee attack in the order of CreatureStack.FightInMeleeCoroutine, with every random effect at its
+        /// expected value. Only Fear is decided by the caller: a panicking target loses its ATB, flees and does not retaliate.
         /// </summary>
-        public void SimulateMeleeAttack(VirtualStackState attacker, VirtualStackState target, bool fearTriggers)
+        public void SimulateMeleeAttack(VirtualStackState attacker, VirtualStackState target, bool fearTriggers, int tilesWalked)
         {
             if (attacker == null || target == null || attacker.IsDead || target.IsDead) return;
 
-            target.TakeDamage(CalculateMeleeDamage(attacker, target));
+            bool canRetaliate = target.CanRetaliateAgainst(attacker) && !CombatRules.PreventsRetaliation(attacker.abilities, tilesWalked);
+            float retaliationChance = canRetaliate ? 1f - target.sleepChance : 0f;
+            if (attacker.abilities.Has(CombatAbility.BearRoar)) retaliationChance *= RoarAtEnemies(attacker, target);
+
+            int countBefore = target.count;
+            retaliationChance *= Strike(attacker, target, tilesWalked, 1f);
+            if (attacker.abilities.Has(CombatAbility.Cleave) && target.count < countBefore && !attacker.IsDead && !target.IsDead)
+            {
+                Strike(attacker, target, tilesWalked, 1f);
+            }
             if (target.IsDead) return;
 
             if (fearTriggers)
             {
-                target.atb = 0f;
-                if (target.hasMoved || !target.traits.Has(CreatureTrait.HoldGround)) target.MoveTo(FindFearFleeTile(target, attacker));
-                return;
+                target.LoseATB(1f);
+                if (CanBeMoved(target))
+                {
+                    Vector2Int refuge = FindFearFleeTile(target, attacker);
+                    target.MoveTo(refuge, Scratch.probeReach.steps[ToCell(refuge)]);
+                }
+            }
+            else if (retaliationChance > 0f && !attacker.IsDead)
+            {
+                Retaliate(target, attacker, retaliationChance);
             }
 
-            // Retaliation check (respects Unlimited Retaliation and No Enemy Retaliation)
-            if (target.CanRetaliateAgainst(attacker))
+            if (attacker.IsDead || !attacker.abilities.Has(CombatAbility.DoubleAttack | CombatAbility.Assault)) return;
+            if (!AreAdjacent(attacker.gridPosition, attacker.isLarge, target.gridPosition, target.isLarge)) return;
+            Strike(attacker, target, tilesWalked, attacker.abilities.Has(CombatAbility.DoubleAttack) ? 1f : GetTriggerChance(attacker, target));
+        }
+
+        /// <summary>
+        /// Lands one strike that happens with the given likelihood. Returns the chance that the target can still strike back.
+        /// </summary>
+        private float Strike(VirtualStackState attacker, VirtualStackState target, int tilesWalked, float likelihood)
+        {
+            float hitChance = likelihood * GetHitChance(attacker, target);
+            float trigger = GetTriggerChance(attacker, target);
+            int damage = CalculateMeleeDamage(attacker, target, tilesWalked);
+            if (likelihood < 1f) damage = Mathf.RoundToInt(damage * likelihood);
+            int dealt = Damage(target, damage);
+            if (dealt == 0) return 1f;
+
+            float calmChance = 1f;
+            if (attacker.abilities != CombatAbility.None)
             {
-                if (!target.hasUnlimitedRetaliation)
-                {
-                    target.hasRetaliatedThisRound = true;
-                }
-                int damage = CombatRules.GetRetaliationDamage(target.CalculateRawDamage(), GetCombatant(target), GetCombatant(attacker));
-                attacker.TakeDamage(GetExpectedDamage(damage, target.traits, attacker));
+                ApplyLastingEffects(attacker, target, dealt, hitChance, trigger);
+                if (attacker.abilities.Has(CombatAbility.ManaDrain)) DrainMana(attacker, target, hitChance);
+                if (!target.IsDead) calmChance = ApplyMeleeControl(attacker, target, hitChance, trigger, tilesWalked);
             }
+            if (target.abilities.Has(CombatAbility.FireShield | CombatAbility.MagmaShield))
+            {
+                GetNeighbourTraits(attacker, out CreatureTrait allies, out CreatureTrait enemies);
+                Damage(attacker, CombatRules.GetFireShieldDamage(dealt, target.abilities, attacker.traits, allies, enemies, attacker.fireMark));
+            }
+            return calmChance;
+        }
+
+        private void Retaliate(VirtualStackState defender, VirtualStackState attacker, float likelihood)
+        {
+            float trigger = GetTriggerChance(defender, attacker);
+            int damage = CombatRules.GetRetaliationDamage(defender.CalculateRawDamage(), GetCombatant(defender), GetCombatant(attacker), defender.retaliationsSinceTurn);
+            damage = GetExpectedDamage(damage, defender.traits, attacker);
+            if (likelihood < 1f) damage = Mathf.RoundToInt(damage * likelihood);
+            SpendRetaliation(defender, likelihood);
+            int dealt = Damage(attacker, damage);
+            if (dealt > 0 && defender.abilities != CombatAbility.None)
+            {
+                ApplyLastingEffects(defender, attacker, dealt, likelihood * GetHitChance(defender, attacker), trigger);
+            }
+        }
+
+        private static void SpendRetaliation(VirtualStackState stack, float likelihood)
+        {
+            if (likelihood < 0.5f) return;
+            if (!stack.hasUnlimitedRetaliation && !stack.isRooted) stack.hasRetaliatedThisRound = true;
+            stack.retaliationsSinceTurn++;
+        }
+
+        private static float GetHitChance(VirtualStackState attacker, VirtualStackState target)
+        {
+            return CombatRules.CanMiss(attacker.traits, target.traits) ? 1f - CombatRules.IncorporealMissChance : 1f;
+        }
+
+        /// <summary>
+        /// Mirrors CreatureStack.ApplyLastingEffects. `dealt` is already an expected value.
+        /// </summary>
+        private static void ApplyLastingEffects(VirtualStackState attacker, VirtualStackState target, int dealt, float hitChance, float trigger)
+        {
+            CombatAbility abilities = attacker.abilities;
+            if (abilities.Has(CombatAbility.LifeDrain)) attacker.Heal(Mathf.RoundToInt(dealt * CombatRules.LifeDrainShare));
+            if (target.IsDead) return;
+
+            if (abilities.Has(CombatAbility.WeakeningStrike))
+            {
+                target.attack -= Mathf.RoundToInt(hitChance * CombatRules.GetWeakening(target.attack));
+                if (!target.traits.Has(CreatureTrait.Armoured))
+                {
+                    target.defense -= Mathf.RoundToInt(hitChance * CombatRules.GetWeakening(target.defense - target.defendBonus));
+                }
+            }
+            if (abilities.Has(CombatAbility.Poison | CombatAbility.StrongPoison) && !CombatRules.IsImmuneToHitEffect(CombatAbility.Poison, target.traits))
+            {
+                int damage = Mathf.RoundToInt(hitChance * CombatRules.GetPoisonDamage(abilities, attacker.count, out int turns));
+                if (damage > 0 && CombatRules.ReplacesPoison(damage, turns, target.poisonDamage, target.poisonTurns))
+                {
+                    target.poisonDamage = damage;
+                    target.poisonTurns = turns;
+                }
+            }
+            if (abilities.Has(CombatAbility.CripplingWound)) target.SufferCripplingWound(hitChance * trigger);
+            if (abilities.Has(CombatAbility.MarkOfFire))
+            {
+                target.SufferFireMark(hitChance * trigger);
+            }
+        }
+
+        private static void DrainMana(VirtualStackState attacker, VirtualStackState target, float hitChance)
+        {
+            int drained = Mathf.RoundToInt(hitChance * Mathf.Min(attacker.count, target.currentMana));
+            if (drained <= 0) return;
+            target.currentMana -= drained;
+            attacker.Heal(drained * CombatRules.HealthPerDrainedMana);
+        }
+
+        /// <summary>
+        /// Bash, Paw Strike and Torpor. Returns the chance that the target can still strike back. A push that may or may
+        /// not happen leaves the target where it is, but out of reach for its retaliation.
+        /// </summary>
+        private float ApplyMeleeControl(VirtualStackState attacker, VirtualStackState target, float hitChance, float trigger, int tilesWalked)
+        {
+            float calmChance = 1f;
+            if (attacker.abilities.Has(CombatAbility.Bash) && !CombatRules.IsImmuneToHitEffect(CombatAbility.Bash, target.traits))
+            {
+                target.LoseATB(hitChance * trigger);
+                calmChance *= 1f - hitChance * trigger;
+            }
+            if (attacker.abilities.Has(CombatAbility.PawStrike))
+            {
+                float chance = hitChance * CombatRules.GetPawStrikeChance(trigger, tilesWalked);
+                target.LoseATB(chance);
+                if (IsPushedOutOfReach(attacker, target)) calmChance *= 1f - chance;
+            }
+            if (attacker.abilities.Has(CombatAbility.Torpor) && !CombatRules.IsImmuneToHitEffect(CombatAbility.Torpor, target.traits))
+            {
+                target.FallAsleep(hitChance * trigger, CombatRules.EffectTurns);
+                calmChance *= 1f - hitChance * trigger;
+            }
+            return calmChance;
+        }
+
+        /// <summary>
+        /// Frightens every enemy in front of the bear with its own chance. Returns the chance that nobody was.
+        /// </summary>
+        private float RoarAtEnemies(VirtualStackState bear, VirtualStackState target)
+        {
+            float calmChance = 1f;
+            foreach (var other in stacks)
+            {
+                if (other.IsDead || other.playerIndex == bear.playerIndex) continue;
+                if (!CombatRules.IsInFront(bear.gridPosition, bear.isLarge, target.gridPosition, target.isLarge, other.gridPosition, other.isLarge)) continue;
+                float chance = CombatRules.GetRoarChance(GetTriggerChance(bear, other), other.isLarge);
+                other.LoseATB(chance);
+                calmChance *= 1f - chance;
+            }
+            bear.Embolden(1f - calmChance);
+            return calmChance;
+        }
+
+        private static bool CanBeMoved(VirtualStackState stack)
+        {
+            return stack.hasMoved || !stack.traits.Has(CreatureTrait.HoldGround);
+        }
+
+        /// <summary>
+        /// Whether a push would really move the target, onto a tile it cannot reach the attacker from.
+        /// </summary>
+        private bool IsPushedOutOfReach(VirtualStackState attacker, VirtualStackState target)
+        {
+            if (!CanBeMoved(target)) return false;
+            Vector2Int tile = target.gridPosition + CombatRules.GetPushStep(attacker.gridPosition, attacker.isLarge, target.gridPosition, target.isLarge);
+            if (AreAdjacent(attacker.gridPosition, attacker.isLarge, tile, target.isLarge)) return false;
+            if (!IsFootprintClearOfObstacles(tile.x, tile.y, target.isLarge)) return false;
+            foreach (var other in stacks)
+            {
+                if (other != target && !other.IsDead && CombatRules.GetFootprintDistance(tile, target.isLarge, other.gridPosition, other.isLarge) == 0) return false;
+            }
+            return true;
         }
 
         /// <summary>
@@ -1117,7 +1552,47 @@ namespace HommClone.AI
             if (attacker == null || target == null || attacker.IsDead || target.IsDead || attacker.currentAmmo <= 0) return;
 
             attacker.currentAmmo--;
-            target.TakeDamage(CalculateRangedDamage(attacker, target));
+            float answerChance = CanShootBackAt(target, attacker) ? 1f - target.sleepChance : 0f;
+            for (int shots = GetShotsPerAttack(attacker); shots > 0 && !target.IsDead; shots--)
+            {
+                answerChance *= Shoot(attacker, target, 1f);
+            }
+
+            if (answerChance <= 0f || !CanShootBackAt(target, attacker)) return;
+            SpendRetaliation(target, answerChance);
+            if (answerChance >= 0.5f) target.currentAmmo--;
+            Shoot(target, attacker, answerChance);
+        }
+
+        private bool CanShootBackAt(VirtualStackState stack, VirtualStackState attacker)
+        {
+            return stack.abilities.Has(CombatAbility.RangedRetaliation) && stack.isRanged && stack.currentAmmo > 0 &&
+                   stack.CanRetaliateAgainst(attacker) && !IsShooterBlocked(stack);
+        }
+
+        /// <summary>
+        /// Lands one shot that happens with the given likelihood. Returns the chance that the target can still shoot back.
+        /// A target that may be pushed by a Force Arrow stays where it is.
+        /// </summary>
+        private float Shoot(VirtualStackState shooter, VirtualStackState target, float likelihood)
+        {
+            float hitChance = likelihood * GetHitChance(shooter, target);
+            float trigger = GetTriggerChance(shooter, target);
+            int damage = CalculateShotDamage(shooter, target, GetRangedDistance(shooter.gridPosition, target.gridPosition),
+                CombatRules.GetFootprintDistance(shooter.gridPosition, shooter.isLarge, target.gridPosition, target.isLarge));
+            if (likelihood < 1f) damage = Mathf.RoundToInt(damage * likelihood);
+            int dealt = Damage(target, damage);
+            if (dealt == 0 || shooter.abilities == CombatAbility.None) return 1f;
+
+            ApplyLastingEffects(shooter, target, dealt, hitChance, trigger);
+            if (target.IsDead) return 1f;
+            if (shooter.abilities.Has(CombatAbility.WardingArrows) && target.atb > 0f)
+            {
+                target.atb = Mathf.Lerp(target.atb, Mathf.Max(0f, target.atb - CombatRules.WardingAtbLoss), hitChance * trigger);
+            }
+            if (!shooter.abilities.Has(CombatAbility.ForceArrow)) return 1f;
+            target.LoseATB(hitChance * trigger);
+            return 1f - hitChance * trigger;
         }
 
         /// <summary>
@@ -1136,7 +1611,7 @@ namespace HommClone.AI
             // As in the real spells, only area damage treats a Spell Power of 0 as 1
             int spellPower = spell.isArea ? Mathf.Max(1, caster.SpellPower) : caster.SpellPower;
             GetNeighbourTraits(target, out CreatureTrait allies, out CreatureTrait enemies);
-            int damage = CombatRules.GetSpellDamage(SpellFormulas.GetDamage(spellPower, spell.magnitude), spell.element, target.traits, allies, enemies);
+            int damage = CombatRules.GetSpellDamage(SpellFormulas.GetDamage(spellPower, spell.magnitude), spell.element, target.traits, allies, enemies, target.fireMark);
             return CombatRules.CanResistSpell(spell.kind, target.traits, allies) ? Mathf.RoundToInt(damage * (1f - CombatRules.SpellResistChance)) : damage;
         }
 
@@ -1175,13 +1650,13 @@ namespace HommClone.AI
                     bool isHit = stacks[i].CanBeAffectedBySpell(spell) && IsInBlast(stacks[i], center, spell.radius);
                     blastDamage[i] = isHit ? CalculateSpellDamage(caster, spell, stacks[i]) : 0;
                 }
-                for (int i = 0; i < stacks.Count; i++) stacks[i].TakeDamage(blastDamage[i]);
+                for (int i = 0; i < stacks.Count; i++) Damage(stacks[i], blastDamage[i]);
                 return;
             }
 
             if (target == null || !target.CanBeAffectedBySpell(spell)) return;
             caster.currentMana -= manaCost;
-            if (spell.kind == SpellEffectKind.Damage) target.TakeDamage(CalculateSpellDamage(caster, spell, target));
+            if (spell.kind == SpellEffectKind.Damage) Damage(target, CalculateSpellDamage(caster, spell, target));
             else target.ApplyInitiativeSpell(spell, caster.SpellPower, GetSpellHitChance(spell, target));
         }
 

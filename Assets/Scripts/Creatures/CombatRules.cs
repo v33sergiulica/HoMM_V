@@ -66,23 +66,87 @@ namespace HommClone.Creatures
     }
 
     /// <summary>
+    /// What a creature does when it attacks, strikes back, moves or gets hurt. Resolved once per creature type
+    /// by CreatureData.CombatAbilities.
+    /// </summary>
+    [Flags]
+    public enum CombatAbility : ulong
+    {
+        None = 0,
+
+        // Depend on the tiles walked before the attack
+        Jousting = 1UL << 0,
+        RiderCharge = 1UL << 1,
+        Agility = 1UL << 2,
+        ShieldWall = 1UL << 3,
+        Incinerate = 1UL << 4,
+
+        // Extra strikes and retaliation
+        DoubleAttack = 1UL << 5,
+        DoubleShot = 1UL << 6,
+        Cleave = 1UL << 7,
+        Assault = 1UL << 8,
+        BattleFrenzy = 1UL << 9,
+        RangedRetaliation = 1UL << 10,
+        TakeRoots = 1UL << 11,
+        StrikeAndReturn = 1UL << 12,
+
+        // Damage and healing
+        BladeOfSlaughter = 1UL << 13,
+        VorpalSword = 1UL << 14,
+        DeadlyStrike = 1UL << 15,
+        LifeDrain = 1UL << 16, // Also marks the Vampires, who deal maximum damage to sleeping stacks
+        ManaDrain = 1UL << 17,
+        FireShield = 1UL << 18,
+        MagmaShield = 1UL << 19,
+        Regeneration = 1UL << 20,
+        BattleRage = 1UL << 21,
+        Enraged = 1UL << 22,
+
+        // On hit
+        Bash = 1UL << 23,
+        WardingArrows = 1UL << 24,
+        ForceArrow = 1UL << 25,
+        PawStrike = 1UL << 26,
+        CripplingWound = 1UL << 27,
+        WeakeningStrike = 1UL << 28,
+        Poison = 1UL << 29,
+        StrongPoison = 1UL << 30,
+        MarkOfFire = 1UL << 31,
+        BearRoar = 1UL << 32,
+        Torpor = 1UL << 33,
+
+        /// <summary>The attacker's own damage depends on how far it walked.</summary>
+        ChangedByWalking = Jousting | RiderCharge | Incinerate
+    }
+
+    /// <summary>
     /// One side of an attack, with every aura around it already applied to its stats.
     /// </summary>
     public readonly struct Combatant
     {
         public readonly CreatureTrait traits;
+        public readonly CombatAbility abilities;
         public readonly CreatureTrait allies; // Combined traits of the adjacent friendly stacks
         public readonly bool isShooter;
         public readonly int attack;
         public readonly int defense;
+        public readonly int count;
+        public readonly int maxHealth;
 
-        public Combatant(CreatureTrait traits, CreatureTrait allies, CreatureTrait enemies, bool isShooter, int attack, int defense, bool hasMoved)
+        /// <param name="tilesMoved">Tiles walked since its last turn started, which Agility turns into Defense.</param>
+        public Combatant(CreatureTrait traits, CombatAbility abilities, CreatureTrait allies, CreatureTrait enemies, bool isShooter,
+            int attack, int defense, bool hasMoved, int tilesMoved, int count, int maxHealth)
         {
             this.traits = traits;
+            this.abilities = abilities;
             this.allies = allies;
             this.isShooter = isShooter;
             this.attack = CombatRules.GetAttack(attack, traits, allies | enemies);
             this.defense = CombatRules.GetDefense(defense, traits, allies | enemies, hasMoved);
+            if (abilities.Has(CombatAbility.Agility)) this.defense += 2 * tilesMoved;
+            this.count = count;
+            this.maxHealth = maxHealth;
         }
     }
 
@@ -98,6 +162,22 @@ namespace HommClone.Creatures
         public const float IncorporealMissChance = 0.5f;
         public const float SpellResistChance = 0.3f;
         private const int MaxIncorporealStreak = 2;
+
+        public const float MinTriggerChance = 0.05f;
+        public const float MaxTriggerChance = 0.75f;
+        public const float DeadlyStrikeChance = 0.25f;
+        public const float LifeDrainShare = 0.5f;
+        public const int HealthPerDrainedMana = 19;
+        public const int MinRegeneration = 30;
+        public const int MaxRegeneration = 50;
+        public const int BattleRageAttack = 5;
+        public const float BattleRageInitiative = 2f;
+        public const int WeakeningAmount = 2;
+        public const float WardingAtbLoss = 20f; // 0.2 of a full turn
+        public const float CripplingSpeedLoss = 0.4f;
+        public const float CripplingInitiativeLoss = 0.2f;
+        public const float RoarHealthBonus = 0.1f;
+        public const int EffectTurns = 2;        // Battle Rage, Crippling Wound, Mark of Fire, Bear Roar and Torpor
 
         private static readonly Dictionary<string, CreatureTrait> TraitsByAbilityKey = new Dictionary<string, CreatureTrait>
         {
@@ -142,6 +222,43 @@ namespace HommClone.Creatures
             { "searingaura", CreatureTrait.SearingAura }
         };
 
+        private static readonly Dictionary<string, CombatAbility> CombatAbilitiesByKey = new Dictionary<string, CombatAbility>
+        {
+            { "jousting", CombatAbility.Jousting },
+            { "ridercharge", CombatAbility.RiderCharge },
+            { "agility", CombatAbility.Agility },
+            { "shieldwall", CombatAbility.ShieldWall },
+            { "incinerate", CombatAbility.Incinerate },
+            { "doubleattack", CombatAbility.DoubleAttack },
+            { "elvesdoubleshot", CombatAbility.DoubleShot },
+            { "cleave", CombatAbility.Cleave },
+            { "assault", CombatAbility.Assault },
+            { "battlefrenzy", CombatAbility.BattleFrenzy },
+            { "rangedretaliation", CombatAbility.RangedRetaliation },
+            { "takeroots", CombatAbility.TakeRoots },
+            { "strikeandreturn", CombatAbility.StrikeAndReturn },
+            { "bladeofslaughter", CombatAbility.BladeOfSlaughter },
+            { "vorpalsword", CombatAbility.VorpalSword },
+            { "deadlystrike", CombatAbility.DeadlyStrike },
+            { "lifedrain", CombatAbility.LifeDrain },
+            { "manadrain", CombatAbility.ManaDrain },
+            { "fireshield", CombatAbility.FireShield },
+            { "magmashield", CombatAbility.MagmaShield },
+            { "regeneration", CombatAbility.Regeneration },
+            { "battlerage", CombatAbility.BattleRage },
+            { "enraged", CombatAbility.Enraged },
+            { "bash", CombatAbility.Bash },
+            { "wardingarrows", CombatAbility.WardingArrows },
+            { "forcearrow", CombatAbility.ForceArrow },
+            { "pawstrike", CombatAbility.PawStrike },
+            { "cripplingwound", CombatAbility.CripplingWound },
+            { "weakeningstrike", CombatAbility.WeakeningStrike },
+            { "poisonousattack", CombatAbility.Poison },
+            { "markoffire", CombatAbility.MarkOfFire },
+            { "bearroar", CombatAbility.BearRoar },
+            { "torpor", CombatAbility.Torpor }
+        };
+
         /// <summary>
         /// Trait granted by an ability with this name, already reduced to lowercase letters and digits.
         /// </summary>
@@ -150,7 +267,16 @@ namespace HommClone.Creatures
             return TraitsByAbilityKey.TryGetValue(normalizedName, out CreatureTrait trait) ? trait : CreatureTrait.None;
         }
 
+        /// <summary>
+        /// Combat ability with this name, already reduced to lowercase letters and digits.
+        /// </summary>
+        public static CombatAbility GetCombatAbility(string normalizedName)
+        {
+            return CombatAbilitiesByKey.TryGetValue(normalizedName, out CombatAbility ability) ? ability : CombatAbility.None;
+        }
+
         public static bool Has(this CreatureTrait traits, CreatureTrait any) => (traits & any) != 0;
+        public static bool Has(this CombatAbility abilities, CombatAbility any) => (abilities & any) != 0;
 
         // --- Board geometry ---
 
@@ -164,6 +290,43 @@ namespace HommClone.Creatures
             int dx = Mathf.Max(0, Mathf.Max(originB.x - originA.x - spanA, originA.x - originB.x - spanB));
             int dy = Mathf.Max(0, Mathf.Max(originB.y - originA.y - spanA, originA.y - originB.y - spanB));
             return Mathf.Max(dx, dy);
+        }
+
+        /// <summary>
+        /// Direction of a one-tile push straight away from the attacker, or diagonally when that is closer.
+        /// </summary>
+        public static Vector2Int GetPushStep(Vector2Int attacker, bool isAttackerLarge, Vector2Int target, bool isTargetLarge)
+        {
+            Vector2Int offset = GetCentreOffset(attacker, isAttackerLarge, target, isTargetLarge);
+            int width = Mathf.Abs(offset.x);
+            int height = Mathf.Abs(offset.y);
+            return new Vector2Int(2 * width >= height ? Math.Sign(offset.x) : 0, 2 * height >= width ? Math.Sign(offset.y) : 0);
+        }
+
+        /// <summary>
+        /// Whether a stack touches the front half of a creature facing its target. For a 2x2 creature that is
+        /// 6 tiles: the row of 4 ahead of it and one on each side.
+        /// </summary>
+        public static bool IsInFront(Vector2Int creature, bool isLarge, Vector2Int target, bool isTargetLarge, Vector2Int other, bool isOtherLarge)
+        {
+            if (GetFootprintDistance(creature, isLarge, other, isOtherLarge) > 1) return false;
+            Vector2Int facing = GetCentreOffset(creature, isLarge, target, isTargetLarge);
+            int span = isLarge ? 1 : 0;
+            int otherSpan = isOtherLarge ? 1 : 0;
+            if (Mathf.Abs(facing.x) > Mathf.Abs(facing.y))
+            {
+                return facing.x > 0 ? other.x + otherSpan >= creature.x + span : other.x <= creature.x;
+            }
+            return facing.y > 0 ? other.y + otherSpan >= creature.y + span : other.y <= creature.y;
+        }
+
+        /// <summary>
+        /// Distance between two footprint centres, in half tiles.
+        /// </summary>
+        private static Vector2Int GetCentreOffset(Vector2Int from, bool isFromLarge, Vector2Int to, bool isToLarge)
+        {
+            int span = (isToLarge ? 1 : 0) - (isFromLarge ? 1 : 0);
+            return new Vector2Int(2 * (to.x - from.x) + span, 2 * (to.y - from.y) + span);
         }
 
         // --- Stats ---
@@ -197,20 +360,49 @@ namespace HommClone.Creatures
         }
 
         /// <summary>
-        /// Damage of a melee strike. Shooters deal half damage unless an ability lifts the penalty.
+        /// Damage of a melee strike after walking `tilesWalked` tiles. Shooters deal half damage unless an ability
+        /// lifts the penalty.
         /// </summary>
-        public static int GetMeleeDamage(int rawDamage, in Combatant attacker, in Combatant target)
+        public static int GetMeleeDamage(int rawDamage, in Combatant attacker, in Combatant target, int tilesWalked)
         {
             if (attacker.isShooter && !attacker.traits.Has(CreatureTrait.NoMeleePenalty | CreatureTrait.RangePenalty)) rawDamage = Halve(rawDamage);
-            return GetRetaliationDamage(rawDamage, attacker, target);
+
+            int defense = target.defense;
+            if (tilesWalked == 0)
+            {
+                if (attacker.abilities.Has(CombatAbility.Incinerate)) rawDamage = rawDamage * 3 / 2;
+            }
+            else
+            {
+                if (attacker.abilities.Has(CombatAbility.Jousting)) rawDamage = rawDamage * (20 + tilesWalked) / 20;
+                if (target.abilities.Has(CombatAbility.ShieldWall)) rawDamage = Mathf.Max(1, rawDamage * (10 - Mathf.Min(9, tilesWalked)) / 10);
+                if (attacker.abilities.Has(CombatAbility.RiderCharge) && defense > 0 && !target.traits.Has(CreatureTrait.Armoured))
+                {
+                    defense = defense * Mathf.Max(0, 5 - tilesWalked) / 5;
+                }
+            }
+            return GetHandToHandDamage(rawDamage, attacker, target, defense);
         }
 
         /// <summary>
-        /// Damage of a strike back, which never suffers the melee penalty.
+        /// Damage of a melee strike back, which never suffers the melee penalty. Battle Frenzy makes each one
+        /// 1.5 times stronger than the one before.
         /// </summary>
-        public static int GetRetaliationDamage(int rawDamage, in Combatant attacker, in Combatant target)
+        public static int GetRetaliationDamage(int rawDamage, in Combatant attacker, in Combatant target, int earlierRetaliations)
         {
-            return ScaleDamage(rawDamage, attacker.attack + GetGiantSlayerBonus(attacker, target), target.defense + GetGiantSlayerBonus(target, attacker));
+            if (attacker.abilities.Has(CombatAbility.BattleFrenzy))
+            {
+                for (int i = Mathf.Min(earlierRetaliations, 10); i > 0; i--) rawDamage = rawDamage * 3 / 2;
+            }
+            return GetHandToHandDamage(rawDamage, attacker, target, target.defense);
+        }
+
+        private static int GetHandToHandDamage(int rawDamage, in Combatant attacker, in Combatant target, int defense)
+        {
+            int damage = ScaleDamage(rawDamage, attacker.attack + GetGiantSlayerBonus(attacker, target), defense + GetGiantSlayerBonus(target, attacker));
+            if (attacker.abilities.Has(CombatAbility.BladeOfSlaughter)) damage += 2 * target.count;
+            if (attacker.abilities.Has(CombatAbility.VorpalSword)) damage += target.maxHealth;
+            return damage;
         }
 
         /// <summary>
@@ -225,6 +417,7 @@ namespace HommClone.Creatures
 
             int defense = target.defense + GetGiantSlayerBonus(target, attacker);
             if (attacker.traits.Has(CreatureTrait.PreciseShot) && footprintDistance <= PreciseShotRange) defense = Mathf.Min(0, defense);
+            if (attacker.abilities.Has(CombatAbility.ForceArrow) && defense > 0) defense -= defense / 2;
             return ScaleDamage(rawDamage, attacker.attack + GetGiantSlayerBonus(attacker, target), defense);
         }
 
@@ -264,6 +457,137 @@ namespace HommClone.Creatures
                 default: multiplier = 0.17f / y; break;
             }
             return Mathf.Max(1, (int)(rawDamage * multiplier));
+        }
+
+        /// <summary>
+        /// Attackers nobody can strike back at, besides those with No Enemy Retaliation: Incinerate from a standing start.
+        /// </summary>
+        public static bool PreventsRetaliation(CombatAbility attacker, int tilesWalked)
+        {
+            return attacker.Has(CombatAbility.Incinerate) && tilesWalked == 0;
+        }
+
+        /// <summary>
+        /// Defense gained by Defend until the next turn. Take Roots raises it to half the stack's Defense, or all of
+        /// it under a hero with Stand Your Ground.
+        /// </summary>
+        public static int GetDefendBonus(int bonus, int defense, CombatAbility own, bool hasStandYourGround)
+        {
+            if (!own.Has(CombatAbility.TakeRoots)) return bonus;
+            return Mathf.Max(bonus, hasStandYourGround ? defense : defense / 2);
+        }
+
+        // --- Effects of a hit ---
+
+        /// <summary>
+        /// Chance of an on-hit ability to trigger, from the total health of both stacks: 25% between equals, 3% more or
+        /// less for every time one of them outweighs the other, and always between 5% and 75%.
+        /// </summary>
+        public static float GetTriggerChance(int attackerHealth, int targetHealth)
+        {
+            if (attackerHealth <= 0 || targetHealth <= 0) return 0f;
+            float ratio = (float)attackerHealth / targetHealth;
+            float chance = ratio >= 1f ? 0.25f + 0.03f * (ratio - 1f) : 0.25f - 0.03f * (1f / ratio - 1f);
+            return Mathf.Clamp(chance, MinTriggerChance, MaxTriggerChance);
+        }
+
+        /// <summary>
+        /// Whether a creature's nature protects it from an on-hit ability.
+        /// </summary>
+        public static bool IsImmuneToHitEffect(CombatAbility ability, CreatureTrait target)
+        {
+            if (ability.Has(CombatAbility.Bash) && target.Has(CreatureTrait.Mechanical)) return true;
+            return ability.Has(CombatAbility.Poison | CombatAbility.StrongPoison | CombatAbility.Torpor) &&
+                   target.Has(CreatureTrait.Undead | CreatureTrait.Mechanical | CreatureTrait.Elemental);
+        }
+
+        /// <summary>
+        /// Paw Strike triggers 5% more often for every tile walked.
+        /// </summary>
+        public static float GetPawStrikeChance(float triggerChance, int tilesWalked)
+        {
+            return Mathf.Min(MaxTriggerChance, triggerChance + 0.05f * tilesWalked);
+        }
+
+        /// <summary>
+        /// Small creatures are only half as likely to resist Bear Roar.
+        /// </summary>
+        public static float GetRoarChance(float triggerChance, bool isTargetLarge)
+        {
+            return isTargetLarge ? triggerChance : 1f - (1f - triggerChance) * 0.5f;
+        }
+
+        /// <summary>
+        /// Damage of a triggered Deadly Strike, which kills at least half of the stack (rounded down).
+        /// </summary>
+        public static int GetDeadlyStrikeDamage(int damage, int targetCount, int targetMaxHealth)
+        {
+            return Mathf.Max(damage, targetCount / 2 * targetMaxHealth);
+        }
+
+        /// <summary>
+        /// How much a Weakening Strike takes from a stat, which never drops below 0.
+        /// </summary>
+        public static int GetWeakening(int stat)
+        {
+            return Mathf.Clamp(stat, 0, WeakeningAmount);
+        }
+
+        /// <summary>
+        /// Tiles of Speed a Crippling Wound takes away.
+        /// </summary>
+        public static int GetCripplingSpeedLoss(int speed)
+        {
+            return Mathf.RoundToInt(speed * CripplingSpeedLoss);
+        }
+
+        /// <summary>
+        /// Damage a poisonous hit deals on each of the target's next turns, and for how many of them.
+        /// </summary>
+        public static int GetPoisonDamage(CombatAbility attacker, int attackerCount, out int turns)
+        {
+            bool isStrong = attacker.Has(CombatAbility.StrongPoison);
+            turns = isStrong ? 10 : 3;
+            return isStrong ? 4 * attackerCount : attackerCount;
+        }
+
+        /// <summary>
+        /// A new dose of poison only takes over if it is worth at least as much as what is left of the old one.
+        /// </summary>
+        public static bool ReplacesPoison(int damage, int turns, int oldDamage, int oldTurns)
+        {
+            return damage * turns >= oldDamage * oldTurns;
+        }
+
+        /// <summary>
+        /// Fire damage a burning shield throws back at a melee attacker, out of the damage it dealt.
+        /// </summary>
+        public static int GetFireShieldDamage(int damageDealt, CombatAbility shield, CreatureTrait own, CreatureTrait allies, CreatureTrait enemies, float fireMark)
+        {
+            if (damageDealt <= 0) return 0;
+            float share = shield.Has(CombatAbility.MagmaShield) ? 0.4f : 0.2f;
+            return GetSpellDamage(Mathf.RoundToInt(damageDealt * share), SpellElement.Fire, own, allies, enemies, fireMark);
+        }
+
+        /// <summary>
+        /// Heals the wounded top creature first, then raises fallen ones, but never beyond the starting stack size.
+        /// </summary>
+        public static void Heal(ref int count, ref int currentHealth, int maxHealth, int startingCount, int amount)
+        {
+            int health = (count - 1) * maxHealth + currentHealth;
+            int healed = Mathf.Min(health + amount, startingCount * maxHealth);
+            if (amount <= 0 || healed <= health) return;
+            count = (healed + maxHealth - 1) / maxHealth;
+            currentHealth = healed - (count - 1) * maxHealth;
+        }
+
+        /// <summary>
+        /// Attack an Enraged stack gains for the rest of the battle when a friendly stack dies: 3 if both were equally
+        /// strong at the start, more or less in proportion, between 1 and 10.
+        /// </summary>
+        public static int GetEnragedBonus(float fallenStackPower, float ownPower)
+        {
+            return Mathf.Clamp(Mathf.RoundToInt(3f * fallenStackPower / Mathf.Max(1f, ownPower)), 1, 10);
         }
 
         // --- Incorporeal ---
@@ -312,9 +636,9 @@ namespace HommClone.Creatures
 
         /// <summary>
         /// Spell damage left after resistances and vulnerabilities. Each one applies to what the others left over,
-        /// so combined resistances never add up to immunity.
+        /// so combined resistances never add up to immunity. `fireMark` is 1 under a Mark of Fire, which doubles Fire damage.
         /// </summary>
-        public static int GetSpellDamage(int damage, SpellElement element, CreatureTrait own, CreatureTrait allies, CreatureTrait enemies)
+        public static int GetSpellDamage(int damage, SpellElement element, CreatureTrait own, CreatureTrait allies, CreatureTrait enemies, float fireMark)
         {
             if (IsImmuneToSpell(own, SpellEffectKind.Damage, element)) return 0;
 
@@ -325,15 +649,16 @@ namespace HommClone.Creatures
             if (own.Has(CreatureTrait.FireProof50) && element == SpellElement.Fire) share *= 0.5f;
             if ((own | allies | enemies).Has(CreatureTrait.AuraOfVulnerability) &&
                 (element == SpellElement.Fire || element == SpellElement.Water || element == SpellElement.Air)) share *= 1.5f;
+            if (element == SpellElement.Fire) share *= 1f + fireMark;
             return Mathf.RoundToInt(damage * share);
         }
 
         /// <summary>
         /// Fire damage a Searing Aura deals to an adjacent enemy when that enemy's turn starts.
         /// </summary>
-        public static int GetSearingDamage(int auraStackSize, CreatureTrait own, CreatureTrait allies, CreatureTrait enemies)
+        public static int GetSearingDamage(int auraStackSize, CreatureTrait own, CreatureTrait allies, CreatureTrait enemies, float fireMark)
         {
-            return GetSpellDamage(10 * auraStackSize, SpellElement.Fire, own, allies, enemies);
+            return GetSpellDamage(10 * auraStackSize, SpellElement.Fire, own, allies, enemies, fireMark);
         }
 
         /// <summary>

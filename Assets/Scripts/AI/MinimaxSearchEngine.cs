@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text;
 using UnityEngine;
+using HommClone.Creatures;
 using HommClone.Spells;
 
 namespace HommClone.AI
@@ -21,7 +22,8 @@ namespace HommClone.AI
         public MinimaxActionType actionType;
         public int activeStackId;
         public int targetStackId;         // 0 for an area spell, which has a target tile instead
-        public Vector2Int destinationTile; // Where the acting stack ends up
+        public Vector2Int destinationTile; // Where the acting stack walks to
+        public int tilesWalked;           // Length of that walk
         public int spellIndex;            // Index in the caster's spell list
         public Vector2Int targetTile;     // Centre of an area spell
         public bool isDamageSpell;
@@ -62,6 +64,7 @@ namespace HommClone.AI
             action.activeStackId = activeStackId;
             action.targetStackId = targetStackId;
             action.destinationTile = destination;
+            action.tilesWalked = 0;
             action.spellIndex = -1;
             action.targetTile = destination;
             action.isDamageSpell = false;
@@ -324,7 +327,7 @@ namespace HommClone.AI
             float fearChance = 0f;
             if (action.actionType == MinimaxActionType.MeleeAttack)
             {
-                fearChance = state.GetFearChance(state.GetStackById(action.activeStackId), state.GetStackById(action.targetStackId), action.destinationTile);
+                fearChance = state.GetFearChance(state.GetStackById(action.activeStackId), state.GetStackById(action.targetStackId), action.destinationTile, action.tilesWalked);
             }
 
             if (fearChance <= 0f || fearChance >= 1f)
@@ -499,7 +502,8 @@ namespace HommClone.AI
                         break;
                 }
                 // Every action is charged for the tile it ends on, so staying put in danger is not free
-                float expectedDamage = threatMap[state.ToCell(action.destinationTile)];
+                bool returns = action.actionType == MinimaxActionType.MeleeAttack && active.abilities.Has(CombatAbility.StrikeAndReturn);
+                float expectedDamage = threatMap[state.ToCell(returns ? active.gridPosition : action.destinationTile)];
                 fraction -= settings.threatenedTilePenalty * Mathf.Min(1f, expectedDamage / Mathf.Max(1, active.TotalHealth));
                 action.rootBonus = fraction * ownShare;
             }
@@ -516,7 +520,7 @@ namespace HommClone.AI
             VirtualBattleState outcome = SimulateAction(0, action, false, context);
             if (!outcome.GetStackById(action.activeStackId).IsDead) return 0f;
 
-            return 1f - state.GetFearChance(state.GetStackById(action.activeStackId), state.GetStackById(action.targetStackId), action.destinationTile);
+            return 1f - state.GetFearChance(state.GetStackById(action.activeStackId), state.GetStackById(action.targetStackId), action.destinationTile, action.tilesWalked);
         }
 
         private static float GetAdvanceDistance(VirtualBattleState state, VirtualStackState mover, Vector2Int destination, VirtualStackState target, int[] distMap)
@@ -550,15 +554,17 @@ namespace HommClone.AI
             {
                 VirtualStackState target = state.GetStackById(action.targetStackId);
                 // Move first to destination tile if different
-                active.MoveTo(action.destinationTile);
+                Vector2Int origin = active.gridPosition;
+                active.MoveTo(action.destinationTile, action.tilesWalked);
                 if (target != null && !target.IsDead)
                 {
-                    state.SimulateMeleeAttack(active, target, fearTriggers);
+                    state.SimulateMeleeAttack(active, target, fearTriggers, action.tilesWalked);
                 }
+                if (active.abilities.Has(CombatAbility.StrikeAndReturn)) active.MoveTo(origin, action.tilesWalked);
             }
             else if (action.actionType == MinimaxActionType.MoveOnly)
             {
-                active.MoveTo(action.destinationTile);
+                active.MoveTo(action.destinationTile, action.tilesWalked);
             }
             else if (action.actionType == MinimaxActionType.Defend)
             {
@@ -567,7 +573,7 @@ namespace HommClone.AI
             else if (action.actionType == MinimaxActionType.HeroStrike)
             {
                 VirtualStackState target = state.GetStackById(action.targetStackId);
-                target.TakeDamage(state.CalculateHeroStrikeDamage(active, target));
+                state.Damage(target, state.CalculateHeroStrikeDamage(active, target));
             }
             else if (action.actionType == MinimaxActionType.CastSpell)
             {
@@ -622,10 +628,14 @@ namespace HommClone.AI
                 if (includeDelayingActions && threatMap == null) threatMap = state.CalculateThreatMap(activeStack, reach);
                 tileCount = KeepBestMeleeTiles(state, activeStack, enemy, reach, threatMap, context, tileCount);
 
-                int damage = state.CalculateMeleeDamage(activeStack, enemy);
+                bool isChangedByWalking = VirtualBattleState.IsChangedByWalking(activeStack, enemy);
+                int damage = 0;
                 for (int i = 0; i < tileCount; i++)
                 {
+                    int tilesWalked = reach.steps[state.ToCell(context.meleeTiles[i].tile)];
+                    if (i == 0 || isChangedByWalking) damage = state.CalculateMeleeAttackDamage(activeStack, enemy, tilesWalked);
                     MinimaxAction strike = candidates.Add(MinimaxActionType.MeleeAttack, activeStack.id, enemy.id, context.meleeTiles[i].tile);
+                    strike.tilesWalked = tilesWalked;
                     SetAttackOrder(strike, damage, enemy, 2);
                 }
             }
@@ -753,9 +763,10 @@ namespace HommClone.AI
             action.orderValue = (float)Mathf.Min(damage, targetHealth) / Mathf.Max(1, target.maxHealth) * target.aiValuePerUnit;
         }
 
-        private static MinimaxAction AddMove(ActionBuffer candidates, VirtualStackState active, Vector2Int tile, float orderValue)
+        private static MinimaxAction AddMove(ActionBuffer candidates, VirtualStackState active, Vector2Int tile, int tilesWalked, float orderValue)
         {
             MinimaxAction move = candidates.Add(MinimaxActionType.MoveOnly, active.id, 0, tile);
+            move.tilesWalked = tilesWalked;
             move.orderClass = 1;
             move.orderValue = orderValue;
             return move;
@@ -789,7 +800,7 @@ namespace HommClone.AI
         }
 
         /// <summary>
-        /// The strike itself is the same from every tile, so only the best positions are kept, best first.
+        /// Keeps only the best positions to strike from, best first.
         /// </summary>
         private static int KeepBestMeleeTiles(VirtualBattleState state, VirtualStackState attacker, VirtualStackState target, ReachMap reach, float[] threatMap, SearchContext context, int count)
         {
@@ -825,6 +836,11 @@ namespace HommClone.AI
             int cell = state.ToCell(tile);
             float power = attacker.Power;
             float value = -0.001f * power * reach.steps[cell]; // Otherwise equal: walk less
+            if (VirtualBattleState.IsChangedByWalking(attacker, target))
+            {
+                value += VirtualBattleState.GetDamageValue(target, state.CalculateMeleeAttackDamage(attacker, target, reach.steps[cell]), 0f);
+            }
+            if (attacker.abilities.Has(CombatAbility.StrikeAndReturn)) return value; // It does not stay there
 
             foreach (var enemy in state.stacks)
             {
@@ -877,7 +893,7 @@ namespace HommClone.AI
                     : (pathDist < int.MaxValue || euclidDist < currentEuclidDist);
                 if (advancesAroundObstacles)
                 {
-                    AddMove(candidates, active, tile, -Mathf.Min(pathDist, 1000));
+                    AddMove(candidates, active, tile, reach.steps[cell], -Mathf.Min(pathDist, 1000));
                     hasAdvancingTile = true;
                 }
             }
@@ -885,7 +901,7 @@ namespace HommClone.AI
             // If temporarily congested by friendly/enemy units, keep the best repositioning tile
             if (!hasAdvancingTile && bestFallbackCell >= 0)
             {
-                AddMove(candidates, active, state.ToPosition(bestFallbackCell), 0f);
+                AddMove(candidates, active, state.ToPosition(bestFallbackCell), reach.steps[bestFallbackCell], 0f);
             }
         }
 
@@ -926,9 +942,9 @@ namespace HommClone.AI
                 if (canShoot && !isBlocked) Consider(tile, bestShot - danger * ownPower, ref firing, ref bestFiring);
             }
 
-            if (safest != active.gridPosition) AddReposition(active, safest, 2, candidates);
-            if (staging != active.gridPosition && staging != safest) AddReposition(active, staging, 0, candidates);
-            if (firing != active.gridPosition && firing != safest && firing != staging) AddReposition(active, firing, 1, candidates);
+            if (safest != active.gridPosition) AddReposition(active, safest, reach.steps[state.ToCell(safest)], 2, candidates);
+            if (staging != active.gridPosition && staging != safest) AddReposition(active, staging, reach.steps[state.ToCell(staging)], 0, candidates);
+            if (firing != active.gridPosition && firing != safest && firing != staging) AddReposition(active, firing, reach.steps[state.ToCell(firing)], 1, candidates);
         }
 
         private static void Consider(Vector2Int tile, float value, ref Vector2Int bestTile, ref float bestValue)
@@ -938,11 +954,11 @@ namespace HommClone.AI
             bestTile = tile;
         }
 
-        private static void AddReposition(VirtualStackState active, Vector2Int tile, float orderValue, ActionBuffer candidates)
+        private static void AddReposition(VirtualStackState active, Vector2Int tile, int tilesWalked, float orderValue, ActionBuffer candidates)
         {
             // allowKitingWhenAttackAvailable may already have added this tile
             if (candidates.ContainsMoveTo(tile)) return;
-            AddMove(candidates, active, tile, orderValue).isHoldingBack = true;
+            AddMove(candidates, active, tile, tilesWalked, orderValue).isHoldingBack = true;
         }
     }
 }

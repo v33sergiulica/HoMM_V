@@ -476,8 +476,10 @@ namespace HommClone.Turns
                 var gdm = HommClone.World.GameDataManager.Instance;
                 bool isPvP = gdm != null && gdm.isPvPBattle;
 
+                bool isAsleep = nextParticipant is CreatureStack sleepingStack && sleepingStack.IsAsleep;
+
                 // --- BAD MORALE CHECK (PvE only to avoid multiplayer desync) ---
-                if (!isPvP && nextParticipant is CreatureStack activeStack && activeStack.Morale < 0)
+                if (!isPvP && !isAsleep && nextParticipant is CreatureStack activeStack && activeStack.Morale < 0)
                 {
                     float badMoraleChance = Mathf.Clamp(-activeStack.Morale * 0.1f, 0f, 1f);
                     if (BattleRng.Shared.NextFloat() < badMoraleChance)
@@ -502,10 +504,20 @@ namespace HommClone.Turns
                     }
                 }
 
-                if (nextParticipant is CreatureStack scorchedStack)
+                if (nextParticipant is CreatureStack nextStack)
                 {
-                    scorchedStack.SufferSearingAuras();
-                    if (scorchedStack.IsDead)
+                    nextStack.Regenerate();
+                    nextStack.SufferPoison();
+                    nextStack.SufferSearingAuras();
+                    if (isAsleep && !nextStack.IsDead)
+                    {
+                        UI.BattleUIManager.LogCombatEvent(
+                            $"{UI.BattleUIManager.FormatParticipantTag(nextStack.Name, nextStack.PlayerIndex)} sleeps through its turn.");
+                        nextStack.OnTurnStart();
+                        nextStack.HasHadGoodMoraleExtraTurn = false;
+                        nextStack.ATB = 0f;
+                    }
+                    if (isAsleep || nextStack.IsDead)
                     {
                         AdvanceTimeToNextTurn();
                         return;
