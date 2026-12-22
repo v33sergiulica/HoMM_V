@@ -1,5 +1,5 @@
-using System.Collections.Generic;
 using System.Diagnostics;
+using System.Text;
 using UnityEngine;
 
 namespace HommClone.AI
@@ -29,6 +29,88 @@ namespace HommClone.AI
         internal int orderClass;
         internal float orderValue;
         internal int orderIndex;
+
+        // Root move bookkeeping
+        internal float rootBonus;
+        internal float iterationScore;
+    }
+
+    /// <summary>
+    /// Growable list of actions that keeps and reuses its entries, so refilling it allocates nothing.
+    /// </summary>
+    internal sealed class ActionBuffer
+    {
+        private MinimaxAction[] _items = new MinimaxAction[32];
+        public int Count { get; private set; }
+
+        public MinimaxAction this[int index] => _items[index];
+
+        public void Clear() => Count = 0;
+
+        public MinimaxAction Add(MinimaxActionType type, int activeStackId, int targetStackId, Vector2Int destination)
+        {
+            if (Count == _items.Length) System.Array.Resize(ref _items, Count * 2);
+            MinimaxAction action = _items[Count] ??= new MinimaxAction();
+            action.actionType = type;
+            action.activeStackId = activeStackId;
+            action.targetStackId = targetStackId;
+            action.destinationTile = destination;
+            action.score = 0f;
+            action.searchDepthReached = 0;
+            action.isHoldingBack = type == MinimaxActionType.Defend || type == MinimaxActionType.Wait;
+            action.orderClass = 0;
+            action.orderValue = 0f;
+            action.orderIndex = Count;
+            Count++;
+            return action;
+        }
+
+        public bool ContainsMoveTo(Vector2Int tile)
+        {
+            for (int i = 0; i < Count; i++)
+            {
+                if (_items[i].actionType == MinimaxActionType.MoveOnly && _items[i].destinationTile == tile) return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Insertion sort: higher class, then higher value, then generation order. Short lists, no allocation.
+        /// </summary>
+        public void SortForPruning()
+        {
+            for (int i = 1; i < Count; i++)
+            {
+                MinimaxAction action = _items[i];
+                int j = i - 1;
+                while (j >= 0 && ComesBefore(action, _items[j]))
+                {
+                    _items[j + 1] = _items[j];
+                    j--;
+                }
+                _items[j + 1] = action;
+            }
+        }
+
+        private static bool ComesBefore(MinimaxAction a, MinimaxAction b)
+        {
+            if (a.orderClass != b.orderClass) return a.orderClass > b.orderClass;
+            if (a.orderValue != b.orderValue) return a.orderValue > b.orderValue;
+            return a.orderIndex < b.orderIndex;
+        }
+
+        /// <summary>
+        /// Puts the best line first, then the rest by descending score.
+        /// </summary>
+        public void SortByScore(MinimaxAction best)
+        {
+            for (int i = 0; i < Count; i++)
+            {
+                _items[i].orderClass = _items[i] == best ? 1 : 0;
+                _items[i].orderValue = _items[i].score;
+            }
+            SortForPruning();
+        }
     }
 
     public class MinimaxSettings
@@ -55,7 +137,8 @@ namespace HommClone.AI
         public float impatiencePerPassiveTurn = 0.1f;
         public bool allowKitingWhenAttackAvailable = false;
 
-        public int maxKillExtension = 2; // Extra plies searched past the horizon, for killing blows only
+        public int maxKillExtension = 0; // Extra plies searched past the horizon, for killing blows only (0 = off)
+        public int maxMeleeTilesPerTarget = 3; // Best approach tiles searched per melee target
     }
 
     /// <summary>
@@ -64,18 +147,28 @@ namespace HommClone.AI
     /// </summary>
     public static class MinimaxSearchEngine
     {
+        /// <summary>
+        /// Reusable board and action list for one level of the search tree.
+        /// </summary>
+        private sealed class SearchNode
+        {
+            public VirtualBattleState state;
+            public readonly ActionBuffer actions = new ActionBuffer();
+        }
+
         private sealed class SearchContext
         {
             public int aiPlayerIndex;
             public MinimaxSettings settings;
-            public Grid.GridManager gridManager;
+            public SearchNode[] nodes; // nodes[0] is the real position, nodes[n] the board after n simulated actions
+            public readonly MeleeTile[] meleeTiles = new MeleeTile[32];
             public Stopwatch stopwatch;
             public long timeBudgetMs;
 
             public bool IsOutOfTime => stopwatch.ElapsedMilliseconds >= timeBudgetMs;
         }
 
-        public static MinimaxAction FindBestAction(VirtualBattleState initialState, int activeStackId, MinimaxSettings settings, Grid.GridManager gridManager)
+        public static MinimaxAction FindBestAction(VirtualBattleState initialState, int activeStackId, MinimaxSettings settings)
         {
             if (settings == null) settings = new MinimaxSettings();
 
@@ -86,16 +179,21 @@ namespace HommClone.AI
             {
                 aiPlayerIndex = activeStack.playerIndex,
                 settings = settings,
-                gridManager = gridManager,
+                nodes = new SearchNode[settings.maxDepth + settings.maxKillExtension + 1],
                 stopwatch = Stopwatch.StartNew(),
                 timeBudgetMs = (long)(settings.maxThinkingTimeSeconds * 1000f)
             };
+            for (int i = 0; i < context.nodes.Length; i++)
+            {
+                context.nodes[i] = new SearchNode { state = i == 0 ? initialState : initialState.Clone() };
+            }
 
-            List<MinimaxAction> candidates = GenerateCandidateActions(initialState, activeStack, gridManager, settings, true);
+            ActionBuffer candidates = context.nodes[0].actions;
+            float[] threatMap = GenerateCandidateActions(context.nodes[0], activeStack, true, context)
+                ?? initialState.CalculateThreatMap(activeStack, initialState.GetActiveReach(activeStack));
             if (candidates.Count == 0) return null;
 
-            Dictionary<MinimaxAction, float> bonuses = CalculateRootBonuses(initialState, activeStack, candidates, settings);
-            Dictionary<MinimaxAction, float> depthScores = new Dictionary<MinimaxAction, float>(candidates.Count);
+            CalculateRootBonuses(context, activeStack, candidates, threatMap);
 
             MinimaxAction bestAction = candidates[0];
             int maxDepthReached = 0;
@@ -105,16 +203,16 @@ namespace HommClone.AI
             {
                 MinimaxAction bestDepthAction = null;
                 float maxDepthScore = float.NegativeInfinity;
-                depthScores.Clear();
+                int evaluated = 0;
 
-                foreach (var cand in candidates)
+                for (; evaluated < candidates.Count; evaluated++)
                 {
                     // The bonus is added after the child search, so the window is shifted by it to keep pruning exact
-                    float bonus = bonuses[cand];
-                    float score = EvaluateAction(initialState, cand, depth, maxDepthScore - bonus, float.PositiveInfinity, context) + bonus;
+                    MinimaxAction cand = candidates[evaluated];
+                    float score = EvaluateAction(0, cand, depth, maxDepthScore - cand.rootBonus, float.PositiveInfinity, context) + cand.rootBonus;
                     if (context.IsOutOfTime) break;
 
-                    depthScores[cand] = score;
+                    cand.iterationScore = score;
                     if (score > maxDepthScore)
                     {
                         maxDepthScore = score;
@@ -123,21 +221,14 @@ namespace HommClone.AI
                 }
 
                 // An unfinished iteration is discarded: its scores are not comparable
-                if (depthScores.Count < candidates.Count || bestDepthAction == null) break;
+                if (evaluated < candidates.Count || bestDepthAction == null) break;
 
                 bestAction = bestDepthAction;
                 maxDepthReached = depth;
-                foreach (var cand in candidates) cand.score = depthScores[cand];
+                for (int i = 0; i < candidates.Count; i++) candidates[i].score = candidates[i].iterationScore;
 
-                // Search the best line first in the next iteration, then the rest by descending score
-                candidates.Sort((a, b) =>
-                {
-                    if (a == b) return 0;
-                    if (a == bestDepthAction) return -1;
-                    if (b == bestDepthAction) return 1;
-                    int byScore = b.score.CompareTo(a.score);
-                    return byScore != 0 ? byScore : a.orderIndex.CompareTo(b.orderIndex);
-                });
+                // Search the best line first in the next iteration
+                candidates.SortByScore(bestAction);
             }
 
             context.stopwatch.Stop();
@@ -147,13 +238,15 @@ namespace HommClone.AI
             return bestAction;
         }
 
-        private static void LogCandidates(VirtualBattleState state, VirtualStackState activeStack, List<MinimaxAction> candidates, MinimaxAction bestAction, int depthReached, long elapsedMs)
+        private static void LogCandidates(VirtualBattleState state, VirtualStackState activeStack, ActionBuffer candidates, MinimaxAction bestAction, int depthReached, long elapsedMs)
         {
-            string debugMsg = $"<b>[Minimax AI Engine]</b> Unit: <b>{activeStack.name}</b> | Depth Reached: <b>{depthReached}</b> ({elapsedMs} ms)\n";
-            debugMsg += "<b>Evaluated Candidate Actions</b> (pruned actions show an upper bound):\n";
+            StringBuilder debugMsg = new StringBuilder(4096);
+            debugMsg.Append($"<b>[Minimax AI Engine]</b> Unit: <b>{activeStack.name}</b> | Depth Reached: <b>{depthReached}</b> ({elapsedMs} ms)\n");
+            debugMsg.Append("<b>Evaluated Candidate Actions</b> (pruned actions show an upper bound):\n");
 
-            foreach (var cand in candidates)
+            for (int i = 0; i < candidates.Count; i++)
             {
+                MinimaxAction cand = candidates[i];
                 string targetName = "None";
                 if (cand.targetStackId != 0)
                 {
@@ -162,17 +255,18 @@ namespace HommClone.AI
                 }
 
                 string isChosen = (cand == bestAction) ? " <color=yellow>* SELECTED *</color>" : "";
-                debugMsg += $"- <b>{cand.actionType}</b> | Target: {targetName} | Tile: {cand.destinationTile} | Score: <b>{cand.score:F1}</b>{isChosen}\n";
+                debugMsg.Append($"- <b>{cand.actionType}</b> | Target: {targetName} | Tile: {cand.destinationTile} | Score: <b>{cand.score:F1}</b>{isChosen}\n");
             }
 
-            UnityEngine.Debug.Log(debugMsg);
+            UnityEngine.Debug.Log(debugMsg.ToString());
         }
 
         /// <summary>
         /// Value of taking an action. A Fear Attack that may or may not trigger is averaged over both outcomes.
         /// </summary>
-        private static float EvaluateAction(VirtualBattleState state, MinimaxAction action, int depth, float alpha, float beta, SearchContext context)
+        private static float EvaluateAction(int ply, MinimaxAction action, int depth, float alpha, float beta, SearchContext context)
         {
+            VirtualBattleState state = context.nodes[ply].state;
             float fearChance = 0f;
             if (action.actionType == MinimaxActionType.MeleeAttack)
             {
@@ -181,30 +275,42 @@ namespace HommClone.AI
 
             if (fearChance <= 0f || fearChance >= 1f)
             {
-                return EvaluateOutcome(state, action, fearChance >= 1f, depth, alpha, beta, context);
+                return EvaluateOutcome(ply, action, fearChance >= 1f, depth, alpha, beta, context);
             }
 
             // An average cannot be cut off by a bound on one of its parts, so both outcomes use a full window
-            float feared = EvaluateOutcome(state, action, true, depth, float.NegativeInfinity, float.PositiveInfinity, context);
-            float steady = EvaluateOutcome(state, action, false, depth, float.NegativeInfinity, float.PositiveInfinity, context);
+            float feared = EvaluateOutcome(ply, action, true, depth, float.NegativeInfinity, float.PositiveInfinity, context);
+            float steady = EvaluateOutcome(ply, action, false, depth, float.NegativeInfinity, float.PositiveInfinity, context);
             return fearChance * feared + (1f - fearChance) * steady;
         }
 
-        private static float EvaluateOutcome(VirtualBattleState state, MinimaxAction action, bool fearTriggers, int depth, float alpha, float beta, SearchContext context)
+        private static float EvaluateOutcome(int ply, MinimaxAction action, bool fearTriggers, int depth, float alpha, float beta, SearchContext context)
         {
-            VirtualBattleState nextState = state.Clone();
+            SimulateAction(ply, action, fearTriggers, context);
+            return SearchDepth(ply + 1, depth - 1, alpha, beta, context);
+        }
+
+        /// <summary>
+        /// Plays an action from the board at `ply` into the reusable board one level deeper.
+        /// </summary>
+        private static VirtualBattleState SimulateAction(int ply, MinimaxAction action, bool fearTriggers, SearchContext context)
+        {
+            VirtualBattleState nextState = context.nodes[ply + 1].state;
+            nextState.CopyFrom(context.nodes[ply].state);
             ApplyActionToVirtualState(nextState, action, fearTriggers);
-            return SearchDepth(nextState, depth - 1, alpha, beta, context);
+            return nextState;
         }
 
         /// <summary>
         /// Fail-soft alpha-beta. Whoever is next on the ATB timeline acts, so either side may move several times in a row.
         /// </summary>
-        private static float SearchDepth(VirtualBattleState state, int depth, float alpha, float beta, SearchContext context)
+        private static float SearchDepth(int ply, int depth, float alpha, float beta, SearchContext context)
         {
+            SearchNode node = context.nodes[ply];
+            VirtualBattleState state = node.state;
             if (depth <= 0)
             {
-                return ExtendKills(state, context.settings.maxKillExtension, alpha, beta, context);
+                return ExtendKills(ply, context.settings.maxKillExtension, alpha, beta, context);
             }
             if (context.IsOutOfTime || !state.HasLivingStacks(1) || !state.HasLivingStacks(2))
             {
@@ -216,9 +322,10 @@ namespace HommClone.AI
             float best = isMaximizing ? float.NegativeInfinity : float.PositiveInfinity;
 
             // Waiting or retreating only pays off on a later turn, so replies on the last ply skip those options
-            foreach (var action in GenerateCandidateActions(state, activeStack, context.gridManager, context.settings, depth > 1))
+            GenerateCandidateActions(node, activeStack, depth > 1, context);
+            for (int i = 0; i < node.actions.Count; i++)
             {
-                float eval = EvaluateAction(state, action, depth, alpha, beta, context);
+                float eval = EvaluateAction(ply, node.actions[i], depth, alpha, beta, context);
 
                 if (isMaximizing)
                 {
@@ -241,8 +348,10 @@ namespace HommClone.AI
         /// Looks past the search horizon only while the next stack can wipe out an enemy stack, so a line is not
         /// judged right before an obvious kill. The acting side may always decline and keep the current score.
         /// </summary>
-        private static float ExtendKills(VirtualBattleState state, int remaining, float alpha, float beta, SearchContext context)
+        private static float ExtendKills(int ply, int remaining, float alpha, float beta, SearchContext context)
         {
+            SearchNode node = context.nodes[ply];
+            VirtualBattleState state = node.state;
             float best = state.Evaluate(context.aiPlayerIndex, context.settings);
             if (remaining <= 0 || context.IsOutOfTime || !state.HasLivingStacks(1) || !state.HasLivingStacks(2)) return best;
 
@@ -258,29 +367,25 @@ namespace HommClone.AI
                 if (beta <= alpha) break;
                 if (target == null || target.IsDead || target.playerIndex == activeStack.playerIndex) continue;
 
-                MinimaxAction kill = new MinimaxAction
-                {
-                    activeStackId = activeStack.id,
-                    targetStackId = target.id,
-                    destinationTile = activeStack.gridPosition
-                };
+                MinimaxActionType killType;
+                Vector2Int killTile = activeStack.gridPosition;
                 if (canShoot && VirtualBattleState.CalculateRangedDamage(activeStack, target) >= target.TotalHealth)
                 {
-                    kill.actionType = MinimaxActionType.RangedAttack;
+                    killType = MinimaxActionType.RangedAttack;
                 }
                 else if (VirtualBattleState.CalculateMeleeDamage(activeStack, target) >= target.TotalHealth &&
-                         state.TryFindMeleeTile(activeStack, target, out kill.destinationTile))
+                         state.TryFindMeleeTile(activeStack, target, out killTile))
                 {
-                    kill.actionType = MinimaxActionType.MeleeAttack;
+                    killType = MinimaxActionType.MeleeAttack;
                 }
                 else
                 {
                     continue;
                 }
 
-                VirtualBattleState nextState = state.Clone();
-                ApplyActionToVirtualState(nextState, kill, false);
-                float eval = ExtendKills(nextState, remaining - 1, alpha, beta, context);
+                node.actions.Clear();
+                SimulateAction(ply, node.actions.Add(killType, activeStack.id, target.id, killTile), false, context);
+                float eval = ExtendKills(ply + 1, remaining - 1, alpha, beta, context);
                 if (isMaximizing)
                 {
                     best = Mathf.Max(best, eval);
@@ -300,7 +405,7 @@ namespace HommClone.AI
             VirtualStackState mover,
             int enemyPlayerIndex,
             out VirtualStackState nearestEnemy,
-            out int[,] bestDistMap)
+            out int[] bestDistMap)
         {
             nearestEnemy = null;
             bestDistMap = null;
@@ -313,8 +418,8 @@ namespace HommClone.AI
             {
                 if (enemy == null || enemy.IsDead || enemy.playerIndex != enemyPlayerIndex) continue;
 
-                int[,] distMap = state.BuildObstacleDistanceMapToEnemy(mover, enemy);
-                int pathDist = VirtualBattleState.QueryDistance(distMap, mover.gridPosition);
+                int[] distMap = state.GetDistanceMap(mover, enemy);
+                int pathDist = distMap[state.ToCell(mover.gridPosition)];
                 float euclidDist = Vector2Int.Distance(mover.gridPosition, enemy.gridPosition);
 
                 bool isBetter = (pathDist < bestPathDist) || (pathDist == bestPathDist && euclidDist < bestEuclidDist);
@@ -333,8 +438,10 @@ namespace HommClone.AI
         /// They apply at the root only: the number of AI turns differs between lines, so adding them inside
         /// the tree would reward lines merely for containing more AI turns.
         /// </summary>
-        private static Dictionary<MinimaxAction, float> CalculateRootBonuses(VirtualBattleState state, VirtualStackState active, List<MinimaxAction> candidates, MinimaxSettings settings)
+        private static void CalculateRootBonuses(SearchContext context, VirtualStackState active, ActionBuffer candidates, float[] threatMap)
         {
+            VirtualBattleState state = context.nodes[0].state;
+            MinimaxSettings settings = context.settings;
             int enemyPlayerIndex = (active.playerIndex == 1) ? 2 : 1;
             float enemyPower = 0f;
             bool aiHasShooters = false;
@@ -357,21 +464,17 @@ namespace HommClone.AI
             // Score points represented by the acting stack itself
             float ownShare = active.Power / Mathf.Max(1f, enemyPower) * 100f;
 
-            bool hasAttack = candidates.Exists(c => c.IsAttack);
-            VirtualStackState moveTarget = null;
-            int[,] moveDistMap = null;
-            float[,] threatMap = state.CalculateThreatMap(active);
+            bool hasAttack = false;
+            for (int i = 0; i < candidates.Count; i++) hasAttack |= candidates[i].IsAttack;
+
+            FindNearestEnemyWithDistanceMap(state, active, enemyPlayerIndex, out VirtualStackState moveTarget, out int[] moveDistMap);
             float impatience = settings.impatiencePerPassiveTurn * settings.passiveTurns;
             // Holding back without an attack is worst when only the enemy can shoot
             float standoffFactor = !aiHasShooters && enemyHasShooters ? 2f : 1f;
-            if (candidates.Exists(c => c.actionType == MinimaxActionType.MoveOnly))
-            {
-                FindNearestEnemyWithDistanceMap(state, active, enemyPlayerIndex, out moveTarget, out moveDistMap);
-            }
 
-            Dictionary<MinimaxAction, float> bonuses = new Dictionary<MinimaxAction, float>(candidates.Count);
-            foreach (var action in candidates)
+            for (int i = 0; i < candidates.Count; i++)
             {
+                MinimaxAction action = candidates[i];
                 float fraction = 0f;
                 switch (action.actionType)
                 {
@@ -379,11 +482,11 @@ namespace HommClone.AI
                     case MinimaxActionType.MeleeAttack:
                         // Between equal trades, prefer the higher-offense target
                         float offense = Mathf.Min(1f, state.GetStackById(action.targetStackId).attack * 0.05f);
-                        fraction = settings.attackTieBreaker * (1f + offense) - settings.sacrificePenalty * GetRetaliationDeathChance(state, action);
+                        fraction = settings.attackTieBreaker * (1f + offense) - settings.sacrificePenalty * GetRetaliationDeathChance(action, context);
                         break;
 
                     case MinimaxActionType.MoveOnly:
-                        fraction = settings.advancePerTile * GetAdvanceDistance(active, action.destinationTile, moveTarget, moveDistMap);
+                        fraction = settings.advancePerTile * GetAdvanceDistance(state, active, action.destinationTile, moveTarget, moveDistMap);
                         if (action.isHoldingBack) fraction = -settings.repositionPenalty - impatience;
                         break;
 
@@ -396,33 +499,32 @@ namespace HommClone.AI
                         break;
                 }
                 // Every action is charged for the tile it ends on, so staying put in danger is not free
-                float expectedDamage = threatMap[action.destinationTile.x, action.destinationTile.y];
+                float expectedDamage = threatMap[state.ToCell(action.destinationTile)];
                 fraction -= settings.threatenedTilePenalty * Mathf.Min(1f, expectedDamage / Mathf.Max(1, active.TotalHealth));
-                bonuses[action] = fraction * ownShare;
+                action.rootBonus = fraction * ownShare;
             }
-            return bonuses;
         }
 
         /// <summary>
         /// Chance that a melee attacker is wiped out by the retaliation to its own attack.
         /// </summary>
-        private static float GetRetaliationDeathChance(VirtualBattleState state, MinimaxAction action)
+        private static float GetRetaliationDeathChance(MinimaxAction action, SearchContext context)
         {
             if (action.actionType != MinimaxActionType.MeleeAttack) return 0f;
 
-            VirtualBattleState outcome = state.Clone();
-            ApplyActionToVirtualState(outcome, action, false);
+            VirtualBattleState state = context.nodes[0].state;
+            VirtualBattleState outcome = SimulateAction(0, action, false, context);
             if (!outcome.GetStackById(action.activeStackId).IsDead) return 0f;
 
             return 1f - VirtualBattleState.GetFearChance(state.GetStackById(action.activeStackId), state.GetStackById(action.targetStackId));
         }
 
-        private static float GetAdvanceDistance(VirtualStackState mover, Vector2Int destination, VirtualStackState target, int[,] distMap)
+        private static float GetAdvanceDistance(VirtualBattleState state, VirtualStackState mover, Vector2Int destination, VirtualStackState target, int[] distMap)
         {
             if (target == null) return 0f;
 
-            int pathDistBefore = VirtualBattleState.QueryDistance(distMap, mover.gridPosition);
-            int pathDistAfter = VirtualBattleState.QueryDistance(distMap, destination);
+            int pathDistBefore = distMap[state.ToCell(mover.gridPosition)];
+            int pathDistAfter = distMap[state.ToCell(destination)];
             if (pathDistBefore < int.MaxValue && pathDistAfter < int.MaxValue)
             {
                 return Mathf.Max(0, pathDistBefore - pathDistAfter); // Obstacle-aware path progress
@@ -468,222 +570,249 @@ namespace HommClone.AI
         }
 
         /// <summary>
-        /// Generates pruned candidate actions: Ranged, Melee, approach or retreat tiles, Defend and Wait.
+        /// Fills the node's action list: Ranged, Melee, approach or retreat tiles, Defend and Wait.
+        /// Returns the threat map if it was needed (delaying actions included and an attack available), otherwise null.
         /// </summary>
-        private static List<MinimaxAction> GenerateCandidateActions(VirtualBattleState state, VirtualStackState activeStack, Grid.GridManager gridManager, MinimaxSettings settings, bool includeDelayingActions)
+        private static float[] GenerateCandidateActions(SearchNode node, VirtualStackState activeStack, bool includeDelayingActions, SearchContext context)
         {
-            List<MinimaxAction> candidates = new List<MinimaxAction>();
-            if (activeStack == null || activeStack.IsDead) return candidates;
+            VirtualBattleState state = node.state;
+            ActionBuffer candidates = node.actions;
+            candidates.Clear();
 
             int enemyPlayerIndex = (activeStack.playerIndex == 1) ? 2 : 1;
-
-            // Query actual grid reachability (handles obstacles, unit speed, and 2x2 large footprints)
-            Dictionary<Vector2Int, List<Vector2Int>> reachableTiles = null;
-            if (gridManager != null)
-            {
-                reachableTiles = gridManager.GetReachableTiles(activeStack.gridPosition, activeStack.speed, activeStack.isFlying, activeStack.isLarge);
-            }
-            else if (state != null)
-            {
-                // Pure C# Virtual Grid Reachability fallback when running on background async thread!
-                var vReachable = state.GetReachableTiles(activeStack);
-                reachableTiles = new Dictionary<Vector2Int, List<Vector2Int>>();
-                foreach (var kvp in vReachable)
-                {
-                    reachableTiles[kvp.Key] = new List<Vector2Int>();
-                }
-            }
+            ReachMap reach = state.GetActiveReach(activeStack);
+            float[] threatMap = null;
 
             // 1. Ranged Attack Options (if shooter, has ammo, and NOT blocked by adjacent enemies)
             if (activeStack.isRanged && activeStack.currentAmmo > 0 && !state.IsShooterBlocked(activeStack))
             {
                 foreach (var enemy in state.stacks)
                 {
-                    if (enemy != null && !enemy.IsDead && enemy.playerIndex == enemyPlayerIndex)
-                    {
-                        candidates.Add(new MinimaxAction
-                        {
-                            actionType = MinimaxActionType.RangedAttack,
-                            activeStackId = activeStack.id,
-                            targetStackId = enemy.id,
-                            destinationTile = activeStack.gridPosition
-                        });
-                    }
+                    if (enemy.IsDead || enemy.playerIndex != enemyPlayerIndex) continue;
+                    MinimaxAction shot = candidates.Add(MinimaxActionType.RangedAttack, activeStack.id, enemy.id, activeStack.gridPosition);
+                    SetAttackOrder(shot, VirtualBattleState.CalculateRangedDamage(activeStack, enemy), enemy, 3);
                 }
             }
 
-            // 2. Melee Attack Options (ONLY from tiles that are actually REACHABLE this turn or current standing tile)
-            int minOffset = activeStack.isLarge ? -2 : -1;
-            int maxOffset = 1;
-
+            // 2. Melee Attack Options, from tiles reachable this turn or the current one
             foreach (var enemy in state.stacks)
             {
-                if (enemy == null || enemy.IsDead || enemy.playerIndex != enemyPlayerIndex) continue;
+                if (enemy.IsDead || enemy.playerIndex != enemyPlayerIndex) continue;
 
-                // Find adjacent attack-from positions for 1x1 or 2x2 footprints
-                foreach (var tTile in enemy.GetOccupiedTiles())
+                int tileCount = CollectMeleeTiles(state, activeStack, enemy, reach, context.meleeTiles);
+                if (tileCount == 0) continue;
+
+                if (includeDelayingActions && threatMap == null) threatMap = state.CalculateThreatMap(activeStack, reach);
+                tileCount = KeepBestMeleeTiles(state, activeStack, enemy, reach, threatMap, context, tileCount);
+
+                int damage = VirtualBattleState.CalculateMeleeDamage(activeStack, enemy);
+                for (int i = 0; i < tileCount; i++)
                 {
-                    for (int dx = minOffset; dx <= maxOffset; dx++)
-                    {
-                        for (int dy = minOffset; dy <= maxOffset; dy++)
-                        {
-                            if (dx == 0 && dy == 0) continue;
-                            Vector2Int attackFrom = new Vector2Int(tTile.x + dx, tTile.y + dy);
-
-                            if (attackFrom.x >= 0 && attackFrom.x < state.gridWidth && attackFrom.y >= 0 && attackFrom.y < state.gridHeight)
-                            {
-                                // CRITICAL SAFETY CHECK: Tile MUST be reachable this turn OR be our current position
-                                bool isReachable = (attackFrom == activeStack.gridPosition) || (reachableTiles != null && reachableTiles.ContainsKey(attackFrom));
-                                if (!isReachable) continue;
-
-                                bool canOccupy = state.CanOccupy(activeStack, attackFrom);
-                                bool isAdjacent = VirtualBattleState.AreAdjacent(attackFrom, activeStack.isLarge, enemy.gridPosition, enemy.isLarge);
-
-                                if (canOccupy && isAdjacent)
-                                {
-                                    // Avoid adding duplicate actions for same target and origin
-                                    if (!candidates.Exists(c => c.actionType == MinimaxActionType.MeleeAttack && c.targetStackId == enemy.id && c.destinationTile == attackFrom))
-                                    {
-                                        candidates.Add(new MinimaxAction
-                                        {
-                                            actionType = MinimaxActionType.MeleeAttack,
-                                            activeStackId = activeStack.id,
-                                            targetStackId = enemy.id,
-                                            destinationTile = attackFrom
-                                        });
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    MinimaxAction strike = candidates.Add(MinimaxActionType.MeleeAttack, activeStack.id, enemy.id, context.meleeTiles[i].tile);
+                    SetAttackOrder(strike, damage, enemy, 2);
                 }
             }
 
-            // 3. Safe Approach / Kiting Tiles (ONLY if no direct attack available, OR allowKitingWhenAttackAvailable is true)
             bool hasAttackAvailable = candidates.Count > 0;
-            if (!hasAttackAvailable || (settings != null && settings.allowKitingWhenAttackAvailable))
+
+            // 3. Approach Tiles (ONLY if no direct attack available, OR allowKitingWhenAttackAvailable is true)
+            if (!hasAttackAvailable || context.settings.allowKitingWhenAttackAvailable)
             {
-                FindNearestEnemyWithDistanceMap(state, activeStack, enemyPlayerIndex, out VirtualStackState targetEnemy, out int[,] distMap);
-
-                if (targetEnemy != null && reachableTiles != null)
-                {
-                    int currentPathDist = VirtualBattleState.QueryDistance(distMap, activeStack.gridPosition);
-                    float currentEuclidDist = Vector2Int.Distance(activeStack.gridPosition, targetEnemy.gridPosition);
-
-                    int moveCandidatesAdded = 0;
-                    bool hasFallbackTile = false;
-                    Vector2Int bestFallbackTile = activeStack.gridPosition;
-                    int bestFallbackPathDist = int.MaxValue;
-                    float bestFallbackEuclidDist = float.MaxValue;
-
-                    foreach (var candidateTile in reachableTiles.Keys)
-                    {
-                        if (candidateTile == activeStack.gridPosition) continue;
-
-                        if (!state.CanOccupy(activeStack, candidateTile)) continue;
-
-                        int candPathDist = VirtualBattleState.QueryDistance(distMap, candidateTile);
-                        float candEuclidDist = Vector2Int.Distance(candidateTile, targetEnemy.gridPosition);
-
-                        bool isBetterFallback = !hasFallbackTile ||
-                            (candPathDist < bestFallbackPathDist) ||
-                            (candPathDist == bestFallbackPathDist && candEuclidDist < bestFallbackEuclidDist);
-                        if (isBetterFallback)
-                        {
-                            hasFallbackTile = true;
-                            bestFallbackTile = candidateTile;
-                            bestFallbackPathDist = candPathDist;
-                            bestFallbackEuclidDist = candEuclidDist;
-                        }
-
-                        bool advancesAroundObstacles = (currentPathDist < int.MaxValue)
-                            ? (candPathDist < currentPathDist)
-                            : (candPathDist < int.MaxValue || candEuclidDist < currentEuclidDist);
-
-                        if (advancesAroundObstacles)
-                        {
-                            candidates.Add(new MinimaxAction
-                            {
-                                actionType = MinimaxActionType.MoveOnly,
-                                activeStackId = activeStack.id,
-                                destinationTile = candidateTile,
-                                orderValue = -Mathf.Min(candPathDist, 1000)
-                            });
-                            moveCandidatesAdded++;
-                        }
-                    }
-
-                    // If temporarily congested by friendly/enemy units, keep the best repositioning tile
-                    if (moveCandidatesAdded == 0 && hasFallbackTile)
-                    {
-                        candidates.Add(new MinimaxAction
-                        {
-                            actionType = MinimaxActionType.MoveOnly,
-                            activeStackId = activeStack.id,
-                            destinationTile = bestFallbackTile
-                        });
-                    }
-                }
+                AddApproachCandidates(state, activeStack, enemyPlayerIndex, reach, candidates);
             }
 
             // 4. Retreat / Reposition Tiles, so an available attack is never forced
-            if (includeDelayingActions && hasAttackAvailable && reachableTiles != null)
+            if (includeDelayingActions && hasAttackAvailable)
             {
-                AddRepositionCandidates(state, activeStack, enemyPlayerIndex, reachableTiles.Keys, candidates);
+                if (threatMap == null) threatMap = state.CalculateThreatMap(activeStack, reach);
+                AddRepositionCandidates(state, activeStack, enemyPlayerIndex, reach, threatMap, candidates);
             }
 
             // 5. Hold Position Options
-            candidates.Add(new MinimaxAction
-            {
-                actionType = MinimaxActionType.Defend,
-                activeStackId = activeStack.id,
-                destinationTile = activeStack.gridPosition,
-                isHoldingBack = true
-            });
+            candidates.Add(MinimaxActionType.Defend, activeStack.id, 0, activeStack.gridPosition);
             if (includeDelayingActions && !activeStack.hasJustWaited)
             {
-                candidates.Add(new MinimaxAction
-                {
-                    actionType = MinimaxActionType.Wait,
-                    activeStackId = activeStack.id,
-                    destinationTile = activeStack.gridPosition,
-                    isHoldingBack = true
-                });
+                candidates.Add(MinimaxActionType.Wait, activeStack.id, 0, activeStack.gridPosition);
             }
 
-            SortForPruning(state, activeStack, candidates);
-            return candidates;
+            candidates.SortForPruning();
+            return threatMap;
+        }
+
+        /// <summary>
+        /// Search order: kills, then shots, then melee (by power removed), then moves, then Defend and Wait.
+        /// </summary>
+        private static void SetAttackOrder(MinimaxAction action, int damage, VirtualStackState target, int orderClass)
+        {
+            int targetHealth = target.TotalHealth;
+            action.orderClass = damage >= targetHealth ? 4 : orderClass;
+            action.orderValue = (float)Mathf.Min(damage, targetHealth) / Mathf.Max(1, target.maxHealth) * target.aiValuePerUnit;
+        }
+
+        private static MinimaxAction AddMove(ActionBuffer candidates, VirtualStackState active, Vector2Int tile, float orderValue)
+        {
+            MinimaxAction move = candidates.Add(MinimaxActionType.MoveOnly, active.id, 0, tile);
+            move.orderClass = 1;
+            move.orderValue = orderValue;
+            return move;
+        }
+
+        private struct MeleeTile
+        {
+            public Vector2Int tile;
+            public float value;
+        }
+
+        /// <summary>
+        /// Collects every tile the attacker can strike the target from and returns how many there are.
+        /// </summary>
+        private static int CollectMeleeTiles(VirtualBattleState state, VirtualStackState attacker, VirtualStackState target, ReachMap reach, MeleeTile[] tiles)
+        {
+            int count = 0;
+            int margin = attacker.isLarge ? 2 : 1;
+            int targetSpan = target.isLarge ? 1 : 0;
+
+            for (int x = Mathf.Max(0, target.gridPosition.x - margin); x <= Mathf.Min(state.gridWidth - 1, target.gridPosition.x + targetSpan + 1); x++)
+            {
+                for (int y = Mathf.Max(0, target.gridPosition.y - margin); y <= Mathf.Min(state.gridHeight - 1, target.gridPosition.y + targetSpan + 1); y++)
+                {
+                    Vector2Int tile = new Vector2Int(x, y);
+                    if (reach.steps[state.ToCell(tile)] < 0) continue;
+                    tiles[count++].tile = tile;
+                }
+            }
+            return count;
+        }
+
+        /// <summary>
+        /// The strike itself is the same from every tile, so only the best positions are kept, best first.
+        /// </summary>
+        private static int KeepBestMeleeTiles(VirtualBattleState state, VirtualStackState attacker, VirtualStackState target, ReachMap reach, float[] threatMap, SearchContext context, int count)
+        {
+            MeleeTile[] tiles = context.meleeTiles;
+            int limit = Mathf.Max(1, context.settings.maxMeleeTilesPerTarget);
+            if (count <= limit) return count;
+
+            for (int i = 0; i < count; i++)
+            {
+                tiles[i].value = GetMeleeTileValue(state, attacker, target, tiles[i].tile, reach, threatMap, context.settings);
+            }
+
+            // Move the best tiles to the front; earlier tiles win ties
+            for (int i = 0; i < limit; i++)
+            {
+                int best = i;
+                for (int k = i + 1; k < count; k++)
+                {
+                    if (tiles[k].value > tiles[best].value) best = k;
+                }
+                MeleeTile chosen = tiles[best];
+                for (int k = best; k > i; k--) tiles[k] = tiles[k - 1];
+                tiles[i] = chosen;
+            }
+            return limit;
+        }
+
+        /// <summary>
+        /// Positional worth of a melee tile in power units: enemy shooters pinned, minus the danger of standing there.
+        /// </summary>
+        private static float GetMeleeTileValue(VirtualBattleState state, VirtualStackState attacker, VirtualStackState target, Vector2Int tile, ReachMap reach, float[] threatMap, MinimaxSettings settings)
+        {
+            int cell = state.ToCell(tile);
+            float power = attacker.Power;
+            float value = -0.001f * power * reach.steps[cell]; // Otherwise equal: walk less
+
+            foreach (var enemy in state.stacks)
+            {
+                if (enemy == target || enemy.IsDead || enemy.playerIndex == attacker.playerIndex) continue;
+                if (!VirtualBattleState.AreAdjacent(tile, attacker.isLarge, enemy.gridPosition, enemy.isLarge)) continue;
+
+                if (enemy.isRanged && enemy.currentAmmo > 0) value += enemy.Power * settings.weightBlockShooters * 0.01f;
+                else if (threatMap == null) value -= 0.05f * power;
+            }
+
+            if (threatMap != null)
+            {
+                value -= settings.threatenedTilePenalty * power * Mathf.Min(1f, threatMap[cell] / Mathf.Max(1, attacker.TotalHealth));
+            }
+            return value;
+        }
+
+        /// <summary>
+        /// Adds every tile that gets closer to the nearest enemy, or the closest one available if none does.
+        /// </summary>
+        private static void AddApproachCandidates(VirtualBattleState state, VirtualStackState active, int enemyPlayerIndex, ReachMap reach, ActionBuffer candidates)
+        {
+            FindNearestEnemyWithDistanceMap(state, active, enemyPlayerIndex, out VirtualStackState targetEnemy, out int[] distMap);
+            if (targetEnemy == null) return;
+
+            int currentPathDist = distMap[state.ToCell(active.gridPosition)];
+            float currentEuclidDist = Vector2Int.Distance(active.gridPosition, targetEnemy.gridPosition);
+            bool hasAdvancingTile = false;
+            int bestFallbackCell = -1;
+            int bestFallbackPathDist = int.MaxValue;
+            float bestFallbackEuclidDist = float.MaxValue;
+
+            for (int i = 0; i < reach.count; i++)
+            {
+                int cell = reach.tiles[i];
+                Vector2Int tile = state.ToPosition(cell);
+                int pathDist = distMap[cell];
+                float euclidDist = Vector2Int.Distance(tile, targetEnemy.gridPosition);
+
+                if (bestFallbackCell < 0 || pathDist < bestFallbackPathDist ||
+                    (pathDist == bestFallbackPathDist && euclidDist < bestFallbackEuclidDist))
+                {
+                    bestFallbackCell = cell;
+                    bestFallbackPathDist = pathDist;
+                    bestFallbackEuclidDist = euclidDist;
+                }
+
+                bool advancesAroundObstacles = (currentPathDist < int.MaxValue)
+                    ? (pathDist < currentPathDist)
+                    : (pathDist < int.MaxValue || euclidDist < currentEuclidDist);
+                if (advancesAroundObstacles)
+                {
+                    AddMove(candidates, active, tile, -Mathf.Min(pathDist, 1000));
+                    hasAdvancingTile = true;
+                }
+            }
+
+            // If temporarily congested by friendly/enemy units, keep the best repositioning tile
+            if (!hasAdvancingTile && bestFallbackCell >= 0)
+            {
+                AddMove(candidates, active, state.ToPosition(bestFallbackCell), 0f);
+            }
         }
 
         /// <summary>
         /// Adds up to three distinct moves that pass up an attack: the safest tile, the best trade-off between
         /// safety and staying close, and for shooters the tile with the best next shot for the danger taken.
         /// </summary>
-        private static void AddRepositionCandidates(VirtualBattleState state, VirtualStackState active, int enemyPlayerIndex, IEnumerable<Vector2Int> tiles, List<MinimaxAction> candidates)
+        private static void AddRepositionCandidates(VirtualBattleState state, VirtualStackState active, int enemyPlayerIndex, ReachMap reach, float[] threatMap, ActionBuffer candidates)
         {
-            float[,] threatMap = state.CalculateThreatMap(active);
             float ownHealth = Mathf.Max(1, active.TotalHealth);
+            float ownPower = active.Power;
             bool canShoot = active.isRanged && active.currentAmmo > 0;
 
             Vector2Int safest = active.gridPosition, staging = active.gridPosition, firing = active.gridPosition;
             float bestSafety = float.NegativeInfinity, bestStaging = float.NegativeInfinity, bestFiring = float.NegativeInfinity;
 
-            foreach (var tile in tiles)
+            for (int i = 0; i < reach.count; i++)
             {
-                if (tile == active.gridPosition) continue;
-
-                float danger = Mathf.Min(1f, threatMap[tile.x, tile.y] / ownHealth);
+                Vector2Int tile = state.ToPosition(reach.tiles[i]);
+                float danger = Mathf.Min(1f, threatMap[reach.tiles[i]] / ownHealth);
                 float nearest = float.MaxValue;
                 float bestShot = 0f;
                 bool isBlocked = false;
                 foreach (var enemy in state.stacks)
                 {
-                    if (enemy == null || enemy.IsDead || enemy.playerIndex != enemyPlayerIndex) continue;
+                    if (enemy.IsDead || enemy.playerIndex != enemyPlayerIndex) continue;
                     nearest = Mathf.Min(nearest, Vector2Int.Distance(tile, enemy.gridPosition));
-                    isBlocked |= VirtualBattleState.AreAdjacent(tile, active.isLarge, enemy.gridPosition, enemy.isLarge);
                     if (canShoot)
                     {
-                        int range = Mathf.Max(Mathf.Abs(tile.x - enemy.gridPosition.x), Mathf.Abs(tile.y - enemy.gridPosition.y));
+                        isBlocked |= VirtualBattleState.AreAdjacent(tile, active.isLarge, enemy.gridPosition, enemy.isLarge);
+                        int range = VirtualBattleState.GetRangedDistance(tile, enemy.gridPosition);
                         int damage = Mathf.Min(enemy.TotalHealth, VirtualBattleState.CalculateShotDamage(active, enemy, range));
                         bestShot = Mathf.Max(bestShot, (float)damage / Mathf.Max(1, enemy.maxHealth) * enemy.aiValuePerUnit);
                     }
@@ -691,7 +820,7 @@ namespace HommClone.AI
 
                 Consider(tile, -danger + nearest * 0.001f, ref safest, ref bestSafety);
                 Consider(tile, -danger - nearest * 0.05f, ref staging, ref bestStaging);
-                if (canShoot && !isBlocked) Consider(tile, bestShot - danger * active.Power, ref firing, ref bestFiring);
+                if (canShoot && !isBlocked) Consider(tile, bestShot - danger * ownPower, ref firing, ref bestFiring);
             }
 
             if (safest != active.gridPosition) AddReposition(active, safest, 2, candidates);
@@ -706,56 +835,11 @@ namespace HommClone.AI
             bestTile = tile;
         }
 
-        private static void AddReposition(VirtualStackState active, Vector2Int tile, float orderValue, List<MinimaxAction> candidates)
+        private static void AddReposition(VirtualStackState active, Vector2Int tile, float orderValue, ActionBuffer candidates)
         {
             // allowKitingWhenAttackAvailable may already have added this tile
-            if (candidates.Exists(c => c.actionType == MinimaxActionType.MoveOnly && c.destinationTile == tile)) return;
-
-            candidates.Add(new MinimaxAction
-            {
-                actionType = MinimaxActionType.MoveOnly,
-                activeStackId = active.id,
-                destinationTile = tile,
-                isHoldingBack = true,
-                orderValue = orderValue
-            });
-        }
-
-        /// <summary>
-        /// Orders candidates so strong replies are searched first and cut off the rest:
-        /// kills, then shots, then melee (by power removed), then moves (closest first), then Defend and Wait.
-        /// </summary>
-        private static void SortForPruning(VirtualBattleState state, VirtualStackState activeStack, List<MinimaxAction> candidates)
-        {
-            for (int i = 0; i < candidates.Count; i++)
-            {
-                MinimaxAction action = candidates[i];
-                action.orderIndex = i;
-
-                if (action.actionType == MinimaxActionType.MoveOnly)
-                {
-                    action.orderClass = 1;
-                }
-                else if (action.IsAttack)
-                {
-                    bool isShot = action.actionType == MinimaxActionType.RangedAttack;
-                    VirtualStackState target = state.GetStackById(action.targetStackId);
-                    int damage = isShot
-                        ? VirtualBattleState.CalculateRangedDamage(activeStack, target)
-                        : VirtualBattleState.CalculateMeleeDamage(activeStack, target);
-                    int targetHealth = target.TotalHealth;
-
-                    action.orderClass = damage >= targetHealth ? 4 : (isShot ? 3 : 2);
-                    action.orderValue = (float)Mathf.Min(damage, targetHealth) / Mathf.Max(1, target.maxHealth) * target.aiValuePerUnit;
-                }
-            }
-
-            candidates.Sort((a, b) =>
-            {
-                int result = b.orderClass.CompareTo(a.orderClass);
-                if (result == 0) result = b.orderValue.CompareTo(a.orderValue);
-                return result != 0 ? result : a.orderIndex.CompareTo(b.orderIndex);
-            });
+            if (candidates.ContainsMoveTo(tile)) return;
+            AddMove(candidates, active, tile, orderValue).isHoldingBack = true;
         }
     }
 }

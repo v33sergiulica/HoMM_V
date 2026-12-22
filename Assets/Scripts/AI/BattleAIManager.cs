@@ -325,7 +325,7 @@ namespace HommClone.AI
                     {
                         try
                         {
-                            bestMinimaxAction = MinimaxSearchEngine.FindBestAction(initialState, activeStackId, settings, null);
+                            bestMinimaxAction = MinimaxSearchEngine.FindBestAction(initialState, activeStackId, settings);
                         }
                         catch (System.Exception ex)
                         {

@@ -58,30 +58,6 @@ namespace HommClone.AI
             return !IsDead && !isImmuneToMagic;
         }
 
-        public List<Vector2Int> GetOccupiedTiles()
-        {
-            List<Vector2Int> tiles = new List<Vector2Int> { gridPosition };
-            if (isLarge)
-            {
-                tiles.Add(new Vector2Int(gridPosition.x + 1, gridPosition.y));
-                tiles.Add(new Vector2Int(gridPosition.x, gridPosition.y + 1));
-                tiles.Add(new Vector2Int(gridPosition.x + 1, gridPosition.y + 1));
-            }
-            return tiles;
-        }
-
-        public bool OccupiesTile(Vector2Int pos)
-        {
-            if (gridPosition == pos) return true;
-            if (isLarge)
-            {
-                if (pos.x == gridPosition.x + 1 && pos.y == gridPosition.y) return true;
-                if (pos.x == gridPosition.x && pos.y == gridPosition.y + 1) return true;
-                if (pos.x == gridPosition.x + 1 && pos.y == gridPosition.y + 1) return true;
-            }
-            return false;
-        }
-
         /// <summary>
         /// Stack power including the wounded top creature as a fraction, so chip damage has value.
         /// </summary>
@@ -108,6 +84,25 @@ namespace HommClone.AI
         public VirtualStackState Clone()
         {
             return (VirtualStackState)MemberwiseClone(); // Value-type and string fields only
+        }
+
+        /// <summary>
+        /// Copies everything that can change during a simulated battle. Both stacks must be clones of the same
+        /// original, so fields that are fixed for the whole search (stats, abilities, ids) already match.
+        /// A new field that the simulation modifies must be added here.
+        /// </summary>
+        public void CopyMutableFrom(VirtualStackState source)
+        {
+            gridPosition = source.gridPosition;
+            count = source.count;
+            currentHealth = source.currentHealth;
+            currentAmmo = source.currentAmmo;
+            defense = source.defense;
+            defendBonus = source.defendBonus;
+            atb = source.atb;
+            hasRetaliatedThisRound = source.hasRetaliatedThisRound;
+            isGoodMoraleTurn = source.isGoodMoraleTurn;
+            hasJustWaited = source.hasJustWaited;
         }
 
         public int CalculateRawDamage()
@@ -174,6 +169,53 @@ namespace HommClone.AI
     }
 
     /// <summary>
+    /// Tiles a stack can end its move on, as cell indices (x + y * gridWidth).
+    /// </summary>
+    public class ReachMap
+    {
+        public readonly int[] steps;  // Move cost per cell; 0 on the stack's own tile, -1 where it cannot stop
+        public readonly int[] tiles;  // Reached cells in discovery order, without the stack's own tile
+        public int count;
+
+        public ReachMap(int cells)
+        {
+            steps = new int[cells];
+            tiles = new int[cells];
+        }
+    }
+
+    /// <summary>
+    /// Working memory shared by every state of one search, so visiting a node allocates nothing.
+    /// Belongs to a single search and is therefore never touched by two threads.
+    /// </summary>
+    internal sealed class SearchScratch
+    {
+        public readonly bool[] obstacles;
+        public readonly int[] occupants;       // 0 = free, -1 = obstacle, otherwise index in `stacks` + 1
+        public readonly int[] queue;
+        public readonly ReachMap activeReach;  // The acting stack
+        public readonly ReachMap probeReach;   // Any other stack
+        public readonly float[] threat;
+        public readonly int[][] distanceMaps;  // Filled on demand; obstacles never change during a search
+
+        public SearchScratch(VirtualBattleState state)
+        {
+            int cells = state.gridWidth * state.gridHeight;
+            obstacles = new bool[cells];
+            for (int cell = 0; cell < cells; cell++)
+            {
+                obstacles[cell] = state.IsObstacle(cell % state.gridWidth, cell / state.gridWidth);
+            }
+            occupants = new int[cells];
+            queue = new int[cells];
+            activeReach = new ReachMap(cells);
+            probeReach = new ReachMap(cells);
+            threat = new float[cells];
+            distanceMaps = new int[cells * 8][];
+        }
+    }
+
+    /// <summary>
     /// Represents a dynamic virtual battlefield state used for Minimax simulation.
     /// </summary>
     public class VirtualBattleState
@@ -187,6 +229,9 @@ namespace HommClone.AI
         public bool[,] obstacles;
         public bool usesMorale;
 
+        private SearchScratch _scratch;
+        private SearchScratch Scratch => _scratch ??= new SearchScratch(this);
+
         public VirtualBattleState Clone()
         {
             VirtualBattleState clone = new VirtualBattleState
@@ -194,7 +239,8 @@ namespace HommClone.AI
                 gridWidth = this.gridWidth,
                 gridHeight = this.gridHeight,
                 usesMorale = this.usesMorale,
-                obstacles = this.obstacles // Shared immutable reference (zero GC allocation per node)
+                obstacles = this.obstacles, // Shared immutable reference
+                _scratch = this.Scratch
             };
             foreach (var s in this.stacks)
             {
@@ -203,10 +249,19 @@ namespace HommClone.AI
             return clone;
         }
 
-        public bool IsObstacle(Vector2Int pos)
+        /// <summary>
+        /// Overwrites this state with another clone of the same battle, without allocating.
+        /// </summary>
+        public void CopyFrom(VirtualBattleState source)
         {
-            return IsObstacle(pos.x, pos.y);
+            for (int i = 0; i < stacks.Count; i++)
+            {
+                stacks[i].CopyMutableFrom(source.stacks[i]);
+            }
         }
+
+        public int ToCell(Vector2Int pos) => pos.x + pos.y * gridWidth;
+        public Vector2Int ToPosition(int cell) => new Vector2Int(cell % gridWidth, cell / gridWidth);
 
         public bool IsObstacle(int x, int y)
         {
@@ -231,18 +286,6 @@ namespace HommClone.AI
                 }
             }
             return true;
-        }
-
-        public VirtualStackState GetStackAt(Vector2Int pos)
-        {
-            foreach (var s in stacks)
-            {
-                if (s != null && !s.IsDead && s.OccupiesTile(pos))
-                {
-                    return s;
-                }
-            }
-            return null;
         }
 
         public VirtualStackState GetStackById(int id)
@@ -356,231 +399,77 @@ namespace HommClone.AI
         }
 
         /// <summary>
-        /// Validates whether a stack (1x1 or 2x2 footprint) can legally occupy an origin tile on the grid
-        /// without going out of bounds, overlapping an obstacle, or colliding with another stack.
+        /// Walking distance from every cell to the nearest tile the mover could strike the target from, ignoring
+        /// other stacks (int.MaxValue = unreachable). It depends only on obstacles, the target's tile and both
+        /// footprints, so each map is built once per search and then reused.
         /// </summary>
-        public bool CanOccupy(VirtualStackState stack, Vector2Int origin)
+        public int[] GetDistanceMap(VirtualStackState mover, VirtualStackState target)
         {
-            if (stack == null) return false;
-
-            int span = stack.isLarge ? 1 : 0;
-            for (int dx = 0; dx <= span; dx++)
-            {
-                int cx = origin.x + dx;
-                if (cx < 0 || cx >= gridWidth) return false;
-
-                for (int dy = 0; dy <= span; dy++)
-                {
-                    int cy = origin.y + dy;
-                    if (cy < 0 || cy >= gridHeight) return false;
-                    if (IsObstacle(cx, cy)) return false;
-
-                    var occupant = GetStackAt(new Vector2Int(cx, cy));
-                    if (occupant != null && occupant.id != stack.id)
-                        return false;
-                }
-            }
-            return true;
+            int key = ToCell(target.gridPosition) * 8 + (target.isLarge ? 4 : 0) + (mover.isLarge ? 2 : 0) + (mover.isFlying ? 1 : 0);
+            return Scratch.distanceMaps[key] ??= BuildDistanceMap(mover.isLarge, mover.isFlying, target.gridPosition, target.isLarge);
         }
 
-        /// <summary>
-        /// Thread-safe pure-C# reverse 4-way BFS distance map from all obstacle-free adjacent
-        /// attack-from origins around targetEnemy across the static obstacle grid.
-        /// Uses Manhattan distance for flying movers. Returns int.MaxValue for unreachable cells.
-        /// </summary>
-        public int[,] BuildObstacleDistanceMapToEnemy(VirtualStackState mover, VirtualStackState targetEnemy)
+        private int[] BuildDistanceMap(bool isMoverLarge, bool isMoverFlying, Vector2Int targetOrigin, bool isTargetLarge)
         {
-            int w = gridWidth;
-            int h = gridHeight;
-            int[,] distMap = new int[w, h];
-            for (int x = 0; x < w; x++)
-            {
-                for (int y = 0; y < h; y++)
-                {
-                    distMap[x, y] = int.MaxValue;
-                }
-            }
-
-            if (mover == null || targetEnemy == null || w <= 0 || h <= 0) return distMap;
-
-            // Collect valid adjacent attack-from origins around the enemy footprint
-            int totalCells = w * h;
-            int[] qx = new int[totalCells];
-            int[] qy = new int[totalCells];
-            int head = 0;
+            int cells = gridWidth * gridHeight;
+            int[] map = new int[cells];
+            int[] queue = Scratch.queue;
+            int moverSpan = isMoverLarge ? 1 : 0;
+            int targetSpan = isTargetLarge ? 1 : 0;
             int tail = 0;
 
-            int enemySpan = targetEnemy.isLarge ? 1 : 0;
-            int moverSpan = mover.isLarge ? 1 : 0;
-            int minOffset = mover.isLarge ? -2 : -1;
-
-            for (int edx = 0; edx <= enemySpan; edx++)
+            for (int cell = 0; cell < cells; cell++)
             {
-                int ex = targetEnemy.gridPosition.x + edx;
-                for (int edy = 0; edy <= enemySpan; edy++)
+                Vector2Int origin = ToPosition(cell);
+                bool overlapsTarget =
+                    origin.x <= targetOrigin.x + targetSpan && origin.x + moverSpan >= targetOrigin.x &&
+                    origin.y <= targetOrigin.y + targetSpan && origin.y + moverSpan >= targetOrigin.y;
+
+                if (!overlapsTarget && AreAdjacent(origin, isMoverLarge, targetOrigin, isTargetLarge) &&
+                    IsFootprintClearOfObstacles(origin.x, origin.y, isMoverLarge))
                 {
-                    int ey = targetEnemy.gridPosition.y + edy;
-                    for (int ox = minOffset; ox <= 1; ox++)
+                    map[cell] = 0;
+                    queue[tail++] = cell;
+                }
+                else
+                {
+                    map[cell] = int.MaxValue;
+                }
+            }
+
+            if (isMoverFlying)
+            {
+                // Flyers pass over obstacles: Manhattan distance to the closest landing tile
+                int landingTiles = tail;
+                for (int cell = 0; cell < cells; cell++)
+                {
+                    Vector2Int origin = ToPosition(cell);
+                    if (map[cell] == 0 || !IsFootprintClearOfObstacles(origin.x, origin.y, isMoverLarge)) continue;
+                    for (int i = 0; i < landingTiles; i++)
                     {
-                        int ax = ex + ox;
-                        if (ax < 0 || ax >= w) continue;
-                        for (int oy = minOffset; oy <= 1; oy++)
-                        {
-                            int ay = ey + oy;
-                            if (ay < 0 || ay >= h) continue;
-                            if (distMap[ax, ay] == 0) continue;
-                            if (!IsFootprintClearOfObstacles(ax, ay, mover.isLarge)) continue;
-
-                            // Ensure mover footprint at (ax, ay) does not overlap targetEnemy footprint
-                            bool overlapsEnemy =
-                                ax <= targetEnemy.gridPosition.x + enemySpan &&
-                                ax + moverSpan >= targetEnemy.gridPosition.x &&
-                                ay <= targetEnemy.gridPosition.y + enemySpan &&
-                                ay + moverSpan >= targetEnemy.gridPosition.y;
-                            if (overlapsEnemy) continue;
-
-                            distMap[ax, ay] = 0;
-                            qx[tail] = ax;
-                            qy[tail] = ay;
-                            tail++;
-                        }
+                        Vector2Int landing = ToPosition(queue[i]);
+                        map[cell] = Mathf.Min(map[cell], Mathf.Abs(origin.x - landing.x) + Mathf.Abs(origin.y - landing.y));
                     }
                 }
+                return map;
             }
 
-            if (tail == 0) return distMap;
-
-            if (mover.isFlying)
+            // Ground movers: reverse 4-way flood fill around obstacles
+            for (int head = 0; head < tail; head++)
             {
-                // Flyers pass over obstacles freely; compute minimum Manhattan distance to any valid landing seed
-                for (int x = 0; x < w; x++)
+                int cell = queue[head];
+                for (int side = 0; side < 4; side++)
                 {
-                    for (int y = 0; y < h; y++)
-                    {
-                        if (distMap[x, y] == 0) continue;
-                        if (!IsFootprintClearOfObstacles(x, y, mover.isLarge)) continue;
-
-                        int best = int.MaxValue;
-                        for (int s = 0; s < tail; s++)
-                        {
-                            int d = System.Math.Abs(x - qx[s]) + System.Math.Abs(y - qy[s]);
-                            if (d < best) best = d;
-                        }
-                        distMap[x, y] = best;
-                    }
-                }
-                return distMap;
-            }
-
-            // Ground mover: 4-way cardinal reverse BFS around static obstacles respecting 1x1/2x2 clearance
-            int[] dxs = { 1, -1, 0, 0 };
-            int[] dys = { 0, 0, 1, -1 };
-
-            while (head < tail)
-            {
-                int cx = qx[head];
-                int cy = qy[head];
-                head++;
-                int nextDist = distMap[cx, cy] + 1;
-
-                for (int i = 0; i < 4; i++)
-                {
-                    int nx = cx + dxs[i];
-                    int ny = cy + dys[i];
-                    if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
-                    if (distMap[nx, ny] <= nextDist) continue;
-                    if (!IsFootprintClearOfObstacles(nx, ny, mover.isLarge)) continue;
-
-                    distMap[nx, ny] = nextDist;
-                    qx[tail] = nx;
-                    qy[tail] = ny;
-                    tail++;
+                    int x = cell % gridWidth + (side == 0 ? -1 : side == 3 ? 1 : 0);
+                    int y = cell / gridWidth + (side == 1 ? -1 : side == 2 ? 1 : 0);
+                    if (!IsFootprintClearOfObstacles(x, y, isMoverLarge)) continue;
+                    int next = x + y * gridWidth;
+                    if (map[next] != int.MaxValue) continue;
+                    map[next] = map[cell] + 1;
+                    queue[tail++] = next;
                 }
             }
-
-            return distMap;
-        }
-
-        public static int QueryDistance(int[,] distMap, Vector2Int pos)
-        {
-            if (distMap == null) return int.MaxValue;
-            if (pos.x < 0 || pos.y < 0 || pos.x >= distMap.GetLength(0) || pos.y >= distMap.GetLength(1))
-                return int.MaxValue;
-            return distMap[pos.x, pos.y];
-        }
-
-        /// <summary>
-        /// Pure C# BFS calculating all reachable grid positions for a virtual stack.
-        /// Thread-safe for async Minimax background execution.
-        /// </summary>
-        public Dictionary<Vector2Int, int> GetReachableTiles(VirtualStackState stack)
-        {
-            Dictionary<Vector2Int, int> reachable = new Dictionary<Vector2Int, int>();
-            if (stack == null || stack.IsDead) return reachable;
-
-            int maxDist = stack.speed;
-
-            if (stack.isFlying)
-            {
-                // Flying unit logic: Manhattan distance
-                for (int x = 0; x < gridWidth; x++)
-                {
-                    for (int y = 0; y < gridHeight; y++)
-                    {
-                        Vector2Int pos = new Vector2Int(x, y);
-                        if (pos == stack.gridPosition) continue;
-                        int dist = Mathf.Abs(pos.x - stack.gridPosition.x) + Mathf.Abs(pos.y - stack.gridPosition.y);
-                        if (dist <= maxDist && CanOccupy(stack, pos))
-                        {
-                            reachable[pos] = dist;
-                        }
-                    }
-                }
-            }
-            else
-            {
-                // Ground unit logic: 4 cardinal directions only
-                Queue<Vector2Int> queue = new Queue<Vector2Int>();
-                queue.Enqueue(stack.gridPosition);
-                reachable[stack.gridPosition] = 0;
-
-                Vector2Int[] cardinalDirs = new Vector2Int[]
-                {
-                    // Same order as GridManager.GetNeighbours, so equally good tiles are picked identically
-                    new Vector2Int(-1, 0),
-                    new Vector2Int(0, -1),
-                    new Vector2Int(0, 1),
-                    new Vector2Int(1, 0)
-                };
-
-                while (queue.Count > 0)
-                {
-                    Vector2Int current = queue.Dequeue();
-                    int currentCost = reachable[current];
-
-                    if (currentCost >= maxDist) continue;
-
-                    foreach (var dir in cardinalDirs)
-                    {
-                        Vector2Int nextPos = current + dir;
-
-                        if (nextPos.x >= 0 && nextPos.x < gridWidth && nextPos.y >= 0 && nextPos.y < gridHeight)
-                        {
-                            if (CanOccupy(stack, nextPos))
-                            {
-                                int newCost = currentCost + 1;
-                                if (!reachable.ContainsKey(nextPos) || newCost < reachable[nextPos])
-                                {
-                                    reachable[nextPos] = newCost;
-                                    queue.Enqueue(nextPos);
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            return reachable;
+            return map;
         }
 
         /// <summary>
@@ -697,98 +586,117 @@ namespace HommClone.AI
             return false;
         }
 
-        // Scratch buffers for grid scans. The search runs on a worker thread, hence one set per thread.
-        [System.ThreadStatic] private static bool[] _solid;
-        [System.ThreadStatic] private static int[] _steps;
-        [System.ThreadStatic] private static int[] _queue;
-
         /// <summary>
-        /// Fills _steps (index x + y * gridWidth) with the move cost to every origin tile the stack can end on
-        /// this turn, its current tile included, and -1 elsewhere. `ignored` is treated as not on the board.
+        /// Records which stack stands on each cell. Must be refreshed after any stack moved, before scanning reach.
         /// </summary>
-        private void ScanReach(VirtualStackState stack, VirtualStackState ignored)
+        private void RefreshOccupants()
         {
-            int cells = gridWidth * gridHeight;
-            if (_solid == null || _solid.Length < cells)
+            int[] occupants = Scratch.occupants;
+            bool[] obstacleCells = Scratch.obstacles;
+            for (int cell = 0; cell < occupants.Length; cell++)
             {
-                _solid = new bool[cells];
-                _steps = new int[cells];
-                _queue = new int[cells];
+                occupants[cell] = obstacleCells[cell] ? -1 : 0;
             }
 
-            for (int y = 0; y < gridHeight; y++)
+            for (int i = 0; i < stacks.Count; i++)
             {
-                for (int x = 0; x < gridWidth; x++)
-                {
-                    int cell = x + y * gridWidth;
-                    _solid[cell] = IsObstacle(x, y);
-                    _steps[cell] = -1;
-                }
-            }
-            foreach (var other in stacks)
-            {
-                if (other == null || other.IsDead || other == stack || other == ignored) continue;
-                int span = other.isLarge ? 1 : 0;
+                VirtualStackState stack = stacks[i];
+                if (stack.IsDead) continue;
+                int span = stack.isLarge ? 1 : 0;
                 for (int dx = 0; dx <= span; dx++)
                 {
                     for (int dy = 0; dy <= span; dy++)
                     {
-                        int x = other.gridPosition.x + dx;
-                        int y = other.gridPosition.y + dy;
-                        if (x < gridWidth && y < gridHeight) _solid[x + y * gridWidth] = true;
+                        int x = stack.gridPosition.x + dx;
+                        int y = stack.gridPosition.y + dy;
+                        if (x < gridWidth && y < gridHeight) occupants[x + y * gridWidth] = i + 1;
                     }
                 }
             }
+        }
 
+        /// <summary>
+        /// Finds every tile the stack can end on this turn. `ignored` is treated as not on the board.
+        /// </summary>
+        private void ScanReach(VirtualStackState stack, VirtualStackState ignored, ReachMap reach)
+        {
+            int[] steps = reach.steps;
+            for (int cell = 0; cell < steps.Length; cell++) steps[cell] = -1;
+
+            int self = stacks.IndexOf(stack) + 1;
+            int other = ignored != null ? stacks.IndexOf(ignored) + 1 : self;
             int startX = stack.gridPosition.x;
             int startY = stack.gridPosition.y;
-            _steps[startX + startY * gridWidth] = 0;
+            int start = startX + startY * gridWidth;
+            int[] tiles = reach.tiles;
+            int count = 0;
+            steps[start] = 0;
 
             if (stack.isFlying)
             {
-                for (int y = 0; y < gridHeight; y++)
+                for (int x = Mathf.Max(0, startX - stack.speed); x <= Mathf.Min(gridWidth - 1, startX + stack.speed); x++)
                 {
-                    for (int x = 0; x < gridWidth; x++)
+                    int range = stack.speed - Mathf.Abs(x - startX);
+                    for (int y = Mathf.Max(0, startY - range); y <= Mathf.Min(gridHeight - 1, startY + range); y++)
                     {
-                        int distance = Mathf.Abs(x - startX) + Mathf.Abs(y - startY);
-                        if (distance > 0 && distance <= stack.speed && IsScanClear(x, y, stack.isLarge))
-                        {
-                            _steps[x + y * gridWidth] = distance;
-                        }
+                        int cell = x + y * gridWidth;
+                        if (cell == start || !IsFree(x, y, stack.isLarge, self, other)) continue;
+                        steps[cell] = Mathf.Abs(x - startX) + Mathf.Abs(y - startY);
+                        tiles[count++] = cell;
                     }
                 }
+                reach.count = count;
                 return;
             }
 
-            int head = 0;
-            int tail = 0;
-            _queue[tail++] = startX + startY * gridWidth;
-            while (head < tail)
+            // Breadth-first over the 4 cardinal directions, in the same order as GridManager.GetNeighbours.
+            // `head` starts at -1 to expand the stack's own tile, which is not part of the list.
+            for (int head = -1; head < count; head++)
             {
-                int cell = _queue[head++];
-                int nextCost = _steps[cell] + 1;
+                int cell = head < 0 ? start : tiles[head];
+                int nextCost = steps[cell] + 1;
                 if (nextCost > stack.speed) break;
 
                 for (int side = 0; side < 4; side++)
                 {
                     int x = cell % gridWidth + (side == 0 ? -1 : side == 3 ? 1 : 0);
                     int y = cell / gridWidth + (side == 1 ? -1 : side == 2 ? 1 : 0);
-                    if (!IsScanClear(x, y, stack.isLarge)) continue;
+                    if (!IsFree(x, y, stack.isLarge, self, other)) continue;
                     int next = x + y * gridWidth;
-                    if (_steps[next] >= 0) continue;
-                    _steps[next] = nextCost;
-                    _queue[tail++] = next;
+                    if (steps[next] >= 0) continue;
+                    steps[next] = nextCost;
+                    tiles[count++] = next;
                 }
             }
+            reach.count = count;
         }
 
-        private bool IsScanClear(int x, int y, bool isLarge)
+        private bool IsFree(int x, int y, bool isLarge, int self, int ignored)
         {
             int span = isLarge ? 1 : 0;
             if (x < 0 || y < 0 || x + span >= gridWidth || y + span >= gridHeight) return false;
+
             int cell = x + y * gridWidth;
-            if (_solid[cell]) return false;
-            return !isLarge || !(_solid[cell + 1] || _solid[cell + gridWidth] || _solid[cell + gridWidth + 1]);
+            if (!IsCellFree(cell, self, ignored)) return false;
+            return !isLarge || (IsCellFree(cell + 1, self, ignored) &&
+                                IsCellFree(cell + gridWidth, self, ignored) &&
+                                IsCellFree(cell + gridWidth + 1, self, ignored));
+        }
+
+        private bool IsCellFree(int cell, int self, int ignored)
+        {
+            int occupant = _scratch.occupants[cell];
+            return occupant == 0 || occupant == self || occupant == ignored;
+        }
+
+        /// <summary>
+        /// Tiles the acting stack can end on this turn. The result is reused by the next call.
+        /// </summary>
+        public ReachMap GetActiveReach(VirtualStackState active)
+        {
+            RefreshOccupants();
+            ScanReach(active, null, Scratch.activeReach);
+            return Scratch.activeReach;
         }
 
         /// <summary>
@@ -796,73 +704,82 @@ namespace HommClone.AI
         /// </summary>
         public bool TryFindMeleeTile(VirtualStackState attacker, VirtualStackState target, out Vector2Int tile)
         {
-            ScanReach(attacker, null);
+            RefreshOccupants();
+            ReachMap reach = Scratch.probeReach;
+            ScanReach(attacker, null, reach);
             tile = attacker.gridPosition;
             int bestCost = int.MaxValue;
-            for (int y = 0; y < gridHeight; y++)
+            for (int cell = 0; cell < reach.steps.Length; cell++)
             {
-                for (int x = 0; x < gridWidth; x++)
-                {
-                    int cost = _steps[x + y * gridWidth];
-                    Vector2Int origin = new Vector2Int(x, y);
-                    if (cost < 0 || cost >= bestCost || !AreAdjacent(origin, attacker.isLarge, target.gridPosition, target.isLarge)) continue;
-                    bestCost = cost;
-                    tile = origin;
-                }
+                int cost = reach.steps[cell];
+                if (cost < 0 || cost >= bestCost) continue;
+                Vector2Int origin = ToPosition(cell);
+                if (!AreAdjacent(origin, attacker.isLarge, target.gridPosition, target.isLarge)) continue;
+                bestCost = cost;
+                tile = origin;
             }
             return bestCost < int.MaxValue;
         }
 
         /// <summary>
-        /// Expected damage the mover would face from every enemy's next turn, for each origin tile it could stand on.
-        /// Uses real movement (speed, obstacles, flying, 2x2 footprints) for melee, and range, ammo and blocking for
-        /// shooters.
+        /// Expected damage the mover would face from every enemy's next turn, per cell it can end on (`moverReach`
+        /// from GetActiveReach, plus its own tile; other cells are meaningless). Uses real movement (speed,
+        /// obstacles, flying, 2x2 footprints) for melee, and range, ammo and blocking for shooters.
+        /// The result is reused by the next call.
         /// </summary>
-        public float[,] CalculateThreatMap(VirtualStackState mover)
+        public float[] CalculateThreatMap(VirtualStackState mover, ReachMap moverReach)
         {
-            float[,] threat = new float[gridWidth, gridHeight];
-            int moverSpan = mover.isLarge ? 1 : 0;
+            float[] threat = Scratch.threat;
+            int ownCell = ToCell(mover.gridPosition);
+            threat[ownCell] = 0f;
+            for (int i = 0; i < moverReach.count; i++) threat[moverReach.tiles[i]] = 0f;
+
+            ReachMap enemyReach = Scratch.probeReach;
+            int reachRight = (mover.isLarge ? 1 : 0) + 1;
 
             foreach (var enemy in stacks)
             {
-                if (enemy == null || enemy.IsDead || enemy.playerIndex == mover.playerIndex) continue;
+                if (enemy.IsDead || enemy.playerIndex == mover.playerIndex) continue;
 
                 float meleeDamage = CalculateMeleeDamage(enemy, mover);
                 bool canShoot = enemy.isRanged && enemy.currentAmmo > 0 && !IsShooterBlocked(enemy, mover);
                 float nearShot = canShoot ? CalculateShotDamage(enemy, mover, 0) : 0f;
                 float farShot = canShoot ? CalculateShotDamage(enemy, mover, FullDamageRange + 1) : 0f;
+                int reachLeft = (enemy.isLarge ? 1 : 0) + 1;
 
-                ScanReach(enemy, mover);
-                int reach = moverSpan + 1;
-                int enemyReach = (enemy.isLarge ? 1 : 0) + 1;
+                ScanReach(enemy, mover, enemyReach);
 
-                for (int y = 0; y < gridHeight; y++)
+                for (int i = -1; i < moverReach.count; i++)
                 {
-                    for (int x = 0; x < gridWidth; x++)
+                    int cell = i < 0 ? ownCell : moverReach.tiles[i];
+                    Vector2Int origin = ToPosition(cell);
+                    if (canShoot && !AreAdjacent(origin, mover.isLarge, enemy.gridPosition, enemy.isLarge))
                     {
-                        Vector2Int origin = new Vector2Int(x, y);
-                        if (canShoot && !AreAdjacent(origin, mover.isLarge, enemy.gridPosition, enemy.isLarge))
-                        {
-                            threat[x, y] += GetRangedDistance(enemy.gridPosition, origin) <= FullDamageRange ? nearShot : farShot;
-                            continue;
-                        }
-
-                        // Any enemy landing tile whose footprint touches the mover's footprint
-                        bool isReached = false;
-                        for (int ey = Mathf.Max(0, y - enemyReach); ey <= Mathf.Min(gridHeight - 1, y + reach) && !isReached; ey++)
-                        {
-                            for (int ex = Mathf.Max(0, x - enemyReach); ex <= Mathf.Min(gridWidth - 1, x + reach); ex++)
-                            {
-                                if (_steps[ex + ey * gridWidth] < 0) continue;
-                                isReached = true;
-                                break;
-                            }
-                        }
-                        if (isReached) threat[x, y] += meleeDamage;
+                        threat[cell] += GetRangedDistance(enemy.gridPosition, origin) <= FullDamageRange ? nearShot : farShot;
+                    }
+                    else if (IsAnyCellReached(enemyReach.steps, origin.x - reachLeft, origin.x + reachRight, origin.y - reachLeft, origin.y + reachRight))
+                    {
+                        threat[cell] += meleeDamage;
                     }
                 }
             }
             return threat;
+        }
+
+        private bool IsAnyCellReached(int[] steps, int minX, int maxX, int minY, int maxY)
+        {
+            minX = Mathf.Max(0, minX);
+            minY = Mathf.Max(0, minY);
+            maxX = Mathf.Min(gridWidth - 1, maxX);
+            maxY = Mathf.Min(gridHeight - 1, maxY);
+            for (int y = minY; y <= maxY; y++)
+            {
+                for (int x = minX; x <= maxX; x++)
+                {
+                    if (steps[x + y * gridWidth] >= 0) return true;
+                }
+            }
+            return false;
         }
 
         /// <summary>
@@ -886,7 +803,7 @@ namespace HommClone.AI
             return CalculateShotDamage(attacker, target, GetRangedDistance(attacker.gridPosition, target.gridPosition));
         }
 
-        private static int GetRangedDistance(Vector2Int a, Vector2Int b)
+        public static int GetRangedDistance(Vector2Int a, Vector2Int b)
         {
             return Mathf.Max(Mathf.Abs(a.x - b.x), Mathf.Abs(a.y - b.y));
         }
@@ -956,10 +873,12 @@ namespace HommClone.AI
             int maxValidX = gridWidth - (fleeing.isLarge ? 2 : 1);
             int maxValidY = gridHeight - (fleeing.isLarge ? 2 : 1);
 
-            foreach (var pos in GetReachableTiles(fleeing).Keys)
+            RefreshOccupants();
+            ReachMap reach = Scratch.probeReach;
+            ScanReach(fleeing, null, reach);
+            for (int i = 0; i < reach.count; i++)
             {
-                if (pos == fleeing.gridPosition) continue;
-
+                Vector2Int pos = ToPosition(reach.tiles[i]);
                 float dx = pos.x - attacker.gridPosition.x + offset;
                 float dy = pos.y - attacker.gridPosition.y + offset;
                 bool isArenaEdge = pos.x == 0 || pos.x >= maxValidX || pos.y == 0 || pos.y >= maxValidY;
