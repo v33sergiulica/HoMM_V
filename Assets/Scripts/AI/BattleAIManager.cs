@@ -95,6 +95,7 @@ namespace HommClone.AI
                 if (_interactionManager != null)
                 {
                     _interactionManager.CancelSpellTargeting();
+                    _interactionManager.CancelAbilityTargeting();
                 }
                 if (uiManager != null)
                 {

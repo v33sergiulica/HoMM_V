@@ -568,6 +568,11 @@ namespace HommClone.Turns
         }
 
         /// <summary>
+        /// The player who fled from this battle, or 0.
+        /// </summary>
+        public int FledPlayer { get; private set; }
+
+        /// <summary>
         /// Flee: the battle ends at once and the other side wins it.
         /// </summary>
         public void Flee(int playerIndex)
@@ -576,6 +581,7 @@ namespace HommClone.Turns
             Heroes.Hero hero = GetParticipatingHero(playerIndex);
             UI.BattleUIManager.LogCombatEvent(
                 $"{UI.BattleUIManager.FormatParticipantTag(hero != null ? hero.Name : $"Player {playerIndex}", playerIndex)} flees from the battle.");
+            FledPlayer = playerIndex;
             CompleteBattle(playerIndex != 1, playerIndex != 2);
         }
 

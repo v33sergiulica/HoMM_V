@@ -276,8 +276,8 @@ namespace HommClone.Interaction
                 return;
             }
 
-            // Isolate board raycasts and right-click inspection while the Spellbook modal is open
-            if (_uiManager != null && _uiManager.IsSpellBookOpen)
+            // Isolate board raycasts and right-click inspection while the Spellbook or a dialog is open
+            if (_uiManager != null && _uiManager.IsModalOpen)
             {
                 if (_hasActiveHighlights) ClearHighlights();
                 return;

@@ -138,6 +138,15 @@ namespace HommClone.Creatures
         /// </summary>
         public bool CanUseAbility() => IsAbilityReady() && HasAbilityTarget();
 
+        /// <summary>
+        /// Why the ability cannot be used at all right now, or null if it can.
+        /// </summary>
+        public string GetAbilityProblem()
+        {
+            if (!IsAbilityReady()) return DescribeProblem(null);
+            return HasAbilityTarget() ? null : "Nobody to use it on";
+        }
+
         private bool IsAbilityReady()
         {
             if (IsDead || _isDiving || Ability == ActivatedAbility.None) return false;

@@ -13,10 +13,10 @@ namespace HommClone.UI
     /// <summary>
     /// Procedurally instantiates and manages the HoMM V-inspired battle UI HUD
     /// (Bottom-center ATB initiative bar with 3D headshot portraits, docked Hero summary pill,
-    /// Wait/Defend/Spells controls, top Turn/Round banner, clamped hover tooltips,
+    /// round command wheel, top Turn/Round banner, clamped hover tooltips,
     /// Spellbook/Unit/Hero modals, and floating combat text).
     /// </summary>
-    public class BattleUIManager : MonoBehaviour
+    public partial class BattleUIManager : MonoBehaviour
     {
         private static BattleUIManager _activeInstance;
 
@@ -30,17 +30,10 @@ namespace HommClone.UI
         private GameObject _canvasObj;
         private Canvas _hudCanvas;
         private GameObject _bottomCommandDock;
-        private GameObject _bottomRightActionDock;
         private GameObject _topBannerObj;
         private RectTransform _activeCardSlot;
         private RectTransform _timelineFrameRect;
         private RectTransform _timelinePanel;
-        private Button _waitButton;
-        private Button _defendButton;
-        private Button _spellsButton;
-        private TextMeshProUGUI _waitBtnLabel;
-        private TextMeshProUGUI _defendBtnLabel;
-        private TextMeshProUGUI _spellsBtnLabel;
 
         // Phase 6: HoMM V Combat Log Strip + Expandable Drawer
         private const int MaxCombatLogEntries = 60;
@@ -54,10 +47,6 @@ namespace HommClone.UI
         private readonly List<string> _combatLogEntries = new List<string>();
         private bool _isCombatLogExpanded = false;
 
-        // Phase 6: Bottom-Right Auto-Combat Toggle Bar (PvE only)
-        private GameObject _autoCombatDock;
-        private Button _autoCombatButton;
-        private TextMeshProUGUI _autoCombatBtnLabel;
         private GameObject _spellBookPanel;
         private GameObject _unitInfoPanel;
         private GameObject _heroInfoPanel;
@@ -131,6 +120,7 @@ namespace HommClone.UI
 
         private void Update()
         {
+            if (HandleDialogKeys()) return;
             if (IsSpellBookOpen)
             {
                 if (UnityEngine.InputSystem.Keyboard.current != null &&
@@ -343,7 +333,7 @@ namespace HommClone.UI
                 InspectedStack = null;
                 HideHoverTooltip();
                 HideSpellBook();
-                if (_autoCombatDock != null) _autoCombatDock.SetActive(false);
+                CloseDialog();
                 if (_combatLogBar != null) _combatLogBar.SetActive(false);
                 if (_canvasObj != null) _canvasObj.SetActive(false);
                 return;
@@ -360,7 +350,7 @@ namespace HommClone.UI
             if (_canvasObj != null) _canvasObj.SetActive(true);
             bool spellBookOpen = IsSpellBookOpen;
             if (_bottomCommandDock != null) _bottomCommandDock.SetActive(!spellBookOpen);
-            if (_bottomRightActionDock != null) _bottomRightActionDock.SetActive(!spellBookOpen);
+            if (_wheel != null) _wheel.SetVisible(!spellBookOpen);
             if (_combatLogBar != null) _combatLogBar.SetActive(!spellBookOpen);
             if (_topBannerObj != null) _topBannerObj.SetActive(!spellBookOpen);
 
@@ -440,25 +430,19 @@ namespace HommClone.UI
 
                     _activeUnitLabel.text = activeText;
 
-                    SetActionButtonInteractable(_waitButton, _waitBtnLabel, isHumanControlled);
-                    SetActionButtonInteractable(_defendButton, _defendBtnLabel, isHumanControlled);
-                    SetActionButtonInteractable(_spellsButton, _spellsBtnLabel, isHumanControlled && isCaster);
+                    RefreshCommands(active, isHumanControlled, isCaster);
                     if (!isHumanControlled || !isCaster)
                     {
                         HideSpellBook();
                         HideSpellTargetingHint();
                     }
-                    RefreshAutoCombatToggleUI(isBattleOver: false);
                 }
                 else
                 {
                     _activeUnitLabel.text = $"<color={MedievalUITheme.HexMuted}>Preparing battlefield initiative...</color>";
-                    SetActionButtonInteractable(_waitButton, _waitBtnLabel, false);
-                    SetActionButtonInteractable(_defendButton, _defendBtnLabel, false);
-                    SetActionButtonInteractable(_spellsButton, _spellsBtnLabel, false);
+                    RefreshCommands(null, false, false);
                     HideSpellBook();
                     HideSpellTargetingHint();
-                    RefreshAutoCombatToggleUI(isBattleOver: true);
                 }
             }
 
@@ -1128,14 +1112,11 @@ namespace HommClone.UI
             hlg.childForceExpandHeight = false;
             hlg.childForceExpandWidth = false;
 
-            // 3. Bottom-Right Standalone Action Cluster (310x122 at y = 44, aligned with ATB Strip)
-            BuildRightActionCluster(_canvasObj.transform);
+            // 3. Round command wheel in the bottom right corner
+            BuildCommandWheel(_canvasObj.transform);
 
             // 3B. Phase 6: Bottom-Left Combat Log Strip (1204x30 at y = 10) + Scrollable Drawer
             BuildCombatLogUI(_canvasObj.transform);
-
-            // 3C. Phase 6: Bottom-Right PvE Auto-Combat Toggle Bar (310x30 at y = 10)
-            BuildAutoCombatToggleBar(_canvasObj.transform);
 
             // 4. Dark-Medieval Clamped Hover Tooltip Panel
             BuildHoverTooltip();
@@ -1230,123 +1211,6 @@ namespace HommClone.UI
             _heroSummaryStatsText.textWrappingMode = TextWrappingModes.NoWrap;
             _heroSummaryStatsText.overflowMode = TextOverflowModes.Ellipsis;
             _heroSummaryStatsText.raycastTarget = false;
-        }
-
-        private void BuildRightActionCluster(Transform parent)
-        {
-            GameObject actionPanelObj = new GameObject("ActionPanel", typeof(RectTransform), typeof(Image), typeof(Shadow));
-            actionPanelObj.transform.SetParent(parent, false);
-            _bottomRightActionDock = actionPanelObj;
-
-            RectTransform apRect = actionPanelObj.GetComponent<RectTransform>();
-            apRect.anchorMin = new Vector2(1f, 0f);
-            apRect.anchorMax = new Vector2(1f, 0f);
-            apRect.pivot = new Vector2(1f, 0f);
-            apRect.anchoredPosition = new Vector2(-24f, 44f);
-            apRect.sizeDelta = new Vector2(310f, 122f);
-
-            MedievalUITheme.ApplyIronPanel(actionPanelObj.GetComponent<Image>());
-
-            Shadow sh = actionPanelObj.GetComponent<Shadow>();
-            sh.effectColor = new Color(0f, 0f, 0f, 0.80f);
-            sh.effectDistance = new Vector2(0f, -5f);
-
-            // Top Row: SPELLS (286x50, fontSize 18)
-            _spellsButton = CreateActionButton(actionPanelObj.transform, "SpellsButton", "SPELLS", () =>
-            {
-                ToggleSpellBook();
-            });
-            RectTransform spRect = _spellsButton.GetComponent<RectTransform>();
-            spRect.anchorMin = new Vector2(0.5f, 1f);
-            spRect.anchorMax = new Vector2(0.5f, 1f);
-            spRect.pivot = new Vector2(0.5f, 1f);
-            spRect.anchoredPosition = new Vector2(0f, -8f);
-            spRect.sizeDelta = new Vector2(286f, 50f);
-            _spellsBtnLabel = _spellsButton.GetComponentInChildren<TextMeshProUGUI>(true);
-            if (_spellsBtnLabel != null)
-            {
-                _spellsBtnLabel.fontSize = 18f;
-                _spellsBtnLabel.textWrappingMode = TextWrappingModes.NoWrap;
-                RectTransform spLblRect = _spellsBtnLabel.GetComponent<RectTransform>();
-                spLblRect.offsetMin = new Vector2(36f, 0f);
-                spLblRect.offsetMax = new Vector2(-10f, 0f);
-            }
-            MedievalUITheme.ApplyIronButton(_spellsButton, _spellsBtnLabel, primaryAccent: true);
-            MedievalUITheme.AttachButtonLeftIcon(_spellsButton, MedievalUITheme.IconStatSpellPower, 22f, 14f);
-
-            // Bottom-Left: WAIT (138x48, fontSize 17)
-            _waitButton = CreateActionButton(actionPanelObj.transform, "WaitButton", "WAIT", () =>
-            {
-                var interaction = Interaction.BattleInteractionManager.Instance;
-                if (interaction != null && interaction.IsSpellTargetingMode)
-                {
-                    interaction.CancelSpellTargeting();
-                }
-
-                if (_turnManager != null)
-                {
-                    var net = Network.GameNetManager.Instance;
-                    if (net != null && net.IsConnected)
-                    {
-                        net.BroadcastBattleAction(new Network.NetBattleActionData { actionType = Network.NetBattleActionType.Wait });
-                    }
-                    _turnManager.ExecuteWait();
-                }
-            });
-            RectTransform wtRect = _waitButton.GetComponent<RectTransform>();
-            wtRect.anchorMin = new Vector2(0f, 0f);
-            wtRect.anchorMax = new Vector2(0f, 0f);
-            wtRect.pivot = new Vector2(0f, 0f);
-            wtRect.anchoredPosition = new Vector2(12f, 8f);
-            wtRect.sizeDelta = new Vector2(138f, 48f);
-            _waitBtnLabel = _waitButton.GetComponentInChildren<TextMeshProUGUI>(true);
-            if (_waitBtnLabel != null)
-            {
-                _waitBtnLabel.fontSize = 17f;
-                _waitBtnLabel.textWrappingMode = TextWrappingModes.NoWrap;
-                RectTransform wtLblRect = _waitBtnLabel.GetComponent<RectTransform>();
-                wtLblRect.offsetMin = new Vector2(32f, 0f);
-                wtLblRect.offsetMax = new Vector2(-6f, 0f);
-            }
-            MedievalUITheme.ApplyIronButton(_waitButton, _waitBtnLabel, primaryAccent: false);
-            MedievalUITheme.AttachButtonLeftIcon(_waitButton, MedievalUITheme.IconCalendar, 20f, 10f);
-
-            // Bottom-Right: DEFEND (138x48, fontSize 17)
-            _defendButton = CreateActionButton(actionPanelObj.transform, "DefendButton", "DEFEND", () =>
-            {
-                var interaction = Interaction.BattleInteractionManager.Instance;
-                if (interaction != null && interaction.IsSpellTargetingMode)
-                {
-                    interaction.CancelSpellTargeting();
-                }
-
-                if (_turnManager != null)
-                {
-                    var net = Network.GameNetManager.Instance;
-                    if (net != null && net.IsConnected)
-                    {
-                        net.BroadcastBattleAction(new Network.NetBattleActionData { actionType = Network.NetBattleActionType.Defend });
-                    }
-                    _turnManager.ExecuteDefend();
-                }
-            });
-            RectTransform dfRect = _defendButton.GetComponent<RectTransform>();
-            dfRect.anchorMin = new Vector2(1f, 0f);
-            dfRect.anchorMax = new Vector2(1f, 0f);
-            dfRect.pivot = new Vector2(1f, 0f);
-            dfRect.anchoredPosition = new Vector2(-12f, 8f);
-            dfRect.sizeDelta = new Vector2(138f, 48f);
-            _defendBtnLabel = _defendButton.GetComponentInChildren<TextMeshProUGUI>(true);
-            if (_defendBtnLabel != null)
-            {
-                _defendBtnLabel.fontSize = 17f;
-                _defendBtnLabel.textWrappingMode = TextWrappingModes.NoWrap;
-                RectTransform dfLblRect = _defendBtnLabel.GetComponent<RectTransform>();
-                dfLblRect.offsetMin = new Vector2(32f, 0f);
-                dfLblRect.offsetMax = new Vector2(-6f, 0f);
-            }
-            MedievalUITheme.ApplyIronButton(_defendButton, _defendBtnLabel, primaryAccent: false);
-            MedievalUITheme.AttachButtonLeftIcon(_defendButton, MedievalUITheme.IconStatDefense, 20f, 10f);
         }
 
         private void BuildCombatLogUI(Transform parent)
@@ -1530,91 +1394,6 @@ namespace HommClone.UI
             _combatLogDrawer.SetActive(false);
         }
 
-        private void BuildAutoCombatToggleBar(Transform parent)
-        {
-            _autoCombatDock = new GameObject("AutoCombatDock", typeof(RectTransform), typeof(Image), typeof(Shadow));
-            _autoCombatDock.transform.SetParent(parent, false);
-            RectTransform acDockRect = _autoCombatDock.GetComponent<RectTransform>();
-            acDockRect.anchorMin = new Vector2(1f, 0f);
-            acDockRect.anchorMax = new Vector2(1f, 0f);
-            acDockRect.pivot = new Vector2(1f, 0f);
-            acDockRect.anchoredPosition = new Vector2(-24f, 10f);
-            acDockRect.sizeDelta = new Vector2(310f, 30f);
-
-            MedievalUITheme.ApplyIronPanel(_autoCombatDock.GetComponent<Image>());
-            Shadow sh = _autoCombatDock.GetComponent<Shadow>();
-            sh.effectColor = new Color(0f, 0f, 0f, 0.78f);
-            sh.effectDistance = new Vector2(0f, -3f);
-
-            GameObject btnObj = new GameObject("AutoCombatButton", typeof(RectTransform), typeof(Image), typeof(Button));
-            btnObj.transform.SetParent(_autoCombatDock.transform, false);
-            RectTransform btnRect = btnObj.GetComponent<RectTransform>();
-            btnRect.anchorMin = new Vector2(0.5f, 0.5f);
-            btnRect.anchorMax = new Vector2(0.5f, 0.5f);
-            btnRect.pivot = new Vector2(0.5f, 0.5f);
-            btnRect.anchoredPosition = Vector2.zero;
-            btnRect.sizeDelta = new Vector2(298f, 22f);
-
-            _autoCombatButton = btnObj.GetComponent<Button>();
-            _autoCombatButton.onClick.AddListener(() =>
-            {
-                var aiManager = FindFirstObjectByType<AI.BattleAIManager>();
-                if (aiManager != null && aiManager.IsAutoCombatAllowed())
-                {
-                    aiManager.SetAutoCombatForPlayer1(!aiManager.IsAutoCombatEnabled);
-                }
-            });
-
-            GameObject lblObj = new GameObject("Label", typeof(RectTransform), typeof(TextMeshProUGUI));
-            lblObj.transform.SetParent(btnObj.transform, false);
-            StretchFull(lblObj.GetComponent<RectTransform>());
-            _autoCombatBtnLabel = lblObj.GetComponent<TextMeshProUGUI>();
-            _autoCombatBtnLabel.alignment = TextAlignmentOptions.Center;
-            _autoCombatBtnLabel.fontSize = 12.5f;
-            _autoCombatBtnLabel.textWrappingMode = TextWrappingModes.NoWrap;
-            _autoCombatBtnLabel.color = MedievalUITheme.IvoryLight;
-            _autoCombatBtnLabel.raycastTarget = false;
-            _autoCombatBtnLabel.text = "<b>AUTO-COMBAT: OFF</b>";
-
-            MedievalUITheme.ApplyIronButton(_autoCombatButton, _autoCombatBtnLabel, primaryAccent: false);
-            _autoCombatDock.SetActive(false);
-        }
-
-        private void RefreshAutoCombatToggleUI(bool isBattleOver)
-        {
-            if (_autoCombatDock == null) return;
-
-            var aiManager = FindFirstObjectByType<AI.BattleAIManager>();
-            bool showAuto = !isBattleOver && !IsSpellBookOpen && aiManager != null && aiManager.IsAutoCombatAllowed();
-            _autoCombatDock.SetActive(showAuto);
-
-            if (!showAuto) return;
-
-            bool isOn = aiManager.IsAutoCombatEnabled;
-            if (_autoCombatButton != null)
-            {
-                _autoCombatButton.interactable = true;
-            }
-            if (_autoCombatBtnLabel != null)
-            {
-                _autoCombatBtnLabel.text = isOn ? "<b>AUTO-COMBAT: ON</b>" : "<b>AUTO-COMBAT: OFF</b>";
-            }
-            MedievalUITheme.ApplyIronButton(_autoCombatButton, _autoCombatBtnLabel, primaryAccent: isOn);
-            if (_autoCombatBtnLabel != null)
-            {
-                _autoCombatBtnLabel.color = isOn ? MedievalUITheme.GoldHighlight : MedievalUITheme.IvoryLight;
-            }
-        }
-
-        private void SetActionButtonInteractable(Button btn, TextMeshProUGUI label, bool interactable)
-        {
-            if (btn != null) btn.interactable = interactable;
-            if (label != null)
-            {
-                label.color = interactable ? MedievalUITheme.IvoryLight : new Color(0.55f, 0.50f, 0.44f, 0.65f);
-            }
-        }
-
         private void BuildHoverTooltip()
         {
             // Boxless floating HoMM V combat hover text (no background panel or border)
@@ -1665,32 +1444,6 @@ namespace HommClone.UI
             txtRect.localScale = Vector3.one;
 
             tooltipObj.SetActive(false);
-        }
-
-        private Button CreateActionButton(Transform parent, string name, string label, System.Action onClick)
-        {
-            GameObject btnObj = new GameObject(name, typeof(RectTransform), typeof(Image), typeof(Button));
-            btnObj.transform.SetParent(parent, false);
-
-            Button btn = btnObj.GetComponent<Button>();
-            btn.onClick.AddListener(() => onClick?.Invoke());
-
-            GameObject txtObj = new GameObject("Label", typeof(RectTransform), typeof(TextMeshProUGUI));
-            txtObj.transform.SetParent(btnObj.transform, false);
-            TextMeshProUGUI txt = txtObj.GetComponent<TextMeshProUGUI>();
-            txt.alignment = TextAlignmentOptions.Center;
-            txt.fontSize = 12.5f;
-            txt.color = MedievalUITheme.IvoryLight;
-            txt.raycastTarget = false;
-            txt.text = $"<b>{label}</b>";
-
-            RectTransform txtRect = txtObj.GetComponent<RectTransform>();
-            txtRect.anchorMin = Vector2.zero;
-            txtRect.anchorMax = Vector2.one;
-            txtRect.offsetMin = new Vector2(22f, 0f);
-            txtRect.offsetMax = new Vector2(-6f, 0f);
-
-            return btn;
         }
 
         /// <summary>
@@ -1761,7 +1514,7 @@ namespace HommClone.UI
             _tooltipText.ForceMeshUpdate();
             Vector2 pref = _tooltipText.GetPreferredValues(280f, 160f);
             float w = Mathf.Clamp(pref.x + 10f, 120f, 300f);
-            float h = Mathf.Clamp(pref.y + 8f, 36f, 150f);
+            float h = Mathf.Clamp(pref.y + 8f, 36f, 320f);
             _tooltipPanel.sizeDelta = new Vector2(w, h);
 
             float scale = (_hudCanvas != null && _hudCanvas.scaleFactor > 0.01f) ? _hudCanvas.scaleFactor : 1f;
@@ -1819,12 +1572,8 @@ namespace HommClone.UI
             {
                 aiManager.SetAutoCombatForPlayer1(false);
             }
-            RefreshAutoCombatToggleUI(isBattleOver: true);
-
-            // Disable action buttons immediately
-            SetActionButtonInteractable(_waitButton, _waitBtnLabel, false);
-            SetActionButtonInteractable(_defendButton, _defendBtnLabel, false);
-            SetActionButtonInteractable(_spellsButton, _spellsBtnLabel, false);
+            CloseDialog();
+            RefreshCommands(null, false, false);
 
             var gdm = HommClone.World.GameDataManager.GetOrCreateInstance();
             var net = Network.GameNetManager.Instance;
@@ -1973,7 +1722,9 @@ namespace HommClone.UI
             l2Txt.fontSize = 15f;
             l2Txt.color = MedievalUITheme.IvoryLight;
             l2Txt.raycastTarget = false;
-            l2Txt.text = mySideWon ? "The enemy has been defeated" : "Your army has been defeated";
+            bool hasFled = _turnManager != null && _turnManager.FledPlayer != 0;
+            if (mySideWon) l2Txt.text = hasFled ? "The enemy has fled" : "The enemy has been defeated";
+            else l2Txt.text = hasFled ? "Your army has fled" : "Your army has been defeated";
 
             GameObject line3Obj = new GameObject("OutcomeDetailLine", typeof(RectTransform), typeof(TextMeshProUGUI));
             line3Obj.transform.SetParent(wellObj.transform, false);
@@ -2078,8 +1829,8 @@ namespace HommClone.UI
         {
             List<CombatResultSlotEntry> entries = new List<CombatResultSlotEntry>();
 
-            // 1. Slain Hero first (Slot 0 ONLY if this side lost AND actually had a real Hero participant)
-            if (sideLost && _turnManager != null && _turnManager.HasParticipatingHero(playerIndex))
+            // 1. Slain Hero first (Slot 0 ONLY if this side lost AND actually had a real Hero participant who did not flee)
+            if (sideLost && _turnManager != null && _turnManager.FledPlayer != playerIndex && _turnManager.HasParticipatingHero(playerIndex))
             {
                 Heroes.Hero slainHero = _turnManager.GetParticipatingHero(playerIndex);
                 HommClone.World.HeroData heroData = ResolveHeroData(playerIndex);
@@ -2518,11 +2269,6 @@ namespace HommClone.UI
             }
         }
 
-        /// <summary>
-        /// True while the pointer is on the button of the active stack's ability.
-        /// </summary>
-        public bool IsAbilityButtonHovered { get; private set; }
-
         public void ShowSpellTargetingHint(Spell spell)
         {
             if (spell == null) return;
@@ -2608,9 +2354,8 @@ namespace HommClone.UI
             HideUnitInfoPanel();
             SetCombatLogExpanded(false);
             if (_bottomCommandDock != null) _bottomCommandDock.SetActive(false);
-            if (_bottomRightActionDock != null) _bottomRightActionDock.SetActive(false);
+            if (_wheel != null) _wheel.SetVisible(false);
             if (_combatLogBar != null) _combatLogBar.SetActive(false);
-            if (_autoCombatDock != null) _autoCombatDock.SetActive(false);
             if (_topBannerObj != null) _topBannerObj.SetActive(false);
         }
 
@@ -2693,8 +2438,13 @@ namespace HommClone.UI
                 }
             }
 
+            // A caster's ability comes before its spells
+            CreatureStack abilityOwner = _selectedSpellTab == 0 && active is CreatureStack creature && creature.Ability != ActivatedAbility.None ? creature : null;
+            int abilityEntries = abilityOwner != null ? 1 : 0;
+            int entryCount = filteredSpells.Count + abilityEntries;
+
             const int spellsPerSpread = 6;
-            int totalPages = Mathf.Max(1, Mathf.CeilToInt(filteredSpells.Count / (float)spellsPerSpread));
+            int totalPages = Mathf.Max(1, Mathf.CeilToInt(entryCount / (float)spellsPerSpread));
             _spellBookPageIndex = Mathf.Clamp(_spellBookPageIndex, 0, totalPages - 1);
 
             // 2. Centered Spacious Open-Book Container (1260 x 760 at (0, 26))
@@ -2762,7 +2512,7 @@ namespace HommClone.UI
             Transform leftCol = CreateGrimoireSpellColumn(leftPageObj.transform, "LeftSpellColumn");
             Transform rightCol = CreateGrimoireSpellColumn(rightPageObj.transform, "RightSpellColumn");
 
-            if (filteredSpells.Count == 0)
+            if (entryCount == 0)
             {
                 GameObject emptyObj = new GameObject("EmptySchoolNote", typeof(RectTransform), typeof(TextMeshProUGUI));
                 emptyObj.transform.SetParent(leftPageObj.transform, false);
@@ -2787,16 +2537,16 @@ namespace HommClone.UI
                 for (int slot = 0; slot < spellsPerSpread; slot++)
                 {
                     int idx = startIndex + slot;
-                    if (idx >= filteredSpells.Count) break;
+                    if (idx >= entryCount) break;
 
-                    Spell spell = filteredSpells[idx];
                     Transform targetCol = (slot < 3) ? leftCol : rightCol;
-                    BuildGrimoireSpellEntry(targetCol, spell, active, heroData, currentMana);
+                    if (idx < abilityEntries) BuildGrimoireAbilityEntry(targetCol, abilityOwner);
+                    else BuildGrimoireSpellEntry(targetCol, filteredSpells[idx - abilityEntries], active, heroData, currentMana);
                 }
             }
 
-            // 9. Optional Page-Turn Buttons (< / >) when more than 6 spells match active school
-            if (filteredSpells.Count > spellsPerSpread)
+            // 9. Optional Page-Turn Buttons (< / >) when more than 6 entries match active school
+            if (entryCount > spellsPerSpread)
             {
                 BuildGrimoirePageTurnButton(
                     leftPageObj.transform,
@@ -2972,7 +2722,46 @@ namespace HommClone.UI
             SpellMastery castMastery = ResolveActiveCastMastery(active, spell, heroData);
             string effectSummary = BuildSpellEffectSummary(spell, active.SpellPower, castMastery);
 
-            GameObject entryObj = new GameObject($"SpellEntry_{spell.SpellName}", typeof(RectTransform), typeof(Image), typeof(Button), typeof(LayoutElement));
+            // Live SpellPower-Scaled Effect Description
+            string schoolHex = ColorUtility.ToHtmlStringRGB(schoolAccent);
+            string tooltipContent =
+                $"<color={MedievalUITheme.HexGold}><b>{MedievalUITheme.SanitizeAscii(spell.SpellName)}</b></color> " +
+                $"<color=#{schoolHex}>[{spell.School}]</color>\n" +
+                $"{effectSummary}\n" +
+                $"Cost: <color={(canAfford ? MedievalUITheme.HexAzure : MedievalUITheme.HexCrimson)}><b>{manaCost} Mana</b></color>" +
+                (canAfford ? "" : $" <color={MedievalUITheme.HexCrimson}>(Insufficient Mana)</color>");
+
+            BuildGrimoireEntry(parentColumn, spell.SpellName, GetSpellGrimoireIcon(spell), $"Mana: {manaCost}", canAfford, schoolAccent, tooltipContent, () =>
+            {
+                var interactionManager = FindFirstObjectByType<Interaction.BattleInteractionManager>();
+                if (interactionManager != null)
+                {
+                    interactionManager.StartSpellTargeting(spell);
+                }
+            });
+        }
+
+        private void BuildGrimoireAbilityEntry(Transform parentColumn, CreatureStack owner)
+        {
+            string note = owner.AbilityUsesLeft == CombatRules.UnlimitedUses ? "Special ability" : $"Special ability, uses left: {owner.AbilityUsesLeft}";
+            BuildGrimoireEntry(parentColumn, owner.AbilityName, BattleCommandWheelArt.GetIcon(BattleCommandIcon.Ability, true), note,
+                owner.CanUseAbility(), MedievalUITheme.BronzeBright, DescribeAbility(owner), () =>
+                {
+                    if (Interaction.BattleInteractionManager.Instance != null) Interaction.BattleInteractionManager.Instance.StartAbility();
+                });
+        }
+
+        private void BuildGrimoireEntry(
+            Transform parentColumn,
+            string entryName,
+            Sprite icon,
+            string note,
+            bool isUsable,
+            Color accent,
+            string tooltipContent,
+            System.Action onClick)
+        {
+            GameObject entryObj = new GameObject($"SpellEntry_{entryName}", typeof(RectTransform), typeof(Image), typeof(Button), typeof(LayoutElement));
             entryObj.transform.SetParent(parentColumn, false);
             RectTransform entryRect = entryObj.GetComponent<RectTransform>();
             entryRect.localScale = Vector3.one;
@@ -2990,7 +2779,7 @@ namespace HommClone.UI
 
             Button btn = entryObj.GetComponent<Button>();
             btn.transition = Selectable.Transition.None;
-            btn.interactable = canAfford;
+            btn.interactable = isUsable;
 
             // Framed 114 x 114 Spell Icon Medallion
             GameObject frameObj = new GameObject("IconMedallionFrame", typeof(RectTransform), typeof(Image), typeof(Shadow));
@@ -3007,8 +2796,8 @@ namespace HommClone.UI
             MedievalUITheme.ApplyIronPanel(frameImg);
             frameImg.raycastTarget = false;
 
-            Color baseOutlineColor = canAfford
-                ? schoolAccent
+            Color baseOutlineColor = isUsable
+                ? accent
                 : new Color(0.45f, 0.36f, 0.28f, 0.65f);
             Outline frameOutline = frameObj.AddComponent<Outline>();
             frameOutline.effectColor = baseOutlineColor;
@@ -3029,9 +2818,9 @@ namespace HommClone.UI
             iconRect.sizeDelta = new Vector2(100f, 100f);
 
             Image iconImg = iconObj.GetComponent<Image>();
-            iconImg.sprite = GetSpellGrimoireIcon(spell);
+            iconImg.sprite = icon;
             iconImg.preserveAspect = true;
-            iconImg.color = canAfford ? Color.white : new Color(0.55f, 0.50f, 0.48f, 0.60f);
+            iconImg.color = isUsable ? Color.white : new Color(0.55f, 0.50f, 0.48f, 0.60f);
             iconImg.raycastTarget = false;
 
             // Spell Name (Centered Bold Italic Dark Sepia Ink, fontSize = 23)
@@ -3051,13 +2840,13 @@ namespace HommClone.UI
             nameTxt.fontStyle = FontStyles.Bold | FontStyles.Italic;
             nameTxt.textWrappingMode = TextWrappingModes.NoWrap;
             nameTxt.overflowMode = TextOverflowModes.Ellipsis;
-            nameTxt.color = canAfford
+            nameTxt.color = isUsable
                 ? new Color(0.165f, 0.102f, 0.047f, 1f) // #2A1A0C
                 : new Color(0.35f, 0.25f, 0.17f, 0.65f);
             nameTxt.raycastTarget = false;
-            nameTxt.text = MedievalUITheme.SanitizeAscii(spell.SpellName);
+            nameTxt.text = MedievalUITheme.SanitizeAscii(entryName);
 
-            // Mana Cost (Centered Italic Sepia Ink, fontSize = 19; dark crimson if unaffordable)
+            // Mana Cost or Uses Left (Centered Italic Sepia Ink, fontSize = 19; dark crimson if unusable)
             GameObject costObj = new GameObject("ManaCost", typeof(RectTransform), typeof(TextMeshProUGUI));
             costObj.transform.SetParent(entryObj.transform, false);
             RectTransform costRect = costObj.GetComponent<RectTransform>();
@@ -3072,27 +2861,18 @@ namespace HommClone.UI
             costTxt.alignment = TextAlignmentOptions.Center;
             costTxt.fontSize = 19f;
             costTxt.fontStyle = FontStyles.Italic;
-            costTxt.color = canAfford
+            costTxt.color = isUsable
                 ? new Color(0.231f, 0.141f, 0.071f, 1f) // #3B2412
                 : new Color(0.608f, 0.110f, 0.110f, 1f); // #9B1C1C
             costTxt.raycastTarget = false;
-            costTxt.text = $"Mana: {manaCost}";
-
-            // Hover Tooltip with Live SpellPower-Scaled Effect Description & Subtle Frame Highlight
-            string schoolHex = ColorUtility.ToHtmlStringRGB(schoolAccent);
-            string tooltipContent =
-                $"<color={MedievalUITheme.HexGold}><b>{MedievalUITheme.SanitizeAscii(spell.SpellName)}</b></color> " +
-                $"<color=#{schoolHex}>[{spell.School}]</color>\n" +
-                $"{effectSummary}\n" +
-                $"Cost: <color={(canAfford ? MedievalUITheme.HexAzure : MedievalUITheme.HexCrimson)}><b>{manaCost} Mana</b></color>" +
-                (canAfford ? "" : $" <color={MedievalUITheme.HexCrimson}>(Insufficient Mana)</color>");
+            costTxt.text = note;
 
             EventTrigger trigger = entryObj.AddComponent<EventTrigger>();
 
             EventTrigger.Entry enterEntry = new EventTrigger.Entry { eventID = EventTriggerType.PointerEnter };
             enterEntry.callback.AddListener(data =>
             {
-                if (canAfford && frameOutline != null)
+                if (isUsable && frameOutline != null)
                 {
                     frameOutline.effectColor = MedievalUITheme.GoldHighlight;
                     frameOutline.effectDistance = new Vector2(2.8f, -2.8f);
@@ -3121,16 +2901,12 @@ namespace HommClone.UI
             });
             trigger.triggers.Add(exitEntry);
 
-            if (canAfford)
+            if (isUsable)
             {
                 btn.onClick.AddListener(() =>
                 {
                     HideSpellBook();
-                    var interactionManager = FindFirstObjectByType<Interaction.BattleInteractionManager>();
-                    if (interactionManager != null)
-                    {
-                        interactionManager.StartSpellTargeting(spell);
-                    }
+                    onClick();
                 });
             }
         }

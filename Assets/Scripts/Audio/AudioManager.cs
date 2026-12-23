@@ -345,6 +345,9 @@ namespace HommClone.Audio
             if (bgmSource != null) bgmSource.Stop();
         }
 
+        public float SFXVolume => sfxVolume;
+        public float MusicVolume => bgmVolume;
+
         public void SetSFXVolume(float vol)
         {
             sfxVolume = Mathf.Clamp01(vol);

@@ -160,7 +160,7 @@ namespace HommClone.UI
             return wrapped;
         }
 
-        private static Sprite GetOrCreateSprite(string assetName, Func<Sprite> generator)
+        internal static Sprite GetOrCreateSprite(string assetName, Func<Sprite> generator)
         {
             if (_spriteCache.TryGetValue(assetName, out Sprite cached) && cached != null)
             {
