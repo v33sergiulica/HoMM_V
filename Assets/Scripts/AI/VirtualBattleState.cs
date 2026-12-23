@@ -1219,6 +1219,44 @@ namespace HommClone.AI
         }
 
         /// <summary>
+        /// Power the shooters and the hero of a side can remove per round of 10 initiative, without anybody moving.
+        /// </summary>
+        public float GetFirePower(int playerIndex)
+        {
+            float total = 0f;
+            foreach (var shooter in stacks)
+            {
+                if (shooter.IsDead || shooter.IsOffBoard || shooter.playerIndex != playerIndex) continue;
+                if (!shooter.isRanged || shooter.currentAmmo <= 0 || IsShooterBlocked(shooter)) continue;
+
+                float best = 0f;
+                foreach (var target in stacks)
+                {
+                    if (target.IsDead || target.playerIndex == playerIndex || target.IsHiddenFrom(playerIndex)) continue;
+                    best = Mathf.Max(best, GetDamageValue(target, CalculateRangedDamage(shooter, target)));
+                }
+                total += best * shooter.initiative * 0.1f;
+            }
+            foreach (var hero in heroes)
+            {
+                if (hero.playerIndex != playerIndex) continue;
+                float best = 0f;
+                foreach (var target in stacks)
+                {
+                    if (target.IsDead || target.playerIndex == playerIndex || target.IsHiddenFrom(playerIndex)) continue;
+                    best = Mathf.Max(best, GetDamageValue(target, CalculateHeroStrikeDamage(hero, target)));
+                }
+                total += best * hero.initiative * 0.1f;
+            }
+            return total;
+        }
+
+        private static float GetDamageValue(VirtualStackState target, int damage)
+        {
+            return (float)Mathf.Min(damage, target.TotalHealth) / Mathf.Max(1, target.maxHealth) * target.aiValuePerUnit;
+        }
+
+        /// <summary>
         /// 8-way adjacency between two footprints, each identified by its origin tile and size.
         /// </summary>
         public static bool AreAdjacent(Vector2Int originA, bool isLargeA, Vector2Int originB, bool isLargeB)

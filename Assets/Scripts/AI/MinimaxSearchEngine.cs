@@ -155,6 +155,10 @@ namespace HommClone.AI
         public float threatenedTilePenalty = 0.3f; // Applied in full where the expected damage would wipe out the stack
         public float refuseToAdvancePenalty = 1.5f; // No attack available: keep closing in so battles always progress
 
+        // Holding back while the enemy wins the exchange of shots gives it that much more fire. The search rarely looks
+        // far enough ahead to see it: a large army's shots use up its depth before the stack's own next turn.
+        public float delayCost = 4f; // Rounds of that fire charged for a turn without progress
+
         // Holding back gets less attractive the longer the AI goes without attacking, which breaks stand-offs
         public int passiveTurns = 0;
         public float impatiencePerPassiveTurn = 0.1f;
@@ -472,11 +476,13 @@ namespace HommClone.AI
             float impatience = settings.impatiencePerPassiveTurn * settings.passiveTurns;
             // Holding back without an attack is worst when only the enemy can shoot
             float standoffFactor = !aiHasShooters && enemyHasShooters ? 2f : 1f;
+            float delayLoss = settings.delayCost * GetDelayLoss(state, active, enemyPower);
 
             for (int i = 0; i < candidates.Count; i++)
             {
                 MinimaxAction action = candidates[i];
                 float fraction = 0f;
+                float delay = 0f; // How much of a turn passes without progress
                 switch (action.actionType)
                 {
                     case MinimaxActionType.RangedAttack:
@@ -495,16 +501,23 @@ namespace HommClone.AI
                         break;
 
                     case MinimaxActionType.MoveOnly:
-                        fraction = settings.advancePerTile * GetAdvanceDistance(state, active, action.destinationTile, moveTarget, moveDistMap);
-                        if (action.isHoldingBack) fraction = -settings.repositionPenalty - impatience;
+                        float advance = GetAdvanceDistance(state, active, action.destinationTile, moveTarget, moveDistMap);
+                        fraction = settings.advancePerTile * advance;
+                        if (action.isHoldingBack)
+                        {
+                            delay = 1f - Mathf.Min(1f, advance / Mathf.Max(1, active.speed));
+                            fraction = -settings.repositionPenalty - impatience * delay;
+                        }
                         break;
 
                     case MinimaxActionType.Defend:
                         fraction = hasAttack ? -settings.defendPenalty - impatience : -settings.refuseToAdvancePenalty * standoffFactor;
+                        delay = 1f;
                         break;
 
                     case MinimaxActionType.Wait:
                         fraction = hasAttack ? -settings.waitPenalty - impatience : -(settings.waitBeforeAdvancePenalty + impatience) * standoffFactor;
+                        delay = 0.5f; // Its turn comes back after half the time
                         break;
                 }
                 if (action.actionType == MinimaxActionType.UseAbility && (CombatRules.IsDive(active.ability) || active.ability == ActivatedAbility.Invisibility))
@@ -516,8 +529,27 @@ namespace HommClone.AI
                 bool returns = action.actionType == MinimaxActionType.MeleeAttack && active.abilities.Has(CombatAbility.StrikeAndReturn);
                 float expectedDamage = threatMap[state.ToCell(returns ? active.gridPosition : action.destinationTile)];
                 fraction -= settings.threatenedTilePenalty * Mathf.Min(1f, expectedDamage / Mathf.Max(1, active.TotalHealth));
-                action.rootBonus = fraction * ownShare;
+                action.rootBonus = fraction * ownShare - delay * delayLoss;
             }
+        }
+
+        /// <summary>
+        /// Score points a side loses to the exchange of shots while this stack makes no progress for one turn.
+        /// Zero if its own side shoots better, or if the stack itself is a shooter.
+        /// </summary>
+        private static float GetDelayLoss(VirtualBattleState state, VirtualStackState active, float enemyPower)
+        {
+            if (active.isRanged && active.currentAmmo > 0) return 0f;
+
+            float ownPower = 0f;
+            foreach (var s in state.stacks)
+            {
+                if (s.playerIndex == active.playerIndex) ownPower += s.Power;
+            }
+            float taken = state.GetFirePower(3 - active.playerIndex) / Mathf.Max(1f, ownPower);
+            float dealt = state.GetFirePower(active.playerIndex) / Mathf.Max(1f, enemyPower);
+            float net = Mathf.Clamp01((taken - dealt) * 10f / Mathf.Max(1f, active.initiative)); // Fast stacks lose less time
+            return net * active.Power / Mathf.Max(1f, enemyPower) * 100f;
         }
 
         /// <summary>
