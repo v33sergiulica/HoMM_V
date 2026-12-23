@@ -18,7 +18,7 @@ namespace HommClone.Creatures
         Undead = 1UL << 1,
         Mechanical = 1UL << 2,
         Elemental = 1UL << 3,
-        Demonic = 1UL << 4, // Safe from Chain Shot; Holy Word must hit it once it exists
+        Demonic = 1UL << 4, // Safe from Chain Shot
 
         // Spells
         ImmuneToMagic = 1UL << 5,
@@ -60,7 +60,9 @@ namespace HommClone.Creatures
         SearingAura = 1UL << 37,
         DampenMagic = 1UL << 38,
 
-        /// <summary>Not alive: immune to Mind magic now, and to Poison, Blind and First Aid once those exist.</summary>
+        RagingBlood = 1UL << 39, // Orcs, who are hurt by holy magic
+
+        /// <summary>Not alive: immune to Mind magic and Regeneration.</summary>
         NotLiving = Undead | Mechanical | Elemental,
 
         AnyAura = ShieldAllies | AuraOfBravery | AuraOfMagicResistance | AuraOfVulnerability | FrightfulAura | FesteringAura | SearingAura | DampenMagic
@@ -164,11 +166,12 @@ namespace HommClone.Creatures
         public readonly int count;
         public readonly int maxHealth;
         public readonly int frostbite; // Extra physical damage it takes, in percent
+        public readonly int deflection; // Ranged damage that Deflect Missile keeps off, in percent
 
         /// <param name="tilesMoved">Tiles walked since its last turn started, which Agility turns into Defense.</param>
         /// <param name="armourBurn">1 while fire has softened its armour.</param>
         public Combatant(CreatureTrait traits, CombatAbility abilities, CreatureTrait allies, CreatureTrait enemies, bool isShooter,
-            int attack, int defense, bool hasMoved, int tilesMoved, int count, int maxHealth, float armourBurn, int frostbite)
+            int attack, int defense, bool hasMoved, int tilesMoved, int count, int maxHealth, float armourBurn, int frostbite, int deflection)
         {
             this.traits = traits;
             this.abilities = abilities;
@@ -182,6 +185,7 @@ namespace HommClone.Creatures
             this.count = count;
             this.maxHealth = maxHealth;
             this.frostbite = frostbite;
+            this.deflection = deflection;
         }
     }
 
@@ -238,6 +242,7 @@ namespace HommClone.Creatures
             public int damage;   // Before resistances
             public bool isWall;
             public int meltTurns; // How long it softens the armour, 0 if it does not
+            public int casterLevel;
         }
 
         private readonly int _width;
@@ -271,14 +276,14 @@ namespace HommClone.Creatures
         /// <summary>
         /// Raises a Firewall. Whatever sticks out of the battlefield is lost.
         /// </summary>
-        public void RaiseWall(Vector2Int centre, bool isTurned, int damage, int meltTurns, float ticks)
+        public void RaiseWall(Vector2Int centre, bool isTurned, int damage, int meltTurns, int casterLevel, float ticks)
         {
             for (int side = -1; side <= 1; side++)
             {
                 int x = centre.x + (isTurned ? 0 : side);
                 int y = centre.y + (isTurned ? side : 0);
                 if (x < 0 || y < 0 || x >= _width || y >= _height) continue;
-                SetFlame(x + y * _width, new Flame { damage = damage, isWall = true, meltTurns = meltTurns }, ticks);
+                SetFlame(x + y * _width, new Flame { damage = damage, isWall = true, meltTurns = meltTurns, casterLevel = casterLevel }, ticks);
             }
         }
 
@@ -385,6 +390,8 @@ namespace HommClone.Creatures
             { "mechanical", CreatureTrait.Mechanical },
             { "elemental", CreatureTrait.Elemental },
             { "demonic", CreatureTrait.Demonic },
+            { "ragingblood", CreatureTrait.RagingBlood },
+            { "orcishblood", CreatureTrait.RagingBlood },
             { "immunetomagic", CreatureTrait.ImmuneToMagic },
             { "immunetomindcontrol", CreatureTrait.ImmuneToMind },
             { "immunetomind", CreatureTrait.ImmuneToMind },
@@ -971,6 +978,7 @@ namespace HommClone.Creatures
             if (attacker.traits.Has(CreatureTrait.PreciseShot) && footprintDistance <= PreciseShotRange) defense = Mathf.Min(0, defense);
             if (attacker.abilities.Has(CombatAbility.ForceArrow) && defense > 0) defense -= defense / 2;
             int damage = ScaleDamage(rawDamage, attacker.attack + GetGiantSlayerBonus(attacker, target), defense);
+            damage = DeflectShot(damage, target.deflection);
             return attacker.traits.Has(CreatureTrait.MagicAttack) ? damage : AddFrostbite(damage, target.frostbite);
         }
 
@@ -1171,13 +1179,23 @@ namespace HommClone.Creatures
 
         // --- Magic ---
 
+        /// <summary>
+        /// Whether a spell never works on a creature because of what it is.
+        /// </summary>
         public static bool IsImmuneToSpell(CreatureTrait own, SpellEffectKind kind, SpellElement element)
         {
             if (own.Has(CreatureTrait.ImmuneToMagic)) return true;
-            if (kind == SpellEffectKind.Slow) return own.Has(CreatureTrait.ImmuneToSlow);
-            if (kind != SpellEffectKind.Damage) return false;
+            switch (kind)
+            {
+                case SpellEffectKind.Damage: break;
+                case SpellEffectKind.Slow: return own.Has(CreatureTrait.ImmuneToSlow);
+                case SpellEffectKind.Regeneration: return own.Has(CreatureTrait.NotLiving);
+                case SpellEffectKind.Resurrection: return own.Has(CreatureTrait.Mechanical | CreatureTrait.Elemental);
+                default: return false;
+            }
             switch (element)
             {
+                case SpellElement.Holy: return !IsHarmedByHoly(own);
                 case SpellElement.Fire: return own.Has(CreatureTrait.ImmuneToFire);
                 case SpellElement.Water: return own.Has(CreatureTrait.ImmuneToWater);
                 case SpellElement.Air: return own.Has(CreatureTrait.ImmuneToAir);

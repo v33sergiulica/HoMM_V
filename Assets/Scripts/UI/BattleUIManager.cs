@@ -2272,7 +2272,9 @@ namespace HommClone.UI
         public void ShowSpellTargetingHint(Spell spell)
         {
             if (spell == null) return;
-            string prompt = !spell.IsAreaOfEffect ? "Left-Click: Cast"
+            string prompt = spell.EffectKind == SpellEffectKind.Teleportation ? "Left-Click the stack to take away"
+                : !spell.IsAreaOfEffect || spell.Shape == SpellShape.Army ? "Left-Click: Cast"
+                : spell is LightSpell ? "Left-Click any tile: Cast"
                 : spell.Shape == SpellShape.Battlefield ? "Left-Click: Cast (Friendly Fire)"
                 : "Left-Click any tile: Cast (Friendly Fire)";
             if (spell.Shape == SpellShape.Wall) prompt += "  |  R: Turn";
@@ -3521,8 +3523,8 @@ namespace HommClone.UI
             string key;
             if (spell.Id == SpellId.IceBolt) key = "IceBolt";
             else if (spell.Id == SpellId.Fireball) key = "Fireball";
+            else if (spell.Id == SpellId.Haste) key = "Haste";
             else if (spell.Id != SpellId.None) return SpellEmblemArt.Get(spell.Id);
-            else if (spell is HasteSpell) key = "Haste";
             else if (spell is SlowSpell) key = "Slow";
             else key = $"School_{spell.School}";
 
@@ -4149,19 +4151,20 @@ namespace HommClone.UI
             vsImg.raycastTarget = false;
 
             string dmgVal;
-            if (stack.MinDamage != stack.Data.MinDamage || stack.MaxDamage != stack.Data.MaxDamage)
+            if (stack.BlessedMinDamage != stack.Data.MinDamage || stack.MaxDamage != stack.Data.MaxDamage)
             {
                 string dmgHex = (stack.MaxDamage >= stack.Data.MaxDamage) ? MedievalUITheme.HexEmerald : MedievalUITheme.HexCrimson;
-                dmgVal = $"<color={dmgHex}><b>{stack.MinDamage} - {stack.MaxDamage}</b></color>";
+                dmgVal = $"<color={dmgHex}><b>{stack.BlessedMinDamage} - {stack.MaxDamage}</b></color>";
             }
             else
             {
                 dmgVal = $"<b>{stack.MinDamage} - {stack.MaxDamage}</b>";
             }
 
-            string hpVal = (stack.CurrentHealth < stack.Data.MaxHealth)
-                ? $"<color={MedievalUITheme.HexCrimson}><b>{stack.CurrentHealth}</b></color>/{stack.Data.MaxHealth}"
-                : $"<b>{stack.Data.MaxHealth}</b>";
+            string maxHpVal = FormatEffectiveStatValue(stack.MaxHealth, stack.Data.MaxHealth);
+            string hpVal = (stack.CurrentHealth < stack.MaxHealth)
+                ? $"<color={MedievalUITheme.HexCrimson}><b>{stack.CurrentHealth}</b></color>/{maxHpVal}"
+                : maxHpVal;
 
             string rangeVal;
             if (stack.Data.IsRanged)

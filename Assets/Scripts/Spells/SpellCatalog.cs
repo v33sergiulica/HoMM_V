@@ -15,6 +15,7 @@ namespace HommClone.Spells
     {
         private static readonly List<Spell> _canonicalSpells = new List<Spell>();
         private static readonly Dictionary<string, Spell> _byKey = new Dictionary<string, Spell>(StringComparer.OrdinalIgnoreCase);
+        private static readonly Dictionary<SpellId, Spell> _massVersions = new Dictionary<SpellId, Spell>();
         private static readonly Dictionary<string, Sprite> _iconByKey = new Dictionary<string, Sprite>(StringComparer.OrdinalIgnoreCase);
         private static bool _loaded = false;
 
@@ -98,11 +99,20 @@ namespace HommClone.Spells
             Spell[] loadedSpells = Resources.FindObjectsOfTypeAll<Spell>();
             RegisterSpellArray(loadedSpells, preferReplace: false);
 
-            // 4. Damaging spells without an asset exist only in code
+            // 4. Spells without an asset exist only in code
             foreach (SpellId id in Enum.GetValues(typeof(SpellId)))
             {
-                if (id == SpellId.None || _byKey.ContainsKey(NormalizeKey(CombatRules.GetDamageSpell(id).name))) continue;
-                RegisterSpellArray(new Spell[] { DestructiveSpell.Create(id) }, preferReplace: false);
+                if (id == SpellId.None) continue;
+                LightSpellData light = CombatRules.GetLightSpell(id);
+                if (!_byKey.ContainsKey(NormalizeKey(light != null ? light.name : CombatRules.GetDamageSpell(id).name)))
+                {
+                    RegisterSpellArray(new Spell[] { light != null ? LightSpell.Create(id) : DamageSpell.Create(id) }, preferReplace: false);
+                }
+                if (light == null || light.massPerk == "") continue;
+
+                // Mass versions can be looked up by name, but nobody teaches them
+                if (!_massVersions.TryGetValue(id, out Spell mass) || mass == null) _massVersions[id] = mass = LightSpell.Create(id, isMass: true);
+                _byKey[NormalizeKey(mass)] = mass;
             }
 
             _canonicalSpells.Sort((a, b) =>
@@ -121,7 +131,7 @@ namespace HommClone.Spells
             for (int i = 0; i < spells.Length; i++)
             {
                 Spell s = spells[i];
-                if (s == null) continue;
+                if (s == null || s.IsMass) continue;
 
                 string key = NormalizeKey(s);
                 if (string.IsNullOrEmpty(key)) continue;
@@ -173,6 +183,15 @@ namespace HommClone.Spells
             }
 
             return spell;
+        }
+
+        /// <summary>
+        /// The version of a spell for many stacks that a perk grants, or null if it has none.
+        /// </summary>
+        public static Spell GetMassVersion(Spell spell)
+        {
+            EnsureLoaded();
+            return spell != null && !spell.IsMass && _massVersions.TryGetValue(spell.Id, out Spell mass) ? mass : null;
         }
 
         public static Spell ResolveByName(string spellName)

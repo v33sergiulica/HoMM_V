@@ -213,7 +213,7 @@ namespace HommClone.Creatures
                 isSelf = target == this,
                 isFriendly = target.playerIndex == playerIndex,
                 isInvisible = target.IsInvisible,
-                isWounded = target.currentHealth < target.creatureData.MaxHealth,
+                isWounded = target.currentHealth < target.MaxHealth,
                 isCursed = target.HasMagicalEffect(isPositive: false),
                 isAnchored = target.IsAnchored,
                 isAdjacent = IsAdjacentTo(target),
@@ -251,31 +251,11 @@ namespace HommClone.Creatures
         /// <summary>
         /// Held in place against pushes, pulls and teleports: by Hold Ground, or as a treant whose roots hold somebody.
         /// </summary>
-        private bool IsAnchored => (Traits.Has(CreatureTrait.HoldGround) && !_hasMoved) || IsHoldingSomebody;
+        public bool IsAnchored => (Traits.Has(CreatureTrait.HoldGround) && !_hasMoved) || IsHoldingSomebody;
 
         private bool TouchesEnemy()
         {
             return _allBattleStacks.Exists(other => other != null && !other.IsDead && other.playerIndex != playerIndex && !other.IsInvisible && IsAdjacentTo(other));
-        }
-
-        private bool HasMagicalEffect(bool isPositive)
-        {
-            if (!isPositive && (FindEffect(ArmourBurnEffect) != null || FindEffect(FrostbiteEffect) != null)) return true;
-            return FindEffect(isPositive ? HasteEffect : SlowEffect) != null || (isPositive ? FortuneLuck > 0 : FortuneLuck < 0);
-        }
-
-        /// <summary>
-        /// Removes the magical effects that help, or those that harm, the stack.
-        /// </summary>
-        private void Dispel(bool isPositive)
-        {
-            RemoveEffect(isPositive ? HasteEffect : SlowEffect);
-            if (!isPositive)
-            {
-                RemoveEffect(ArmourBurnEffect);
-                RemoveEffect(FrostbiteEffect);
-            }
-            if (isPositive ? FortuneLuck > 0 : FortuneLuck < 0) RemoveEffect(FortuneEffect);
         }
 
         // --- Effects of damaging spells ---
@@ -283,11 +263,11 @@ namespace HommClone.Creatures
         /// <summary>
         /// Extra physical damage the stack takes after a Deep Freeze, in percent.
         /// </summary>
-        public int Frostbite => FindEffect(FrostbiteEffect)?.frostbite ?? 0;
+        public int Frostbite => GetEffectAmount(FrostbiteEffect);
 
-        public void SufferFrostbite(int percent)
+        public void SufferFrostbite(int percent, int casterLevel)
         {
-            AddStatusEffect(new ActiveStatusEffect { effectName = FrostbiteEffect, duration = 1, frostbite = percent });
+            AddStatusEffect(new ActiveStatusEffect { effectName = FrostbiteEffect, duration = 1, amount = percent, nature = EffectNature.Curse, casterLevel = casterLevel });
             ShowEffect($"Frostbite!\n<size=75%>+{percent}% physical damage</size>", "#88ddff", "suffers from", "Frostbite");
         }
 
@@ -295,13 +275,13 @@ namespace HommClone.Creatures
         /// Extra effect that the caster's perk adds to a spell which has just hurt this stack.
         /// </summary>
         /// <param name="turns">How long burnt armour stays weak.</param>
-        public void SufferSpellRider(SpellRider rider, int turns)
+        public void SufferSpellRider(SpellRider rider, int turns, int casterLevel)
         {
             switch (rider)
             {
                 case SpellRider.Burn:
                     if (Traits.Has(CreatureTrait.Armoured)) break;
-                    AddStatusEffect(new ActiveStatusEffect { effectName = ArmourBurnEffect, duration = turns });
+                    AddStatusEffect(new ActiveStatusEffect { effectName = ArmourBurnEffect, duration = turns, nature = EffectNature.Curse, casterLevel = casterLevel });
                     ShowEffect("Burnt armour!\n<size=75%>-50% Defense</size>", "#ff7733", "has its", "armour burnt");
                     break;
                 case SpellRider.Freeze:
@@ -573,7 +553,7 @@ namespace HommClone.Creatures
             return preview;
         }
 
-        private static IEnumerable<Vector2Int> GetFootprint(Vector2Int origin, bool isLarge)
+        public static IEnumerable<Vector2Int> GetFootprint(Vector2Int origin, bool isLarge)
         {
             int span = isLarge ? 1 : 0;
             for (int dx = 0; dx <= span; dx++)
@@ -605,7 +585,7 @@ namespace HommClone.Creatures
             bool isDive = CombatRules.IsDive(Ability);
             if (isDive) TakeOffFrom(realPosition); // By then it is in the air, away from every aura and out of its own way
 
-            AbilityStrike weakest = GetStrike(tile, MinDamage * count);
+            AbilityStrike weakest = GetStrike(tile, GetMinimumRoll());
             AbilityStrike strongest = GetStrike(tile, MaxDamage * count);
             List<CreatureStack> victims = target != null ? new List<CreatureStack> { target } : FindStrikeVictims(weakest);
             foreach (CreatureStack victim in victims)
@@ -670,7 +650,7 @@ namespace HommClone.Creatures
                     return "Holds its ground";
                 case ActivatedAbility.StealAmmunition when !target.creatureData.IsRanged || target.currentAmmo <= 0:
                     return "Has no ammunition";
-                case ActivatedAbility.LayHands when target.currentHealth >= target.creatureData.MaxHealth:
+                case ActivatedAbility.LayHands when target.currentHealth >= target.MaxHealth:
                     return "Needs no healing";
                 default:
                     return "Out of reach";
@@ -688,7 +668,7 @@ namespace HommClone.Creatures
                 case ActivatedAbility.CallLightning:
                     return target.CanResistMagic() ? $"\nChance to resist: {CombatRules.SpellResistChance:P0}" : "";
                 case ActivatedAbility.LayHands:
-                    return $"\nHeals {target.creatureData.MaxHealth - target.currentHealth} health" +
+                    return $"\nHeals {target.MaxHealth - target.currentHealth} health" +
                            (target.HasMagicalEffect(isPositive: false) ? "\nDispels harmful magic" : "");
                 case ActivatedAbility.Dash:
                     return $"\nInitiative: {Initiative:0.#} to {2f * Initiative:0.#} for its next {CombatRules.DashTurns} actions";
@@ -703,7 +683,7 @@ namespace HommClone.Creatures
                 case ActivatedAbility.HarpoonStrike:
                     return target.IsAnchored ? "\nIt holds its ground" : "\nDrags it 1 tile closer";
                 case ActivatedAbility.Repair:
-                    return $"\nRepairs {CombatRules.GetRepairAmount(count, target.currentHealth, target.creatureData.MaxHealth)} health";
+                    return $"\nRepairs {CombatRules.GetRepairAmount(count, target.currentHealth, target.MaxHealth)} health";
                 case ActivatedAbility.Flamestrike:
                     return "\nLeaves a Mark of Fire";
                 case ActivatedAbility.Stormcaller:
@@ -866,10 +846,10 @@ namespace HommClone.Creatures
                 case ActivatedAbility.LayHands:
                     if (target.HasMagicalEffect(isPositive: false)) target.ShowEffect("Cleansed!", UI.MedievalUITheme.HexGold, "is freed from", "harmful magic");
                     target.Dispel(isPositive: false);
-                    target.Heal(target.creatureData.MaxHealth - target.currentHealth);
+                    target.Heal(target.MaxHealth - target.currentHealth);
                     break;
                 case ActivatedAbility.Repair:
-                    target.Heal(CombatRules.GetRepairAmount(count, target.currentHealth, target.creatureData.MaxHealth));
+                    target.Heal(CombatRules.GetRepairAmount(count, target.currentHealth, target.MaxHealth));
                     break;
                 case ActivatedAbility.TeleportOther:
                     target.PutAt(FindTeleportTile(target).Value);
@@ -886,7 +866,7 @@ namespace HommClone.Creatures
                     break;
                 case ActivatedAbility.WheelOfFortune:
                     amount = BattleRng.Shared.NextInt(1, CombatRules.MaxFortune + 1);
-                    target.ChangeFortune(target.playerIndex == playerIndex ? amount : -amount, SpellPower);
+                    target.ChangeFortune(target.playerIndex == playerIndex ? amount : -amount, SpellPower, CasterLevel);
                     break;
                 case ActivatedAbility.StealAmmunition:
                     amount = Mathf.Min(target.currentAmmo, GetAbilityAmount());
@@ -974,7 +954,7 @@ namespace HommClone.Creatures
         /// <summary>
         /// Wheel of Fortune: a new spin replaces the old one, but good and bad luck cancel each other.
         /// </summary>
-        private void ChangeFortune(int luck, int turns)
+        private void ChangeFortune(int luck, int turns, int casterLevel)
         {
             bool cancels = FortuneLuck * luck < 0;
             RemoveEffect(FortuneEffect);
@@ -989,6 +969,8 @@ namespace HommClone.Creatures
             {
                 effectName = FortuneEffect,
                 duration = Mathf.Max(1, turns),
+                nature = luck > 0 ? EffectNature.Blessing : EffectNature.Curse,
+                casterLevel = casterLevel,
                 onRemove = stack =>
                 {
                     stack.AddLuckModifier(-luck);
@@ -1140,14 +1122,17 @@ namespace HommClone.Creatures
         /// </summary>
         private Vector2Int ChooseLandingTile()
         {
+            if (Ability != ActivatedAbility.BattleDive) return FindFreeTileNear(_diveOrigin) ?? _diveOrigin;
             List<Vector2Int> tiles = FindFreeTiles();
-            if (tiles.Count == 0) return _diveOrigin;
-            if (Ability == ActivatedAbility.BattleDive) return tiles[BattleRng.Shared.NextInt(0, tiles.Count)];
+            return tiles.Count == 0 ? _diveOrigin : tiles[BattleRng.Shared.NextInt(0, tiles.Count)];
+        }
 
-            Vector2Int best = tiles[0];
-            foreach (Vector2Int tile in tiles)
+        private Vector2Int? FindFreeTileNear(Vector2Int goal)
+        {
+            Vector2Int? best = null;
+            foreach (Vector2Int tile in FindFreeTiles())
             {
-                if (CombatRules.IsBetterTile(CombatRules.GetLeapDistance(_diveOrigin, tile), tile, CombatRules.GetLeapDistance(_diveOrigin, best), best)) best = tile;
+                if (!best.HasValue || CombatRules.IsBetterTile(CombatRules.GetLeapDistance(goal, tile), tile, CombatRules.GetLeapDistance(goal, best.Value), best.Value)) best = tile;
             }
             return best;
         }

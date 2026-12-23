@@ -617,12 +617,12 @@ namespace HommClone.Turns
         }
 
         /// <param name="meltTurns">How long the wall softens the armour of whoever it burns, 0 if it does not.</param>
-        public void RaiseFirewall(Vector2Int centre, bool isTurned, int damage, int meltTurns, float casterInitiative)
+        public void RaiseFirewall(Vector2Int centre, bool isTurned, int damage, int meltTurns, ITimelineParticipant caster)
         {
             var gridManager = FindFirstObjectByType<GridManager>();
             if (gridManager == null) return;
             _fireGround ??= new FireGround(gridManager.Width, gridManager.Height);
-            _fireGround.RaiseWall(centre, isTurned, damage, meltTurns, CombatRules.GetFirewallTicks(casterInitiative));
+            _fireGround.RaiseWall(centre, isTurned, damage, meltTurns, caster.CasterLevel, CombatRules.GetFirewallTicks(caster.Initiative));
             ShowGroundFire(gridManager);
         }
 

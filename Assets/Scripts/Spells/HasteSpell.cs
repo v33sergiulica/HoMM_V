@@ -3,8 +3,8 @@ using UnityEngine;
 namespace HommClone.Spells
 {
     [CreateAssetMenu(fileName = "HasteSpell", menuName = "HOMM/Spells/Haste")]
-    public class HasteSpell : TempoSpell
+    public class HasteSpell : LightSpell
     {
-        public override SpellEffectKind EffectKind => SpellEffectKind.Haste;
+        public override SpellId Id => SpellId.Haste;
     }
 }

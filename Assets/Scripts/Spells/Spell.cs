@@ -6,16 +6,16 @@ namespace HommClone.Spells
 {
     public enum SpellType { Damage, Buff, Debuff }
     public enum MagicSchool { Light, Dark, Destructive, Summoning }
-    public enum SpellElement { None, Fire, Water, Air, Earth }
+    public enum SpellElement { None, Fire, Water, Air, Earth, Holy }
     public enum SpellMastery { None = 0, Basic = 1, Advanced = 2, Expert = 3 }
 
     /// <summary>
     /// What a spell does to each stack it affects. The battle AI only casts kinds it can simulate.
     /// </summary>
-    public enum SpellEffectKind { Unsupported, Damage, Haste, Slow }
+    public enum SpellEffectKind { Unsupported, Damage, Slow, Blessing, Regeneration, Cleansing, Immunity, Teleportation, Resurrection }
 
     /// <summary>
-    /// The damaging spells. Their numbers are in CombatRules.GetDamageSpell.
+    /// Spells whose numbers are in CombatRules: first those of GetDamageSpell, then those of GetLightSpell.
     /// </summary>
     public enum SpellId : byte
     {
@@ -31,7 +31,20 @@ namespace HommClone.Spells
         MeteorShower,
         Implosion,
         Armageddon,
-        DeepFreeze
+        DeepFreeze,
+        DivineVengeance,
+        WordOfLight,
+
+        DivineStrength,
+        Haste,
+        Endurance,
+        Cleansing,
+        Regeneration,
+        RighteousMight,
+        DeflectMissile,
+        MagicalImmunity,
+        Teleportation,
+        Resurrection
     }
 
     public enum SpellShape : byte
@@ -40,9 +53,11 @@ namespace HommClone.Spells
         Chain,      // A stack, then the ones closest to it
         Cross,      // A tile and the 4 beside it
         Square3,
+        Square4,    // From one tile below and left of the chosen one to two tiles above and right of it
         Ring,       // The 8 tiles around the chosen one
         Wall,       // 3 tiles in a row, which can be turned
         Square5,
+        Army,       // Every friendly stack, wherever it is cast
         Battlefield // Everybody, wherever it is cast
     }
 
@@ -50,6 +65,23 @@ namespace HommClone.Spells
     /// Extra effect that a hero's perk adds to damaging spells.
     /// </summary>
     public enum SpellRider : byte { None, Burn, Freeze, Stun }
+
+    /// <summary>
+    /// Whom and where a spell is cast at.
+    /// </summary>
+    public readonly struct SpellAim
+    {
+        public readonly CreatureStack target; // Null for a spell with an area
+        public readonly Vector2Int tile;      // Centre of the area, or where Teleportation takes the target
+        public readonly bool isTurned;        // Of a wall
+
+        public SpellAim(CreatureStack target, Vector2Int tile, bool isTurned = false)
+        {
+            this.target = target;
+            this.tile = tile;
+            this.isTurned = isTurned;
+        }
+    }
 
     /// <summary>
     /// Base class for castable spells. Blueprints are created as ScriptableObjects.
@@ -73,7 +105,7 @@ namespace HommClone.Spells
         public virtual string Description => description;
 
         /// <summary>
-        /// Which damaging spell this is, if any.
+        /// Which of the spells with rules in CombatRules this is, if any.
         /// </summary>
         public virtual SpellId Id => SpellId.None;
 
@@ -83,6 +115,11 @@ namespace HommClone.Spells
         /// Whether the spell is cast at a tile instead of a stack.
         /// </summary>
         public bool IsAreaOfEffect => Shape != SpellShape.Target && Shape != SpellShape.Chain;
+
+        /// <summary>
+        /// Whether this is the version for many stacks that a hero's perk adds to a spell.
+        /// </summary>
+        public virtual bool IsMass => false;
         public virtual bool IsMindMagic => false;
 
         /// <summary>
@@ -95,11 +132,23 @@ namespace HommClone.Spells
         /// <summary>
         /// Whether this spell, hostile or friendly, has any effect on the stack.
         /// </summary>
-        public bool CanAffect(CreatureStack target)
+        public bool CanAffect(CreatureStack target) => target != null && !target.IsDead && FindObjection(target) == null;
+
+        /// <summary>
+        /// Why the spell has no effect on a living stack, or null if it has.
+        /// </summary>
+        public virtual string FindObjection(CreatureStack target)
         {
-            if (target == null || target.IsDead || CombatRules.IsImmuneToSpell(target.Traits, EffectKind, Element)) return false;
-            return !IsMindMagic || !target.IsImmuneToMindMagic;
+            if (target.IsImmuneToMagic) return "Immune to Magic";
+            if (SpellLevel <= target.SpellImmunity) return $"Immune to spells up to level {target.SpellImmunity}";
+            bool isImmune = CombatRules.IsImmuneToSpell(target.Traits, EffectKind, Element) || (IsMindMagic && target.IsImmuneToMindMagic);
+            return isImmune ? $"Immune to {SpellName}" : null;
         }
+
+        /// <summary>
+        /// Whether the spell may be cast at stacks of this side.
+        /// </summary>
+        public virtual bool CanTarget(ITimelineParticipant caster, CreatureStack target) => (target.PlayerIndex == caster.PlayerIndex) == (Type == SpellType.Buff);
 
         /// <summary>
         /// Mana the caster pays. Heroes get a discount from Energy Channel.
@@ -131,23 +180,13 @@ namespace HommClone.Spells
         }
 
         /// <summary>
-        /// Executes the spell effect on the target stack.
+        /// Whether a spell aimed like this can be cast. Areas may be empty.
         /// </summary>
-        public abstract void ApplyEffect(ITimelineParticipant caster, CreatureStack target, SpellMastery mastery);
+        public bool CanCastAt(in SpellAim aim) => IsAreaOfEffect || CanAffect(aim.target);
 
         /// <summary>
-        /// Executes an area-of-effect spell centered on any valid battle grid tile
-        /// (occupied or empty). Non-AoE spells forward to ApplyEffect when a living stack occupies the tile.
+        /// Executes the spell.
         /// </summary>
-        /// <param name="isTurned">Whether the player turned a wall.</param>
-        public virtual void ApplyEffectAtTile(ITimelineParticipant caster, Vector2Int centerTile, bool isTurned, SpellMastery mastery)
-        {
-            var gridManager = FindFirstObjectByType<Grid.GridManager>();
-            CreatureStack occupant = gridManager != null ? gridManager.GetCreatureAt(centerTile) : null;
-            if (occupant != null && !occupant.IsDead)
-            {
-                ApplyEffect(caster, occupant, mastery);
-            }
-        }
+        public abstract void Apply(ITimelineParticipant caster, in SpellAim aim, SpellMastery mastery);
     }
 }

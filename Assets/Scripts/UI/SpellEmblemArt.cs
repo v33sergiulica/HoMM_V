@@ -1,10 +1,11 @@
 using UnityEngine;
+using HommClone.Creatures;
 using HommClone.Spells;
 
 namespace HommClone.UI
 {
     /// <summary>
-    /// Painted spellbook emblems of the damaging spells that have no icon.
+    /// Painted spellbook emblems of the spells that have no icon.
     /// </summary>
     internal static class SpellEmblemArt
     {
@@ -25,6 +26,20 @@ namespace HommClone.UI
         {
             new Vector2(0.18f, 0.74f), new Vector2(-0.32f, -0.08f), new Vector2(-0.04f, -0.08f),
             new Vector2(-0.20f, -0.74f), new Vector2(0.34f, 0.14f), new Vector2(0.06f, 0.14f)
+        };
+        private static readonly Vector2[] Blade =
+        {
+            new Vector2(0f, 0.74f), new Vector2(-0.10f, 0.56f), new Vector2(-0.10f, -0.22f), new Vector2(0.10f, -0.22f), new Vector2(0.10f, 0.56f)
+        };
+        private static readonly Vector2[] Shield =
+        {
+            new Vector2(-0.50f, 0.52f), new Vector2(-0.46f, -0.08f), new Vector2(-0.26f, -0.46f), new Vector2(0f, -0.66f),
+            new Vector2(0.26f, -0.46f), new Vector2(0.46f, -0.08f), new Vector2(0.50f, 0.52f), new Vector2(0f, 0.62f)
+        };
+        private static readonly Vector2[] Drop =
+        {
+            new Vector2(0f, 0.66f), new Vector2(-0.20f, 0.20f), new Vector2(-0.34f, -0.14f), new Vector2(-0.30f, -0.42f), new Vector2(0f, -0.60f),
+            new Vector2(0.30f, -0.42f), new Vector2(0.34f, -0.14f), new Vector2(0.20f, 0.20f)
         };
         private static readonly Vector2[] Shard = { new Vector2(0f, 0.30f), new Vector2(-0.10f, 0f), new Vector2(0f, -0.20f), new Vector2(0.10f, 0f) };
 
@@ -114,11 +129,126 @@ namespace HommClone.UI
                         }, bright, 0.03f);
                     }
                     break;
+
+                case SpellId.DivineStrength: // A sword in a halo
+                    painter.Fill(p => Mathf.Abs(ShapePainter.Circle(p, 0f, 0.10f, 0.48f)) - 0.03f, light.WithAlpha(0.8f), 0.02f);
+                    DrawSword(painter, 0f, 1f, bright);
+                    break;
+
+                case SpellId.RighteousMight: // Crossed swords
+                    DrawSword(painter, 38f, 0.98f, bright);
+                    DrawSword(painter, -38f, 0.98f, bright);
+                    break;
+
+                case SpellId.Endurance:
+                    DrawShield(painter, 0f, 0f, 1f, light, bright);
+                    DrawCross(painter, 0f, 0.02f, 0.30f, bright);
+                    break;
+
+                case SpellId.DeflectMissile: // An arrow stopped by a shield
+                    DrawShield(painter, -0.16f, -0.08f, 0.92f, light, bright);
+                    painter.Fill(p => ShapePainter.Polygon(ShapePainter.Turn(p - new Vector2(0.28f, 0.28f), -135f) / 0.72f, Arrow) * 0.72f, new Color(0.80f, 0.30f, 0.20f), 0.05f);
+                    break;
+
+                case SpellId.Cleansing: // A drop of clear water
+                    painter.Fill(p => ShapePainter.Polygon(p, Drop) - 0.03f, new Color(0.45f, 0.80f, 1f), 0.16f);
+                    painter.Fill(p => ShapePainter.Circle(p, -0.12f, -0.20f, 0.07f), new Color(1f, 1f, 1f, 0.85f), 0f, 0.06f);
+                    DrawSparkle(painter, 0.48f, 0.40f, 0.26f, bright);
+                    DrawSparkle(painter, -0.50f, 0.14f, 0.18f, bright);
+                    break;
+
+                case SpellId.Regeneration:
+                    painter.Fill(p => Mathf.Abs(ShapePainter.Circle(p, 0f, 0f, 0.58f)) - 0.05f, light, 0.05f);
+                    DrawCross(painter, 0f, 0f, 0.36f, new Color(0.42f, 0.90f, 0.42f));
+                    break;
+
+                case SpellId.MagicalImmunity: // A star that nothing reaches
+                    for (int i = 0; i < 3; i++)
+                    {
+                        float radius = 0.38f + i * 0.17f;
+                        painter.Fill(p => Mathf.Abs(ShapePainter.Circle(p, 0f, 0f, radius)) - 0.018f, light.WithAlpha(0.9f - i * 0.25f));
+                    }
+                    DrawSparkle(painter, 0f, 0f, 0.36f, bright);
+                    break;
+
+                case SpellId.Teleportation: // From one ring of light to another
+                    DrawRing(painter, -0.36f, -0.42f, light);
+                    DrawRing(painter, 0.36f, 0.26f, light);
+                    painter.Fill(p => ShapePainter.Polygon(ShapePainter.Turn(p, 45f) / 0.55f, Arrow) * 0.55f, bright, 0.05f);
+                    break;
+
+                case SpellId.DivineVengeance:
+                    DrawBolt(painter, 0f, 0.14f, 0.80f, light, bright);
+                    painter.Fill(p => Mathf.Abs(ShapePainter.Box(p, 0f, -0.56f, 0.40f, 0.05f)) - 0.02f, light);
+                    DrawSparkle(painter, -0.44f, 0.34f, 0.22f, bright);
+                    DrawSparkle(painter, 0.46f, 0.02f, 0.22f, bright);
+                    break;
+
+                case SpellId.WordOfLight: // A rising sun
+                    for (int i = 0; i < 12; i++)
+                    {
+                        float angle = i * 30f;
+                        float length = i % 2 == 0 ? 0.42f : 0.28f;
+                        painter.Fill(p => ShapePainter.Polygon((ShapePainter.Turn(p, angle) - new Vector2(0f, 0.32f)) / length, Spike) * length, light, 0.03f);
+                    }
+                    painter.Fill(p => ShapePainter.Circle(p, 0f, 0f, 0.27f), p => Color.Lerp(Color.white, light, p.magnitude * 3.4f), 0.05f);
+                    break;
+
+                case SpellId.Resurrection: // An ankh
+                    painter.Fill(p => ShapePainter.Circle(p, 0f, 0.10f, 0.72f), light.WithAlpha(0.18f), 0f, 0.35f);
+                    painter.Fill(p =>
+                    {
+                        float loop = Mathf.Abs(ShapePainter.Circle(new Vector2(p.x * 1.25f, p.y), 0f, 0.36f, 0.24f)) - 0.075f;
+                        float bars = Mathf.Min(ShapePainter.Box(p, 0f, -0.28f, 0.085f, 0.38f, 0.02f), ShapePainter.Box(p, 0f, 0.02f, 0.38f, 0.08f, 0.02f));
+                        return Mathf.Min(loop, bars);
+                    }, bright, 0.05f);
+                    break;
             }
             return painter;
         }
 
-        private static SpellElement GetElement(SpellId id) => Creatures.CombatRules.GetDamageSpell(id).element;
+        private static void DrawSword(ShapePainter painter, float angle, float size, Color bright)
+        {
+            painter.Fill(p => ShapePainter.Polygon(ShapePainter.Turn(p, angle) / size, Blade) * size, bright, 0.06f);
+            painter.Fill(p => ShapePainter.Box(ShapePainter.Turn(p, angle) / size, 0f, -0.45f, 0.045f, 0.18f, 0.02f) * size, new Color(0.45f, 0.26f, 0.12f), 0.04f);
+            painter.Fill(p => ShapePainter.Box(ShapePainter.Turn(p, angle) / size, 0f, -0.26f, 0.24f, 0.045f, 0.03f) * size, new Color(0.88f, 0.66f, 0.24f), 0.04f);
+        }
+
+        private static void DrawShield(ShapePainter painter, float x, float y, float size, Color light, Color bright)
+        {
+            painter.Fill(p => ShapePainter.Polygon((p - new Vector2(x, y)) / size, Shield) * size, bright, 0.06f);
+            painter.Fill(p => ShapePainter.Polygon((p - new Vector2(x, y)) / size, Shield) * size + 0.08f, light * 0.55f + Color.black, 0.10f);
+        }
+
+        private static void DrawCross(ShapePainter painter, float x, float y, float size, Color color)
+        {
+            float width = size * 0.32f;
+            painter.Fill(p => Mathf.Min(ShapePainter.Box(p, x, y, width, size, 0.02f), ShapePainter.Box(p, x, y, size, width, 0.02f)), color, 0.05f);
+        }
+
+        private static void DrawSparkle(ShapePainter painter, float x, float y, float size, Color color)
+        {
+            painter.Fill(p =>
+            {
+                float dx = Mathf.Abs(p.x - x) / size;
+                float dy = Mathf.Abs(p.y - y) / size;
+                return (Mathf.Sqrt(dx) + Mathf.Sqrt(dy) - 1f) * size * 0.5f;
+            }, color, 0f, 0.03f);
+        }
+
+        private static void DrawRing(ShapePainter painter, float x, float y, Color color)
+        {
+            painter.Fill(p => Mathf.Abs(ShapePainter.Circle(new Vector2(p.x - x, (p.y - y) * 2.2f), 0f, 0f, 0.28f)) - 0.05f, color, 0.03f);
+        }
+
+        /// <summary>
+        /// Element whose colour the emblem has: gold for all of Light Magic.
+        /// </summary>
+        private static SpellElement GetElement(SpellId id)
+        {
+            DamageSpellData spell = CombatRules.GetDamageSpell(id);
+            return spell == null || spell.school == MagicSchool.Light ? SpellElement.Holy : spell.element;
+        }
 
         private static Color WithAlpha(this Color color, float alpha) => new Color(color.r, color.g, color.b, alpha);
 

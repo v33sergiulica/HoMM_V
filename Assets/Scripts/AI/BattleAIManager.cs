@@ -684,7 +684,13 @@ namespace HommClone.AI
                         currentHealth = stack.CurrentHealth,
                         bonusHealth = stack.BonusHealth,
                         currentAmmo = stack.CurrentAmmo,
-                        maxHealth = stack.Data.MaxHealth,
+                        maxHealth = stack.MaxHealth,
+                        originalHealth = stack.Data.MaxHealth,
+                        resurrections = stack.Resurrections,
+                        frags = stack.Frags,
+                        tier = stack.Data.Tier,
+                        isSummoned = stack.IsSummoned,
+                        casterLevel = stack.CasterLevel,
                         traits = stack.Traits,
                         abilities = stack.CombatAbilities,
                         attack = stack.AttackBeforeAuras,
@@ -750,6 +756,7 @@ namespace HommClone.AI
                         maxHealth = 1,
                         attack = hero.Attack,
                         heroSpellPower = hero.SpellPower - CreatureStack.GetStrongestChannel(hero.PlayerIndex),
+                        casterLevel = hero.CasterLevel,
                         knowledge = hero.Knowledge,
                         initiative = hero.Initiative,
                         initiativeBeforeEffects = hero.Initiative,
@@ -781,9 +788,11 @@ namespace HommClone.AI
                     mastery = getMastery(spell),
                     element = spell.Element,
                     shape = spell.Shape,
-                    rider = spell is DestructiveSpell destructive ? destructive.GetRider(caster) : SpellRider.None,
+                    rider = spell is DamageSpell damaging ? damaging.GetRider(caster) : SpellRider.None,
                     isWeakened = caster is CreatureStack stack && stack.IsNeutral,
                     manaCost = spell.ManaCost,
+                    level = spell.SpellLevel,
+                    powerBonus = spell is DamageSpell strengthened ? strengthened.GetPowerBonus(caster) : 0,
                     isMindMagic = spell.IsMindMagic
                 };
             }
@@ -846,6 +855,7 @@ namespace HommClone.AI
             foreach (var effect in stack.ActiveEffects)
             {
                 int turns = Mathf.Max(1, effect.duration);
+                var blessing = new Blessing { amount = effect.amount, turns = turns, level = effect.casterLevel };
                 vStack.initiativeBeforeEffects -= effect.initiativeChange;
                 switch (effect.effectName)
                 {
@@ -868,9 +878,11 @@ namespace HommClone.AI
                     case CreatureStack.ArmourBurnEffect:
                         vStack.armourBurn = 1f;
                         vStack.armourBurnTurns = turns;
+                        vStack.armourBurnLevel = effect.casterLevel;
                         break;
                     case CreatureStack.FrostbiteEffect:
-                        vStack.frostbite = effect.frostbite;
+                        vStack.frostbite = effect.amount;
+                        vStack.frostbiteLevel = effect.casterLevel;
                         break;
                     case CreatureStack.RageEffect:
                         vStack.rageTurns = turns;
@@ -889,21 +901,38 @@ namespace HommClone.AI
                     case CreatureStack.FortuneEffect:
                         vStack.fortuneLuck = stack.FortuneLuck;
                         vStack.fortuneTurns = turns;
+                        vStack.fortuneLevel = effect.casterLevel;
                         break;
                     case CreatureStack.BerserkEffect:
                         vStack.berserkShift = stack.BerserkShift;
                         break;
-                    default:
-                        if (effect.initiativeChange > 0f)
-                        {
-                            vStack.hasteBonus += effect.initiativeChange;
-                            vStack.hasteTurns = turns;
-                        }
-                        else if (effect.initiativeChange < 0f)
-                        {
-                            vStack.slowPenalty -= effect.initiativeChange;
-                            vStack.slowTurns = turns;
-                        }
+                    case CreatureStack.HasteEffect:
+                        vStack.hasteBonus = effect.initiativeChange;
+                        vStack.hasteTurns = turns;
+                        vStack.hasteLevel = effect.casterLevel;
+                        break;
+                    case CreatureStack.SlowEffect:
+                        vStack.slowPenalty = -effect.initiativeChange;
+                        vStack.slowTurns = turns;
+                        vStack.slowLevel = effect.casterLevel;
+                        break;
+                    case CreatureStack.StrengthEffect:
+                        vStack.strength = blessing;
+                        break;
+                    case CreatureStack.EnduranceEffect:
+                        vStack.endurance = blessing;
+                        break;
+                    case CreatureStack.MightEffect:
+                        vStack.might = blessing;
+                        break;
+                    case CreatureStack.DeflectionEffect:
+                        vStack.deflection = blessing;
+                        break;
+                    case CreatureStack.RegenerationEffect:
+                        vStack.regeneration = blessing;
+                        break;
+                    case CreatureStack.ImmunityEffect:
+                        vStack.immunity = blessing;
                         break;
                 }
             }
@@ -916,11 +945,9 @@ namespace HommClone.AI
         private IEnumerator ExecuteHeroActionCoroutine(Heroes.Hero hero, MinimaxAction action)
         {
             if (action != null && action.actionType == MinimaxActionType.CastSpell &&
-                TryResolveCast(hero, hero.Spells, hero.CurrentMana, action, out Spell spell, out CreatureStack spellTarget))
+                TryResolveCast(hero, hero.Spells, hero.CurrentMana, action, out Spell spell, out SpellAim aim))
             {
-                yield return StartCoroutine(spell.IsAreaOfEffect
-                    ? hero.CastSpellAtTileCoroutine(spell, action.targetTile, action.isTurned, null)
-                    : hero.CastSpellCoroutine(spell, spellTarget, null));
+                yield return StartCoroutine(hero.CastSpellCoroutine(spell, aim, null));
                 yield break;
             }
 
@@ -939,7 +966,7 @@ namespace HommClone.AI
             foreach (var stack in _turnManager.ActiveStacks)
             {
                 if (stack == null || stack.IsDead || stack.PlayerIndex == hero.PlayerIndex || stack.IsHiddenFrom(hero.PlayerIndex)) continue;
-                int maxHealth = Mathf.Max(1, stack.Data.MaxHealth);
+                int maxHealth = stack.MaxHealth;
                 int health = (stack.Count - 1) * maxHealth + stack.CurrentHealth;
                 int damage = CombatRules.GetHeroStrikeDamage(hero.Attack, stack.Defense, stack.Frostbite);
                 float value = (float)Mathf.Min(damage, health) / maxHealth * stack.Data.AIValue;
@@ -953,14 +980,13 @@ namespace HommClone.AI
         }
 
         /// <summary>
-        /// Looks up the real spell and target of a cast, and checks that it can still be paid for and take effect.
+        /// Looks up the real spell and aim of a cast, and checks that it can still be paid for and take effect.
         /// </summary>
-        private bool TryResolveCast(ITimelineParticipant caster, List<Spell> spells, int currentMana, MinimaxAction action, out Spell spell, out CreatureStack target)
+        private bool TryResolveCast(ITimelineParticipant caster, List<Spell> spells, int currentMana, MinimaxAction action, out Spell spell, out SpellAim aim)
         {
             spell = action.spellIndex >= 0 && action.spellIndex < spells.Count ? spells[action.spellIndex] : null;
-            target = FindLiveStack(action.targetStackId);
-            if (spell == null || currentMana < spell.GetManaCost(caster)) return false;
-            return spell.IsAreaOfEffect || spell.CanAffect(target);
+            aim = new SpellAim(FindLiveStack(action.targetStackId), action.targetTile, action.isTurned);
+            return spell != null && currentMana >= spell.GetManaCost(caster) && spell.CanCastAt(aim);
         }
 
         private CreatureStack FindLiveStack(int instanceId)
@@ -983,12 +1009,10 @@ namespace HommClone.AI
             CreatureStack targetStack = FindLiveStack(action.targetStackId);
 
             if (action.actionType == MinimaxActionType.CastSpell &&
-                TryResolveCast(activeStack, activeStack.Spells, activeStack.CurrentMana, action, out Spell spell, out CreatureStack spellTarget))
+                TryResolveCast(activeStack, activeStack.Spells, activeStack.CurrentMana, action, out Spell spell, out SpellAim aim))
             {
                 activeStack.LastAction = CreatureStack.StackLastActionType.None;
-                yield return StartCoroutine(spell.IsAreaOfEffect
-                    ? activeStack.CastSpellAtTileCoroutine(spell, action.targetTile, action.isTurned, null)
-                    : activeStack.CastSpellCoroutine(spell, spellTarget, null));
+                yield return StartCoroutine(activeStack.CastSpellCoroutine(spell, aim, null));
                 yield break;
             }
 

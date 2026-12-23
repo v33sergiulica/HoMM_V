@@ -9,6 +9,7 @@ namespace HommClone.Creatures
     public sealed class DamageSpellData
     {
         public readonly SpellId id;
+        public readonly MagicSchool school;
         public readonly string name;
         public readonly int level;
         public readonly int manaCost;
@@ -20,9 +21,10 @@ namespace HommClone.Creatures
         public readonly int[] damagePerPower;
 
         public DamageSpellData(SpellId id, string name, int level, int manaCost, SpellElement element, SpellShape shape, SpellRider rider,
-            string description, int[] flatDamage, int[] damagePerPower)
+            string description, int[] flatDamage, int[] damagePerPower, MagicSchool school = MagicSchool.Destructive)
         {
             this.id = id;
+            this.school = school;
             this.name = name;
             this.level = level;
             this.manaCost = manaCost;
@@ -56,11 +58,15 @@ namespace HommClone.Creatures
         private static readonly int[] ArmageddonPower = { 9, 12, 15, 30 };
         private static readonly int[] RockPower = { 5, 10, 15, 20 };
         private static readonly int[] FrostPower = { 10, 14, 15, 30 };
+        private static readonly int[] VengeanceBase = { 7, 14, 21, 28 }; // As much as 7 more points of Spell Power
+        private static readonly int[] VengeancePower = { 1, 2, 3, 4 };
+        private static readonly int[] HolyBase = { 8, 12, 30, 144 };
+        private static readonly int[] HolyPower = { 2, 3, 6, 12 };
         private static readonly int[] Eight = { 8, 8, 8, 8 };
         private static readonly int[] Twelve = { 12, 12, 12, 12 };
 
         /// <summary>
-        /// Every damaging spell, at the index of its SpellId.
+        /// Every damaging spell, at the index of its SpellId. The ids of all other spells follow after these.
         /// </summary>
         private static readonly DamageSpellData[] DamageSpells =
         {
@@ -88,10 +94,17 @@ namespace HommClone.Creatures
             new DamageSpellData(SpellId.Armageddon, "Armageddon", 5, 20, SpellElement.Fire, SpellShape.Battlefield, SpellRider.Burn,
                 "Burns every stack on the battlefield. Falling rocks also crush whoever stands in the middle.", ArmageddonPower, ArmageddonPower),
             new DamageSpellData(SpellId.DeepFreeze, "Deep Freeze", 5, 11, SpellElement.Water, SpellShape.Target, SpellRider.Freeze,
-                "Freezes an enemy, which takes more physical damage until its next turn.", FrostPower, FrostPower)
+                "Freezes an enemy, which takes more physical damage until its next turn.", FrostPower, FrostPower),
+            new DamageSpellData(SpellId.DivineVengeance, "Divine Vengeance", 5, 14, SpellElement.None, SpellShape.Target, SpellRider.None,
+                "Punishes an enemy for everybody it has slain in this battle.", VengeanceBase, VengeancePower, MagicSchool.Light),
+            new DamageSpellData(SpellId.WordOfLight, "Word of Light", 5, 15, SpellElement.Holy, SpellShape.Battlefield, SpellRider.None,
+                "Burns all undead, demons and orcs on the battlefield, on both sides.", HolyBase, HolyPower, MagicSchool.Light)
         };
 
-        public static DamageSpellData GetDamageSpell(SpellId id) => DamageSpells[(int)id];
+        /// <summary>
+        /// Rules of a damaging spell, or null if this is another kind of spell.
+        /// </summary>
+        public static DamageSpellData GetDamageSpell(SpellId id) => (int)id < DamageSpells.Length ? DamageSpells[(int)id] : null;
 
         // --- Casters ---
 
@@ -110,9 +123,9 @@ namespace HommClone.Creatures
         public static int GetSpellDuration(int spellPower) => Mathf.Max(1, spellPower);
 
         /// <summary>
-        /// Share of its Initiative that a stack gains from Haste or loses to Slow.
+        /// Share of its Initiative that a stack loses to Slow.
         /// </summary>
-        public static float GetTempoShare(SpellMastery mastery)
+        public static float GetSlowShare(SpellMastery mastery)
         {
             switch (mastery)
             {
@@ -124,12 +137,11 @@ namespace HommClone.Creatures
         }
 
         /// <summary>
-        /// Initiative gained or lost: a share of the current value, rounded to 1 decimal place, at least 1.
+        /// Initiative lost to Slow: a share of the current value, rounded to 1 decimal place, at least 1.
         /// </summary>
-        public static float GetInitiativeChange(float initiative, float share)
-        {
-            return Mathf.Max(1f, Mathf.Floor(initiative * share * 10f + 0.501f) / 10f); // Tolerates float noise on exact halves
-        }
+        public static float GetSlowPenalty(float initiative, SpellMastery mastery) => Mathf.Max(1f, RoundToTenth(initiative * GetSlowShare(mastery)));
+
+        private static float RoundToTenth(float value) => Mathf.Floor(value * 10f + 0.501f) / 10f; // Tolerates float noise on exact halves
 
         // --- Damage ---
 
@@ -222,7 +234,9 @@ namespace HommClone.Creatures
                 case SpellShape.Square3: return dx <= 1 && dy <= 1;
                 case SpellShape.Ring: return dx <= 1 && dy <= 1 && dx + dy > 0;
                 case SpellShape.Wall: return isTurned ? dx == 0 && dy <= 1 : dx <= 1 && dy == 0;
+                case SpellShape.Square4: return tile.x >= centre.x - 1 && tile.x <= centre.x + 2 && tile.y >= centre.y - 1 && tile.y <= centre.y + 2;
                 case SpellShape.Square5: return dx <= 2 && dy <= 2;
+                case SpellShape.Army:
                 case SpellShape.Battlefield: return true;
                 default: return dx + dy == 0;
             }
@@ -245,6 +259,7 @@ namespace HommClone.Creatures
             {
                 case SpellShape.Target:
                 case SpellShape.Chain: return 0;
+                case SpellShape.Square4:
                 case SpellShape.Square5: return 2;
                 default: return 1;
             }

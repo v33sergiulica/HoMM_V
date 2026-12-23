@@ -5,10 +5,12 @@ using HommClone.Spells;
 namespace HommClone.AI
 {
     /// <summary>
-    /// Simulation of spells and Firewalls. Mirrors DestructiveSpell and TempoSpell, with random effects at their expected value.
+    /// Simulation of spells and Firewalls. Mirrors DamageSpell, with random effects at their expected value.
     /// </summary>
     public partial class VirtualBattleState
     {
+        private static readonly int FirewallLevel = CombatRules.GetDamageSpell(SpellId.Firewall).level;
+
         // --- Damage ---
 
         /// <summary>
@@ -16,7 +18,7 @@ namespace HommClone.AI
         /// </summary>
         private int GetFullSpellDamage(VirtualStackState caster, VirtualSpell spell)
         {
-            return CombatRules.GetFullSpellDamage(spell.id, spell.mastery, GetSpellPower(caster), spell.isWeakened);
+            return CombatRules.GetFullSpellDamage(spell.id, spell.mastery, GetSpellPower(caster) + spell.powerBonus, spell.isWeakened);
         }
 
         /// <summary>
@@ -24,7 +26,9 @@ namespace HommClone.AI
         /// </summary>
         public int CalculateSpellDamage(VirtualStackState caster, VirtualSpell spell, VirtualStackState target)
         {
-            return GetExpectedSpellDamage(GetFullSpellDamage(caster, spell), spell.element, target);
+            int fullDamage = GetFullSpellDamage(caster, spell);
+            if (spell.id == SpellId.DivineVengeance) fullDamage = CombatRules.GetVengeanceDamage(fullDamage, target.frags);
+            return GetExpectedSpellDamage(fullDamage, spell.element, target);
         }
 
         private int GetExpectedSpellDamage(int fullDamage, SpellElement element, VirtualStackState target)
@@ -98,22 +102,22 @@ namespace HommClone.AI
         {
             int manaCost = GetManaCost(caster, spell);
             if (caster.IsDead || caster.currentMana < manaCost) return;
-            if (!spell.IsArea && (target == null || !target.CanBeAffectedBySpell(spell))) return;
+            if (!spell.IsArea && (target == null || !CanAffect(spell, target))) return;
 
             caster.currentMana -= manaCost;
             int spellPower = GetSpellPower(caster); // Before the caster gets hurt by its own spell
             int duration = CombatRules.GetSpellDuration(spellPower);
             if (spell.kind != SpellEffectKind.Damage)
             {
-                target.ApplyInitiativeSpell(spell, duration, GetSpellHitChance(spell, target));
+                CastEffect(caster, spell, target, centre, spellPower);
                 return;
             }
 
             caster.invisibleTurns = 0;
             if (spell.shape == SpellShape.Target)
             {
-                Damage(target, CalculateSpellDamage(caster, spell, target));
-                SufferSpellEffects(target, spell, spellPower, duration);
+                Damage(target, CalculateSpellDamage(caster, spell, target), caster);
+                SufferSpellEffects(target, spell, spellPower, duration, caster.casterLevel);
                 return;
             }
 
@@ -133,22 +137,24 @@ namespace HommClone.AI
             for (int i = 0; i < stacks.Count; i++)
             {
                 if (blastDamage[i] == 0) continue;
-                Damage(stacks[i], blastDamage[i]);
-                if (spell.shape != SpellShape.Chain || stacks[i] == target) SufferSpellEffects(stacks[i], spell, spellPower, duration);
+                Damage(stacks[i], blastDamage[i], caster);
+                if (spell.shape != SpellShape.Chain || stacks[i] == target) SufferSpellEffects(stacks[i], spell, spellPower, duration, caster.casterLevel);
             }
             if (spell.shape == SpellShape.Wall)
             {
-                fire.RaiseWall(centre, isTurned, fullDamage, spell.rider == SpellRider.Burn ? duration : 0, CombatRules.GetFirewallTicks(caster.initiative));
+                fire.RaiseWall(centre, isTurned, fullDamage, spell.rider == SpellRider.Burn ? duration : 0, caster.casterLevel, CombatRules.GetFirewallTicks(caster.initiative));
             }
         }
 
-        private void SufferSpellEffects(VirtualStackState stack, VirtualSpell spell, int spellPower, int duration)
+        private void SufferSpellEffects(VirtualStackState stack, VirtualSpell spell, int spellPower, int duration, int casterLevel)
         {
             bool isFrostbite = spell.id == SpellId.DeepFreeze;
             if ((spell.rider == SpellRider.None && !isFrostbite) || !stack.CanBeAffectedBySpell(spell)) return; // Rocks alone have no such effect
             float chance = GetSpellHitChance(spell, stack);
-            stack.SufferSpellRider(spell.rider, chance, duration);
-            if (isFrostbite) stack.frostbite = Mathf.RoundToInt(Mathf.Lerp(stack.frostbite, CombatRules.GetFrostbite(spell.mastery, spellPower), chance));
+            stack.SufferSpellRider(spell.rider, chance, duration, casterLevel);
+            if (!isFrostbite) return;
+            stack.frostbite = Mathf.RoundToInt(Mathf.Lerp(stack.frostbite, CombatRules.GetFrostbite(spell.mastery, spellPower), chance));
+            stack.frostbiteLevel = casterLevel;
         }
 
         // --- Fire on the ground ---
@@ -159,6 +165,7 @@ namespace HommClone.AI
         private int GetFlameDamage(VirtualStackState stack, in FireGround.Flame flame)
         {
             if (flame.damage == 0) return 0;
+            if (flame.isWall && FirewallLevel <= stack.immunity.amount) return 0;
             if (flame.isWall) return GetExpectedSpellDamage(flame.damage, SpellElement.Fire, stack);
             GetNeighbourTraits(stack, out CreatureTrait allies, out CreatureTrait enemies);
             return CombatRules.GetSpellDamage(flame.damage, SpellElement.Fire, stack.traits, allies, enemies, stack.fireMark);
@@ -175,7 +182,7 @@ namespace HommClone.AI
             Damage(stack, damage);
             if (flame.meltTurns > 0)
             {
-                stack.SufferSpellRider(SpellRider.Burn, CombatRules.CanResistMagic(stack.traits, allies) ? 1f - CombatRules.SpellResistChance : 1f, flame.meltTurns);
+                stack.SufferSpellRider(SpellRider.Burn, CombatRules.CanResistMagic(stack.traits, allies) ? 1f - CombatRules.SpellResistChance : 1f, flame.meltTurns, flame.casterLevel);
             }
         }
 

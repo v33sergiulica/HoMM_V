@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using UnityEngine;
+using HommClone.Creatures;
 
 namespace HommClone.Spells
 {
@@ -25,6 +26,7 @@ namespace HommClone.Spells
                 case SpellElement.Water: return new Color(0.27f, 0.8f, 1f);
                 case SpellElement.Air: return new Color(1f, 0.88f, 0.4f);
                 case SpellElement.Earth: return new Color(0.85f, 0.63f, 0.35f);
+                case SpellElement.Holy: return new Color(1f, 0.92f, 0.55f);
                 default: return new Color(0.8f, 0.55f, 1f);
             }
         }
@@ -62,6 +64,8 @@ namespace HommClone.Spells
                     break;
             }
         }
+
+        public static void Play(CreatureStack stack, Color color) => Spawn(stack.transform.position, color, 0.6f);
 
         private static void Spawn(Vector3 position, Color color, float size)
         {

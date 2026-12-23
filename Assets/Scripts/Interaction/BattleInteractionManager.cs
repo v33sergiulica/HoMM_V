@@ -186,6 +186,7 @@ namespace HommClone.Interaction
         {
             _selectedSpell = null;
             _isSpellTargetingMode = false;
+            _teleportedStack = null;
             _isAbilityTargetingMode = false;
             _lastActiveStack = null;
             _lastMeleeTargetStack = null;
@@ -1328,6 +1329,7 @@ namespace HommClone.Interaction
             _selectedSpell = canonical != null ? canonical : spell;
             _isSpellTargetingMode = true;
             _isWallTurned = false;
+            _teleportedStack = null;
             ClearHighlights();
             if (_uiManager != null)
             {
@@ -1341,6 +1343,7 @@ namespace HommClone.Interaction
         {
             _selectedSpell = null;
             _isSpellTargetingMode = false;
+            _teleportedStack = null;
             ClearHighlights();
             if (_cursorManager != null) _cursorManager.SetDefault();
             if (_uiManager != null)
@@ -1551,33 +1554,9 @@ namespace HommClone.Interaction
                         return BattleActionRejectReason.InvalidActionState;
                     }
 
-                    // Free-placement AoE spells can target any valid grid tile (occupied or empty)
-                    if (spell.IsAreaOfEffect)
-                    {
-                        if (_gridManager.GetTileAt(action.targetPos) == null)
-                        {
-                            return BattleActionRejectReason.InvalidTarget;
-                        }
-                        return BattleActionRejectReason.None;
-                    }
-
-                    CreatureStack target = _gridManager.GetVisibleCreatureAt(action.targetPos, action.sourcePlayerIndex);
-                    if (target == null || target.IsDead || target.IsHero)
-                    {
-                        return BattleActionRejectReason.InvalidTarget;
-                    }
-
-                    bool isBuff = (spell.Type == Spells.SpellType.Buff);
-                    if (isBuff && target.PlayerIndex != activeUnit.PlayerIndex)
-                    {
-                        return BattleActionRejectReason.InvalidTarget;
-                    }
-                    if (!isBuff && target.PlayerIndex == activeUnit.PlayerIndex)
-                    {
-                        return BattleActionRejectReason.InvalidTarget;
-                    }
-
-                    return BattleActionRejectReason.None;
+                    return IsValidRemoteAim(activeUnit, spell, FindRemoteAim(spell, action))
+                        ? BattleActionRejectReason.None
+                        : BattleActionRejectReason.InvalidTarget;
                 }
 
                 case Network.NetBattleActionType.UseAbility:
@@ -1668,8 +1647,7 @@ namespace HommClone.Interaction
                 {
                     Spells.Spell spell = ResolveSpellByName(action.spellName);
                     IsBusy = true;
-                    CreatureStack spellTarget = spell != null && spell.IsAreaOfEffect ? null : _gridManager.GetVisibleCreatureAt(action.targetPos, action.sourcePlayerIndex);
-                    StartCast(_turnManager.ActiveUnit, spell, spellTarget, action.targetPos, action.attackFromPos != Vector2Int.zero);
+                    StartCast(_turnManager.ActiveUnit, spell, FindRemoteAim(spell, action));
                     break;
                 }
 

@@ -21,9 +21,11 @@ namespace HommClone.Interaction
         private static readonly Color SpellImmuneColor = new Color(0.55f, 0.62f, 0.72f, 0.72f);
         private static readonly Color BuffTargetColor = new Color(0.95f, 0.82f, 0.24f, 0.9f);
         private static readonly Color CurseTargetColor = new Color(0.7f, 0.4f, 1f, 0.9f);
+        private static readonly Color HolyAreaColor = new Color(1f, 0.93f, 0.55f, 0.62f);
         private const int MaxListedHits = 6;
 
         private bool _isWallTurned;
+        private CreatureStack _teleportedStack; // Chosen for a Teleportation that still needs a destination
 
         private static SpellMastery ResolveActiveSpellMastery(ITimelineParticipant activeUnit, Spell spell)
         {
@@ -50,35 +52,73 @@ namespace HommClone.Interaction
             }
             else
             {
-                target = FindHoveredStack(ray, activeUnit.PlayerIndex);
-                if (target == null || target.IsDead || target.IsHero) return;
-                if (!spell.CanAffect(target))
+                if (_teleportedStack != null)
                 {
-                    ShowSpellTooltip($"<color={UI.MedievalUITheme.HexGold}><b>{target.Name}</b></color>\n<color={UI.MedievalUITheme.HexCrimson}>Immune to {(target.IsImmuneToMagic ? "Magic" : spell.SpellName)}</color>");
+                    HandleTeleportDestination(activeUnit, ray);
                     return;
                 }
-                if ((target.PlayerIndex == activeUnit.PlayerIndex) != (spell.Type == SpellType.Buff)) return;
+                target = FindHoveredStack(ray, activeUnit.PlayerIndex);
+                if (target == null || target.IsDead || target.IsHero || !spell.CanTarget(activeUnit, target)) return;
+                string objection = spell.FindObjection(target);
+                if (objection != null)
+                {
+                    ShowSpellTooltip($"<color={UI.MedievalUITheme.HexGold}><b>{target.Name}</b></color>\n<color={UI.MedievalUITheme.HexCrimson}>{objection}</color>");
+                    return;
+                }
                 tile = target.GridPosition;
             }
+            var aim = new SpellAim(target, tile, spell.Shape == SpellShape.Wall && _isWallTurned);
 
             SpellMastery mastery = ResolveActiveSpellMastery(activeUnit, spell);
             string tooltip = $"<color={UI.MedievalUITheme.HexGold}><b>Cast {spell.SpellName}</b></color> <color={UI.MedievalUITheme.HexMuted}>({Spell.Describe(mastery)})</color>\n";
             _hasActiveHighlights = true;
-            if (spell is DestructiveSpell destructive)
+            if (spell is DamageSpell damaging)
             {
-                List<SpellHit> hits = destructive.FindHits(activeUnit, target, tile, _isWallTurned, mastery, activeUnit.PlayerIndex);
-                ShowSpellArea(destructive, tile, hits, activeUnit.PlayerIndex);
-                tooltip += DescribeHits(destructive, hits, activeUnit, mastery);
+                List<SpellHit> hits = damaging.FindHits(activeUnit, target, tile, _isWallTurned, mastery, activeUnit.PlayerIndex);
+                ShowSpellArea(damaging, tile, hits, activeUnit.PlayerIndex);
+                tooltip += DescribeHits(damaging, hits, activeUnit, mastery);
+            }
+            else if (spell is LightSpell light && light.IsAreaOfEffect)
+            {
+                List<CreatureStack> targets = light.FindTargets(activeUnit, aim, activeUnit.PlayerIndex);
+                if (light.Shape != SpellShape.Army) PaintSpellArea(light, tile, HolyAreaColor);
+                foreach (CreatureStack stack in targets) PaintStack(stack, spell.CanAffect(stack) ? GetEffectColor(activeUnit, stack) : SpellImmuneColor);
+                tooltip += light.DescribeTargets(activeUnit, targets, mastery);
             }
             else
             {
-                if (target != null) PaintStack(target, spell.Type == SpellType.Buff ? BuffTargetColor : CurseTargetColor);
+                PaintStack(target, GetEffectColor(activeUnit, target));
                 tooltip += spell.DescribeEffect(activeUnit, target, mastery);
-                if (target != null && target.CanResistSpell(spell)) tooltip += $"\nChance to resist: {CombatRules.SpellResistChance:P0}";
+                if (target.CanResistSpell(spell)) tooltip += $"\nChance to resist: {CombatRules.SpellResistChance:P0}";
             }
             ShowSpellTooltip(tooltip);
 
-            if (Mouse.current.leftButton.wasPressedThisFrame) CastSelectedSpell(activeUnit, target, tile);
+            if (!Mouse.current.leftButton.wasPressedThisFrame) return;
+            if (spell.EffectKind == SpellEffectKind.Teleportation) ChooseTeleportedStack(target);
+            else CastSelectedSpell(activeUnit, aim);
+        }
+
+        private static Color GetEffectColor(ITimelineParticipant caster, CreatureStack target) => target.PlayerIndex == caster.PlayerIndex ? BuffTargetColor : CurseTargetColor;
+
+        private void ChooseTeleportedStack(CreatureStack stack)
+        {
+            _teleportedStack = stack;
+            if (_uiManager != null) _uiManager.ShowTargetingHint(_selectedSpell.SpellName, $"Left-Click a free place for {stack.Name}");
+        }
+
+        private void HandleTeleportDestination(ITimelineParticipant caster, Ray ray)
+        {
+            _hasActiveHighlights = true;
+            PaintStack(_teleportedStack, BuffTargetColor);
+            Tile hovered = ResolveUnderlyingTile(ray);
+            if (hovered == null) return;
+
+            Vector2Int destination = hovered.GridPosition;
+            bool isFree = _teleportedStack.CanTeleportTo(destination, caster.PlayerIndex);
+            foreach (Vector2Int part in CreatureStack.GetFootprint(destination, _teleportedStack.IsLarge)) PaintTile(part, isFree ? HolyAreaColor : SpellImmuneColor);
+            ShowSpellTooltip($"<color={UI.MedievalUITheme.HexGold}><b>Teleport {_teleportedStack.Name}</b></color>\n" +
+                (isFree ? "Left-Click: take it here" : $"<color={UI.MedievalUITheme.HexCrimson}>No room here</color>"));
+            if (isFree && Mouse.current.leftButton.wasPressedThisFrame) CastSelectedSpell(caster, new SpellAim(_teleportedStack, destination));
         }
 
         private void ShowSpellTooltip(string text)
@@ -89,25 +129,26 @@ namespace HommClone.Interaction
         /// <summary>
         /// Paints the tiles a spell covers, then everybody it hits.
         /// </summary>
-        private void ShowSpellArea(DestructiveSpell spell, Vector2Int centre, List<SpellHit> hits, int casterIndex)
+        private void ShowSpellArea(DamageSpell spell, Vector2Int centre, List<SpellHit> hits, int casterIndex)
         {
-            if (spell.IsAreaOfEffect)
-            {
-                bool isGlobal = spell.Shape == SpellShape.Battlefield;
-                int radius = CombatRules.GetSpellRadius(spell.Shape);
-                RectInt area = isGlobal
-                    ? new RectInt(0, 0, _gridManager.Width, _gridManager.Height)
-                    : new RectInt(centre.x - radius, centre.y - radius, 2 * radius + 1, 2 * radius + 1);
-                foreach (Vector2Int position in area.allPositionsWithin)
-                {
-                    if (!CombatRules.IsTileInSpellArea(spell.Shape, _isWallTurned, centre, position)) continue;
-                    bool isUnderRocks = isGlobal && CombatRules.IsUnderRocks(_gridManager.Width, _gridManager.Height, position, false);
-                    PaintTile(position, isUnderRocks ? SpellRockColor : SpellAreaColor);
-                }
-            }
+            if (spell.IsAreaOfEffect && spell.Id != SpellId.WordOfLight) PaintSpellArea(spell, centre, SpellAreaColor);
             foreach (SpellHit hit in hits)
             {
                 PaintStack(hit.stack, hit.TotalDamage <= 0 ? SpellImmuneColor : hit.stack.PlayerIndex == casterIndex ? SpellAllyColor : SpellEnemyColor);
+            }
+        }
+
+        private void PaintSpellArea(Spell spell, Vector2Int centre, Color color)
+        {
+            int radius = CombatRules.GetSpellRadius(spell.Shape);
+            RectInt area = spell.Shape == SpellShape.Battlefield
+                ? new RectInt(0, 0, _gridManager.Width, _gridManager.Height)
+                : new RectInt(centre.x - radius, centre.y - radius, 2 * radius + 1, 2 * radius + 1);
+            foreach (Vector2Int position in area.allPositionsWithin)
+            {
+                if (!CombatRules.IsTileInSpellArea(spell.Shape, _isWallTurned, centre, position)) continue;
+                bool isUnderRocks = spell.Id == SpellId.Armageddon && CombatRules.IsUnderRocks(_gridManager.Width, _gridManager.Height, position, false);
+                PaintTile(position, isUnderRocks ? SpellRockColor : color);
             }
         }
 
@@ -125,9 +166,9 @@ namespace HommClone.Interaction
         /// <summary>
         /// Expected damage and kills for the tooltip: stack by stack if there are only a few, and in total.
         /// </summary>
-        public static string DescribeHits(DestructiveSpell spell, List<SpellHit> hits, ITimelineParticipant caster, SpellMastery mastery)
+        public static string DescribeHits(DamageSpell spell, List<SpellHit> hits, ITimelineParticipant caster, SpellMastery mastery)
         {
-            var text = new StringBuilder(DescribeShape(spell.Shape));
+            var text = new StringBuilder(DescribeShape(spell));
             int enemies = 0;
             int allies = 0;
             int kills = 0;
@@ -139,7 +180,7 @@ namespace HommClone.Interaction
                 if (hits.Count <= MaxListedHits)
                 {
                     text.Append($"{hit.stack.Name}: ");
-                    if (hit.TotalDamage <= 0) text.Append("immune\n");
+                    if (hit.TotalDamage <= 0) text.Append(!hit.isImmune && spell.Id == SpellId.DivineVengeance ? "has slain nobody yet\n" : "immune\n");
                     else text.Append($"<b>{hit.TotalDamage}</b> dmg{(hit.rockDamage > 0 ? $" ({hit.rockDamage} from rocks)" : "")}, kills <color=#FF4444><b>{casualties}</b></color>\n");
                 }
                 if (hit.TotalDamage <= 0) continue;
@@ -150,7 +191,7 @@ namespace HommClone.Interaction
                 if (hit.damage > 0 && hit.stack.CanResistSpell(spell)) resisting++;
             }
 
-            if (hits.Count == 0) text.Append($"<color={UI.MedievalUITheme.HexMuted}>Nobody in the area</color>");
+            if (hits.Count == 0) text.Append($"<color={UI.MedievalUITheme.HexMuted}>{(spell.Id == SpellId.WordOfLight ? "No undead, demons or orcs here" : "Nobody in the area")}</color>");
             else if (hits.Count == 1) text.Length--; // The line of the only stack says it all
             else text.Append($"Hits <b>{enemies}</b> enemy, <b>{allies}</b> friendly | Damage: <b>{damage}</b> | Kills: <b>{kills}</b>");
             text.Append(spell.DescribeExtras(caster, mastery));
@@ -159,25 +200,24 @@ namespace HommClone.Interaction
             return text.ToString();
         }
 
-        private static string DescribeShape(SpellShape shape)
+        private static string DescribeShape(Spell spell)
         {
-            switch (shape)
+            switch (spell.Shape)
             {
                 case SpellShape.Cross: return "Area: <b>Cross of 5 tiles</b>\n";
                 case SpellShape.Square3: return "Area: <b>3x3</b>\n";
                 case SpellShape.Ring: return "Area: <b>Ring of 8 tiles</b>\n";
                 case SpellShape.Wall: return "Area: <b>Wall of 3 tiles</b> (R: turn)\n";
                 case SpellShape.Square5: return "Area: <b>5x5</b>\n";
-                case SpellShape.Battlefield: return "Area: <b>Whole battlefield</b>, rocks in the middle\n";
+                case SpellShape.Battlefield: return spell.Id == SpellId.Armageddon ? "Area: <b>Whole battlefield</b>, rocks in the middle\n" : "Area: <b>All undead, demons and orcs</b>\n";
                 case SpellShape.Chain: return $"Jumps to up to <b>{CombatRules.ChainLightningHops}</b> more stacks\n";
                 default: return "";
             }
         }
 
-        private void CastSelectedSpell(ITimelineParticipant caster, CreatureStack target, Vector2Int tile)
+        private void CastSelectedSpell(ITimelineParticipant caster, SpellAim aim)
         {
             Spell spell = _selectedSpell;
-            bool isTurned = spell.Shape == SpellShape.Wall && _isWallTurned;
             IsBusy = true;
             InvalidateSecondaryRangeCache();
             CancelSpellTargeting();
@@ -189,25 +229,36 @@ namespace HommClone.Interaction
                 {
                     actionType = Network.NetBattleActionType.CastSpell,
                     unitPos = caster is CreatureStack stack ? stack.GridPosition : Vector2Int.zero,
-                    targetPos = tile,
-                    attackFromPos = isTurned ? Vector2Int.up : Vector2Int.zero, // Direction of a turned wall
+                    targetPos = aim.target != null ? aim.target.GridPosition : aim.tile,
+                    attackFromPos = spell.EffectKind == SpellEffectKind.Teleportation ? aim.tile // Where it takes the target
+                        : aim.isTurned ? Vector2Int.up : Vector2Int.zero,                        // Direction of a wall
                     spellName = spell.SpellName
                 });
             }
-            StartCast(caster, spell, target, tile, isTurned);
+            StartCast(caster, spell, aim);
         }
 
-        private void StartCast(ITimelineParticipant caster, Spell spell, CreatureStack target, Vector2Int tile, bool isTurned)
+        /// <summary>
+        /// Reads back the aim that CastSelectedSpell sent.
+        /// </summary>
+        private SpellAim FindRemoteAim(Spell spell, Network.NetBattleActionData action)
         {
-            bool isAtTile = spell != null && spell.IsAreaOfEffect;
-            if (caster is Heroes.Hero hero)
-            {
-                StartCoroutine(isAtTile ? hero.CastSpellAtTileCoroutine(spell, tile, isTurned, EndTurn) : hero.CastSpellCoroutine(spell, target, EndTurn));
-            }
-            else if (caster is CreatureStack stack)
-            {
-                StartCoroutine(isAtTile ? stack.CastSpellAtTileCoroutine(spell, tile, isTurned, EndTurn) : stack.CastSpellCoroutine(spell, target, EndTurn));
-            }
+            CreatureStack target = spell.IsAreaOfEffect ? null : _gridManager.GetVisibleCreatureAt(action.targetPos, action.sourcePlayerIndex);
+            bool isTeleportation = spell.EffectKind == SpellEffectKind.Teleportation;
+            return new SpellAim(target, isTeleportation ? action.attackFromPos : action.targetPos, !isTeleportation && action.attackFromPos != Vector2Int.zero);
+        }
+
+        private bool IsValidRemoteAim(ITimelineParticipant caster, Spell spell, in SpellAim aim)
+        {
+            if (spell.IsAreaOfEffect) return _gridManager.GetTileAt(aim.tile) != null;
+            if (aim.target == null || aim.target.IsHero || !spell.CanTarget(caster, aim.target) || !spell.CanAffect(aim.target)) return false;
+            return spell.EffectKind != SpellEffectKind.Teleportation || aim.target.CanTeleportTo(aim.tile, caster.PlayerIndex);
+        }
+
+        private void StartCast(ITimelineParticipant caster, Spell spell, SpellAim aim)
+        {
+            if (caster is Heroes.Hero hero) StartCoroutine(hero.CastSpellCoroutine(spell, aim, EndTurn));
+            else if (caster is CreatureStack stack) StartCoroutine(stack.CastSpellCoroutine(spell, aim, EndTurn));
         }
     }
 }

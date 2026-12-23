@@ -407,7 +407,7 @@ namespace HommClone.AI
         private int LandStrike(VirtualStackState user, VirtualStackState victim, int damage)
         {
             float trigger = GetTriggerChance(user, victim);
-            int dealt = Damage(victim, damage);
+            int dealt = Damage(victim, damage, user);
             if (dealt > 0 && CombatRules.IsPhysicalDamage(user.ability)) ApplyLastingEffects(user, victim, dealt, GetHitChance(user, victim), trigger);
             return dealt;
         }
@@ -532,7 +532,7 @@ namespace HommClone.AI
                     Walk(user, destination, tilesWalked);
                     if (user.IsDead) break;
                     target.Dispel(true);
-                    Damage(target, CalculateStrikeDamage(user, target));
+                    Damage(target, CalculateStrikeDamage(user, target), user);
                     break;
                 case ActivatedAbility.LayHands:
                     Walk(user, destination, tilesWalked);
@@ -558,7 +558,7 @@ namespace HommClone.AI
                     user.invisibleTurns = CombatRules.InvisibleTurns;
                     break;
                 case ActivatedAbility.WheelOfFortune:
-                    target.ChangeFortune(target.playerIndex == user.playerIndex ? ExpectedFortune : -ExpectedFortune, user.SpellPower);
+                    target.ChangeFortune(target.playerIndex == user.playerIndex ? ExpectedFortune : -ExpectedFortune, user.SpellPower, user.casterLevel);
                     break;
                 case ActivatedAbility.StealAmmunition:
                     amount = Mathf.Min(target.currentAmmo, GetAbilityAmount(user));
@@ -675,6 +675,7 @@ namespace HommClone.AI
         /// </summary>
         private float AdjustPower(VirtualStackState stack, float power, float tempoWeight, float shooterWeight)
         {
+            if (stack.IsBlessed || stack.resurrections > 0) power = AdjustPowerForMagic(stack, power, tempoWeight);
             if (stack.isForestRaging) power *= 1f + tempoWeight * CombatRules.ForestRageInitiative / Mathf.Max(1f, stack.initiativeBeforeEffects - CombatRules.ForestRageInitiative);
             if (stack.fortuneTurns > 0) power *= 1f + tempoWeight * 0.1f * stack.fortuneLuck * Mathf.Min(1f, stack.fortuneTurns / 3f);
             if (stack.invisibleTurns > 0) power *= 1f + 0.02f * stack.invisibleTurns;

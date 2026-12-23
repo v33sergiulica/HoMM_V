@@ -241,6 +241,7 @@ namespace HommClone.Creatures
             _returnPath = null;
             _entanglers.Clear();
             ResetAbilityState();
+            ResetSpellState();
             // Agility starts the battle as if the stack had just walked as far as it can
             _tilesWalked = CombatAbilities.Has(CombatAbility.Agility) ? Speed : 0;
             activeEffects.Clear();
@@ -1015,8 +1016,8 @@ namespace HommClone.Creatures
         {
             if (creatureData == null || count <= 0) return 0;
 
-            // Roll a single random value for the entire stack between MinDamage * count and MaxDamage * count
-            int raw = isMaximum ? MaxDamage * count : BattleRng.Shared.NextInt(MinDamage * count, (MaxDamage * count) + 1);
+            // Roll a single random value for the entire stack
+            int raw = isMaximum ? MaxDamage * count : BattleRng.Shared.NextInt(GetMinimumRoll(), (MaxDamage * count) + 1);
 
             int luckScore = Luck;
             if (luckScore > 0)
@@ -1164,7 +1165,7 @@ namespace HommClone.Creatures
         /// Temporary health from Bear Roar, lost before any real health.
         /// </summary>
         public int BonusHealth => _bonusHealth;
-        public int TotalHealth => count <= 0 || creatureData == null ? 0 : (count - 1) * creatureData.MaxHealth + currentHealth;
+        public int TotalHealth => count <= 0 || creatureData == null ? 0 : (count - 1) * MaxHealth + currentHealth;
         public int RetaliationsSinceTurn => _retaliationsSinceTurn;
         public int CrippledSpeedLoss { get; private set; }
 
@@ -1251,8 +1252,8 @@ namespace HommClone.Creatures
         {
             GetNeighbourTraits(out CreatureTrait allies, out CreatureTrait enemies);
             return new Combatant(Traits, CombatAbilities, allies, enemies, creatureData != null && creatureData.IsRanged,
-                AttackBeforeAuras, DefenseBeforeAuras, _hasMoved, _tilesWalked, count, creatureData != null ? creatureData.MaxHealth : 1,
-                FindEffect(ArmourBurnEffect) != null ? 1f : 0f, Frostbite);
+                AttackBeforeAuras, DefenseBeforeAuras, _hasMoved, _tilesWalked, count, MaxHealth,
+                FindEffect(ArmourBurnEffect) != null ? 1f : 0f, Frostbite, GetEffectAmount(DeflectionEffect));
         }
 
         /// <summary>
@@ -1326,7 +1327,7 @@ namespace HommClone.Creatures
                 if (other == null || other.IsDead || other.playerIndex == playerIndex || !other.Traits.Has(CreatureTrait.SearingAura) || !IsAdjacentTo(other)) continue;
 
                 int damage = CombatRules.GetSearingDamage(other.count, Traits, allies, enemies, FireMark);
-                SufferEffectDamage(damage, $"is scorched by the <color=#FF7733>Searing Aura</color> of {UI.BattleUIManager.FormatParticipantTag(other.Name, other.playerIndex)}");
+                SufferEffectDamage(damage, $"is scorched by the <color=#FF7733>Searing Aura</color> of {UI.BattleUIManager.FormatParticipantTag(other.Name, other.playerIndex)}", other);
             }
         }
 
@@ -1339,9 +1340,10 @@ namespace HommClone.Creatures
             if (IsDead || flame.damage <= 0) return;
             GetNeighbourTraits(out CreatureTrait allies, out CreatureTrait enemies);
             int damage = CombatRules.GetSpellDamage(flame.damage, SpellElement.Fire, Traits, allies, enemies, FireMark);
-            if (damage <= 0 || (flame.isWall && ResistsMagic("the Firewall"))) return;
+            bool isImmune = flame.isWall && CombatRules.GetDamageSpell(SpellId.Firewall).level <= SpellImmunity;
+            if (damage <= 0 || isImmune || (flame.isWall && ResistsMagic("the Firewall"))) return;
             SufferEffectDamage(damage, flame.isWall ? "burns in the <color=#FF7733>Firewall</color>" : "burns in the <color=#FF7733>liquid flame</color>");
-            if (flame.meltTurns > 0) SufferSpellRider(SpellRider.Burn, flame.meltTurns);
+            if (flame.meltTurns > 0) SufferSpellRider(SpellRider.Burn, flame.meltTurns, flame.casterLevel);
         }
 
         /// <summary>
@@ -1606,7 +1608,7 @@ namespace HommClone.Creatures
             for (int i = activeEffects.Count - 1; i >= 0; i--)
             {
                 var effect = activeEffects[i];
-                if (effect.damagePerTurn > 0) continue; // Runs down in SufferPoison
+                if (effect.damagePerTurn > 0 || effect.effectName == RegenerationEffect) continue; // Run down in SufferPoison and HealFromBlessing
                 effect.duration--;
                 Debug.Log($"[Status Effect] {effect.effectName} on {gameObject.name} ticked down. Remaining: {effect.duration} rounds.");
                 
@@ -1619,29 +1621,11 @@ namespace HommClone.Creatures
         }
 
         /// <summary>
-        /// Performs a spellcast action against a target stack.
-        /// Consumes mana, triggers spell effect, and returns turn action.
+        /// Casts a spell from the stack's own mana, with its animation.
         /// </summary>
-        public System.Collections.IEnumerator CastSpellCoroutine(Spells.Spell spell, CreatureStack target, System.Action onComplete)
+        public System.Collections.IEnumerator CastSpellCoroutine(Spell spell, SpellAim aim, System.Action onComplete)
         {
-            if (spell == null || this.IsDead || currentMana < spell.ManaCost)
-            {
-                onComplete?.Invoke();
-                yield break;
-            }
-
-            if (spell.IsAreaOfEffect)
-            {
-                if (target == null)
-                {
-                    onComplete?.Invoke();
-                    yield break;
-                }
-                yield return CastSpellAtTileCoroutine(spell, target.GridPosition, false, onComplete);
-                yield break;
-            }
-
-            if (!spell.CanAffect(target))
+            if (spell == null || IsDead || currentMana < spell.ManaCost || !spell.CanCastAt(aim))
             {
                 onComplete?.Invoke();
                 yield break;
@@ -1657,14 +1641,18 @@ namespace HommClone.Creatures
                 SpellMastery mastery = GetMasteryForSpell(spell);
                 Debug.Log($"[Spell Cast] {gameObject.name} casts {spell.SpellName} ({mastery}). Mana remaining: {currentMana}/{MaxMana}");
 
-                // 2. Face target
-                FaceTarget(target.transform.position);
+                // 2. Face the target or the chosen tile
+                CreatureStack target = spell.IsAreaOfEffect ? null : aim.target;
+                var gridManager = target == null ? FindFirstObjectByType<GridManager>() : null;
+                Tile centre = gridManager != null ? gridManager.GetTileAt(aim.tile) : null;
+                if (target != null) FaceTarget(target.transform.position);
+                else if (centre != null) FaceTarget(centre.transform.position);
 
                 // 2b. Play animated cast windup when Animator supports "Cast"
                 if (_animationDriver != null && _animationDriver.PlayCast(0.4f))
                 {
                     yield return new WaitForSeconds(_animationDriver.LastCastDelay);
-                    if (this == null || this.IsDead || target == null || target.IsDead)
+                    if (this == null || IsDead || !spell.CanCastAt(aim))
                     {
                         EndAnimation();
                         animEnded = true;
@@ -1674,82 +1662,15 @@ namespace HommClone.Creatures
                 }
 
                 // 3. Apply the spell effect (hostile target faces caster for hit/death reaction)
-                if (spell.Type != SpellType.Buff && target != null && !target.IsDead)
-                {
-                    target.FaceTarget(transform.position);
-                }
-                spell.ApplyEffect(this, target, mastery);
+                if (spell.Type != SpellType.Buff && target != null) target.FaceTarget(transform.position);
+                spell.Apply(this, aim, mastery);
 
                 // 4. Wait briefly for floating numbers to rise
                 yield return new WaitForSeconds(1.5f);
 
                 // 5. Restore default facing directions if they still exist
-                if (this != null)
-                {
-                    FaceDefaultDirection();
-                }
-                if (target != null && !target.IsDead)
-                {
-                    target.FaceDefaultDirection();
-                }
-
-                EndAnimation();
-                animEnded = true;
-                onComplete?.Invoke();
-            }
-            finally
-            {
-                if (!animEnded) EndAnimation();
-            }
-        }
-
-        /// <summary>
-        /// Performs an area-of-effect spellcast centered on any valid battle grid tile (occupied or empty).
-        /// </summary>
-        public System.Collections.IEnumerator CastSpellAtTileCoroutine(Spells.Spell spell, Vector2Int targetTile, bool isTurned, System.Action onComplete)
-        {
-            if (spell == null || this.IsDead || currentMana < spell.ManaCost)
-            {
-                onComplete?.Invoke();
-                yield break;
-            }
-
-            BeginAnimation();
-            bool animEnded = false;
-            try
-            {
-                ConsumeMana(spell.ManaCost);
-                if (spell.EffectKind == SpellEffectKind.Damage) Reveal();
-                SpellMastery mastery = GetMasteryForSpell(spell);
-                Debug.Log($"[Spell Cast] {gameObject.name} casts {spell.SpellName} ({mastery}) at ({targetTile.x}, {targetTile.y}). Mana remaining: {currentMana}/{MaxMana}");
-
-                var gridManager = FindFirstObjectByType<GridManager>();
-                Tile tileObj = gridManager != null ? gridManager.GetTileAt(targetTile) : null;
-                if (tileObj != null)
-                {
-                    FaceTarget(tileObj.transform.position);
-                }
-
-                if (_animationDriver != null && _animationDriver.PlayCast(0.4f))
-                {
-                    yield return new WaitForSeconds(_animationDriver.LastCastDelay);
-                    if (this == null || this.IsDead)
-                    {
-                        EndAnimation();
-                        animEnded = true;
-                        onComplete?.Invoke();
-                        yield break;
-                    }
-                }
-
-                spell.ApplyEffectAtTile(this, targetTile, isTurned, mastery);
-
-                yield return new WaitForSeconds(1.5f);
-
-                if (this != null)
-                {
-                    FaceDefaultDirection();
-                }
+                if (this != null) FaceDefaultDirection();
+                if (target != null && !target.IsDead) target.FaceDefaultDirection();
 
                 EndAnimation();
                 animEnded = true;
@@ -1800,7 +1721,7 @@ namespace HommClone.Creatures
 
             // 2. Min and Max raw damage rolls based on stack count
             int maxRaw = MaxDamage * count;
-            int minRaw = DealsMaximumDamageTo(target) ? maxRaw : MinDamage * count;
+            int minRaw = DealsMaximumDamageTo(target) ? maxRaw : GetMinimumRoll();
 
             // 3. Apply penalties, abilities, Attack and Defense
             if (isMelee)
@@ -1834,14 +1755,14 @@ namespace HommClone.Creatures
             if (target == null || target.Data == null) return 0;
 
             damageDealt = Mathf.Max(0, damageDealt - target._bonusHealth);
-            int totalHealthBefore = (target.Count - 1) * target.Data.MaxHealth + target.CurrentHealth;
+            int totalHealthBefore = (target.Count - 1) * target.MaxHealth + target.CurrentHealth;
             if (damageDealt >= totalHealthBefore)
             {
                 return target.Count;
             }
 
-            int kills = damageDealt / target.Data.MaxHealth;
-            int remainingDamage = damageDealt % target.Data.MaxHealth;
+            int kills = damageDealt / target.MaxHealth;
+            int remainingDamage = damageDealt % target.MaxHealth;
 
             // If the remaining damage of the roll exceeds the current health of the top-most unit, it dies
             if (target.CurrentHealth <= remainingDamage)
@@ -1877,7 +1798,7 @@ namespace HommClone.Creatures
             int initialCount = count;
 
             // Total HP remaining in the stack
-            int totalHealthBefore = (count - 1) * creatureData.MaxHealth + currentHealth;
+            int totalHealthBefore = (count - 1) * MaxHealth + currentHealth;
 
             if (damageDealt >= totalHealthBefore)
             {
@@ -1892,8 +1813,8 @@ namespace HommClone.Creatures
                 return;
             }
 
-            int troopsTaken = damageDealt / creatureData.MaxHealth;
-            int remainingHealthDamage = damageDealt % creatureData.MaxHealth;
+            int troopsTaken = damageDealt / MaxHealth;
+            int remainingHealthDamage = damageDealt % MaxHealth;
 
             count -= troopsTaken;
 
@@ -1904,7 +1825,7 @@ namespace HommClone.Creatures
             else
             {
                 count -= 1;
-                currentHealth = currentHealth + creatureData.MaxHealth - remainingHealthDamage;
+                currentHealth = currentHealth + MaxHealth - remainingHealthDamage;
             }
 
             if (count <= 0)
@@ -2215,7 +2136,7 @@ namespace HommClone.Creatures
             int damage = target.DodgesAttack(Traits) ? 0 : CombatRules.GetMeleeDamage(rawDamage, ToCombatant(), target.ToCombatant(), tilesWalked);
             if (damage > 0 && CombatAbilities.Has(CombatAbility.DeadlyStrike) && Triggers(CombatRules.DeadlyStrikeChance))
             {
-                damage = CombatRules.GetDeadlyStrikeDamage(damage, target.count, target.creatureData.MaxHealth);
+                damage = CombatRules.GetDeadlyStrikeDamage(damage, target.count, target.MaxHealth);
                 ShowEffect("Deadly Strike!", UI.MedievalUITheme.HexCrimson, "lands a", "Deadly Strike");
             }
             if (CombatAbilities.Has(CombatAbility.LiquidFlame)) IgniteGroundUnder(target);
@@ -2245,6 +2166,7 @@ namespace HommClone.Creatures
             int healthBefore = target.TotalHealth + target._bonusHealth;
             target.TakeDamage(damage);
             kills = damage > 0 ? countBefore - target.count : -1;
+            CountFrags(target, kills);
             UI.BattleUIManager.LogCombatEvent(
                 $"{UI.BattleUIManager.FormatParticipantTag(Name, playerIndex)} {verb} {UI.BattleUIManager.FormatParticipantTag(target.Name, target.PlayerIndex)}{FormatAttackOutcome(damage, kills)}.");
             return healthBefore - target.TotalHealth - target._bonusHealth;
@@ -2410,7 +2332,7 @@ namespace HommClone.Creatures
             for (int i = 0; i < hits.Count; i++)
             {
                 SideHit hit = hits[i];
-                hit.minDamage = GetSideDamage(hit, MinDamage * count, isMelee, tilesWalked, distance);
+                hit.minDamage = GetSideDamage(hit, GetMinimumRoll(), isMelee, tilesWalked, distance);
                 hit.maxDamage = GetSideDamage(hit, MaxDamage * count, isMelee, tilesWalked, distance);
                 hits[i] = hit;
             }
@@ -2770,19 +2692,21 @@ namespace HommClone.Creatures
             if (!target.CombatAbilities.Has(CombatAbility.FireShield | CombatAbility.MagmaShield)) return;
             GetNeighbourTraits(out CreatureTrait allies, out CreatureTrait enemies);
             int damage = CombatRules.GetFireShieldDamage(dealt, target.CombatAbilities, Traits, allies, enemies, FireMark);
-            SufferEffectDamage(damage, $"is burned by the <color=#FF7733>Fire Shield</color> of {UI.BattleUIManager.FormatParticipantTag(target.Name, target.PlayerIndex)}");
+            SufferEffectDamage(damage, $"is burned by the <color=#FF7733>Fire Shield</color> of {UI.BattleUIManager.FormatParticipantTag(target.Name, target.PlayerIndex)}", target);
         }
 
         /// <summary>
         /// Damage from an effect instead of a hit, so it does not wake the stack.
         /// </summary>
-        private void SufferEffectDamage(int damage, string logText)
+        /// <param name="source">Stack that answers for the kills, if any.</param>
+        private void SufferEffectDamage(int damage, string logText, CreatureStack source = null)
         {
             if (damage <= 0) return;
             int countBefore = count;
             TakeDamage(damage, isHit: false);
             UI.BattleUIManager.LogCombatEvent(
                 $"{UI.BattleUIManager.FormatParticipantTag(Name, playerIndex)} {logText}{FormatAttackOutcome(damage, countBefore - count)}.");
+            if (source != null) source.CountFrags(this, countBefore - count);
         }
 
         /// <summary>
@@ -2793,7 +2717,7 @@ namespace HommClone.Creatures
             if (IsDead || creatureData == null) return;
             int healthBefore = TotalHealth;
             int countBefore = count;
-            CombatRules.Heal(ref count, ref currentHealth, creatureData.MaxHealth, StartingCount, amount);
+            CombatRules.Heal(ref count, ref currentHealth, MaxHealth, StartingCount, amount);
             int healed = TotalHealth - healthBefore;
             if (healed <= 0) return;
 
@@ -2803,13 +2727,17 @@ namespace HommClone.Creatures
         }
 
         /// <summary>
-        /// Regeneration heals the wounded top creature at the start of the stack's turn, but revives nobody.
+        /// The Regeneration ability heals the wounded top creature at the start of the stack's turn, but revives nobody.
+        /// The spell of that name does both.
         /// </summary>
         public void Regenerate()
         {
-            if (!CombatAbilities.Has(CombatAbility.Regeneration) || currentHealth >= creatureData.MaxHealth) return;
-            int amount = BattleRng.Shared.NextInt(CombatRules.MinRegeneration, CombatRules.MaxRegeneration + 1);
-            Heal(Mathf.Min(amount, creatureData.MaxHealth - currentHealth));
+            if (CombatAbilities.Has(CombatAbility.Regeneration) && currentHealth < MaxHealth)
+            {
+                int amount = BattleRng.Shared.NextInt(CombatRules.MinRegeneration, CombatRules.MaxRegeneration + 1);
+                Heal(Mathf.Min(amount, MaxHealth - currentHealth));
+            }
+            HealFromBlessing();
         }
 
         private void TakePoison(int damage, int turns)
@@ -3479,7 +3407,9 @@ namespace HommClone.Creatures
         public int duration; // Remaining duration in rounds
         public float initiativeChange; // Initiative added (or removed, if negative) while active
         public int damagePerTurn; // Damage taken at the start of each of the stack's turns
-        public int frostbite; // Extra physical damage taken, in percent
+        public int amount; // Strength of Frostbite and of most blessings
+        public EffectNature nature; // Whether other magic can remove it
+        public int casterLevel; // Of who cast it, which makes it harder to remove
         public System.Action<CreatureStack> onRemove;
     }
 }

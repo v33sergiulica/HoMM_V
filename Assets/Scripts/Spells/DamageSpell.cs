@@ -22,7 +22,7 @@ namespace HommClone.Spells
     /// A damaging spell. All of them work alike and take their numbers from CombatRules; SpellCatalog creates those
     /// that have no asset.
     /// </summary>
-    public class DestructiveSpell : Spell
+    public class DamageSpell : Spell
     {
         /// <summary>
         /// Viewer who sees every stack, hidden or not: the spell itself.
@@ -31,9 +31,9 @@ namespace HommClone.Spells
 
         [SerializeField, HideInInspector] private SpellId spellId;
 
-        public static DestructiveSpell Create(SpellId id)
+        public static DamageSpell Create(SpellId id)
         {
-            DestructiveSpell spell = CreateInstance<DestructiveSpell>();
+            DamageSpell spell = CreateInstance<DamageSpell>();
             spell.spellId = id;
             spell.name = CombatRules.GetDamageSpell(id).name;
             return spell;
@@ -46,7 +46,7 @@ namespace HommClone.Spells
         public override int ManaCost => Rules.manaCost;
         public override int SpellLevel => Rules.level;
         public override SpellType Type => SpellType.Damage;
-        public override MagicSchool School => MagicSchool.Destructive;
+        public override MagicSchool School => Rules.school;
         public override string Description => Rules.description;
         public override SpellShape Shape => Rules.shape;
         public override SpellElement Element => Rules.element;
@@ -64,7 +64,7 @@ namespace HommClone.Spells
             stacks.Sort((a, b) => a.GridPosition.y != b.GridPosition.y
                 ? a.GridPosition.y.CompareTo(b.GridPosition.y)
                 : a.GridPosition.x.CompareTo(b.GridPosition.x));
-            int fullDamage = CombatRules.GetFullSpellDamage(Id, mastery, caster.SpellPower, IsNeutral(caster));
+            int fullDamage = GetFullDamage(caster, mastery);
             var hits = new List<SpellHit>();
 
             switch (Shape)
@@ -91,6 +91,7 @@ namespace HommClone.Spells
                     foreach (CreatureStack stack in stacks)
                     {
                         if (!CombatRules.IsInSpellArea(Shape, isTurned, tile, stack.GridPosition, stack.IsLarge)) continue;
+                        if (Element == SpellElement.Holy && !CombatRules.IsHarmedByHoly(stack.Traits)) continue;
                         SpellHit hit = Measure(stack, fullDamage);
                         if (Id == SpellId.Armageddon && gridManager != null &&
                             CombatRules.IsUnderRocks(gridManager.Width, gridManager.Height, stack.GridPosition, stack.IsLarge))
@@ -104,14 +105,20 @@ namespace HommClone.Spells
             return hits;
         }
 
+        private int GetFullDamage(ITimelineParticipant caster, SpellMastery mastery)
+        {
+            return CombatRules.GetFullSpellDamage(Id, mastery, caster.SpellPower + GetPowerBonus(caster), IsNeutral(caster));
+        }
+
         private SpellHit Measure(CreatureStack stack, int fullDamage)
         {
+            if (Id == SpellId.DivineVengeance) fullDamage = CombatRules.GetVengeanceDamage(fullDamage, stack.Frags);
             stack.GetNeighbourTraits(out CreatureTrait allies, out CreatureTrait enemies);
             return new SpellHit
             {
                 stack = stack,
                 isImmune = !CanAffect(stack),
-                damage = CombatRules.GetSpellDamage(fullDamage, Element, stack.Traits, allies, enemies, stack.FireMark)
+                damage = CanAffect(stack) ? CombatRules.GetSpellDamage(fullDamage, Element, stack.Traits, allies, enemies, stack.FireMark) : 0
             };
         }
 
@@ -125,12 +132,21 @@ namespace HommClone.Spells
             return Rules.rider != SpellRider.None && caster is Heroes.Hero hero && hero.HasPerk(CombatRules.GetRiderPerk(Rules.rider)) ? Rules.rider : SpellRider.None;
         }
 
+        /// <summary>
+        /// Extra Spell Power that the caster's perks give this spell.
+        /// </summary>
+        public int GetPowerBonus(ITimelineParticipant caster)
+        {
+            return Id == SpellId.WordOfLight && caster is Heroes.Hero hero && hero.HasPerk(CombatRules.MasterOfWrath) ? CombatRules.WrathPowerBonus : 0;
+        }
+
         // --- Texts ---
 
         public override string Summarize(ITimelineParticipant caster, SpellMastery mastery)
         {
             int spellPower = caster.SpellPower;
-            string text = $"{Description}\nDamage: <b>{CombatRules.GetFullSpellDamage(Id, mastery, spellPower, IsNeutral(caster))}</b>{DescribeElement()} ({Describe(mastery)})";
+            string perFrag = Id == SpellId.DivineVengeance ? " x the square root of the target's frags (creatures slain x their tier)" : "";
+            string text = $"{Description}\nDamage: <b>{GetFullDamage(caster, mastery)}</b>{perFrag}{DescribeElement()} ({Describe(mastery)})";
             if (Id == SpellId.Armageddon) text += $"\nRocks in the middle {CombatRules.RockFieldSize}x{CombatRules.RockFieldSize}: <b>+{CombatRules.GetRockDamage(mastery, spellPower, IsNeutral(caster))}</b> physical";
             return text + DescribeExtras(caster, mastery);
         }
@@ -143,6 +159,7 @@ namespace HommClone.Spells
                 case SpellElement.Water: return " <color=#44CCFF>Ice</color>";
                 case SpellElement.Air: return " <color=#FFE066>Lightning</color>";
                 case SpellElement.Earth: return " <color=#C8A060>Earth</color>";
+                case SpellElement.Holy: return " <color=#FFF0A8>Holy</color>";
                 default: return " magical";
             }
         }
@@ -152,7 +169,7 @@ namespace HommClone.Spells
         /// </summary>
         public string DescribeExtras(ITimelineParticipant caster, SpellMastery mastery)
         {
-            string text = "";
+            string text = GetPowerBonus(caster) > 0 ? $"\nMaster of Wrath: <b>+{GetPowerBonus(caster)}</b> Spell Power" : "";
             if (Shape == SpellShape.Wall) text += $"\nBurns for <b>{CombatRules.FirewallTurns}</b> of the caster's turns";
             if (Id == SpellId.DeepFreeze) text += $"\nFrostbite: <b>+{CombatRules.GetFrostbite(mastery, caster.SpellPower)}%</b> physical damage until its next turn";
             switch (GetRider(caster))
@@ -166,21 +183,11 @@ namespace HommClone.Spells
 
         // --- Casting ---
 
-        public override void ApplyEffect(ITimelineParticipant caster, CreatureStack target, SpellMastery mastery)
+        public override void Apply(ITimelineParticipant caster, in SpellAim aim, SpellMastery mastery)
         {
-            if (caster == null || !CanAffect(target)) return;
-            Cast(caster, FindHits(caster, target, target.GridPosition, false, mastery, Everybody), target.GridPosition, false, mastery);
-        }
-
-        public override void ApplyEffectAtTile(ITimelineParticipant caster, Vector2Int centerTile, bool isTurned, SpellMastery mastery)
-        {
-            if (caster == null) return;
-            if (!IsAreaOfEffect)
-            {
-                base.ApplyEffectAtTile(caster, centerTile, isTurned, mastery);
-                return;
-            }
-            Cast(caster, FindHits(caster, null, centerTile, isTurned, mastery, Everybody), centerTile, isTurned, mastery);
+            if (caster == null || !CanCastAt(aim)) return;
+            Vector2Int tile = IsAreaOfEffect ? aim.tile : aim.target.GridPosition;
+            Cast(caster, FindHits(caster, aim.target, tile, aim.isTurned, mastery, Everybody), tile, aim.isTurned, mastery);
         }
 
         /// <summary>
@@ -192,7 +199,8 @@ namespace HommClone.Spells
             Debug.Log($"[Spell Cast] {caster.Name} casts {SpellName} at ({tile.x}, {tile.y}). SpellPower: {caster.SpellPower}, Mastery: {mastery}, Stacks: {hits.Count}");
             SpellBurstVfx.Play(this, tile, isTurned, hits);
 
-            int spellPower = caster.SpellPower;
+            int spellPower = caster.SpellPower; // Measured before the caster gets hurt by its own spell
+            int fullDamage = GetFullDamage(caster, mastery);
             SpellRider rider = GetRider(caster);
             int totalDamage = 0;
             int totalKills = 0;
@@ -223,11 +231,13 @@ namespace HommClone.Spells
                 lastVictim = victim;
                 if (isFriendly) friendlyVictims++;
                 totalDamage += hit.TotalDamage;
-                totalKills += Mathf.Max(0, countBefore - victim.Count);
+                int kills = Mathf.Max(0, countBefore - victim.Count);
+                totalKills += kills;
+                if (caster is CreatureStack killer) killer.CountFrags(victim, kills);
                 if (hit.damage <= 0 || victim.IsDead) continue;
 
-                if (Shape != SpellShape.Chain || i == 0) victim.SufferSpellRider(rider, CombatRules.GetSpellDuration(spellPower));
-                if (Id == SpellId.DeepFreeze) victim.SufferFrostbite(CombatRules.GetFrostbite(mastery, spellPower));
+                if (Shape != SpellShape.Chain || i == 0) victim.SufferSpellRider(rider, CombatRules.GetSpellDuration(spellPower), caster.CasterLevel);
+                if (Id == SpellId.DeepFreeze) victim.SufferFrostbite(CombatRules.GetFrostbite(mastery, spellPower), caster.CasterLevel);
             }
 
             if (Shape == SpellShape.Wall)
@@ -235,8 +245,8 @@ namespace HommClone.Spells
                 var turnManager = FindFirstObjectByType<TurnManager>();
                 if (turnManager != null)
                 {
-                    turnManager.RaiseFirewall(tile, isTurned, CombatRules.GetFullSpellDamage(Id, mastery, spellPower, IsNeutral(caster)),
-                        rider == SpellRider.Burn ? CombatRules.GetSpellDuration(spellPower) : 0, caster.Initiative);
+                    turnManager.RaiseFirewall(tile, isTurned, fullDamage,
+                        rider == SpellRider.Burn ? CombatRules.GetSpellDuration(spellPower) : 0, caster);
                 }
             }
             LogCast(caster, victims, friendlyVictims, lastVictim, totalDamage, totalKills);

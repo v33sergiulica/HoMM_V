@@ -14,6 +14,9 @@ namespace HommClone.Turns
         Sprite Icon { get; }
         bool IsDead { get; }
         int SpellPower { get; }
+
+        /// <summary>Decides how hard its magic is to remove, and how well it removes that of others.</summary>
+        int CasterLevel { get; }
         void OnTurnStart();
     }
 }

@@ -1,0 +1,551 @@
+using UnityEngine;
+using HommClone.Creatures;
+using HommClone.Spells;
+
+namespace HommClone.AI
+{
+    /// <summary>
+    /// A blessing on a stack. All zero if there is none.
+    /// </summary>
+    public struct Blessing
+    {
+        public int amount; // From CombatRules.GetBlessingAmount
+        public int turns;
+        public int level;  // Of its caster
+
+        public void Tick()
+        {
+            if (turns > 0 && --turns == 0) this = default;
+        }
+
+        /// <summary>
+        /// Leaves the expected strength of a blessing that is removed with the given chance.
+        /// </summary>
+        public void Weaken(float chance)
+        {
+            amount = Mathf.RoundToInt(amount * (1f - chance));
+            if (amount == 0) this = default;
+        }
+    }
+
+    /// <summary>
+    /// Blessings and dispelling. Mirrors CreatureStack.Spells.cs.
+    /// </summary>
+    public partial class VirtualStackState
+    {
+        public Blessing strength;     // Divine Strength
+        public Blessing endurance;    // Already part of `defense`
+        public Blessing might;        // Already part of `attack`
+        public Blessing deflection;
+        public Blessing regeneration;
+        public Blessing immunity;     // Its amount is the highest spell level it keeps off
+
+        // Levels of who cast the other magical effects
+        public int hasteLevel;
+        public int slowLevel;
+        public int armourBurnLevel;
+        public int frostbiteLevel;
+        public int fortuneLevel;
+
+        public int casterLevel = 1;
+        public int tier;
+        public bool isSummoned;
+        public int frags;
+        public int originalHealth; // Of one creature, before any Resurrection
+        public int resurrections;
+
+        public int MissingHealth => startingCount * maxHealth - TotalHealth;
+        public bool IsBlessed => (strength.turns | endurance.turns | might.turns | deflection.turns | regeneration.turns | immunity.turns) != 0;
+
+        private void CopyMagicFrom(VirtualStackState source)
+        {
+            strength = source.strength;
+            endurance = source.endurance;
+            might = source.might;
+            deflection = source.deflection;
+            regeneration = source.regeneration;
+            immunity = source.immunity;
+            hasteLevel = source.hasteLevel;
+            slowLevel = source.slowLevel;
+            armourBurnLevel = source.armourBurnLevel;
+            frostbiteLevel = source.frostbiteLevel;
+            fortuneLevel = source.fortuneLevel;
+            frags = source.frags;
+            resurrections = source.resurrections;
+            maxHealth = source.maxHealth;
+        }
+
+        private void TickBlessings()
+        {
+            strength.Tick();
+            deflection.Tick();
+            immunity.Tick();
+            int defenseBonus = endurance.amount;
+            endurance.Tick();
+            defense += endurance.amount - defenseBonus;
+            int attackBonus = might.amount;
+            might.Tick();
+            attack += might.amount - attackBonus;
+        }
+
+        /// <summary>
+        /// Turns left of the effect that another cast of this spell would replace.
+        /// </summary>
+        public int GetTurnsLeft(SpellId id)
+        {
+            switch (id)
+            {
+                case SpellId.DivineStrength: return strength.turns;
+                case SpellId.Haste: return hasteTurns;
+                case SpellId.Endurance: return endurance.turns;
+                case SpellId.RighteousMight: return might.turns;
+                case SpellId.DeflectMissile: return deflection.turns;
+                case SpellId.Regeneration: return regeneration.turns;
+                case SpellId.MagicalImmunity: return immunity.turns;
+                default: return 0;
+            }
+        }
+
+        public void Bless(SpellId id, int amount, int turns, int level)
+        {
+            var blessing = new Blessing { amount = amount, turns = turns, level = level };
+            switch (id)
+            {
+                case SpellId.DivineStrength: strength = blessing; break;
+                case SpellId.DeflectMissile: deflection = blessing; break;
+                case SpellId.Regeneration: regeneration = blessing; break;
+                case SpellId.MagicalImmunity: immunity = blessing; break;
+                case SpellId.Endurance:
+                    defense += amount - endurance.amount;
+                    endurance = blessing;
+                    break;
+                case SpellId.RighteousMight:
+                    attack += amount - might.amount;
+                    might = blessing;
+                    break;
+                case SpellId.Haste:
+                    hasteBonus = 0f;
+                    RefreshInitiative();
+                    hasteBonus = CombatRules.GetHasteBonus(initiative, amount);
+                    hasteTurns = turns;
+                    hasteLevel = level;
+                    RefreshInitiative();
+                    break;
+            }
+        }
+
+        /// <summary>
+        /// Slow that works with the given chance. As in the real spell, the change is a share of the initiative without
+        /// an earlier cast, which it replaces.
+        /// </summary>
+        public void SlowDown(SpellMastery mastery, int turns, int level, float chance)
+        {
+            float oldPenalty = slowPenalty;
+            slowPenalty = 0f;
+            RefreshInitiative();
+            slowPenalty = Mathf.Lerp(oldPenalty, CombatRules.GetSlowPenalty(initiative, mastery), chance);
+            RenewEffect(ref slowTurns, chance, turns);
+            if (chance >= 0.5f) slowLevel = level;
+            RefreshInitiative();
+        }
+
+        /// <summary>
+        /// Mirrors CreatureStack.Dispel: removes the magic that helps, or the magic that harms. What may survive
+        /// stays at its expected strength.
+        /// </summary>
+        public void Dispel(bool isPositive, int baseChance = CombatRules.SureDispel, int level = 0)
+        {
+            if (isPositive)
+            {
+                WeakenEffect(ref hasteBonus, ref hasteTurns, GetChance(baseChance, level, hasteLevel));
+                strength.Weaken(GetChance(baseChance, level, strength.level));
+                deflection.Weaken(GetChance(baseChance, level, deflection.level));
+                regeneration.Weaken(GetChance(baseChance, level, regeneration.level));
+                if (GetChance(baseChance, level, immunity.level) >= 0.5f) immunity = default;
+
+                int oldBonus = endurance.amount;
+                endurance.Weaken(GetChance(baseChance, level, endurance.level));
+                defense += endurance.amount - oldBonus;
+                oldBonus = might.amount;
+                might.Weaken(GetChance(baseChance, level, might.level));
+                attack += might.amount - oldBonus;
+            }
+            else
+            {
+                WeakenEffect(ref slowPenalty, ref slowTurns, GetChance(baseChance, level, slowLevel));
+                WeakenEffect(ref armourBurn, ref armourBurnTurns, GetChance(baseChance, level, armourBurnLevel));
+                frostbite = Mathf.RoundToInt(frostbite * (1f - GetChance(baseChance, level, frostbiteLevel)));
+            }
+            RefreshInitiative();
+            if ((isPositive ? fortuneLuck > 0 : fortuneLuck < 0) && GetChance(baseChance, level, fortuneLevel) >= 0.5f)
+            {
+                SetFortune(0);
+                fortuneTurns = 0;
+            }
+        }
+
+        public static float GetChance(int baseChance, int level, int casterLevel) => CombatRules.GetDispelChance(baseChance, level, casterLevel) / 100f;
+
+        private static void WeakenEffect(ref float amount, ref int turns, float chance)
+        {
+            amount *= 1f - chance;
+            if (chance >= 1f) turns = 0;
+        }
+
+        public void WeakenHealth()
+        {
+            maxHealth = CombatRules.GetMaxHealth(originalHealth, ++resurrections);
+            currentHealth = Mathf.Min(currentHealth, maxHealth);
+        }
+
+        // --- Worth ---
+
+        /// <summary>
+        /// Share by which the blessings that change its fighting make a stack stronger, fading out over their last turns.
+        /// </summary>
+        /// <param name="facesShooters">Whether an enemy can still shoot at it.</param>
+        /// <param name="dispelChance">Counts only what a dispel with this base chance is expected to take away.</param>
+        public float GetBlessingGain(bool facesShooters, int dispelChance = CombatRules.SureDispel, int level = 0)
+        {
+            if (!IsBlessed) return 0f;
+            return GetGain(SpellId.DivineStrength, strength.amount) * GetFade(strength.turns) * GetChance(dispelChance, level, strength.level) +
+                   GetGain(SpellId.Endurance, endurance.amount) * GetFade(endurance.turns) * GetChance(dispelChance, level, endurance.level) +
+                   GetGain(SpellId.RighteousMight, might.amount) * GetFade(might.turns) * GetChance(dispelChance, level, might.level) +
+                   (facesShooters ? GetGain(SpellId.DeflectMissile, deflection.amount) * GetFade(deflection.turns) * GetChance(dispelChance, level, deflection.level) : 0f);
+        }
+
+        /// <summary>
+        /// Share by which a new blessing would change the damage the stack deals or takes.
+        /// </summary>
+        public float GetGain(SpellId id, int amount)
+        {
+            switch (id)
+            {
+                case SpellId.DivineStrength: return (maxDamage - minDamage) * amount * 0.01f / Mathf.Max(1, minDamage + maxDamage);
+                case SpellId.Haste: return amount * 0.01f;
+                case SpellId.Endurance: return 0.03f * amount;
+                case SpellId.RighteousMight: return 0.04f * amount;
+                case SpellId.DeflectMissile: return 0.005f * amount;
+                default: return 0f;
+            }
+        }
+
+        public static float GetFade(int turns) => Mathf.Min(1f, turns / 3f);
+
+        /// <summary>
+        /// Power that Regeneration is expected to give back. Health the stack has not lost yet counts for little.
+        /// </summary>
+        public float GetRegenerationValue(int percent, int turns)
+        {
+            if (turns == 0) return 0f;
+            float total = (float)CombatRules.GetRegeneratedHealth(maxHealth, percent) * turns;
+            float healed = Mathf.Min(total, Mathf.Max(0, MissingHealth));
+            return Mathf.Min(Power, (0.7f * healed + 0.15f * (total - healed)) / maxHealth * aiValuePerUnit);
+        }
+    }
+
+    /// <summary>
+    /// Simulation of the spells that deal no damage. Mirrors LightSpell and SlowSpell, with random effects at their expected value.
+    /// </summary>
+    public partial class VirtualBattleState
+    {
+        private const float ImmunityGain = 0.06f;      // Share of its power that a stack gains while enemies could cast at it
+        private const float ArmourBurnLoss = 0.1f;
+        private const float FrostbiteLoss = 0.05f;
+        private const float HealthWeight = 0.5f;       // Share of a creature's worth that depends on its health
+        private const float TeleportedStrikeShare = 0.5f; // Of the damage a stack could deal a turn earlier
+
+        // --- Casting ---
+
+        /// <summary>
+        /// Whether a spell without an area that deals no damage can be cast at a stack.
+        /// </summary>
+        private bool CanAffect(VirtualSpell spell, VirtualStackState target)
+        {
+            return target.CanBeAffectedBySpell(spell) && (spell.kind != SpellEffectKind.Teleportation || !IsAnchored(target));
+        }
+
+        private static bool IsRightSide(VirtualStackState caster, VirtualSpell spell, VirtualStackState target)
+        {
+            return spell.kind == SpellEffectKind.Cleansing || (target.playerIndex == caster.playerIndex) == (spell.kind != SpellEffectKind.Slow);
+        }
+
+        private void CastEffect(VirtualStackState caster, VirtualSpell spell, VirtualStackState target, Vector2Int tile, int spellPower)
+        {
+            if (!spell.IsArea)
+            {
+                ApplyEffect(caster, spell, target, tile, spellPower);
+                return;
+            }
+            foreach (var stack in stacks)
+            {
+                if (stack.IsOffBoard || !IsRightSide(caster, spell, stack) || !CanAffect(spell, stack)) continue;
+                if (CombatRules.IsInSpellArea(spell.shape, false, tile, stack.gridPosition, stack.isLarge)) ApplyEffect(caster, spell, stack, tile, spellPower);
+            }
+        }
+
+        private void ApplyEffect(VirtualStackState caster, VirtualSpell spell, VirtualStackState target, Vector2Int tile, int spellPower)
+        {
+            switch (spell.kind)
+            {
+                case SpellEffectKind.Slow:
+                    target.SlowDown(spell.mastery, CombatRules.GetSpellDuration(spellPower), caster.casterLevel, GetSpellHitChance(spell, target));
+                    return;
+                case SpellEffectKind.Cleansing:
+                    target.Dispel(target.playerIndex != caster.playerIndex, CombatRules.GetBlessingAmount(spell.id, spell.mastery, spellPower), caster.casterLevel);
+                    return;
+                case SpellEffectKind.Teleportation:
+                    PutAt(target, tile);
+                    target.entanglers = GetHolders(target);
+                    return;
+                case SpellEffectKind.Resurrection:
+                    target.Heal(CombatRules.GetResurrectedHealth(spell.mastery, spellPower));
+                    target.WeakenHealth();
+                    return;
+                case SpellEffectKind.Immunity:
+                    target.Dispel(true);
+                    target.Dispel(false);
+                    break;
+            }
+            target.Bless(spell.id, CombatRules.GetBlessingAmount(spell.id, spell.mastery, spellPower),
+                CombatRules.GetBlessingTurns(spell.id, spell.mastery, spellPower), caster.casterLevel);
+        }
+
+        // --- Worth ---
+
+        private bool FacesShooters(VirtualStackState stack)
+        {
+            foreach (var enemy in stacks)
+            {
+                if (enemy.playerIndex != stack.playerIndex && !enemy.IsDead && enemy.isRanged && enemy.currentAmmo > 0) return true;
+            }
+            return false;
+        }
+
+        private bool FacesCasters(VirtualStackState stack)
+        {
+            foreach (var hero in heroes)
+            {
+                if (hero.playerIndex != stack.playerIndex && hero.spells != null && hero.spells.Length > 0 && hero.currentMana > 0) return true;
+            }
+            foreach (var enemy in stacks)
+            {
+                if (enemy.playerIndex != stack.playerIndex && !enemy.IsDead && enemy.spells != null && enemy.spells.Length > 0 && enemy.currentMana > 0) return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Power of a stack with what its blessings, and the health it lost to resurrections, are worth.
+        /// </summary>
+        private float AdjustPowerForMagic(VirtualStackState stack, float power, float weight)
+        {
+            if (stack.resurrections > 0) power *= 1f - HealthWeight * (1f - (float)stack.maxHealth / stack.originalHealth);
+            float gain = weight * stack.GetBlessingGain(stack.deflection.turns > 0 && FacesShooters(stack));
+            if (stack.immunity.turns > 0 && FacesCasters(stack)) gain += ImmunityGain * VirtualStackState.GetFade(stack.immunity.turns);
+            return power * (1f + gain) + stack.GetRegenerationValue(stack.regeneration.amount, stack.regeneration.turns);
+        }
+
+        /// <summary>
+        /// Power a stack is expected to lose if the magic that helps it is dispelled, or to regain if that which harms it is.
+        /// </summary>
+        private float GetMagicValue(VirtualStackState stack, bool isPositive, float weight, int dispelChance = CombatRules.SureDispel, int level = 0)
+        {
+            float initiativeWeight = weight / Mathf.Max(1f, stack.initiativeBeforeEffects);
+            float share = 0f;
+            float regeneration = 0f;
+            if (isPositive ? stack.fortuneLuck > 0 : stack.fortuneLuck < 0)
+            {
+                share = 0.1f * weight * Mathf.Abs(stack.fortuneLuck) * VirtualStackState.GetFade(stack.fortuneTurns) * VirtualStackState.GetChance(dispelChance, level, stack.fortuneLevel);
+            }
+            if (isPositive)
+            {
+                share += weight * stack.GetBlessingGain(FacesShooters(stack), dispelChance, level);
+                share += initiativeWeight * stack.hasteBonus * VirtualStackState.GetFade(stack.hasteTurns) * VirtualStackState.GetChance(dispelChance, level, stack.hasteLevel);
+                if (stack.immunity.turns > 0) share += ImmunityGain * VirtualStackState.GetChance(dispelChance, level, stack.immunity.level);
+                regeneration = stack.GetRegenerationValue(stack.regeneration.amount, stack.regeneration.turns) * VirtualStackState.GetChance(dispelChance, level, stack.regeneration.level);
+            }
+            else
+            {
+                share += initiativeWeight * stack.slowPenalty * VirtualStackState.GetFade(stack.slowTurns) * VirtualStackState.GetChance(dispelChance, level, stack.slowLevel);
+                share += ArmourBurnLoss * stack.armourBurn * VirtualStackState.GetFade(stack.armourBurnTurns) * VirtualStackState.GetChance(dispelChance, level, stack.armourBurnLevel);
+                if (stack.frostbite > 0) share += FrostbiteLoss * VirtualStackState.GetChance(dispelChance, level, stack.frostbiteLevel);
+            }
+            return stack.Power * share + regeneration;
+        }
+
+        /// <summary>
+        /// Rough gain in power from casting a spell that deals no damage at one stack; 0 or less if it is pointless.
+        /// Teleportation has its own search.
+        /// </summary>
+        /// <param name="weight">Worth of an effect in the evaluation, from MinimaxSettings.weightTempo.</param>
+        public float GetEffectValue(VirtualStackState caster, VirtualSpell spell, VirtualStackState target, float weight)
+        {
+            if (target.IsHiddenFrom(caster.playerIndex) || !IsRightSide(caster, spell, target) || !CanAffect(spell, target)) return 0f;
+            int spellPower = GetSpellPower(caster);
+            switch (spell.kind)
+            {
+                case SpellEffectKind.Slow:
+                    if (target.slowTurns >= Mathf.Min(2, CombatRules.GetSpellDuration(spellPower))) return 0f;
+                    return target.Power * weight * CombatRules.GetSlowShare(spell.mastery) * VirtualStackState.GetFade(CombatRules.GetSpellDuration(spellPower));
+                case SpellEffectKind.Cleansing:
+                    return GetMagicValue(target, target.playerIndex != caster.playerIndex, weight, CombatRules.GetBlessingAmount(spell.id, spell.mastery, spellPower), caster.casterLevel);
+                case SpellEffectKind.Resurrection:
+                    float restored = (float)Mathf.Min(target.MissingHealth, CombatRules.GetResurrectedHealth(spell.mastery, spellPower)) / target.maxHealth * target.aiValuePerUnit;
+                    return restored - 0.1f * HealthWeight * (target.Power + restored);
+            }
+
+            // Renewing a blessing that still has turns left, or would last no longer, wastes the cast
+            int amount = CombatRules.GetBlessingAmount(spell.id, spell.mastery, spellPower);
+            int turns = CombatRules.GetBlessingTurns(spell.id, spell.mastery, spellPower);
+            if (target.GetTurnsLeft(spell.id) >= Mathf.Min(2, turns)) return 0f;
+            float fade = VirtualStackState.GetFade(turns);
+            switch (spell.kind)
+            {
+                case SpellEffectKind.Regeneration: return target.GetRegenerationValue(amount, turns);
+                case SpellEffectKind.Immunity:
+                    float gain = GetMagicValue(target, false, weight) - GetMagicValue(target, true, weight);
+                    return FacesCasters(target) ? gain + target.Power * ImmunityGain * fade : gain;
+                default:
+                    if (spell.id == SpellId.DeflectMissile && !FacesShooters(target)) return 0f;
+                    return target.Power * weight * target.GetGain(spell.id, amount) * fade;
+            }
+        }
+
+        /// <summary>
+        /// Finds the best places for a spell with an area that deals no damage. An army needs no place, only a reason.
+        /// Returns how many of `centres` were filled, best first.
+        /// </summary>
+        public int FindBestEffectAreas(VirtualStackState caster, VirtualSpell spell, float weight, Vector2Int[] centres, bool[] turned, float[] values, int limit)
+        {
+            bool isEverywhere = spell.shape == SpellShape.Army;
+            float total = 0f;
+            if (!isEverywhere) ClearBlasts();
+            for (int i = 0; i < stacks.Count; i++)
+            {
+                float value = GetEffectValue(caster, spell, stacks[i], weight);
+                if (value <= 0f) continue;
+                total += value;
+                if (!isEverywhere) AddToBlasts(i, spell.shape, value);
+            }
+            if (total <= 0f) return 0;
+            if (!isEverywhere) return PickBlasts(centres, turned, values, limit);
+
+            centres[0] = new Vector2Int(gridWidth / 2, gridHeight / 2);
+            turned[0] = false;
+            values[0] = total;
+            return 1;
+        }
+
+        // --- Teleportation ---
+
+        /// <summary>
+        /// Finds the few teleportations worth a look: melee stacks to enemies they cannot reach or shooters they can pin,
+        /// and pinned shooters to safety. Returns how many entries were filled, best first.
+        /// </summary>
+        public int FindBestTeleports(VirtualStackState caster, VirtualSpell spell, float shooterWeight, int[] targetIds, Vector2Int[] tiles, float[] values, int limit)
+        {
+            int count = 0;
+            RefreshOccupants();
+            foreach (var stack in stacks)
+            {
+                if (stack.IsOffBoard || stack.playerIndex != caster.playerIndex || !CanAffect(spell, stack)) continue;
+                if (stack.isRanged && stack.currentAmmo > 0)
+                {
+                    if (!IsShooterBlocked(stack) || !FindSafeTile(stack, out Vector2Int refuge)) continue;
+                    AddTeleport(stack.id, refuge, 2f * stack.Power * shooterWeight, targetIds, tiles, values, limit, ref count);
+                    continue;
+                }
+                foreach (var enemy in stacks)
+                {
+                    if (enemy.IsDead || enemy.playerIndex == stack.playerIndex || enemy.IsHiddenFrom(stack.playerIndex)) continue;
+                    if (GetDistanceMap(stack, enemy)[ToCell(stack.gridPosition)] <= stack.speed && !IsHeldByRoots(stack)) continue;
+                    if (!FindTileAt(stack, enemy, shooterWeight, out Vector2Int tile, out float value)) continue;
+                    AddTeleport(stack.id, tile, value + TeleportedStrikeShare * GetDamageValue(enemy, CalculateMeleeAttackDamage(stack, enemy, 0)),
+                        targetIds, tiles, values, limit, ref count);
+                }
+            }
+            return count;
+        }
+
+        private bool IsHeldByRoots(VirtualStackState stack) => stack.entanglers != 0UL && GetHolders(stack) != 0UL;
+
+        private static void AddTeleport(int targetId, Vector2Int tile, float value, int[] targetIds, Vector2Int[] tiles, float[] values, int limit, ref int count)
+        {
+            if (value <= 0f || (count == limit && value <= values[count - 1])) return;
+            int place = count < limit ? count++ : count - 1;
+            for (; place > 0 && values[place - 1] < value; place--)
+            {
+                targetIds[place] = targetIds[place - 1];
+                tiles[place] = tiles[place - 1];
+                values[place] = values[place - 1];
+            }
+            targetIds[place] = targetId;
+            tiles[place] = tile;
+            values[place] = value;
+        }
+
+        /// <summary>
+        /// Best tile to strike an enemy from: beside other shooters too, but away from other melee stacks and from fire.
+        /// </summary>
+        private bool FindTileAt(VirtualStackState stack, VirtualStackState enemy, float shooterWeight, out Vector2Int best, out float bestValue)
+        {
+            best = default;
+            bestValue = float.NegativeInfinity;
+            int self = stacks.IndexOf(stack) + 1;
+            int left = stack.isLarge ? 2 : 1;
+            int right = enemy.isLarge ? 2 : 1;
+            for (int y = enemy.gridPosition.y - left; y <= enemy.gridPosition.y + right; y++)
+            {
+                for (int x = enemy.gridPosition.x - left; x <= enemy.gridPosition.x + right; x++)
+                {
+                    if (!IsFree(x, y, stack.isLarge, self, self)) continue;
+                    Vector2Int tile = new Vector2Int(x, y);
+                    float value = -GetDamageValue(stack, GetHazardDamage(stack, tile));
+                    foreach (var other in stacks)
+                    {
+                        if (other.IsDead || other.playerIndex == stack.playerIndex || other.IsHiddenFrom(stack.playerIndex)) continue;
+                        if (!AreAdjacent(tile, stack.isLarge, other.gridPosition, other.isLarge)) continue;
+                        if (other.isRanged && other.currentAmmo > 0) value += other.Power * shooterWeight;
+                        else if (other != enemy) value -= 0.05f * stack.Power;
+                    }
+                    if (value <= bestValue) continue;
+                    bestValue = value;
+                    best = tile;
+                }
+            }
+            return bestValue > float.NegativeInfinity;
+        }
+
+        /// <summary>
+        /// Free tile as far as possible from every enemy, and never beside one.
+        /// </summary>
+        private bool FindSafeTile(VirtualStackState shooter, out Vector2Int best)
+        {
+            best = default;
+            int bestDistance = 1;
+            int self = stacks.IndexOf(shooter) + 1;
+            for (int cell = 0; cell < gridWidth * gridHeight; cell++)
+            {
+                Vector2Int tile = ToPosition(cell);
+                if (!IsFree(tile.x, tile.y, shooter.isLarge, self, self) || GetHazardDamage(shooter, tile) > 0) continue;
+                int distance = int.MaxValue;
+                foreach (var enemy in stacks)
+                {
+                    if (enemy.IsDead || enemy.playerIndex == shooter.playerIndex || enemy.IsHiddenFrom(shooter.playerIndex)) continue;
+                    distance = Mathf.Min(distance, CombatRules.GetFootprintDistance(tile, shooter.isLarge, enemy.gridPosition, enemy.isLarge));
+                }
+                if (distance <= bestDistance) continue;
+                bestDistance = distance;
+                best = tile;
+            }
+            return bestDistance > 1;
+        }
+
+        private int GetHazardDamage(VirtualStackState stack, Vector2Int tile)
+        {
+            int damage = fire != null && !fire.IsEmpty ? GetFlameDamage(stack, fire.GetFlame(tile, stack.isLarge)) : 0;
+            return clouds != null && clouds.Count > 0 ? damage + GetCloudDamage(stack, tile) : damage;
+        }
+    }
+}

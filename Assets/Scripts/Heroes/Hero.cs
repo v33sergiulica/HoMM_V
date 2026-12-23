@@ -40,6 +40,7 @@ namespace HommClone.Heroes
         public Sprite Icon => icon;
         public bool IsDead => false; // Heroes are sidelined and never die directly in combat
         public int SpellPower => spellPower + CreatureStack.GetStrongestChannel(playerIndex);
+        public int CasterLevel => _data != null ? Mathf.Max(1, _data.level) : 1;
 
         // Hero Properties
         public int Attack => attack;
@@ -81,6 +82,8 @@ namespace HommClone.Heroes
                     if (canonical != null && !SpellCatalog.ContainsSameSpell(spells, canonical))
                     {
                         spells.Add(canonical);
+                        Spell mass = SpellCatalog.GetMassVersion(canonical);
+                        if (mass != null && HasPerk(CombatRules.GetLightSpell(canonical.Id).massPerk)) spells.Add(mass);
                     }
                 }
             }
@@ -178,52 +181,11 @@ namespace HommClone.Heroes
         }
 
         /// <summary>
-        /// Launches a targeted spellcast, consumes mana, and applies effect using the hero's school mastery.
+        /// Casts a spell from the hero's own mana, with the hero's school mastery.
         /// </summary>
-        public System.Collections.IEnumerator CastSpellCoroutine(Spell spell, CreatureStack target, System.Action onComplete)
+        public System.Collections.IEnumerator CastSpellCoroutine(Spell spell, SpellAim aim, System.Action onComplete)
         {
-            if (spell == null || currentMana < spell.GetManaCost(this))
-            {
-                onComplete?.Invoke();
-                yield break;
-            }
-
-            if (spell.IsAreaOfEffect)
-            {
-                if (target == null)
-                {
-                    onComplete?.Invoke();
-                    yield break;
-                }
-                yield return CastSpellAtTileCoroutine(spell, target.GridPosition, false, onComplete);
-                yield break;
-            }
-
-            if (!spell.CanAffect(target))
-            {
-                onComplete?.Invoke();
-                yield break;
-            }
-
-            // Consume mana
-            ConsumeMana(spell.GetManaCost(this));
-            SpellMastery mastery = ResolveMasteryForSpell(spell);
-            Debug.Log($"[Hero Spell] {heroName} casts {spell.SpellName} ({mastery}). Mana remaining: {currentMana}/{MaxMana}");
-
-            if (TryGetComponent<Hero3DView>(out Hero3DView view)) view.PlayCastAnimation();
-
-            spell.ApplyEffect(this, target, mastery);
-
-            yield return new WaitForSeconds(1.5f);
-            onComplete?.Invoke();
-        }
-
-        /// <summary>
-        /// Launches an area-of-effect spell centered on any valid battle grid tile (occupied or empty).
-        /// </summary>
-        public System.Collections.IEnumerator CastSpellAtTileCoroutine(Spell spell, Vector2Int targetTile, bool isTurned, System.Action onComplete)
-        {
-            if (spell == null || currentMana < spell.GetManaCost(this))
+            if (spell == null || currentMana < spell.GetManaCost(this) || !spell.CanCastAt(aim))
             {
                 onComplete?.Invoke();
                 yield break;
@@ -231,11 +193,11 @@ namespace HommClone.Heroes
 
             ConsumeMana(spell.GetManaCost(this));
             SpellMastery mastery = ResolveMasteryForSpell(spell);
-            Debug.Log($"[Hero Spell] {heroName} casts {spell.SpellName} ({mastery}) at ({targetTile.x}, {targetTile.y}). Mana remaining: {currentMana}/{MaxMana}");
+            Debug.Log($"[Hero Spell] {heroName} casts {spell.SpellName} ({mastery}). Mana remaining: {currentMana}/{MaxMana}");
 
             if (TryGetComponent<Hero3DView>(out Hero3DView view)) view.PlayCastAnimation();
 
-            spell.ApplyEffectAtTile(this, targetTile, isTurned, mastery);
+            spell.Apply(this, aim, mastery);
 
             yield return new WaitForSeconds(1.5f);
             onComplete?.Invoke();
