@@ -392,6 +392,8 @@ namespace HommClone.UI
                 duelPresetDropdown.transform.SetParent(duelSetupPanel.transform, false);
                 PlaceCentered(duelPresetDropdown.GetComponent<RectTransform>(), new Vector2(120f, 148f), new Vector2(560f, 46f));
                 MedievalUITheme.StyleParchmentDropdown(duelPresetDropdown);
+                RectTransform list = duelPresetDropdown.template;
+                if (list != null) list.sizeDelta = new Vector2(list.sizeDelta.x, 360f);
             }
 
             // Inset darker parchment army details plaque
@@ -412,7 +414,9 @@ namespace HommClone.UI
                 duelDetailsText.transform.SetParent(duelSetupPanel.transform, false);
                 PlaceCentered(duelDetailsText.rectTransform, new Vector2(0f, -14f), new Vector2(772f, 212f));
                 duelDetailsText.color = new Color(0.137f, 0.102f, 0.071f, 1f);
-                duelDetailsText.fontSize = 19f;
+                duelDetailsText.enableAutoSizing = true;
+                duelDetailsText.fontSizeMin = 13f;
+                duelDetailsText.fontSizeMax = 19f;
                 duelDetailsText.alignment = TextAlignmentOptions.TopLeft;
                 duelDetailsText.raycastTarget = false;
             }
@@ -2320,7 +2324,7 @@ namespace HommClone.UI
         #region Quick Duel Mode
         private static bool IsDuelPresetImplemented(int presetIndex)
         {
-            return presetIndex == 0 || presetIndex == 2;
+            return presetIndex >= 0 && presetIndex < QuickDuelCatalog.Duels.Length && !QuickDuelCatalog.Duels[presetIndex].isLocked;
         }
 
         private void InitializeDuelPresets()
@@ -2329,12 +2333,14 @@ namespace HommClone.UI
             if (duelPresetDropdown != null)
             {
                 duelPresetDropdown.ClearOptions();
-                duelPresetDropdown.AddOptions(new List<TMP_Dropdown.OptionData>
+                var options = new List<TMP_Dropdown.OptionData>();
+                foreach (QuickDuel duel in QuickDuelCatalog.Duels)
                 {
-                    new TMP_Dropdown.OptionData("Haven Crusaders vs Necropolis Undead (Mid Tier)", MedievalUITheme.GetFactionIcon(Faction.Haven), Color.white),
-                    new TMP_Dropdown.OptionData("Academy Spellweavers vs Inferno Legion [LOCKED]", MedievalUITheme.IconLock, Color.white),
-                    new TMP_Dropdown.OptionData("Epic Showdown (Archangels & Champions vs Bone Dragons)", MedievalUITheme.GetFactionIcon(Faction.Necropolis), Color.white)
-                });
+                    options.Add(duel.isLocked
+                        ? new TMP_Dropdown.OptionData($"{duel.name} [LOCKED]", MedievalUITheme.IconLock, Color.white)
+                        : new TMP_Dropdown.OptionData(duel.name, MedievalUITheme.GetFactionIcon(duel.player.faction), Color.white));
+                }
+                duelPresetDropdown.AddOptions(options);
                 duelPresetDropdown.SetValueWithoutNotify(0);
                 duelPresetDropdown.RefreshShownValue();
                 duelPresetDropdown.onValueChanged.RemoveAllListeners();
@@ -2368,17 +2374,9 @@ namespace HommClone.UI
             int idx = duelPresetDropdown != null ? duelPresetDropdown.value : 0;
             if (!IsDuelPresetImplemented(idx)) idx = _lastValidDuelPresetIndex;
 
-            string body;
-            if (idx == 0)
-            {
-                body = "<color=#6B1D18><b>Player 1 (Haven Crusaders):</b></color>\n<color=#231A12>- 25x Peasant, 15x Archer, 8x Footman, 4x Griffin</color>\n\n" +
-                       "<color=#1E5228><b>Player 2 (Necropolis Undead):</b></color>\n<color=#231A12>- 30x Skeleton, 18x Zombie, 6x Vampire, 3x Lich</color>";
-            }
-            else
-            {
-                body = "<color=#6B1D18><b>Player 1 (Haven Heavy Vanguard):</b></color>\n<color=#231A12>- 3x Archangel, 6x Cavalier, 15x Priest</color>\n\n" +
-                       "<color=#1E5228><b>Player 2 (Necropolis Dread Host):</b></color>\n<color=#231A12>- 4x Bone Dragon, 8x Wraith, 12x Archlich</color>";
-            }
+            QuickDuel duel = QuickDuelCatalog.Duels[idx];
+            string body = $"{DescribeDuelSide("Player 1", "#6B1D18", duel.player)}\n\n{DescribeDuelSide("Player 2", "#1E5228", duel.enemy)}";
+            if (duel.hint != "") body += $"\n\n<color=#4A3319><i>{duel.hint}</i></color>";
 
             if (!string.IsNullOrEmpty(_duelLockNotice))
             {
@@ -2388,6 +2386,12 @@ namespace HommClone.UI
             {
                 duelDetailsText.text = body;
             }
+        }
+
+        private static string DescribeDuelSide(string player, string color, QuickDuelSide side)
+        {
+            string text = $"<color={color}><b>{player} ({side.title}):</b></color>\n<color=#231A12>- {side.DescribeArmy()}</color>";
+            return side.spells.Length == 0 ? text : $"{text}\n<color=#231A12>- Spells: {side.DescribeSpells()}</color>";
         }
 
         public void StartQuickDuel()
@@ -2423,47 +2427,12 @@ namespace HommClone.UI
             gdm.battleWon = false;
             gdm.activePlayerIndex = 1;
 
-            gdm.player1Hero = new HeroData { heroName = "Commander Christian", faction = idx == 1 ? Faction.Academy : Faction.Haven, attack = 4, defense = 4, spellPower = 3, knowledge = 3, level = 5 };
-            gdm.player2Hero = new HeroData { heroName = "Arch-Lich Sandro", faction = idx == 1 ? Faction.Inferno : Faction.Necropolis, attack = 3, defense = 3, spellPower = 5, knowledge = 5, level = 5 };
-
-            gdm.player1Hero.army.Clear();
-            gdm.player2Hero.army.Clear();
+            QuickDuel duel = QuickDuelCatalog.Duels[idx];
+            gdm.player1Hero = duel.player.CreateHero();
+            gdm.player2Hero = duel.enemy.CreateHero();
+            gdm.player1Hero.army = duel.player.CreateArmy(allCreatures);
             gdm.pendingBattleEnemyArmy.Clear();
-
-            if (idx == 0)
-            {
-                AddArmyUnit(gdm.player1Hero.army, allCreatures, "Peasant", 25, Faction.Haven, 1);
-                AddArmyUnit(gdm.player1Hero.army, allCreatures, "Archer", 15, Faction.Haven, 2);
-                AddArmyUnit(gdm.player1Hero.army, allCreatures, "Footman", 8, Faction.Haven, 3);
-                AddArmyUnit(gdm.player1Hero.army, allCreatures, "Griffin", 4, Faction.Haven, 4);
-
-                AddArmyUnit(gdm.pendingBattleEnemyArmy, allCreatures, "Skeleton", 30, Faction.Necropolis, 1);
-                AddArmyUnit(gdm.pendingBattleEnemyArmy, allCreatures, "Zombie", 18, Faction.Necropolis, 2);
-                AddArmyUnit(gdm.pendingBattleEnemyArmy, allCreatures, "Vampire", 6, Faction.Necropolis, 4);
-                AddArmyUnit(gdm.pendingBattleEnemyArmy, allCreatures, "Lich", 3, Faction.Necropolis, 5);
-            }
-            else if (idx == 1)
-            {
-                AddArmyUnit(gdm.player1Hero.army, allCreatures, "Gremlin", 20, Faction.Academy, 1);
-                AddArmyUnit(gdm.player1Hero.army, allCreatures, "Gargoyle", 12, Faction.Academy, 2);
-                AddArmyUnit(gdm.player1Hero.army, allCreatures, "Golem", 6, Faction.Academy, 3);
-                AddArmyUnit(gdm.player1Hero.army, allCreatures, "Mage", 4, Faction.Academy, 4);
-
-                AddArmyUnit(gdm.pendingBattleEnemyArmy, allCreatures, "Imp", 25, Faction.Inferno, 1);
-                AddArmyUnit(gdm.pendingBattleEnemyArmy, allCreatures, "Demon", 14, Faction.Inferno, 2);
-                AddArmyUnit(gdm.pendingBattleEnemyArmy, allCreatures, "Hellhound", 8, Faction.Inferno, 3);
-                AddArmyUnit(gdm.pendingBattleEnemyArmy, allCreatures, "Succubus", 3, Faction.Inferno, 4);
-            }
-            else
-            {
-                AddArmyUnit(gdm.player1Hero.army, allCreatures, "Archangel", 3, Faction.Haven, 7);
-                AddArmyUnit(gdm.player1Hero.army, allCreatures, "Cavalier", 6, Faction.Haven, 6);
-                AddArmyUnit(gdm.player1Hero.army, allCreatures, "Priest", 15, Faction.Haven, 5);
-
-                AddArmyUnit(gdm.pendingBattleEnemyArmy, allCreatures, "Bone Dragon", 4, Faction.Necropolis, 7);
-                AddArmyUnit(gdm.pendingBattleEnemyArmy, allCreatures, "Wraith", 8, Faction.Necropolis, 6);
-                AddArmyUnit(gdm.pendingBattleEnemyArmy, allCreatures, "Archlich", 12, Faction.Necropolis, 5);
-            }
+            gdm.pendingBattleEnemyArmy.AddRange(duel.enemy.CreateArmy(allCreatures));
 
             EnsureFallbackArmy(gdm.player1Hero.army, allCreatures, gdm.player1Hero.faction, 20);
             EnsureFallbackArmy(gdm.pendingBattleEnemyArmy, allCreatures, gdm.player2Hero.faction, 20);
@@ -2478,19 +2447,6 @@ namespace HommClone.UI
 
             Debug.Log($"[MainMenuUI] Starting Quick Duel (Preset {idx}: P1 {gdm.player1Hero.army.Count} stacks vs P2 {gdm.pendingBattleEnemyArmy.Count} stacks) -> Loading BattleScene (SampleScene)!");
             SceneManager.LoadScene("SampleScene");
-        }
-
-        private void AddArmyUnit(List<ArmySlot> armyList, List<CreatureData> allCreatures, string creatureName, int count, Faction fallbackFaction, int fallbackTier)
-        {
-            if (armyList == null || allCreatures == null || allCreatures.Count == 0) return;
-
-            var cData = allCreatures.Find(c => c != null && c.CreatureName.IndexOf(creatureName, StringComparison.OrdinalIgnoreCase) >= 0)
-                     ?? allCreatures.Find(c => c != null && c.FactionType == fallbackFaction && c.Tier == fallbackTier);
-
-            if (cData != null && !armyList.Exists(s => s != null && s.creatureData == cData))
-            {
-                armyList.Add(new ArmySlot(cData, count));
-            }
         }
 
         private void EnsureFallbackArmy(List<ArmySlot> armyList, List<CreatureData> allCreatures, Faction preferredFaction, int defaultCount)
