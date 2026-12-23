@@ -52,7 +52,7 @@ namespace HommClone.UI
         private void RefreshCommands(ITimelineParticipant active, bool isPlayersTurn, bool canCast)
         {
             var creature = active as CreatureStack;
-            if (creature != null && creature.IsDiving) isPlayersTurn = false; // Its strike was decided a turn ago
+            if (creature != null && creature.ActsOnItsOwn) isPlayersTurn = false;
             _isPlayersTurn = isPlayersTurn;
             _canCast = canCast;
             _canUseAbility = isPlayersTurn && creature != null && creature.CanUseAbility();

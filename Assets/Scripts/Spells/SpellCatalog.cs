@@ -103,15 +103,15 @@ namespace HommClone.Spells
             foreach (SpellId id in Enum.GetValues(typeof(SpellId)))
             {
                 if (id == SpellId.None) continue;
-                LightSpellData light = CombatRules.GetLightSpell(id);
-                if (!_byKey.ContainsKey(NormalizeKey(light != null ? light.name : CombatRules.GetDamageSpell(id).name)))
+                EffectSpellData effect = CombatRules.GetEffectSpell(id);
+                if (!_byKey.ContainsKey(NormalizeKey(effect != null ? effect.name : CombatRules.GetDamageSpell(id).name)))
                 {
-                    RegisterSpellArray(new Spell[] { light != null ? LightSpell.Create(id) : DamageSpell.Create(id) }, preferReplace: false);
+                    RegisterSpellArray(new Spell[] { effect != null ? EffectSpell.Create(id) : DamageSpell.Create(id) }, preferReplace: false);
                 }
-                if (light == null || light.massPerk == "") continue;
+                if (effect == null || effect.massPerk == "") continue;
 
                 // Mass versions can be looked up by name, but nobody teaches them
-                if (!_massVersions.TryGetValue(id, out Spell mass) || mass == null) _massVersions[id] = mass = LightSpell.Create(id, isMass: true);
+                if (!_massVersions.TryGetValue(id, out Spell mass) || mass == null) _massVersions[id] = mass = EffectSpell.Create(id, isMass: true);
                 _byKey[NormalizeKey(mass)] = mass;
             }
 
@@ -286,11 +286,6 @@ namespace HommClone.Spells
         public static int GetDefaultSpellLevel(Spell spell)
         {
             if (spell == null) return 1;
-
-            if (spell is HasteSpell || spell is SlowSpell) return 1;
-
-            string key = NormalizeKey(spell);
-            if (key == "haste" || key == "slow") return 1;
 
             int mana = spell.ManaCost;
             if (mana <= 5) return 1;

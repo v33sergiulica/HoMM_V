@@ -203,6 +203,112 @@ namespace HommClone.UI
                         return Mathf.Min(loop, bars);
                     }, bright, 0.05f);
                     break;
+
+                case SpellId.CurseOfTheNetherworld: // A skull in a ring of fire
+                    for (int i = 0; i < 8; i++)
+                    {
+                        float angle = i * 45f;
+                        painter.Fill(p => ShapePainter.Polygon((ShapePainter.Turn(p, angle) - new Vector2(0f, 0.44f)) / 0.38f, Flame) * 0.38f, light, 0.05f);
+                    }
+                    DrawSkull(painter, 0f, 0f, 0.62f, bright);
+                    break;
+
+                case SpellId.Weakness: // A sword too heavy to lift
+                    DrawSword(painter, 180f, 0.95f, bright);
+                    DrawChevron(painter, -0.48f, 0.10f, light);
+                    DrawChevron(painter, 0.48f, 0.10f, light);
+                    break;
+
+                case SpellId.Suffering: // A broken sword
+                    painter.Fill(p => Mathf.Max(ShapePainter.Polygon(p - new Vector2(0.10f, -0.04f), Blade), p.y - 0.10f + 0.5f * p.x), bright, 0.06f);
+                    painter.Fill(p => ShapePainter.Box(p, 0.10f, -0.50f, 0.045f, 0.18f, 0.02f), new Color(0.45f, 0.26f, 0.12f), 0.04f);
+                    painter.Fill(p => ShapePainter.Box(p, 0.10f, -0.30f, 0.24f, 0.045f, 0.03f), new Color(0.88f, 0.66f, 0.24f), 0.04f);
+                    painter.Fill(p =>
+                    {
+                        Vector2 tip = ShapePainter.Turn(p - new Vector2(-0.16f, 0.34f), -38f) + new Vector2(0f, 0.44f);
+                        return Mathf.Max(ShapePainter.Polygon(tip, Blade), 0.12f - tip.y);
+                    }, bright, 0.06f);
+                    break;
+
+                case SpellId.Sorrow: // Tears
+                    painter.Fill(p => ShapePainter.Polygon((p - new Vector2(-0.22f, 0.10f)) / 0.72f, Drop) * 0.72f - 0.02f, light, 0.12f);
+                    painter.Fill(p => ShapePainter.Polygon((p - new Vector2(0.28f, -0.20f)) / 0.52f, Drop) * 0.52f - 0.02f, bright, 0.10f);
+                    break;
+
+                case SpellId.Vulnerability: // A cracked shield
+                    DrawShield(painter, 0f, 0f, 1f, light, bright);
+                    painter.Fill(p => ShapePainter.Polygon(p * new Vector2(1.7f, 1.15f), Bolt) * 0.7f, new Color(0.06f, 0.02f, 0.10f));
+                    break;
+
+                case SpellId.Decay: // Rotting drops
+                    var rot = new Color(0.56f, 0.72f, 0.26f);
+                    DrawSkull(painter, 0f, 0.20f, 0.60f, rot);
+                    for (int i = 0; i < 3; i++)
+                    {
+                        float x = (i - 1) * 0.30f;
+                        float y = i == 1 ? -0.56f : -0.44f;
+                        painter.Fill(p => ShapePainter.Polygon((p - new Vector2(x, y)) / 0.26f, Drop) * 0.26f, rot, 0.05f);
+                    }
+                    break;
+
+                case SpellId.Confusion: // A spiral
+                    painter.Fill(p =>
+                    {
+                        const float step = 0.22f;
+                        float turn = Mathf.Atan2(p.y, p.x) / (2f * Mathf.PI) * step;
+                        float ring = Mathf.Repeat(p.magnitude - turn + step * 0.5f, step) - step * 0.5f;
+                        return Mathf.Max(Mathf.Abs(ring) - 0.045f, p.magnitude - 0.66f);
+                    }, bright, 0.04f);
+                    break;
+
+                case SpellId.Frenzy: // Claw marks
+                    for (int i = 0; i < 3; i++)
+                    {
+                        float x = (i - 1) * 0.32f;
+                        painter.Fill(p =>
+                        {
+                            Vector2 mark = ShapePainter.Turn(p, -24f) - new Vector2(x, 0f);
+                            return Mathf.Abs(mark.x + 0.10f * mark.y * mark.y) - 0.10f * (1f - Mathf.Abs(mark.y) / 0.66f);
+                        }, new Color(0.92f, 0.16f, 0.14f), 0.06f);
+                    }
+                    break;
+
+                case SpellId.Blindness: // An eye crossed out
+                    painter.Fill(Eye, bright, 0.05f);
+                    painter.Fill(p => ShapePainter.Circle(p, 0f, 0f, 0.21f), light * 0.6f + Color.black, 0.06f);
+                    painter.Fill(p => ShapePainter.Circle(p, 0f, 0f, 0.09f), Color.black);
+                    painter.Fill(p => ShapePainter.Box(ShapePainter.Turn(p, 40f), 0f, 0f, 0.10f, 0.76f, 0.03f), new Color(0.06f, 0.02f, 0.10f));
+                    painter.Fill(p => ShapePainter.Box(ShapePainter.Turn(p, 40f), 0f, 0f, 0.055f, 0.72f, 0.03f), new Color(0.88f, 0.20f, 0.20f), 0.04f);
+                    break;
+
+                case SpellId.PuppetMaster: // A puppet on its strings
+                    for (int i = 0; i < 3; i++)
+                    {
+                        float x = (i - 1) * 0.36f;
+                        float end = i == 1 ? 0.14f : -0.14f;
+                        painter.Fill(p => ShapePainter.Box(p, x, (0.58f + end) * 0.5f, 0.012f, (0.58f - end) * 0.5f), light);
+                    }
+                    painter.Fill(p => ShapePainter.Box(p, 0f, 0.58f, 0.48f, 0.055f, 0.03f), new Color(0.62f, 0.40f, 0.20f), 0.04f);
+                    painter.Fill(p => ShapePainter.Circle(p, 0f, 0.06f, 0.13f), bright, 0.06f);
+                    painter.Fill(p =>
+                    {
+                        float arms = ShapePainter.Box(p, 0f, -0.16f, 0.38f, 0.045f, 0.03f);
+                        float body = ShapePainter.Box(p, 0f, -0.27f, 0.10f, 0.17f, 0.04f);
+                        float legs = ShapePainter.Box(new Vector2(Mathf.Abs(p.x), p.y), 0.10f, -0.55f, 0.045f, 0.16f, 0.03f);
+                        return Mathf.Min(Mathf.Min(arms, body), legs);
+                    }, bright, 0.05f);
+                    break;
+
+                case SpellId.Vampirism: // Fangs
+                    painter.Fill(p => ShapePainter.Box(p, 0f, 0.34f, 0.56f, 0.13f, 0.08f), new Color(0.62f, 0.10f, 0.16f), 0.08f);
+                    for (int i = -1; i <= 1; i += 2)
+                    {
+                        float x = i * 0.32f;
+                        painter.Fill(p => ShapePainter.Polygon(new Vector2(p.x - x, (0.28f - p.y) / 0.62f), Spike) * 0.7f, bright, 0.07f);
+                        painter.Fill(p => ShapePainter.Polygon((p - new Vector2(x, -0.54f)) / 0.22f, Drop) * 0.22f, new Color(0.85f, 0.08f, 0.12f), 0.05f);
+                    }
+                    painter.Fill(p => ShapePainter.Box(new Vector2(Mathf.Abs(p.x), p.y), 0.09f, 0.17f, 0.075f, 0.10f, 0.03f), bright, 0.05f);
+                    break;
             }
             return painter;
         }
@@ -219,6 +325,37 @@ namespace HommClone.UI
             painter.Fill(p => ShapePainter.Polygon((p - new Vector2(x, y)) / size, Shield) * size, bright, 0.06f);
             painter.Fill(p => ShapePainter.Polygon((p - new Vector2(x, y)) / size, Shield) * size + 0.08f, light * 0.55f + Color.black, 0.10f);
         }
+
+        private static void DrawSkull(ShapePainter painter, float x, float y, float size, Color color)
+        {
+            Vector2 centre = new Vector2(x, y);
+            painter.Fill(p =>
+            {
+                Vector2 q = (p - centre) / size;
+                return Mathf.Min(ShapePainter.Circle(q, 0f, 0.14f, 0.50f), ShapePainter.Box(q, 0f, -0.38f, 0.26f, 0.20f, 0.06f)) * size;
+            }, color, 0.08f);
+            painter.Fill(p =>
+            {
+                Vector2 q = (p - centre) / size;
+                q.x = Mathf.Abs(q.x);
+                float teeth = Mathf.Min(ShapePainter.Box(q, 0f, -0.50f, 0.02f, 0.10f), ShapePainter.Box(q, 0.13f, -0.50f, 0.02f, 0.10f));
+                return Mathf.Min(Mathf.Min(ShapePainter.Circle(q, 0.20f, 0.06f, 0.14f), ShapePainter.Box(q, 0f, -0.16f, 0.04f, 0.06f)), teeth) * size;
+            }, new Color(0.06f, 0.02f, 0.10f));
+        }
+
+        private static void DrawChevron(ShapePainter painter, float x, float y, Color color)
+        {
+            painter.Fill(p =>
+            {
+                float dx = Mathf.Abs(p.x - x);
+                return Mathf.Max(Mathf.Abs(p.y - y - dx) * 0.7f - 0.05f, dx - 0.17f);
+            }, color, 0.03f);
+        }
+
+        /// <summary>
+        /// Outline of an open eye: where two large circles overlap.
+        /// </summary>
+        private static float Eye(Vector2 p) => Mathf.Max(ShapePainter.Circle(p, 0f, -0.42f, 0.78f), ShapePainter.Circle(p, 0f, 0.42f, 0.78f));
 
         private static void DrawCross(ShapePainter painter, float x, float y, float size, Color color)
         {
@@ -242,12 +379,13 @@ namespace HommClone.UI
         }
 
         /// <summary>
-        /// Element whose colour the emblem has: gold for all of Light Magic.
+        /// Element whose colour the emblem has: gold for all of Light Magic, violet for all of Dark Magic.
         /// </summary>
         private static SpellElement GetElement(SpellId id)
         {
             DamageSpellData spell = CombatRules.GetDamageSpell(id);
-            return spell == null || spell.school == MagicSchool.Light ? SpellElement.Holy : spell.element;
+            if (spell != null) return spell.school == MagicSchool.Light ? SpellElement.Holy : spell.element;
+            return CombatRules.IsLightSpell(id) ? SpellElement.Holy : SpellElement.Unholy;
         }
 
         private static Color WithAlpha(this Color color, float alpha) => new Color(color.r, color.g, color.b, alpha);

@@ -43,7 +43,10 @@ namespace HommClone.AI
             return caster.isHero ? caster.heroSpellPower + GetStrongestChannel(caster.playerIndex) : caster.SpellPower;
         }
 
-        private float GetShotShare(VirtualStackState shooter, Vector2Int tile) => clouds == null ? 1f : clouds.GetShotShare(tile, shooter.isLarge);
+        private float GetShotShare(VirtualStackState shooter, Vector2Int tile)
+        {
+            return CombatRules.GetClearShare(shooter.confusion.amount) * (clouds == null ? 1f : clouds.GetShotShare(tile, shooter.isLarge));
+        }
 
         /// <summary>
         /// Expected damage a stack takes for ending its turn on this tile under a thundercloud.
@@ -101,7 +104,7 @@ namespace HommClone.AI
                 ability = user.ability,
                 usesLeft = user.abilityUses,
                 count = user.count,
-                canShoot = user.isRanged && user.currentAmmo > 0 && !IsShooterBlocked(user),
+                canShoot = user.CanShoot && !IsShooterBlocked(user),
                 isHeld = user.entanglers != 0UL && GetHolders(user) != 0UL,
                 touchesEnemy = user.ability == ActivatedAbility.Invisibility && IsShooterBlocked(user),
                 isInEffect = user.dashTurns > 0 || user.invisibleTurns > 0,
@@ -241,7 +244,7 @@ namespace HommClone.AI
                     {
                         if (enemy == target || enemy.IsDead || enemy.playerIndex == user.playerIndex) continue;
                         if (!AreAdjacent(tile, user.isLarge, enemy.gridPosition, enemy.isLarge)) continue;
-                        value += enemy.isRanged && enemy.currentAmmo > 0 ? enemy.Power * shooterWeight : -0.05f * user.Power;
+                        value += enemy.CanShoot ? enemy.Power * shooterWeight : -0.05f * user.Power;
                     }
                     if (value <= bestValue) continue;
                     bestValue = value;
@@ -447,7 +450,7 @@ namespace HommClone.AI
                 VirtualStackState stack = stacks[i];
                 if (stack.IsDead || stack.IsHiddenFrom(user.playerIndex)) continue;
                 float value = GetDamageValue(stack, CalculateStrikeDamage(user, stack), killBonus);
-                if (isCloud && stack.isRanged && stack.currentAmmo > 0) value += stack.Power * shooterWeight * Mathf.Min(0.9f, user.count * 0.01f);
+                if (isCloud && stack.CanShoot) value += stack.Power * shooterWeight * Mathf.Min(0.9f, user.count * 0.01f);
                 AddToBlasts(i, Spells.SpellShape.Square3, stack.playerIndex == user.playerIndex ? -value : value);
             }
             if (isCloud && clouds.Count > 0)
@@ -531,13 +534,13 @@ namespace HommClone.AI
                 case ActivatedAbility.HarmTouch:
                     Walk(user, destination, tilesWalked);
                     if (user.IsDead) break;
-                    target.Dispel(true);
+                    Dispel(target, true);
                     Damage(target, CalculateStrikeDamage(user, target), user);
                     break;
                 case ActivatedAbility.LayHands:
                     Walk(user, destination, tilesWalked);
                     if (user.IsDead) break;
-                    target.Dispel(false);
+                    Dispel(target, false);
                     target.Heal(target.maxHealth - target.currentHealth);
                     break;
                 case ActivatedAbility.Repair:
@@ -675,7 +678,7 @@ namespace HommClone.AI
         /// </summary>
         private float AdjustPower(VirtualStackState stack, float power, float tempoWeight, float shooterWeight)
         {
-            if (stack.IsBlessed || stack.resurrections > 0) power = AdjustPowerForMagic(stack, power, tempoWeight);
+            if (stack.IsEnchanted || stack.resurrections > 0) power = AdjustPowerForMagic(stack, power, tempoWeight);
             if (stack.isForestRaging) power *= 1f + tempoWeight * CombatRules.ForestRageInitiative / Mathf.Max(1f, stack.initiativeBeforeEffects - CombatRules.ForestRageInitiative);
             if (stack.fortuneTurns > 0) power *= 1f + tempoWeight * 0.1f * stack.fortuneLuck * Mathf.Min(1f, stack.fortuneTurns / 3f);
             if (stack.invisibleTurns > 0) power *= 1f + 0.02f * stack.invisibleTurns;
@@ -685,7 +688,7 @@ namespace HommClone.AI
                 // Whoever stands in a storm gets struck again, unless it gives up a turn's position to leave
                 int damage = GetCloudDamage(stack, stack.gridPosition);
                 if (damage > 0) power -= 0.5f * GetDamageValue(stack, damage, 0f);
-                if (stack.isRanged && stack.currentAmmo > 0) power *= 1f - shooterWeight * (1f - GetShotShare(stack, stack.gridPosition));
+                if (stack.CanShoot) power *= 1f - shooterWeight * (1f - clouds.GetShotShare(stack.gridPosition, stack.isLarge));
             }
             return power;
         }

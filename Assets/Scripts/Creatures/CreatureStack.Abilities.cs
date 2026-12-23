@@ -481,7 +481,7 @@ namespace HommClone.Creatures
         private float GetShotShare()
         {
             ThunderClouds clouds = GetTurnManager()?.Clouds;
-            return clouds == null ? 1f : clouds.GetShotShare(gridPosition, IsLarge);
+            return CombatRules.GetClearShare(Confusion) * (clouds == null ? 1f : clouds.GetShotShare(gridPosition, IsLarge));
         }
 
         /// <summary>
@@ -586,7 +586,7 @@ namespace HommClone.Creatures
             if (isDive) TakeOffFrom(realPosition); // By then it is in the air, away from every aura and out of its own way
 
             AbilityStrike weakest = GetStrike(tile, GetMinimumRoll());
-            AbilityStrike strongest = GetStrike(tile, MaxDamage * count);
+            AbilityStrike strongest = GetStrike(tile, GetMaximumRoll());
             List<CreatureStack> victims = target != null ? new List<CreatureStack> { target } : FindStrikeVictims(weakest);
             foreach (CreatureStack victim in victims)
             {
@@ -926,7 +926,7 @@ namespace HommClone.Creatures
 
         private void StartDash()
         {
-            float bonus = Initiative;
+            float bonus = InitiativeBeforeControl;
             AddInitiativeModifier(bonus);
             AddStatusEffect(new ActiveStatusEffect
             {
@@ -1080,7 +1080,7 @@ namespace HommClone.Creatures
         /// <summary>
         /// Ends a dive on the stack's next turn: it strikes from above, unanswered, and lands.
         /// </summary>
-        public IEnumerator ResolveDiveCoroutine(System.Action onComplete)
+        private IEnumerator ResolveDiveCoroutine(System.Action onComplete)
         {
             BeginAnimation();
             bool animEnded = false;

@@ -389,8 +389,8 @@ namespace HommClone.Turns
 
             // Check game over conditions: only check actual troops (ActiveStacks)
             List<CreatureStack> troops = ActiveStacks;
-            bool p1Alive = troops.Any(s => s != null && !s.IsDead && s.PlayerIndex == 1);
-            bool p2Alive = troops.Any(s => s != null && !s.IsDead && s.PlayerIndex == 2);
+            bool p1Alive = troops.Any(s => s != null && !s.IsDead && s.HomePlayer == 1);
+            bool p2Alive = troops.Any(s => s != null && !s.IsDead && s.HomePlayer == 2);
 
             if (!p1Alive || !p2Alive)
             {
@@ -440,6 +440,7 @@ namespace HommClone.Turns
                     }
                 }
 
+                foreach (CreatureStack troop in troops) troop.PassTime(minTicks);
                 AdvanceGroundFire(minTicks);
                 AdvanceClouds(minTicks);
 
@@ -449,10 +450,10 @@ namespace HommClone.Turns
                 var gdm = HommClone.World.GameDataManager.Instance;
                 bool isPvP = gdm != null && gdm.isPvPBattle;
 
-                bool isAsleep = nextParticipant is CreatureStack sleepingStack && sleepingStack.IsAsleep;
+                bool missesTurn = nextParticipant is CreatureStack idleStack && idleStack.MissesTurn;
 
                 // --- BAD MORALE CHECK (PvE only to avoid multiplayer desync) ---
-                if (!isPvP && !isAsleep && nextParticipant is CreatureStack activeStack && !activeStack.IsDiving && activeStack.Morale < 0)
+                if (!isPvP && !missesTurn && nextParticipant is CreatureStack activeStack && !activeStack.IsDiving && activeStack.Morale < 0)
                 {
                     float badMoraleChance = Mathf.Clamp(-activeStack.Morale * 0.1f, 0f, 1f);
                     if (BattleRng.Shared.NextFloat() < badMoraleChance)
@@ -482,15 +483,15 @@ namespace HommClone.Turns
                     nextStack.Regenerate();
                     nextStack.SufferPoison();
                     nextStack.SufferSearingAuras();
-                    if (isAsleep && !nextStack.IsDead)
+                    if (missesTurn && !nextStack.IsDead)
                     {
                         UI.BattleUIManager.LogCombatEvent(
-                            $"{UI.BattleUIManager.FormatParticipantTag(nextStack.Name, nextStack.PlayerIndex)} sleeps through its turn.");
+                            $"{UI.BattleUIManager.FormatParticipantTag(nextStack.Name, nextStack.PlayerIndex)} {(nextStack.IsAsleep ? "sleeps through its turn" : "is blind and misses its turn")}.");
                         nextStack.OnTurnStart();
                         nextStack.HasHadGoodMoraleExtraTurn = false;
                         nextStack.ATB = 0f;
                     }
-                    if (isAsleep || nextStack.IsDead)
+                    if (missesTurn || nextStack.IsDead)
                     {
                         AdvanceTimeToNextTurn();
                         return;
@@ -670,14 +671,16 @@ namespace HommClone.Turns
         }
 
         /// <summary>
-        /// A stack that ends its turn on burning ground or under a thundercloud takes damage. Waiting does not end a turn,
-        /// but a Firewall burns whoever stays in it, whatever it does.
+        /// What an action costs the stack that took it: a turn of its Frenzy, and damage on burning ground, under a
+        /// thundercloud and from Decay. Waiting does not end a turn, but Firewalls and Decay hurt whatever a stack does.
         /// </summary>
-        private void BurnActiveStack(bool isWaiting = false)
+        private void SettleAction(bool isWaiting = false)
         {
             if (!(_activeParticipant is CreatureStack stack)) return;
+            stack.CalmDown();
             if (_fireGround != null && !stack.IsDiving) stack.SufferFlame(_fireGround.GetFlame(stack.GridPosition, stack.IsLarge, isWaiting));
             if (_clouds != null && !isWaiting) stack.SufferThundercloud(_clouds);
+            stack.SufferDecay();
         }
 
         /// <summary>
@@ -695,7 +698,7 @@ namespace HommClone.Turns
         public void ExecuteAction()
         {
             if (_activeParticipant == null) return;
-            BurnActiveStack();
+            SettleAction();
 
             var gdm = HommClone.World.GameDataManager.Instance;
             bool isPvP = gdm != null && gdm.isPvPBattle;
@@ -794,7 +797,7 @@ namespace HommClone.Turns
 
             // A Defend from an earlier turn would otherwise keep showing instead of the waiting badge
             if (_activeParticipant is CreatureStack stack) stack.LastAction = CreatureStack.StackLastActionType.None;
-            BurnActiveStack(isWaiting: true);
+            SettleAction(isWaiting: true);
 
             _activeParticipant.ATB = 50f;
             AdvanceTimeToNextTurn();
@@ -819,7 +822,7 @@ namespace HommClone.Turns
 
                 stack.LastAction = CreatureStack.StackLastActionType.Defend;
                 stack.ApplyDefendBonus(defendBonusAmount);
-                BurnActiveStack();
+                SettleAction();
 
                 if (!isPvP && !stack.IsDead && stack.Morale > 0 && !stack.HasHadGoodMoraleExtraTurn)
                 {

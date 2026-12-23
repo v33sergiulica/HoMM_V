@@ -179,7 +179,7 @@ namespace HommClone.AI
             int damage = stack.IsDead ? 0 : GetFlameDamage(stack, flame);
             if (damage == 0) return;
             GetNeighbourTraits(stack, out CreatureTrait allies, out _);
-            Damage(stack, damage);
+            Damage(stack, damage, isHit: false);
             if (flame.meltTurns > 0)
             {
                 stack.SufferSpellRider(SpellRider.Burn, CombatRules.CanResistMagic(stack.traits, allies) ? 1f - CombatRules.SpellResistChance : 1f, flame.meltTurns, flame.casterLevel);

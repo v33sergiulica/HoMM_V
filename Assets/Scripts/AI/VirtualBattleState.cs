@@ -19,7 +19,6 @@ namespace HommClone.AI
         public SpellRider rider; // Only if the caster has the perk for it
         public bool isWeakened;  // Cast by a neutral creature
         public int manaCost;     // Before a hero's Energy Channel discount
-        public bool isMindMagic;
         public int level;
         public int powerBonus;   // Extra Spell Power from the caster's perks
 
@@ -138,6 +137,7 @@ namespace HommClone.AI
 
         public bool IsDead => count <= 0;
         public bool IsOffBoard => isDiving || isUnseen;
+        public bool HasHitEffects => abilities != CombatAbility.None || vampirism.turns > 0;
 
         /// <summary>
         /// Mirrors CreatureStack.IsHiddenFrom.
@@ -159,6 +159,7 @@ namespace HommClone.AI
         public bool CanRetaliateAgainst(VirtualStackState attacker)
         {
             if (IsDead || attacker == null || attacker.IsDead) return false;
+            if (IsControlled || confusion.amount >= 100 || (blindTurns > 0f && isBlindedByExpert)) return false;
             if (attacker.hasNoEnemyRetaliation || attacker.invisibleTurns > 0) return false;
             return hasUnlimitedRetaliation || isRooted || !hasRetaliatedThisRound;
         }
@@ -170,13 +171,13 @@ namespace HommClone.AI
         {
             if (IsDead || spell.level <= immunity.amount || CombatRules.IsImmuneToSpell(traits, spell.kind, spell.element)) return false;
             if (spell.kind == SpellEffectKind.Resurrection && MissingHealth <= 0) return false;
-            return !spell.isMindMagic || !traits.Has(CreatureTrait.ImmuneToMind);
+            return spell.kind != SpellEffectKind.Control || CombatRules.CanControl(tier, spell.mastery);
         }
 
         /// <summary>
         /// Whether it suffers from magic that Lay Hands removes.
         /// </summary>
-        public bool IsCursed => slowTurns > 0 || fortuneLuck < 0 || armourBurnTurns > 0 || frostbite > 0;
+        public bool IsCursed => slowTurns > 0 || fortuneLuck < 0 || armourBurnTurns > 0 || frostbite > 0 || HasCurse;
 
         /// <summary>
         /// Stack power including the wounded top creature as a fraction, so chip damage has value.
@@ -206,6 +207,7 @@ namespace HommClone.AI
                 berserkShift = 0;
             }
             if (IsBlessed) TickBlessings();
+            if (HasDarkMagic) TickDarkMagic();
             if ((hasteTurns | slowTurns | woundTurns | fireMarkTurns | armourBurnTurns | rageTurns | roarTurns | dashTurns | invisibleTurns | fortuneTurns) != 0) TickEffects();
         }
 
@@ -252,15 +254,17 @@ namespace HommClone.AI
             }
         }
 
+        private float InitiativeBeforeControl => Mathf.Max(1f, initiativeBeforeEffects + hasteBonus + dashBonus - slowPenalty - woundPenalty +
+                                                               (rageTurns > 0 ? CombatRules.BattleRageInitiative : 0f));
+
         private void RefreshInitiative()
         {
-            float rage = rageTurns > 0 ? CombatRules.BattleRageInitiative : 0f;
-            initiative = Mathf.Max(1f, initiativeBeforeEffects + hasteBonus + dashBonus - slowPenalty - woundPenalty + rage);
+            initiative = IsControlled ? CombatRules.GetControlledInitiative(InitiativeBeforeControl, controlPace) : InitiativeBeforeControl;
         }
 
         public void StartDash()
         {
-            dashBonus = initiative;
+            dashBonus = InitiativeBeforeControl;
             dashTurns = CombatRules.DashTurns;
             RefreshInitiative();
         }
@@ -313,10 +317,8 @@ namespace HommClone.AI
             float oldPenalty = woundPenalty;
             speed += oldLoss;
             woundPenalty = 0f;
-            RefreshInitiative();
-
             woundSpeedLoss = Mathf.RoundToInt(Mathf.Lerp(oldLoss, CombatRules.GetCripplingSpeedLoss(speed), chance));
-            woundPenalty = Mathf.Lerp(oldPenalty, initiative * CombatRules.CripplingInitiativeLoss, chance);
+            woundPenalty = Mathf.Lerp(oldPenalty, InitiativeBeforeControl * CombatRules.CripplingInitiativeLoss, chance);
             RenewEffect(ref woundTurns, chance);
             speed -= woundSpeedLoss;
             RefreshInitiative();
@@ -410,7 +412,7 @@ namespace HommClone.AI
 
         /// <summary>
         /// Copies everything that can change during a simulated battle. Both stacks must be clones of the same
-        /// original, so fields that are fixed for the whole search (base stats, traits, ids) already match.
+        /// original, so fields that are fixed for the whole search (base stats, own traits, ids) already match.
         /// A new field that the simulation modifies must be added here.
         /// </summary>
         public void CopyMutableFrom(VirtualStackState source)
@@ -479,8 +481,14 @@ namespace HommClone.AI
         /// <param name="maximumChance">Chance of dealing maximum damage instead of a random amount.</param>
         public int CalculateRawDamage(float maximumChance = 0f)
         {
-            float lowest = strength.amount == 0 ? minDamage : (float)CombatRules.GetMinimumRoll(minDamage, maxDamage, count, strength.amount) / Mathf.Max(1, count);
-            float avgDmg = Mathf.Lerp((lowest + maxDamage) / 2f, maxDamage, maximumChance);
+            float lowest = minDamage;
+            float highest = maxDamage;
+            if ((strength.amount | weakness.amount | frenzyBonus) != 0)
+            {
+                lowest = (float)CombatRules.GetMinimumRoll(minDamage, maxDamage, count, strength.amount, weakness.amount, frenzyBonus) / Mathf.Max(1, count);
+                highest = (float)CombatRules.GetMaximumRoll(minDamage, maxDamage, count, weakness.amount, frenzyBonus) / Mathf.Max(1, count);
+            }
+            float avgDmg = Mathf.Lerp((lowest + highest) / 2f, highest, maximumChance);
             return Mathf.Max(1, Mathf.RoundToInt(avgDmg * count * luckDamageMultiplier));
         }
 
@@ -494,10 +502,15 @@ namespace HommClone.AI
         /// <summary>
         /// Damages this stack alone. During a simulation use VirtualBattleState.Damage, so its allies notice its death.
         /// </summary>
-        public void TakeDamage(int damageDealt)
+        /// <param name="isHit">An attack or a damaging spell, which ends sleep and Blindness.</param>
+        public void TakeDamage(int damageDealt, bool isHit)
         {
             if (damageDealt <= 0 || count <= 0) return;
-            if (sleepChance > 0f) WakeUp();
+            if (isHit)
+            {
+                if (sleepChance > 0f) WakeUp();
+                blindTurns = 0f;
+            }
             if (bonusHealth > 0)
             {
                 int absorbed = Mathf.Min(bonusHealth, damageDealt);
@@ -715,11 +728,14 @@ namespace HommClone.AI
             return null;
         }
 
+        /// <summary>
+        /// Whether an army still fights, no matter who commands its stacks.
+        /// </summary>
         public bool HasLivingStacks(int playerIndex)
         {
             foreach (var s in stacks)
             {
-                if (s != null && !s.IsDead && s.playerIndex == playerIndex) return true;
+                if (s != null && !s.IsDead && s.homePlayer == playerIndex) return true;
             }
             return false;
         }
@@ -790,13 +806,15 @@ namespace HommClone.AI
         }
 
         /// <summary>
-        /// Ends a normal action: burning ground and thunderclouds hurt whoever stands there, and ATB returns to 0, or to its expected
-        /// value when Good Morale (50 ATB) may roll.
+        /// Ends a normal action: burning ground, thunderclouds and Decay hurt the stack, and ATB returns to 0, or to its
+        /// expected value when Good Morale (50 ATB) may roll.
         /// </summary>
         public void EndAction(VirtualStackState stack)
         {
+            stack.TickFrenzy();
             if (fire != null && !stack.isHero) Burn(stack, fire.GetFlame(stack.gridPosition, stack.isLarge));
-            if (clouds != null && !stack.isHero && !stack.IsDead) Damage(stack, GetCloudDamage(stack, stack.gridPosition));
+            if (clouds != null && !stack.isHero && !stack.IsDead) Damage(stack, GetCloudDamage(stack, stack.gridPosition), isHit: false);
+            SufferDecay(stack);
             float goodMoraleChance = stack.isGoodMoraleTurn ? 0f : Mathf.Clamp01(GetMorale(stack) * 0.1f);
             stack.atb = 50f * goodMoraleChance;
             stack.isGoodMoraleTurn = false;
@@ -804,31 +822,33 @@ namespace HommClone.AI
         }
 
         /// <summary>
-        /// Mirrors TurnManager's Wait: ATB 50, no morale roll. Of all fires only a Firewall burns a stack that waits.
+        /// Mirrors TurnManager's Wait: ATB 50, no morale roll. Only a Firewall and Decay hurt a stack that waits.
         /// </summary>
         public void EndWait(VirtualStackState stack)
         {
             if (fire != null && !stack.isHero) Burn(stack, fire.GetFlame(stack.gridPosition, stack.isLarge, onlyWalls: true));
+            SufferDecay(stack);
             stack.atb = 50f;
             stack.hasJustWaited = true;
         }
 
         /// <summary>
         /// Advances the ATB timeline to the next acting stack or hero and starts its turn, using the same
-        /// selection and tie-break rules as TurnManager.AdvanceTimeToNextTurn. Stacks killed by a Searing Aura
-        /// lose their turn, and diving stacks spend it on their strike. Returns null if that ends the battle.
+        /// selection and tie-break rules as TurnManager.AdvanceTimeToNextTurn. Blind stacks and those killed by a
+        /// Searing Aura lose their turn, while diving stacks and those in Frenzy act on their own. Returns null if that
+        /// ends the battle.
         /// </summary>
         public VirtualStackState AdvanceToNextTurn()
         {
-            if (Scratch.abilitiesInBattle.Has(CombatAbility.EntanglingRoots))
-            {
-                foreach (var s in stacks)
-                {
-                    if (s.entanglers != 0UL) s.entanglers = GetHolders(s);
-                }
-            }
             while (true)
             {
+                if (Scratch.abilitiesInBattle.Has(CombatAbility.EntanglingRoots))
+                {
+                    foreach (var s in stacks)
+                    {
+                        if (s.entanglers != 0UL) s.entanglers = GetHolders(s);
+                    }
+                }
                 float minTicks = float.MaxValue;
                 VirtualStackState next = null;
 
@@ -844,18 +864,27 @@ namespace HommClone.AI
                 {
                     if (s != null && !s.IsDead) s.atb += s.initiative * minTicks;
                 }
+                PassTime(minTicks);
+                bool isBlind = next.blindTurns > 0f;
                 if (!next.isHero) SufferTurnStart(next);
                 if (next.IsDead)
                 {
-                    if (!HasLivingStacks(next.playerIndex)) return null;
+                    if (!HasLivingStacks(next.homePlayer)) return null;
                     continue;
                 }
                 next.atb = 100f;
                 next.BeginTurn();
+                if (isBlind)
+                {
+                    next.isGoodMoraleTurn = false;
+                    next.atb = 0f;
+                    continue;
+                }
                 if (next.hasPendingManaRaid) RaidEnemyMana(next);
-                if (!next.IsOffBoard) return next;
+                if (!next.IsOffBoard && !next.IsFrenzied) return next;
 
                 if (next.isDiving) ResolveDive(next);
+                else if (!next.IsOffBoard) AttackInFrenzy(next); // Nobody knows where an unseen stack would strike
                 EndAction(next);
                 if (!HasLivingStacks(1) || !HasLivingStacks(2)) return null;
             }
@@ -879,7 +908,7 @@ namespace HommClone.AI
             if (stack.poisonTurns > 0)
             {
                 stack.poisonTurns--;
-                Damage(stack, stack.poisonDamage);
+                Damage(stack, stack.poisonDamage, isHit: false);
             }
             if (Scratch.traitsInBattle.Has(CreatureTrait.SearingAura)) SufferSearingAuras(stack);
         }
@@ -888,12 +917,13 @@ namespace HommClone.AI
         /// Damages a stack and returns the health it really lost. Its death makes Enraged allies stronger.
         /// </summary>
         /// <param name="killer">Stack that answers for the kills, if any. Mirrors CreatureStack.CountFrags.</param>
-        public int Damage(VirtualStackState stack, int damage, VirtualStackState killer = null)
+        /// <param name="isHit">An attack or a damaging spell, which ends sleep and Blindness.</param>
+        public int Damage(VirtualStackState stack, int damage, VirtualStackState killer = null, bool isHit = true)
         {
             if (stack.IsDead) return 0;
             int healthBefore = stack.TotalHealth + stack.bonusHealth;
             int countBefore = stack.count;
-            stack.TakeDamage(damage);
+            stack.TakeDamage(damage, isHit);
             if (killer != null && killer.playerIndex != stack.playerIndex && !stack.isSummoned) killer.frags += (countBefore - stack.count) * stack.tier;
             if (!stack.IsDead) return healthBefore - stack.TotalHealth - stack.bonusHealth;
 
@@ -919,12 +949,12 @@ namespace HommClone.AI
             {
                 if (!other.traits.Has(CreatureTrait.SearingAura) || other.IsDead || other.playerIndex == stack.playerIndex) continue;
                 if (!AreAdjacent(stack.gridPosition, stack.isLarge, other.gridPosition, other.isLarge)) continue;
-                Damage(stack, CombatRules.GetSearingDamage(other.count, stack.traits, allies, enemies, stack.fireMark), other);
+                Damage(stack, CombatRules.GetSearingDamage(other.count, stack.traits, allies, enemies, stack.fireMark), other, isHit: false);
             }
         }
 
         /// <summary>
-        /// Which living treants still touch a stack their roots hold, one bit per index in `stacks`.
+        /// Which living enemy treants still touch a stack their roots hold, one bit per index in `stacks`.
         /// </summary>
         private ulong GetHolders(VirtualStackState stack, VirtualStackState ignored = null)
         {
@@ -932,7 +962,7 @@ namespace HommClone.AI
             for (int i = 0; i < stacks.Count; i++)
             {
                 VirtualStackState treant = stacks[i];
-                if ((stack.entanglers & (1UL << i)) == 0UL || treant.IsDead || treant == ignored) continue;
+                if ((stack.entanglers & (1UL << i)) == 0UL || treant.IsDead || treant == ignored || treant.playerIndex == stack.playerIndex) continue;
                 if (AreAdjacent(stack.gridPosition, stack.isLarge, treant.gridPosition, treant.isLarge)) holders |= 1UL << i;
             }
             return holders;
@@ -947,7 +977,7 @@ namespace HommClone.AI
             ulong self = 1UL << stacks.IndexOf(treant);
             foreach (var stack in stacks)
             {
-                if ((stack.entanglers & self) != 0UL && !stack.IsDead && AreAdjacent(stack.gridPosition, stack.isLarge, treant.gridPosition, treant.isLarge)) return true;
+                if ((stack.entanglers & self) != 0UL && !stack.IsDead && stack.playerIndex != treant.playerIndex && AreAdjacent(stack.gridPosition, stack.isLarge, treant.gridPosition, treant.isLarge)) return true;
             }
             return false;
         }
@@ -1109,7 +1139,7 @@ namespace HommClone.AI
                 {
                     // Proportional KillShot bonus: percentage of the destroyed stack's power, for either side
                     float destroyedPower = (float)s.initialCount * s.aiValuePerUnit * (killShotWeight * 0.01f);
-                    if (s.playerIndex != aiPlayerIndex)
+                    if (s.homePlayer != aiPlayerIndex)
                     {
                         aiPower += destroyedPower;
                     }
@@ -1131,17 +1161,17 @@ namespace HommClone.AI
                     float poisonLoss = (float)s.poisonDamage * s.poisonTurns / Mathf.Max(1, s.maxHealth) * s.aiValuePerUnit;
                     power = Mathf.Max(0.1f * power, power - poisonLoss);
                 }
-                if (s.playerIndex == aiPlayerIndex) aiMana += s.currentMana * s.powerPerMana;
+                if (s.homePlayer == aiPlayerIndex) aiMana += s.currentMana * s.powerPerMana;
                 else enemyMana += s.currentMana * s.powerPerMana;
 
-                if (s.isRanged && s.currentAmmo > 0)
+                if (s.CanShoot)
                 {
                     float pressure = EvaluateShooterPressure(s, blockShootersWeight * 0.01f);
                     if (s.playerIndex == aiPlayerIndex) aiPower += pressure;
                     else aiPower -= pressure;
                 }
 
-                if (s.playerIndex == aiPlayerIndex)
+                if (s.homePlayer == aiPlayerIndex)
                 {
                     aiPower += power;
 
@@ -1149,7 +1179,7 @@ namespace HommClone.AI
                     float minDistToEnemy = float.MaxValue;
                     foreach (var enemy in stacks)
                     {
-                        if (enemy != null && !enemy.IsDead && enemy.playerIndex != aiPlayerIndex)
+                        if (enemy != null && !enemy.IsDead && enemy.homePlayer != aiPlayerIndex)
                         {
                             float d = Vector2Int.Distance(s.gridPosition, enemy.gridPosition);
                             if (d < minDistToEnemy) minDistToEnemy = d;
@@ -1228,7 +1258,7 @@ namespace HommClone.AI
             foreach (var shooter in stacks)
             {
                 if (shooter.IsDead || shooter.IsOffBoard || shooter.playerIndex != playerIndex) continue;
-                if (!shooter.isRanged || shooter.currentAmmo <= 0 || IsShooterBlocked(shooter)) continue;
+                if (!shooter.CanShoot || IsShooterBlocked(shooter)) continue;
 
                 float best = 0f;
                 foreach (var target in stacks)
@@ -1412,10 +1442,10 @@ namespace HommClone.AI
 
             foreach (var enemy in stacks)
             {
-                if (enemy.IsDead || enemy.IsOffBoard || enemy.playerIndex == mover.playerIndex) continue;
+                if (enemy.IsDead || enemy.IsOffBoard || enemy.playerIndex == mover.playerIndex || enemy.CountTurnsWithin(enemy.blindTurns) > 0) continue;
 
                 float meleeDamage = CalculateMeleeAttackDamage(enemy, mover, enemy.speed / 2); // A typical charge
-                bool canShoot = enemy.isRanged && enemy.currentAmmo > 0 && !IsShooterBlocked(enemy, mover);
+                bool canShoot = enemy.CanShoot && !IsShooterBlocked(enemy, mover);
                 int shots = GetShotsPerAttack(enemy);
                 float pointBlankShot = canShoot ? shots * CalculateShotDamage(enemy, mover, enemy.gridPosition, 0, 0) : 0f;
                 float nearShot = canShoot ? shots * CalculateShotDamage(enemy, mover, enemy.gridPosition, 0, CombatRules.FullDamageRange) : 0f;
@@ -1654,7 +1684,7 @@ namespace HommClone.AI
             int dealt = Damage(target, damage, attacker);
             if (dealt > 0)
             {
-                if (attacker.abilities != CombatAbility.None)
+                if (attacker.HasHitEffects)
                 {
                     ApplyLastingEffects(attacker, target, dealt, hitChance, trigger);
                     if (attacker.abilities.Has(CombatAbility.ManaDrain)) DrainMana(attacker, target, hitChance);
@@ -1671,7 +1701,7 @@ namespace HommClone.AI
         {
             if (!target.abilities.Has(CombatAbility.FireShield | CombatAbility.MagmaShield)) return;
             GetNeighbourTraits(attacker, out CreatureTrait allies, out CreatureTrait enemies);
-            Damage(attacker, CombatRules.GetFireShieldDamage(dealt, target.abilities, attacker.traits, allies, enemies, attacker.fireMark), target);
+            Damage(attacker, CombatRules.GetFireShieldDamage(dealt, target.abilities, attacker.traits, allies, enemies, attacker.fireMark), target, isHit: false);
         }
 
         /// <summary>
@@ -1690,7 +1720,7 @@ namespace HommClone.AI
                 areaStacks[i].position = stack.gridPosition;
                 areaStacks[i].isLarge = stack.isLarge;
                 areaStacks[i].isAlive = !stack.IsDead && !stack.IsOffBoard;
-                areaStacks[i].isFriendly = stack.playerIndex == attacker.playerIndex;
+                areaStacks[i].isFriendly = !attacker.IsHostileTo(stack);
                 areaStacks[i].traits = stack.traits;
             }
 
@@ -1774,7 +1804,7 @@ namespace HommClone.AI
                 for (int i = 0; i < stacks.Count; i++)
                 {
                     VirtualStackState other = stacks[i];
-                    if (other == target || other.IsDead || other.playerIndex == attacker.playerIndex) continue;
+                    if (other == target || other.IsDead || !attacker.IsHostileTo(other)) continue;
                     if (AreAdjacent(tile, attacker.isLarge, other.gridPosition, other.isLarge)) passed |= 1UL << i;
                 }
             }
@@ -1862,7 +1892,7 @@ namespace HommClone.AI
             if (target.playerIndex == attacker.playerIndex) return;
             foreach (var helper in stacks)
             {
-                if (helper == attacker || helper.IsDead || helper.playerIndex != attacker.playerIndex || target.IsDead) continue;
+                if (helper == attacker || helper.IsDead || helper.blindTurns > 0f || helper.playerIndex != attacker.playerIndex || target.IsDead) continue;
                 float share = CombatRules.GetAssistShare(helper.abilities, helper.creatureType == attacker.creatureType);
                 float likelihood = 1f - helper.sleepChance;
                 if (share <= 0f || likelihood <= 0f) continue;
@@ -1902,20 +1932,21 @@ namespace HommClone.AI
         /// </summary>
         private void Entangle(VirtualStackState treant, VirtualStackState target, float hitChance)
         {
-            if (target.IsDead || hitChance < 0.5f) return;
+            if (target.IsDead || target.playerIndex == treant.playerIndex || hitChance < 0.5f) return;
             target.entanglers |= 1UL << stacks.IndexOf(treant);
         }
 
         private void Retaliate(VirtualStackState defender, VirtualStackState attacker, float likelihood, float factor)
         {
             float trigger = GetTriggerChance(defender, attacker);
-            int damage = CombatRules.GetRetaliationDamage(defender.CalculateRawDamage(), GetCombatant(defender), GetCombatant(attacker), defender.retaliationsSinceTurn);
+            int raw = CombatRules.ScaleRawDamage(defender.CalculateRawDamage(), CombatRules.GetClearShare(defender.confusion.amount));
+            int damage = CombatRules.GetRetaliationDamage(raw, GetCombatant(defender), GetCombatant(attacker), defender.retaliationsSinceTurn);
             damage = GetExpectedDamage(damage, defender.traits, attacker);
             if (factor != 1f) damage = Mathf.RoundToInt(damage * factor);
             if (likelihood < 1f) damage = Mathf.RoundToInt(damage * likelihood);
             SpendRetaliation(defender, likelihood);
             int dealt = Damage(attacker, damage, defender);
-            if (dealt > 0 && defender.abilities != CombatAbility.None)
+            if (dealt > 0 && defender.HasHitEffects)
             {
                 float hitChance = likelihood * GetHitChance(defender, attacker);
                 ApplyLastingEffects(defender, attacker, dealt, hitChance, trigger);
@@ -1941,7 +1972,8 @@ namespace HommClone.AI
         private static void ApplyLastingEffects(VirtualStackState attacker, VirtualStackState target, int dealt, float hitChance, float trigger)
         {
             CombatAbility abilities = attacker.abilities;
-            if (abilities.Has(CombatAbility.LifeDrain)) attacker.Heal(Mathf.RoundToInt(dealt * CombatRules.LifeDrainShare));
+            float lifeDrain = CombatRules.GetLifeDrain(abilities, attacker.vampirism.amount);
+            if (lifeDrain > 0f) attacker.Heal(Mathf.RoundToInt(dealt * lifeDrain));
             if (target.IsDead) return;
 
             if (abilities.Has(CombatAbility.WeakeningStrike))
@@ -2010,7 +2042,7 @@ namespace HommClone.AI
             float calmChance = 1f;
             foreach (var other in stacks)
             {
-                if (other.IsDead || other.IsOffBoard || other.playerIndex == bear.playerIndex) continue;
+                if (other.IsDead || other.IsOffBoard || !bear.IsHostileTo(other)) continue;
                 if (!CombatRules.IsInFront(bear.gridPosition, bear.isLarge, target.gridPosition, target.isLarge, other.gridPosition, other.isLarge)) continue;
                 float chance = CombatRules.GetRoarChance(GetTriggerChance(bear, other), other.isLarge);
                 other.LoseATB(chance);
@@ -2100,7 +2132,7 @@ namespace HommClone.AI
 
         private bool CanShootBackAt(VirtualStackState stack, VirtualStackState attacker)
         {
-            return stack.abilities.Has(CombatAbility.RangedRetaliation) && stack.isRanged && stack.currentAmmo > 0 &&
+            return stack.abilities.Has(CombatAbility.RangedRetaliation) && stack.CanShoot &&
                    stack.CanRetaliateAgainst(attacker) && !IsShooterBlocked(stack);
         }
 
@@ -2127,7 +2159,7 @@ namespace HommClone.AI
 
             float calmChance = 1f;
             int dealt = Damage(target, damage, shooter);
-            if (dealt > 0 && shooter.abilities != CombatAbility.None)
+            if (dealt > 0 && shooter.HasHitEffects)
             {
                 ApplyLastingEffects(shooter, target, dealt, hitChance, trigger);
                 if (!target.IsDead) calmChance = ApplyShotControl(shooter, target, hitChance * trigger);

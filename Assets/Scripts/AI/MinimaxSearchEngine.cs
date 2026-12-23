@@ -174,7 +174,7 @@ namespace HommClone.AI
         // Worth of a full mana pool, as a share of the caster's own power (for a hero, of the army's). Keeps casts
         // that gain nothing over a free action from being chosen.
         public float manaReserveValue = 0.1f;
-        public float weightTempo = 0.25f;      // Power gained per share of extra turns from Haste (lost from Slow)
+        public float weightTempo = 0.25f;      // Power gained per share of extra turns from Haste (lost from Slow), and per share of strength from other lasting magic
     }
 
     /// <summary>
@@ -301,7 +301,7 @@ namespace HommClone.AI
                 float armyPower = 0f;
                 foreach (var s in state.stacks)
                 {
-                    if (s.playerIndex == hero.playerIndex) armyPower += s.Power;
+                    if (s.homePlayer == hero.playerIndex) armyPower += s.Power;
                 }
                 hero.powerPerMana = hero.maxMana > 0 && hero.spells != null && hero.spells.Length > 0 ? settings.manaReserveValue * armyPower / hero.maxMana : 0f;
             }
@@ -462,7 +462,7 @@ namespace HommClone.AI
             foreach (var s in state.stacks)
             {
                 if (s == null || s.IsDead) continue;
-                bool canShoot = s.isRanged && s.currentAmmo > 0;
+                bool canShoot = s.CanShoot;
                 if (s.playerIndex == enemyPlayerIndex)
                 {
                     enemyPower += s.Power;
@@ -547,7 +547,7 @@ namespace HommClone.AI
         /// </summary>
         private static float GetDelayLoss(VirtualBattleState state, VirtualStackState active, float enemyPower)
         {
-            if (active.isRanged && active.currentAmmo > 0) return 0f;
+            if (active.CanShoot) return 0f;
 
             float ownPower = 0f;
             foreach (var s in state.stacks)
@@ -606,18 +606,7 @@ namespace HommClone.AI
             else if (action.actionType == MinimaxActionType.MeleeAttack)
             {
                 VirtualStackState target = state.GetStackById(action.targetStackId);
-                // Move first to destination tile if different
-                Vector2Int origin = active.gridPosition;
-                ulong passed = state.MoveToAttack(active, target, action.destinationTile, action.tilesWalked, out VirtualBattleState.WallCrossing homeward);
-                if (target != null && !target.IsDead)
-                {
-                    state.SimulateMeleeAttack(active, target, fearTriggers, action.tilesWalked, passed);
-                }
-                if (active.abilities.Has(CombatAbility.StrikeAndReturn) && !active.IsDead)
-                {
-                    active.MoveTo(origin, action.tilesWalked);
-                    state.Burn(active, homeward);
-                }
+                state.AttackInMelee(active, target, action.destinationTile, action.tilesWalked, fearTriggers);
             }
             else if (action.actionType == MinimaxActionType.MoveOnly)
             {
@@ -669,7 +658,7 @@ namespace HommClone.AI
             float killBonus = context.settings.weightKillShot * 0.01f;
 
             // 1. Ranged Attack Options (if shooter, has ammo, and NOT blocked by adjacent enemies)
-            if (activeStack.isRanged && activeStack.currentAmmo > 0 && !state.IsShooterBlocked(activeStack))
+            if (activeStack.CanShoot && !state.IsShooterBlocked(activeStack))
             {
                 bool spreads = VirtualBattleState.HasSideHits(activeStack, false);
                 foreach (var enemy in state.stacks)
@@ -786,7 +775,7 @@ namespace HommClone.AI
         {
             VirtualSpell spell = caster.spells[spellIndex];
             float killBonus = context.settings.weightKillShot * 0.01f;
-            bool canShoot = caster.isRanged && caster.currentAmmo > 0 && !state.IsShooterBlocked(caster);
+            bool canShoot = caster.CanShoot && !state.IsShooterBlocked(caster);
             int start = candidates.Count;
             foreach (var target in state.stacks)
             {
@@ -975,7 +964,7 @@ namespace HommClone.AI
                 if (enemy == target || enemy.IsDead || enemy.playerIndex == attacker.playerIndex) continue;
                 if (!VirtualBattleState.AreAdjacent(tile, attacker.isLarge, enemy.gridPosition, enemy.isLarge)) continue;
 
-                if (enemy.isRanged && enemy.currentAmmo > 0) value += enemy.Power * settings.weightBlockShooters * 0.01f;
+                if (enemy.CanShoot) value += enemy.Power * settings.weightBlockShooters * 0.01f;
                 else if (threatMap == null) value -= 0.05f * power;
             }
 
@@ -1041,7 +1030,7 @@ namespace HommClone.AI
         {
             float ownHealth = Mathf.Max(1, active.TotalHealth);
             float ownPower = active.Power;
-            bool canShoot = active.isRanged && active.currentAmmo > 0;
+            bool canShoot = active.CanShoot;
 
             Vector2Int safest = active.gridPosition, staging = active.gridPosition, firing = active.gridPosition;
             float bestSafety = float.NegativeInfinity, bestStaging = float.NegativeInfinity, bestFiring = float.NegativeInfinity;

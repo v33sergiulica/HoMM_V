@@ -5,11 +5,11 @@ using HommClone.Spells;
 namespace HommClone.AI
 {
     /// <summary>
-    /// A blessing on a stack. All zero if there is none.
+    /// A blessing or curse on a stack. All zero if there is none.
     /// </summary>
-    public struct Blessing
+    public struct LastingMagic
     {
-        public int amount; // From CombatRules.GetBlessingAmount
+        public int amount; // From CombatRules.GetBlessingAmount or GetDarkAmount
         public int turns;
         public int level;  // Of its caster
 
@@ -19,12 +19,29 @@ namespace HommClone.AI
         }
 
         /// <summary>
-        /// Leaves the expected strength of a blessing that is removed with the given chance.
+        /// Leaves the expected strength of an effect that is removed with the given chance.
         /// </summary>
         public void Weaken(float chance)
         {
             amount = Mathf.RoundToInt(amount * (1f - chance));
             if (amount == 0) this = default;
+        }
+
+        public LastingMagic GetWeakened(float chance)
+        {
+            LastingMagic left = this;
+            left.Weaken(chance);
+            return left;
+        }
+
+        /// <summary>
+        /// The expected effect after another cast that succeeds with the given chance.
+        /// </summary>
+        public LastingMagic Replace(LastingMagic magic, float chance)
+        {
+            if (chance < 0.5f && turns > 0) magic = new LastingMagic { amount = magic.amount, turns = turns, level = level };
+            magic.amount = Mathf.RoundToInt(Mathf.Lerp(amount, magic.amount, chance));
+            return magic;
         }
     }
 
@@ -33,12 +50,12 @@ namespace HommClone.AI
     /// </summary>
     public partial class VirtualStackState
     {
-        public Blessing strength;     // Divine Strength
-        public Blessing endurance;    // Already part of `defense`
-        public Blessing might;        // Already part of `attack`
-        public Blessing deflection;
-        public Blessing regeneration;
-        public Blessing immunity;     // Its amount is the highest spell level it keeps off
+        public LastingMagic strength;     // Divine Strength
+        public LastingMagic endurance;    // Already part of `defense`
+        public LastingMagic might;        // Already part of `attack`
+        public LastingMagic deflection;
+        public LastingMagic regeneration;
+        public LastingMagic immunity;     // Its amount is the highest spell level it keeps off
 
         // Levels of who cast the other magical effects
         public int hasteLevel;
@@ -55,7 +72,7 @@ namespace HommClone.AI
         public int resurrections;
 
         public int MissingHealth => startingCount * maxHealth - TotalHealth;
-        public bool IsBlessed => (strength.turns | endurance.turns | might.turns | deflection.turns | regeneration.turns | immunity.turns) != 0;
+        public bool IsBlessed => (strength.turns | endurance.turns | might.turns | deflection.turns | regeneration.turns | immunity.turns | vampirism.turns) != 0;
 
         private void CopyMagicFrom(VirtualStackState source)
         {
@@ -73,6 +90,7 @@ namespace HommClone.AI
             frags = source.frags;
             resurrections = source.resurrections;
             maxHealth = source.maxHealth;
+            CopyDarkMagicFrom(source);
         }
 
         private void TickBlessings()
@@ -86,6 +104,8 @@ namespace HommClone.AI
             int attackBonus = might.amount;
             might.Tick();
             attack += might.amount - attackBonus;
+            if (vampirism.turns == 1) SetVampirism(default);
+            else vampirism.Tick();
         }
 
         /// <summary>
@@ -102,31 +122,35 @@ namespace HommClone.AI
                 case SpellId.DeflectMissile: return deflection.turns;
                 case SpellId.Regeneration: return regeneration.turns;
                 case SpellId.MagicalImmunity: return immunity.turns;
+                case SpellId.Weakness: return weakness.turns;
+                case SpellId.Slow: return slowTurns;
+                case SpellId.Sorrow: return sorrow.turns;
+                case SpellId.Suffering: return suffering.turns;
+                case SpellId.Confusion: return confusion.turns;
                 default: return 0;
             }
         }
 
         public void Bless(SpellId id, int amount, int turns, int level)
         {
-            var blessing = new Blessing { amount = amount, turns = turns, level = level };
+            var magic = new LastingMagic { amount = amount, turns = turns, level = level };
             switch (id)
             {
-                case SpellId.DivineStrength: strength = blessing; break;
-                case SpellId.DeflectMissile: deflection = blessing; break;
-                case SpellId.Regeneration: regeneration = blessing; break;
-                case SpellId.MagicalImmunity: immunity = blessing; break;
+                case SpellId.DivineStrength: strength = magic; break;
+                case SpellId.DeflectMissile: deflection = magic; break;
+                case SpellId.Regeneration: regeneration = magic; break;
+                case SpellId.MagicalImmunity: immunity = magic; break;
                 case SpellId.Endurance:
                     defense += amount - endurance.amount;
-                    endurance = blessing;
+                    endurance = magic;
                     break;
                 case SpellId.RighteousMight:
                     attack += amount - might.amount;
-                    might = blessing;
+                    might = magic;
                     break;
                 case SpellId.Haste:
                     hasteBonus = 0f;
-                    RefreshInitiative();
-                    hasteBonus = CombatRules.GetHasteBonus(initiative, amount);
+                    hasteBonus = CombatRules.GetHasteBonus(InitiativeBeforeControl, amount);
                     hasteTurns = turns;
                     hasteLevel = level;
                     RefreshInitiative();
@@ -138,12 +162,11 @@ namespace HommClone.AI
         /// Slow that works with the given chance. As in the real spell, the change is a share of the initiative without
         /// an earlier cast, which it replaces.
         /// </summary>
-        public void SlowDown(SpellMastery mastery, int turns, int level, float chance)
+        private void SlowDown(int percent, int turns, int level, float chance)
         {
             float oldPenalty = slowPenalty;
             slowPenalty = 0f;
-            RefreshInitiative();
-            slowPenalty = Mathf.Lerp(oldPenalty, CombatRules.GetSlowPenalty(initiative, mastery), chance);
+            slowPenalty = Mathf.Lerp(oldPenalty, CombatRules.GetSlowPenalty(InitiativeBeforeControl, percent), chance);
             RenewEffect(ref slowTurns, chance, turns);
             if (chance >= 0.5f) slowLevel = level;
             RefreshInitiative();
@@ -169,9 +192,11 @@ namespace HommClone.AI
                 oldBonus = might.amount;
                 might.Weaken(GetChance(baseChance, level, might.level));
                 attack += might.amount - oldBonus;
+                if (vampirism.turns > 0) SetVampirism(vampirism.GetWeakened(GetChance(baseChance, level, vampirism.level)));
             }
             else
             {
+                DispelCurses(baseChance, level);
                 WeakenEffect(ref slowPenalty, ref slowTurns, GetChance(baseChance, level, slowLevel));
                 WeakenEffect(ref armourBurn, ref armourBurnTurns, GetChance(baseChance, level, armourBurnLevel));
                 frostbite = Mathf.RoundToInt(frostbite * (1f - GetChance(baseChance, level, frostbiteLevel)));
@@ -211,6 +236,7 @@ namespace HommClone.AI
             return GetGain(SpellId.DivineStrength, strength.amount) * GetFade(strength.turns) * GetChance(dispelChance, level, strength.level) +
                    GetGain(SpellId.Endurance, endurance.amount) * GetFade(endurance.turns) * GetChance(dispelChance, level, endurance.level) +
                    GetGain(SpellId.RighteousMight, might.amount) * GetFade(might.turns) * GetChance(dispelChance, level, might.level) +
+                   GetGain(SpellId.Vampirism, vampirism.amount) * GetFade(vampirism.turns) * GetChance(dispelChance, level, vampirism.level) +
                    (facesShooters ? GetGain(SpellId.DeflectMissile, deflection.amount) * GetFade(deflection.turns) * GetChance(dispelChance, level, deflection.level) : 0f);
         }
 
@@ -226,6 +252,7 @@ namespace HommClone.AI
                 case SpellId.Endurance: return 0.03f * amount;
                 case SpellId.RighteousMight: return 0.04f * amount;
                 case SpellId.DeflectMissile: return 0.005f * amount;
+                case SpellId.Vampirism: return 0.006f * amount;
                 default: return 0f;
             }
         }
@@ -245,7 +272,7 @@ namespace HommClone.AI
     }
 
     /// <summary>
-    /// Simulation of the spells that deal no damage. Mirrors LightSpell and SlowSpell, with random effects at their expected value.
+    /// Simulation of the spells that deal no damage. Mirrors LightSpell, with random effects at their expected value.
     /// </summary>
     public partial class VirtualBattleState
     {
@@ -267,8 +294,10 @@ namespace HommClone.AI
 
         private static bool IsRightSide(VirtualStackState caster, VirtualSpell spell, VirtualStackState target)
         {
-            return spell.kind == SpellEffectKind.Cleansing || (target.playerIndex == caster.playerIndex) == (spell.kind != SpellEffectKind.Slow);
+            return spell.kind == SpellEffectKind.Cleansing || (target.playerIndex == caster.playerIndex) == (spell.kind < SpellEffectKind.Curse);
         }
+
+        private static bool IsDark(SpellEffectKind kind) => kind == SpellEffectKind.Vampirism || kind >= SpellEffectKind.Curse;
 
         private void CastEffect(VirtualStackState caster, VirtualSpell spell, VirtualStackState target, Vector2Int tile, int spellPower)
         {
@@ -286,13 +315,15 @@ namespace HommClone.AI
 
         private void ApplyEffect(VirtualStackState caster, VirtualSpell spell, VirtualStackState target, Vector2Int tile, int spellPower)
         {
+            if (IsDark(spell.kind))
+            {
+                ApplyDarkMagic(caster, spell, target, spellPower);
+                return;
+            }
             switch (spell.kind)
             {
-                case SpellEffectKind.Slow:
-                    target.SlowDown(spell.mastery, CombatRules.GetSpellDuration(spellPower), caster.casterLevel, GetSpellHitChance(spell, target));
-                    return;
                 case SpellEffectKind.Cleansing:
-                    target.Dispel(target.playerIndex != caster.playerIndex, CombatRules.GetBlessingAmount(spell.id, spell.mastery, spellPower), caster.casterLevel);
+                    Dispel(target, target.homePlayer != caster.playerIndex, CombatRules.GetBlessingAmount(spell.id, spell.mastery, spellPower), caster.casterLevel);
                     return;
                 case SpellEffectKind.Teleportation:
                     PutAt(target, tile);
@@ -303,8 +334,8 @@ namespace HommClone.AI
                     target.WeakenHealth();
                     return;
                 case SpellEffectKind.Immunity:
-                    target.Dispel(true);
-                    target.Dispel(false);
+                    Dispel(target, true);
+                    Dispel(target, false);
                     break;
             }
             target.Bless(spell.id, CombatRules.GetBlessingAmount(spell.id, spell.mastery, spellPower),
@@ -317,7 +348,7 @@ namespace HommClone.AI
         {
             foreach (var enemy in stacks)
             {
-                if (enemy.playerIndex != stack.playerIndex && !enemy.IsDead && enemy.isRanged && enemy.currentAmmo > 0) return true;
+                if (enemy.playerIndex != stack.playerIndex && !enemy.IsDead && enemy.CanShoot) return true;
             }
             return false;
         }
@@ -343,7 +374,10 @@ namespace HommClone.AI
             if (stack.resurrections > 0) power *= 1f - HealthWeight * (1f - (float)stack.maxHealth / stack.originalHealth);
             float gain = weight * stack.GetBlessingGain(stack.deflection.turns > 0 && FacesShooters(stack));
             if (stack.immunity.turns > 0 && FacesCasters(stack)) gain += ImmunityGain * VirtualStackState.GetFade(stack.immunity.turns);
-            return power * (1f + gain) + stack.GetRegenerationValue(stack.regeneration.amount, stack.regeneration.turns);
+            float loss = stack.GetCurseLoss();
+            if (stack.IsFrenzied) loss += stack.GetLoss(SpellId.Frenzy, stack.frenzyTurns);
+            float worth = power * Mathf.Max(0.1f, 1f + gain - weight * loss) + stack.GetRegenerationValue(stack.regeneration.amount, stack.regeneration.turns);
+            return stack.decay.turns == 0 ? worth : Mathf.Max(0.1f * worth, worth - stack.GetDecayValue(stack.decay.amount, stack.decay.turns));
         }
 
         /// <summary>
@@ -353,7 +387,7 @@ namespace HommClone.AI
         {
             float initiativeWeight = weight / Mathf.Max(1f, stack.initiativeBeforeEffects);
             float share = 0f;
-            float regeneration = 0f;
+            float health = 0f; // Power that regeneration would still bring back, or Decay take
             if (isPositive ? stack.fortuneLuck > 0 : stack.fortuneLuck < 0)
             {
                 share = 0.1f * weight * Mathf.Abs(stack.fortuneLuck) * VirtualStackState.GetFade(stack.fortuneTurns) * VirtualStackState.GetChance(dispelChance, level, stack.fortuneLevel);
@@ -363,15 +397,17 @@ namespace HommClone.AI
                 share += weight * stack.GetBlessingGain(FacesShooters(stack), dispelChance, level);
                 share += initiativeWeight * stack.hasteBonus * VirtualStackState.GetFade(stack.hasteTurns) * VirtualStackState.GetChance(dispelChance, level, stack.hasteLevel);
                 if (stack.immunity.turns > 0) share += ImmunityGain * VirtualStackState.GetChance(dispelChance, level, stack.immunity.level);
-                regeneration = stack.GetRegenerationValue(stack.regeneration.amount, stack.regeneration.turns) * VirtualStackState.GetChance(dispelChance, level, stack.regeneration.level);
+                health = stack.GetRegenerationValue(stack.regeneration.amount, stack.regeneration.turns) * VirtualStackState.GetChance(dispelChance, level, stack.regeneration.level);
             }
             else
             {
                 share += initiativeWeight * stack.slowPenalty * VirtualStackState.GetFade(stack.slowTurns) * VirtualStackState.GetChance(dispelChance, level, stack.slowLevel);
                 share += ArmourBurnLoss * stack.armourBurn * VirtualStackState.GetFade(stack.armourBurnTurns) * VirtualStackState.GetChance(dispelChance, level, stack.armourBurnLevel);
+                share += weight * stack.GetCurseLoss(dispelChance, level);
+                if (stack.decay.turns > 0) health = stack.GetDecayValue(stack.decay.amount, stack.decay.turns) * VirtualStackState.GetChance(dispelChance, level, stack.decay.level);
                 if (stack.frostbite > 0) share += FrostbiteLoss * VirtualStackState.GetChance(dispelChance, level, stack.frostbiteLevel);
             }
-            return stack.Power * share + regeneration;
+            return stack.Power * share + health;
         }
 
         /// <summary>
@@ -383,17 +419,17 @@ namespace HommClone.AI
         {
             if (target.IsHiddenFrom(caster.playerIndex) || !IsRightSide(caster, spell, target) || !CanAffect(spell, target)) return 0f;
             int spellPower = GetSpellPower(caster);
+            if (IsDark(spell.kind)) return GetDarkValue(spell, target, spellPower, weight);
             switch (spell.kind)
             {
-                case SpellEffectKind.Slow:
-                    if (target.slowTurns >= Mathf.Min(2, CombatRules.GetSpellDuration(spellPower))) return 0f;
-                    return target.Power * weight * CombatRules.GetSlowShare(spell.mastery) * VirtualStackState.GetFade(CombatRules.GetSpellDuration(spellPower));
                 case SpellEffectKind.Cleansing:
-                    return GetMagicValue(target, target.playerIndex != caster.playerIndex, weight, CombatRules.GetBlessingAmount(spell.id, spell.mastery, spellPower), caster.casterLevel);
+                    return GetMagicValue(target, target.homePlayer != caster.playerIndex, weight, CombatRules.GetBlessingAmount(spell.id, spell.mastery, spellPower), caster.casterLevel);
                 case SpellEffectKind.Resurrection:
                     float restored = (float)Mathf.Min(target.MissingHealth, CombatRules.GetResurrectedHealth(spell.mastery, spellPower)) / target.maxHealth * target.aiValuePerUnit;
                     return restored - 0.1f * HealthWeight * (target.Power + restored);
             }
+
+            if (target.homePlayer != caster.playerIndex) return 0f; // A puppet soon turns against its master again
 
             // Renewing a blessing that still has turns left, or would last no longer, wastes the cast
             int amount = CombatRules.GetBlessingAmount(spell.id, spell.mastery, spellPower);
@@ -450,7 +486,7 @@ namespace HommClone.AI
             foreach (var stack in stacks)
             {
                 if (stack.IsOffBoard || stack.playerIndex != caster.playerIndex || !CanAffect(spell, stack)) continue;
-                if (stack.isRanged && stack.currentAmmo > 0)
+                if (stack.CanShoot)
                 {
                     if (!IsShooterBlocked(stack) || !FindSafeTile(stack, out Vector2Int refuge)) continue;
                     AddTeleport(stack.id, refuge, 2f * stack.Power * shooterWeight, targetIds, tiles, values, limit, ref count);
@@ -506,7 +542,7 @@ namespace HommClone.AI
                     {
                         if (other.IsDead || other.playerIndex == stack.playerIndex || other.IsHiddenFrom(stack.playerIndex)) continue;
                         if (!AreAdjacent(tile, stack.isLarge, other.gridPosition, other.isLarge)) continue;
-                        if (other.isRanged && other.currentAmmo > 0) value += other.Power * shooterWeight;
+                        if (other.CanShoot) value += other.Power * shooterWeight;
                         else if (other != enemy) value -= 0.05f * stack.Power;
                     }
                     if (value <= bestValue) continue;

@@ -118,13 +118,13 @@ namespace HommClone.AI
         private static void AddTargetedUses(VirtualBattleState state, VirtualStackState user, ReachMap reach, ActionBuffer candidates, SearchContext context)
         {
             int start = candidates.Count;
-            bool canShoot = user.isRanged && user.currentAmmo > 0 && !state.IsShooterBlocked(user);
+            bool canShoot = user.CanShoot && !state.IsShooterBlocked(user);
             foreach (var target in state.stacks)
             {
                 if (!state.CanTargetWithAbility(user, target, reach, out Vector2Int destination, out int steps)) continue;
 
                 bool isFriendly = target.playerIndex == user.playerIndex;
-                bool isShooter = target.isRanged && target.currentAmmo > 0;
+                bool isShooter = target.CanShoot;
                 int damage = 0;
                 float value = target.Power;
                 switch (user.ability)

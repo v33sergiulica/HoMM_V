@@ -93,7 +93,20 @@ namespace HommClone.Creatures
         public string Name => creatureData != null ? creatureData.CreatureName : gameObject.name;
         public Sprite Icon => creatureData != null ? creatureData.Icon : null;
         public float ATB { get => atb; set => atb = value; }
-        public float Initiative => Mathf.Max(1f, UnlimitedInitiative);
+        public float Initiative
+        {
+            get
+            {
+                ActiveStatusEffect control = activeEffects.Count > 0 ? FindEffect(ControlEffect) : null;
+                return control == null ? InitiativeBeforeControl : CombatRules.GetControlledInitiative(InitiativeBeforeControl, control.amount);
+            }
+        }
+
+        /// <summary>
+        /// Initiative the stack would have without a Puppet Master, which other effects are measured by.
+        /// </summary>
+        public float InitiativeBeforeControl => Mathf.Max(1f, UnlimitedInitiative);
+
         /// <summary>
         /// Initiative before its lower limit of 1, so that effects can be taken off again.
         /// </summary>
@@ -107,7 +120,7 @@ namespace HommClone.Creatures
         public float GetInitiativeWithout(string effectName)
         {
             ActiveStatusEffect effect = FindEffect(effectName);
-            if (effect == null) return Initiative;
+            if (effect == null) return InitiativeBeforeControl;
             return Mathf.Max(1f, UnlimitedInitiative - effect.initiativeChange);
         }
 
@@ -1008,7 +1021,7 @@ namespace HommClone.Creatures
         {
             var manager = GameDataManager.Instance;
             if (manager == null) return false;
-            HeroData hero = manager.isPvPBattle ? (playerIndex == 1 ? manager.player1Hero : manager.player2Hero) : (playerIndex == 1 ? manager.GetActiveHero() : null);
+            HeroData hero = manager.isPvPBattle ? (HomePlayer == 1 ? manager.player1Hero : manager.player2Hero) : (HomePlayer == 1 ? manager.GetActiveHero() : null);
             return hero != null && hero.HasUnlockedPerk(perkId);
         }
 
@@ -1017,7 +1030,7 @@ namespace HommClone.Creatures
             if (creatureData == null || count <= 0) return 0;
 
             // Roll a single random value for the entire stack
-            int raw = isMaximum ? MaxDamage * count : BattleRng.Shared.NextInt(GetMinimumRoll(), (MaxDamage * count) + 1);
+            int raw = isMaximum ? GetMaximumRoll() : BattleRng.Shared.NextInt(GetMinimumRoll(), GetMaximumRoll() + 1);
 
             int luckScore = Luck;
             if (luckScore > 0)
@@ -1069,7 +1082,7 @@ namespace HommClone.Creatures
                 if (_heroOwner == null)
                 {
                     var heroes = FindObjectsByType<Heroes.Hero>(FindObjectsSortMode.None);
-                    _heroOwner = System.Array.Find(heroes, h => h != null && h.PlayerIndex == playerIndex);
+                    _heroOwner = System.Array.Find(heroes, h => h != null && h.PlayerIndex == HomePlayer);
                 }
                 return _heroOwner;
             }
@@ -1125,12 +1138,19 @@ namespace HommClone.Creatures
         {
             var manager = GameDataManager.Instance;
             if (manager == null) return false;
-            int opposingPlayerIndex = (playerIndex == 1) ? 2 : 1;
+            int opposingPlayerIndex = (HomePlayer == 1) ? 2 : 1;
             HeroData hero = manager.isPvPBattle ? (opposingPlayerIndex == 1 ? manager.player1Hero : manager.player2Hero) : (opposingPlayerIndex == 1 ? manager.GetActiveHero() : null);
             return hero != null && hero.HasUnlockedPerk(perkId);
         }
 
-        public CreatureTrait Traits => creatureData != null ? creatureData.Traits : CreatureTrait.None;
+        public CreatureTrait Traits
+        {
+            get
+            {
+                CreatureTrait traits = creatureData != null ? creatureData.Traits : CreatureTrait.None;
+                return activeEffects.Count > 0 && FindEffect(VampirismEffect) != null ? traits | CombatRules.VampireTraits : traits;
+            }
+        }
 
         public CombatAbility CombatAbilities
         {
@@ -1200,10 +1220,10 @@ namespace HommClone.Creatures
         public bool HasPendingManaRaid => !_hasRaidedMana && Traits.Has(CreatureTrait.ManaDestroyer | CreatureTrait.ManaStealer);
 
         /// <summary>
-        /// Held in place by the roots of a treant that still touches it.
+        /// Held in place by the roots of an enemy treant that still touches it.
         /// </summary>
         public bool IsEntangled => _entanglers.Count > 0 && _entanglers.Exists(IsHeldBy);
-        public bool IsHeldBy(CreatureStack treant) => treant != null && !treant.IsDead && !treant._isForestRaging && _entanglers.Contains(treant) && IsAdjacentTo(treant);
+        public bool IsHeldBy(CreatureStack treant) => treant != null && !treant.IsDead && treant.playerIndex != playerIndex && !treant._isForestRaging && _entanglers.Contains(treant) && IsAdjacentTo(treant);
 
         /// <summary>
         /// Whether this treant's roots hold an enemy, which anchors the treant itself too.
@@ -1357,9 +1377,9 @@ namespace HommClone.Creatures
         }
 
         public bool IsNeutral => creatureData != null && creatureData.FactionType == Faction.Neutrals;
-        public bool IsUndead => creatureData != null && creatureData.IsUndead;
+        public bool IsUndead => Traits.Has(CreatureTrait.Undead);
         public bool IsImmuneToMagic => creatureData != null && creatureData.IsImmuneToMagic;
-        public bool IsImmuneToMindMagic => creatureData != null && creatureData.IsImmuneToMindMagic;
+        public bool IsImmuneToMindMagic => Traits.Has(CreatureTrait.ImmuneToMind);
         public bool HasUnlimitedRetaliation => (creatureData != null && creatureData.HasUnlimitedRetaliation) || IsRooted;
         public bool IsRooted => _hasDefendedBonus && CombatAbilities.Has(CombatAbility.TakeRoots);
         public bool HasNoEnemyRetaliation => creatureData != null && creatureData.HasNoEnemyRetaliation;
@@ -1369,7 +1389,8 @@ namespace HommClone.Creatures
         /// </summary>
         public bool CanRetaliateAgainst(CreatureStack attacker, int tilesWalked)
         {
-            if (IsDead || attacker == null || attacker.IsDead || IsAsleep) return false;
+            if (IsDead || attacker == null || attacker.IsDead || IsAsleep || IsControlled || Confusion >= 100) return false;
+            if (GetEffectAmount(BlindnessEffect) > 0) return false; // Blinded by an expert, it cannot answer the attack that wakes it
             if (CombatRules.PreventsRetaliation(attacker.CombatAbilities, tilesWalked)) return false;
             if (attacker.HasNoEnemyRetaliation || attacker._deniesRetaliation || attacker.IsInvisible) return false;
             return HasUnlimitedRetaliation || !hasRetaliatedThisRound;
@@ -1608,7 +1629,7 @@ namespace HommClone.Creatures
             for (int i = activeEffects.Count - 1; i >= 0; i--)
             {
                 var effect = activeEffects[i];
-                if (effect.damagePerTurn > 0 || effect.effectName == RegenerationEffect) continue; // Run down in SufferPoison and HealFromBlessing
+                if (effect.hasOwnClock) continue;
                 effect.duration--;
                 Debug.Log($"[Status Effect] {effect.effectName} on {gameObject.name} ticked down. Remaining: {effect.duration} rounds.");
                 
@@ -1625,7 +1646,7 @@ namespace HommClone.Creatures
         /// </summary>
         public System.Collections.IEnumerator CastSpellCoroutine(Spell spell, SpellAim aim, System.Action onComplete)
         {
-            if (spell == null || IsDead || currentMana < spell.ManaCost || !spell.CanCastAt(aim))
+            if (spell == null || IsDead || currentMana < spell.ManaCost || !spell.CanCastAt(this, aim))
             {
                 onComplete?.Invoke();
                 yield break;
@@ -1652,7 +1673,7 @@ namespace HommClone.Creatures
                 if (_animationDriver != null && _animationDriver.PlayCast(0.4f))
                 {
                     yield return new WaitForSeconds(_animationDriver.LastCastDelay);
-                    if (this == null || IsDead || !spell.CanCastAt(aim))
+                    if (this == null || IsDead || !spell.CanCastAt(this, aim))
                     {
                         EndAnimation();
                         animEnded = true;
@@ -1720,7 +1741,7 @@ namespace HommClone.Creatures
             _hasMoved |= gridPosition != realPosition;
 
             // 2. Min and Max raw damage rolls based on stack count
-            int maxRaw = MaxDamage * count;
+            int maxRaw = GetMaximumRoll();
             int minRaw = DealsMaximumDamageTo(target) ? maxRaw : GetMinimumRoll();
 
             // 3. Apply penalties, abilities, Attack and Defense
@@ -1774,13 +1795,17 @@ namespace HommClone.Creatures
         }
 
         /// <summary>
-        /// Applies damage to the stack, killing individual creatures sequentially. A hit wakes a sleeping stack.
+        /// Applies damage to the stack, killing individual creatures sequentially. A hit wakes a stack that sleeps or is blind.
         /// </summary>
         public void TakeDamage(int damageDealt, bool isHit = true)
         {
             if (damageDealt <= 0 || creatureData == null || count <= 0) return;
 
-            if (isHit) RemoveEffect(AsleepEffect);
+            if (isHit)
+            {
+                RemoveEffect(AsleepEffect);
+                RemoveEffect(BlindnessEffect);
+            }
             if (_bonusHealth > 0)
             {
                 int absorbed = Mathf.Min(_bonusHealth, damageDealt);
@@ -1929,7 +1954,7 @@ namespace HommClone.Creatures
         public bool CanShoot()
         {
             if (creatureData == null) return false;
-            return creatureData.IsRanged && currentAmmo > 0 && !IsBlocked();
+            return creatureData.IsRanged && currentAmmo > 0 && Confusion < 100 && !IsBlocked();
         }
 
         /// <summary>
@@ -2220,7 +2245,7 @@ namespace HommClone.Creatures
                     position = stack.gridPosition,
                     isLarge = stack.IsLarge,
                     isAlive = !stack.IsDead && !stack._isDiving,
-                    isFriendly = stack.playerIndex == playerIndex,
+                    isFriendly = !IsHostileTo(stack),
                     traits = stack.Traits
                 };
             }
@@ -2333,7 +2358,7 @@ namespace HommClone.Creatures
             {
                 SideHit hit = hits[i];
                 hit.minDamage = GetSideDamage(hit, GetMinimumRoll(), isMelee, tilesWalked, distance);
-                hit.maxDamage = GetSideDamage(hit, MaxDamage * count, isMelee, tilesWalked, distance);
+                hit.maxDamage = GetSideDamage(hit, GetMaximumRoll(), isMelee, tilesWalked, distance);
                 hits[i] = hit;
             }
 
@@ -2352,7 +2377,7 @@ namespace HommClone.Creatures
             if (route == null || !CombatAbilities.Has(CombatAbility.WheelingAttack)) return passed;
             foreach (CreatureStack other in _allBattleStacks)
             {
-                if (other == null || other == target || other.IsDead || other.playerIndex == playerIndex) continue;
+                if (other == null || other == target || other.IsDead || !IsHostileTo(other)) continue;
                 if (route.Exists(tile => CombatRules.GetFootprintDistance(tile, IsLarge, other.gridPosition, other.IsLarge) <= 1)) passed.Add(other);
             }
             return passed;
@@ -2376,8 +2401,8 @@ namespace HommClone.Creatures
         /// </summary>
         private List<CreatureStack> FindHelpers(CreatureStack target)
         {
-            if (target.playerIndex == playerIndex) return new List<CreatureStack>(); // Nobody joins a berserk attack on a friend
-            return _allBattleStacks.FindAll(stack => stack != null && stack != this && !stack.IsDead && !stack.IsAsleep &&
+            if (target.playerIndex == playerIndex) return new List<CreatureStack>(); // Nobody joins an attack on a friend
+            return _allBattleStacks.FindAll(stack => stack != null && stack != this && !stack.IsDead && !stack.MissesTurn &&
                 stack.playerIndex == playerIndex && GetAssistShare(stack) > 0f && stack.IsAdjacentTo(target));
         }
 
@@ -2444,7 +2469,7 @@ namespace HommClone.Creatures
         /// </summary>
         private void Entangle(CreatureStack target)
         {
-            if (target.IsDead || !CombatAbilities.Has(CombatAbility.EntanglingRoots) || target.IsHeldBy(this)) return;
+            if (target.IsDead || target.playerIndex == playerIndex || !CombatAbilities.Has(CombatAbility.EntanglingRoots) || target.IsHeldBy(this)) return;
             if (!target._entanglers.Contains(this)) target._entanglers.Add(this);
             target.ShowEffect("Entangled!", "#66aa44", "is held by", "Entangling Roots");
         }
@@ -2496,6 +2521,10 @@ namespace HommClone.Creatures
             float chance = GetTriggerChance(target);
             var notes = new System.Text.StringBuilder();
             if (CombatRules.CanMiss(Traits, target.Traits)) notes.Append($"\nChance to miss: {CombatRules.IncorporealMissChance:P0}");
+            if (LifeDrain > 0f) notes.Append($"\nDrains life: {LifeDrain:P0} of the damage");
+            if (!isMelee && Confusion > 0) notes.Append($"\nConfused: -{Confusion}% damage");
+            if (isMelee && target.Confusion > 0 && target.Confusion < 100) notes.Append($"\nConfused: -{target.Confusion}% retaliation damage");
+            if (target.IsBlind) notes.Append("\nEnds its Blindness");
             if (abilities.Has(CombatAbility.CripplingWound)) notes.Append($"\nCrippling Wound: {chance:P0}");
             if (abilities.Has(CombatAbility.MarkOfFire)) notes.Append($"\nMark of Fire: {chance:P0}");
 
@@ -2568,7 +2597,8 @@ namespace HommClone.Creatures
         private void ApplyLastingEffects(CreatureStack target, int dealt, float chance)
         {
             CombatAbility abilities = CombatAbilities;
-            if (abilities.Has(CombatAbility.LifeDrain)) Heal(Mathf.RoundToInt(dealt * CombatRules.LifeDrainShare));
+            float lifeDrain = LifeDrain;
+            if (lifeDrain > 0f) Heal(Mathf.RoundToInt(dealt * lifeDrain));
             if (target.IsDead) return;
 
             if (abilities.Has(CombatAbility.WeakeningStrike))
@@ -2649,7 +2679,7 @@ namespace HommClone.Creatures
             bool hasFrightened = false;
             foreach (CreatureStack other in _allBattleStacks)
             {
-                if (other == null || other.IsDead || other.playerIndex == playerIndex) continue;
+                if (other == null || other.IsDead || !IsHostileTo(other)) continue;
                 if (!CombatRules.IsInFront(gridPosition, IsLarge, target.gridPosition, target.IsLarge, other.gridPosition, other.IsLarge)) continue;
                 if (!Triggers(CombatRules.GetRoarChance(GetTriggerChance(other), other.IsLarge))) continue;
                 hasFrightened = true;
@@ -2744,7 +2774,7 @@ namespace HommClone.Creatures
         {
             ActiveStatusEffect current = FindEffect(PoisonEffect);
             if (current != null && !CombatRules.ReplacesPoison(damage, turns, current.damagePerTurn, current.duration)) return;
-            AddStatusEffect(new ActiveStatusEffect { effectName = PoisonEffect, duration = turns, damagePerTurn = damage });
+            AddStatusEffect(new ActiveStatusEffect { effectName = PoisonEffect, duration = turns, damagePerTurn = damage, hasOwnClock = true });
             ShowEffect("Poisoned!", "#88cc44", "is", "poisoned");
         }
 
@@ -2764,7 +2794,7 @@ namespace HommClone.Creatures
             RemoveEffect(CrippledEffect);
             int speedLoss = CombatRules.GetCripplingSpeedLoss(SpeedBeforeRoots);
             CrippledSpeedLoss = speedLoss;
-            float initiativeLoss = Initiative * CombatRules.CripplingInitiativeLoss;
+            float initiativeLoss = InitiativeBeforeControl * CombatRules.CripplingInitiativeLoss;
             AddSpeedModifier(-speedLoss);
             AddInitiativeModifier(-initiativeLoss);
             AddStatusEffect(new ActiveStatusEffect
@@ -3073,7 +3103,7 @@ namespace HommClone.Creatures
             }
 
             float chance = GetTriggerChance(attacker);
-            int rawDamage = CalculateRawDamage();
+            int rawDamage = CombatRules.ScaleRawDamage(CalculateRawDamage(), CombatRules.GetClearShare(Confusion));
             int damage = attacker.DodgesAttack(Traits) ? 0 : CombatRules.GetRetaliationDamage(rawDamage, ToCombatant(), attacker.ToCombatant(), earlierRetaliations);
             if (attacker._isLeaping) damage = Mathf.RoundToInt(damage * CombatRules.LeapRetaliation);
             int dealt = Hit(attacker, damage, "retaliates against", out _);
@@ -3410,6 +3440,18 @@ namespace HommClone.Creatures
         public int amount; // Strength of Frostbite and of most blessings
         public EffectNature nature; // Whether other magic can remove it
         public int casterLevel; // Of who cast it, which makes it harder to remove
+        public float turnsLeft; // Of an effect that lasts for a time and may end in the middle of a turn
+        public bool hasOwnClock; // Does not run down at the start of the stack's turns, but wherever the effect works
+        public Turns.ITimelineParticipant caster; // Of Puppet Master, who can only control one stack at a time
         public System.Action<CreatureStack> onRemove;
+
+        public const float TimeTolerance = 0.0005f;
+
+        /// <summary>
+        /// How strong an effect is that several casts add up to; empty for all others.
+        /// </summary>
+        public string DescribeStrength() => effectName == CreatureStack.VulnerabilityEffect ? $" -{amount}" : "";
+
+        public string TimeLeft => turnsLeft > 0f ? turnsLeft.ToString("0.0#") : duration.ToString();
     }
 }

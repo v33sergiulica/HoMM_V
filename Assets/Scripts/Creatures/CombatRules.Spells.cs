@@ -98,7 +98,9 @@ namespace HommClone.Creatures
             new DamageSpellData(SpellId.DivineVengeance, "Divine Vengeance", 5, 14, SpellElement.None, SpellShape.Target, SpellRider.None,
                 "Punishes an enemy for everybody it has slain in this battle.", VengeanceBase, VengeancePower, MagicSchool.Light),
             new DamageSpellData(SpellId.WordOfLight, "Word of Light", 5, 15, SpellElement.Holy, SpellShape.Battlefield, SpellRider.None,
-                "Burns all undead, demons and orcs on the battlefield, on both sides.", HolyBase, HolyPower, MagicSchool.Light)
+                "Burns all undead, demons and orcs on the battlefield, on both sides.", HolyBase, HolyPower, MagicSchool.Light),
+            new DamageSpellData(SpellId.CurseOfTheNetherworld, "Curse of the Netherworld", 5, 15, SpellElement.Unholy, SpellShape.Battlefield, SpellRider.None,
+                "Withers everybody on the battlefield except the undead and demons, on both sides.", HolyBase, HolyPower, MagicSchool.Dark)
         };
 
         /// <summary>
@@ -122,25 +124,6 @@ namespace HommClone.Creatures
         /// </summary>
         public static int GetSpellDuration(int spellPower) => Mathf.Max(1, spellPower);
 
-        /// <summary>
-        /// Share of its Initiative that a stack loses to Slow.
-        /// </summary>
-        public static float GetSlowShare(SpellMastery mastery)
-        {
-            switch (mastery)
-            {
-                case SpellMastery.Basic: return 0.30f;
-                case SpellMastery.Advanced: return 0.45f;
-                case SpellMastery.Expert: return 0.60f;
-                default: return 0.20f;
-            }
-        }
-
-        /// <summary>
-        /// Initiative lost to Slow: a share of the current value, rounded to 1 decimal place, at least 1.
-        /// </summary>
-        public static float GetSlowPenalty(float initiative, SpellMastery mastery) => Mathf.Max(1f, RoundToTenth(initiative * GetSlowShare(mastery)));
-
         private static float RoundToTenth(float value) => Mathf.Floor(value * 10f + 0.501f) / 10f; // Tolerates float noise on exact halves
 
         // --- Damage ---
@@ -162,7 +145,10 @@ namespace HommClone.Creatures
             return WeakenNeutral(RockPower[(int)mastery] * (1 + Mathf.Max(0, spellPower)), isNeutralCaster);
         }
 
-        private static int WeakenNeutral(int damage, bool isNeutralCaster) => isNeutralCaster ? damage * 3 / 10 : damage;
+        /// <summary>
+        /// Neutral creatures only reach 30% of the damage of their spells.
+        /// </summary>
+        public static int WeakenNeutral(int damage, bool isNeutralCaster) => isNeutralCaster ? damage * 3 / 10 : damage;
 
         /// <summary>
         /// What is left of a Chain Lightning after a number of jumps.

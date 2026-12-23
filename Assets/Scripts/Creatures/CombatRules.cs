@@ -62,6 +62,11 @@ namespace HommClone.Creatures
 
         RagingBlood = 1UL << 39, // Orcs, who are hurt by holy magic
 
+        ImmuneToWeakness = 1UL << 40,
+        ImmuneToBlind = 1UL << 41,
+        ImmuneToFrenzy = 1UL << 42,
+        ImmuneToPuppetMaster = 1UL << 43,
+
         /// <summary>Not alive: immune to Mind magic and Regeneration.</summary>
         NotLiving = Undead | Mechanical | Elemental,
 
@@ -178,8 +183,8 @@ namespace HommClone.Creatures
             this.allies = allies;
             this.enemies = enemies;
             this.isShooter = isShooter;
-            this.attack = CombatRules.GetAttack(attack, traits, allies | enemies);
-            this.defense = CombatRules.GetDefense(defense, traits, allies | enemies, hasMoved);
+            this.attack = CombatRules.GetAttack(Mathf.Max(0, attack), traits, allies | enemies);
+            this.defense = CombatRules.GetDefense(Mathf.Max(0, defense), traits, allies | enemies, hasMoved);
             if (abilities.Has(CombatAbility.Agility)) this.defense += 2 * tilesMoved;
             this.defense = CombatRules.GetBurntDefense(this.defense, armourBurn);
             this.count = count;
@@ -396,6 +401,10 @@ namespace HommClone.Creatures
             { "immunetomindcontrol", CreatureTrait.ImmuneToMind },
             { "immunetomind", CreatureTrait.ImmuneToMind },
             { "immunetomindmagic", CreatureTrait.ImmuneToMind },
+            { "immunetoweakness", CreatureTrait.ImmuneToWeakness },
+            { "immunetoblind", CreatureTrait.ImmuneToBlind },
+            { "immunetofrenzy", CreatureTrait.ImmuneToFrenzy },
+            { "immunetopuppetmaster", CreatureTrait.ImmuneToPuppetMaster },
             { "immunetofire", CreatureTrait.ImmuneToFire },
             { "immunetowater", CreatureTrait.ImmuneToWater },
             { "immunetoair", CreatureTrait.ImmuneToAir },
@@ -1190,12 +1199,21 @@ namespace HommClone.Creatures
                 case SpellEffectKind.Damage: break;
                 case SpellEffectKind.Slow: return own.Has(CreatureTrait.ImmuneToSlow);
                 case SpellEffectKind.Regeneration: return own.Has(CreatureTrait.NotLiving);
-                case SpellEffectKind.Resurrection: return own.Has(CreatureTrait.Mechanical | CreatureTrait.Elemental);
+                case SpellEffectKind.Resurrection:
+                case SpellEffectKind.Vampirism: return own.Has(CreatureTrait.Mechanical | CreatureTrait.Elemental);
+                case SpellEffectKind.Weakness: return own.Has(CreatureTrait.ImmuneToWeakness);
+                case SpellEffectKind.Vulnerability: return own.Has(CreatureTrait.Armoured);
+                case SpellEffectKind.Decay: return own.Has(CreatureTrait.NotLiving | CreatureTrait.ImmuneToEarth);
+                case SpellEffectKind.Confusion: return own.Has(CreatureTrait.NotLiving);
+                case SpellEffectKind.Frenzy: return own.Has(CreatureTrait.NotLiving | CreatureTrait.ImmuneToMind | CreatureTrait.ImmuneToFrenzy);
+                case SpellEffectKind.Blindness: return own.Has(CreatureTrait.NotLiving | CreatureTrait.ImmuneToBlind);
+                case SpellEffectKind.Control: return own.Has(CreatureTrait.NotLiving | CreatureTrait.ImmuneToMind | CreatureTrait.ImmuneToPuppetMaster);
                 default: return false;
             }
             switch (element)
             {
                 case SpellElement.Holy: return !IsHarmedByHoly(own);
+                case SpellElement.Unholy: return own.Has(CreatureTrait.Undead | CreatureTrait.Demonic);
                 case SpellElement.Fire: return own.Has(CreatureTrait.ImmuneToFire);
                 case SpellElement.Water: return own.Has(CreatureTrait.ImmuneToWater);
                 case SpellElement.Air: return own.Has(CreatureTrait.ImmuneToAir);
@@ -1206,11 +1224,11 @@ namespace HommClone.Creatures
 
         /// <summary>
         /// Whether an Aura of Magic Resistance gives the stack a chance to shrug off the whole spell.
-        /// Friendly effects always work; damage can be resisted no matter who casts it.
+        /// Friendly effects always work; damage and curses can be resisted no matter who casts them.
         /// </summary>
         public static bool CanResistSpell(SpellEffectKind kind, CreatureTrait own, CreatureTrait allies)
         {
-            return (kind == SpellEffectKind.Damage || kind == SpellEffectKind.Slow) && CanResistMagic(own, allies);
+            return (kind == SpellEffectKind.Damage || kind >= SpellEffectKind.Curse) && CanResistMagic(own, allies);
         }
 
         public static bool CanResistMagic(CreatureTrait own, CreatureTrait allies) => (own | allies).Has(CreatureTrait.AuraOfMagicResistance);

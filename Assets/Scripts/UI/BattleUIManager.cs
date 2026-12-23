@@ -2232,7 +2232,7 @@ namespace HommClone.UI
 
             foreach (var stack in stacks)
             {
-                if (stack != null && stack.PlayerIndex == playerIndex && !stack.IsDead && stack.Count > 0 && stack.Data != null)
+                if (stack != null && stack.HomePlayer == playerIndex && !stack.IsDead && stack.Count > 0 && stack.Data != null)
                 {
                     result.Add(new World.ArmySlot(stack.Data, stack.Count));
                 }
@@ -2274,7 +2274,7 @@ namespace HommClone.UI
             if (spell == null) return;
             string prompt = spell.EffectKind == SpellEffectKind.Teleportation ? "Left-Click the stack to take away"
                 : !spell.IsAreaOfEffect || spell.Shape == SpellShape.Army ? "Left-Click: Cast"
-                : spell is LightSpell ? "Left-Click any tile: Cast"
+                : spell is EffectSpell ? "Left-Click any tile: Cast"
                 : spell.Shape == SpellShape.Battlefield ? "Left-Click: Cast (Friendly Fire)"
                 : "Left-Click any tile: Cast (Friendly Fire)";
             if (spell.Shape == SpellShape.Wall) prompt += "  |  R: Turn";
@@ -3524,8 +3524,8 @@ namespace HommClone.UI
             if (spell.Id == SpellId.IceBolt) key = "IceBolt";
             else if (spell.Id == SpellId.Fireball) key = "Fireball";
             else if (spell.Id == SpellId.Haste) key = "Haste";
+            else if (spell.Id == SpellId.Slow) key = "Slow";
             else if (spell.Id != SpellId.None) return SpellEmblemArt.Get(spell.Id);
-            else if (spell is SlowSpell) key = "Slow";
             else key = $"School_{spell.School}";
 
             if (_proceduralSpellIconCache.TryGetValue(key, out Sprite cached) && cached != null)
@@ -3719,7 +3719,7 @@ namespace HommClone.UI
                 {
                     return heroData.GetSchoolMastery(spell.School);
                 }
-                return hero.ResolveMasteryForSpell(spell);
+                return hero.GetMasteryForSpell(spell);
             }
             if (caster is CreatureStack stack)
             {
@@ -4151,10 +4151,10 @@ namespace HommClone.UI
             vsImg.raycastTarget = false;
 
             string dmgVal;
-            if (stack.BlessedMinDamage != stack.Data.MinDamage || stack.MaxDamage != stack.Data.MaxDamage)
+            if (stack.CurrentMinDamage != stack.Data.MinDamage || stack.CurrentMaxDamage != stack.Data.MaxDamage)
             {
-                string dmgHex = (stack.MaxDamage >= stack.Data.MaxDamage) ? MedievalUITheme.HexEmerald : MedievalUITheme.HexCrimson;
-                dmgVal = $"<color={dmgHex}><b>{stack.BlessedMinDamage} - {stack.MaxDamage}</b></color>";
+                string dmgHex = (stack.CurrentMaxDamage >= stack.Data.MaxDamage) ? MedievalUITheme.HexEmerald : MedievalUITheme.HexCrimson;
+                dmgVal = $"<color={dmgHex}><b>{stack.CurrentMinDamage} - {stack.CurrentMaxDamage}</b></color>";
             }
             else
             {
@@ -4391,7 +4391,7 @@ namespace HommClone.UI
                     var fx = stack.ActiveEffects[i];
                     if (fx != null && !string.IsNullOrEmpty(fx.effectName))
                     {
-                        statusTags.Add($"{MedievalUITheme.SanitizeAscii(fx.effectName)} ({fx.duration})");
+                        statusTags.Add($"{MedievalUITheme.SanitizeAscii(fx.effectName)}{fx.DescribeStrength()} ({fx.TimeLeft})");
                     }
                 }
             }

@@ -83,13 +83,13 @@ namespace HommClone.Heroes
                     {
                         spells.Add(canonical);
                         Spell mass = SpellCatalog.GetMassVersion(canonical);
-                        if (mass != null && HasPerk(CombatRules.GetLightSpell(canonical.Id).massPerk)) spells.Add(mass);
+                        if (mass != null && HasPerk(CombatRules.GetEffectSpell(canonical.Id).massPerk)) spells.Add(mass);
                     }
                 }
             }
         }
 
-        public SpellMastery ResolveMasteryForSpell(Spell spell)
+        public SpellMastery GetMasteryForSpell(Spell spell)
         {
             return spell == null || _data == null ? SpellMastery.None : _data.GetSchoolMastery(spell.School);
         }
@@ -185,14 +185,14 @@ namespace HommClone.Heroes
         /// </summary>
         public System.Collections.IEnumerator CastSpellCoroutine(Spell spell, SpellAim aim, System.Action onComplete)
         {
-            if (spell == null || currentMana < spell.GetManaCost(this) || !spell.CanCastAt(aim))
+            if (spell == null || currentMana < spell.GetManaCost(this) || !spell.CanCastAt(this, aim))
             {
                 onComplete?.Invoke();
                 yield break;
             }
 
             ConsumeMana(spell.GetManaCost(this));
-            SpellMastery mastery = ResolveMasteryForSpell(spell);
+            SpellMastery mastery = GetMasteryForSpell(spell);
             Debug.Log($"[Hero Spell] {heroName} casts {spell.SpellName} ({mastery}). Mana remaining: {currentMana}/{MaxMana}");
 
             if (TryGetComponent<Hero3DView>(out Hero3DView view)) view.PlayCastAnimation();

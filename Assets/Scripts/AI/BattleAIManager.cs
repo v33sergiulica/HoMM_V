@@ -185,7 +185,7 @@ namespace HommClone.AI
                 return;
             }
 
-            if (_turnManager.ActiveUnit is CreatureStack { IsDiving: true }) return; // Strikes on its own
+            if (_turnManager.ActiveUnit is CreatureStack { ActsOnItsOwn: true }) return;
 
             // Trigger AI for Player 2 (always in PvE) or Player 1 (when Auto-Combat is enabled)
             if (IsPlayerControlledByAI(_turnManager.ActiveUnit.PlayerIndex) && !_turnManager.ActiveUnit.IsDead)
@@ -677,6 +677,7 @@ namespace HommClone.AI
                         id = stack.GetInstanceID(),
                         name = stack.Name,
                         playerIndex = stack.PlayerIndex,
+                        homePlayer = stack.HomePlayer,
                         gridPosition = stack.GridPosition,
                         count = stack.Count,
                         initialCount = stack.Count,
@@ -692,6 +693,7 @@ namespace HommClone.AI
                         isSummoned = stack.IsSummoned,
                         casterLevel = stack.CasterLevel,
                         traits = stack.Traits,
+                        ownTraits = stack.Data.Traits,
                         abilities = stack.CombatAbilities,
                         attack = stack.AttackBeforeAuras,
                         defense = stack.DefenseBeforeAuras,
@@ -761,7 +763,7 @@ namespace HommClone.AI
                         initiative = hero.Initiative,
                         initiativeBeforeEffects = hero.Initiative,
                         atb = hero.ATB,
-                        spells = BuildVirtualSpells(hero, hero.Spells, hero.ResolveMasteryForSpell),
+                        spells = BuildVirtualSpells(hero, hero.Spells, hero.GetMasteryForSpell),
                         maxMana = hero.MaxMana,
                         currentMana = hero.CurrentMana
                     });
@@ -780,6 +782,11 @@ namespace HommClone.AI
             for (int i = 0; i < result.Length; i++)
             {
                 Spell spell = spells[i];
+                if (spell == null)
+                {
+                    result[i] = new VirtualSpell(); // An empty slot of the list keeps its place, but is never cast
+                    continue;
+                }
                 result[i] = new VirtualSpell
                 {
                     name = spell.SpellName,
@@ -792,8 +799,7 @@ namespace HommClone.AI
                     isWeakened = caster is CreatureStack stack && stack.IsNeutral,
                     manaCost = spell.ManaCost,
                     level = spell.SpellLevel,
-                    powerBonus = spell is DamageSpell strengthened ? strengthened.GetPowerBonus(caster) : 0,
-                    isMindMagic = spell.IsMindMagic
+                    powerBonus = spell is DamageSpell strengthened ? strengthened.GetPowerBonus(caster) : 0
                 };
             }
             return result;
@@ -855,7 +861,7 @@ namespace HommClone.AI
             foreach (var effect in stack.ActiveEffects)
             {
                 int turns = Mathf.Max(1, effect.duration);
-                var blessing = new Blessing { amount = effect.amount, turns = turns, level = effect.casterLevel };
+                var magic = new LastingMagic { amount = effect.amount, turns = turns, level = effect.casterLevel };
                 vStack.initiativeBeforeEffects -= effect.initiativeChange;
                 switch (effect.effectName)
                 {
@@ -917,22 +923,58 @@ namespace HommClone.AI
                         vStack.slowLevel = effect.casterLevel;
                         break;
                     case CreatureStack.StrengthEffect:
-                        vStack.strength = blessing;
+                        vStack.strength = magic;
                         break;
                     case CreatureStack.EnduranceEffect:
-                        vStack.endurance = blessing;
+                        vStack.endurance = magic;
                         break;
                     case CreatureStack.MightEffect:
-                        vStack.might = blessing;
+                        vStack.might = magic;
                         break;
                     case CreatureStack.DeflectionEffect:
-                        vStack.deflection = blessing;
+                        vStack.deflection = magic;
                         break;
                     case CreatureStack.RegenerationEffect:
-                        vStack.regeneration = blessing;
+                        vStack.regeneration = magic;
                         break;
                     case CreatureStack.ImmunityEffect:
-                        vStack.immunity = blessing;
+                        vStack.immunity = magic;
+                        break;
+                    case CreatureStack.WeaknessEffect:
+                        vStack.weakness = magic;
+                        break;
+                    case CreatureStack.SorrowEffect:
+                        vStack.sorrow = magic;
+                        break;
+                    case CreatureStack.VulnerabilityEffect:
+                        vStack.vulnerability = magic;
+                        break;
+                    case CreatureStack.SufferingEffect:
+                        vStack.suffering = magic;
+                        break;
+                    case CreatureStack.ConfusionEffect:
+                        vStack.confusion = magic;
+                        break;
+                    case CreatureStack.DecayEffect:
+                        vStack.decay = magic;
+                        break;
+                    case CreatureStack.VampirismEffect:
+                        vStack.vampirism = magic;
+                        break;
+                    case CreatureStack.FrenzyEffect:
+                        vStack.frenzyBonus = effect.amount;
+                        vStack.frenzyTurns = turns;
+                        break;
+                    case CreatureStack.BlindnessEffect:
+                        vStack.blindTurns = effect.turnsLeft;
+                        vStack.isBlindedByExpert = effect.amount > 0;
+                        vStack.blindLevel = effect.casterLevel;
+                        break;
+                    case CreatureStack.ControlEffect:
+                        vStack.controlTurns = effect.turnsLeft;
+                        vStack.controlPace = effect.amount;
+                        vStack.controlLevel = effect.casterLevel;
+                        vStack.controllerId = effect.caster is Object caster && caster != null ? caster.GetInstanceID() : 0;
                         break;
                 }
             }
@@ -986,7 +1028,7 @@ namespace HommClone.AI
         {
             spell = action.spellIndex >= 0 && action.spellIndex < spells.Count ? spells[action.spellIndex] : null;
             aim = new SpellAim(FindLiveStack(action.targetStackId), action.targetTile, action.isTurned);
-            return spell != null && currentMana >= spell.GetManaCost(caster) && spell.CanCastAt(aim);
+            return spell != null && currentMana >= spell.GetManaCost(caster) && spell.CanCastAt(caster, aim);
         }
 
         private CreatureStack FindLiveStack(int instanceId)

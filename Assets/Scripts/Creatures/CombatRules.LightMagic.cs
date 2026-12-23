@@ -9,9 +9,9 @@ namespace HommClone.Creatures
     public enum EffectNature : byte { Mundane, Blessing, Curse }
 
     /// <summary>
-    /// Numbers of one Light Magic spell that does not deal damage. `amounts` holds one value for each SpellMastery.
+    /// Numbers of one spell that does not deal damage. `amounts` holds one value for each SpellMastery.
     /// </summary>
-    public sealed class LightSpellData
+    public sealed class EffectSpellData
     {
         public readonly SpellId id;
         public readonly string name;
@@ -19,10 +19,12 @@ namespace HommClone.Creatures
         public readonly int manaCost;
         public readonly SpellEffectKind kind;
         public readonly string massPerk; // Lets a hero cast it on many stacks for twice the mana; empty if nothing does
+        public readonly SpellShape massShape;
         public readonly string description;
         public readonly int[] amounts;
 
-        public LightSpellData(SpellId id, string name, int level, int manaCost, SpellEffectKind kind, string massPerk, string description, int[] amounts)
+        public EffectSpellData(SpellId id, string name, int level, int manaCost, SpellEffectKind kind, string massPerk, string description, int[] amounts,
+            SpellShape massShape = SpellShape.Army)
         {
             this.id = id;
             this.name = name;
@@ -30,6 +32,7 @@ namespace HommClone.Creatures
             this.manaCost = manaCost;
             this.kind = kind;
             this.massPerk = massPerk;
+            this.massShape = massShape;
             this.description = description;
             this.amounts = amounts;
         }
@@ -51,39 +54,42 @@ namespace HommClone.Creatures
         /// <summary>
         /// In the order of their SpellIds, which follow those of the damaging spells.
         /// </summary>
-        private static readonly LightSpellData[] LightSpells =
+        private static readonly EffectSpellData[] LightSpells =
         {
-            new LightSpellData(SpellId.DivineStrength, "Divine Strength", 1, 4, SpellEffectKind.Blessing, MasterOfBlessings,
+            new EffectSpellData(SpellId.DivineStrength, "Divine Strength", 1, 4, SpellEffectKind.Blessing, MasterOfBlessings,
                 "Raises the minimum damage of a friendly stack.", new[] { 50, 65, 80, 100 }),
-            new LightSpellData(SpellId.Haste, "Haste", 1, 4, SpellEffectKind.Blessing, MasterOfWrath,
+            new EffectSpellData(SpellId.Haste, "Haste", 1, 4, SpellEffectKind.Blessing, MasterOfWrath,
                 "Raises the Initiative of a friendly stack.", new[] { 10, 20, 30, 40 }),
-            new LightSpellData(SpellId.Endurance, "Endurance", 2, 6, SpellEffectKind.Blessing, MasterOfAbjuration,
+            new EffectSpellData(SpellId.Endurance, "Endurance", 2, 6, SpellEffectKind.Blessing, MasterOfAbjuration,
                 "Raises the Defense of a friendly stack.", new[] { 3, 6, 9, 12 }),
-            new LightSpellData(SpellId.Cleansing, "Cleansing", 2, 10, SpellEffectKind.Cleansing, MasterOfBlessings,
-                "Removes harmful magic from a friendly stack, or helpful magic from an enemy.", new[] { 40, 60, 80, 100 }),
-            new LightSpellData(SpellId.Regeneration, "Regeneration", 2, 8, SpellEffectKind.Regeneration, "",
+            new EffectSpellData(SpellId.Cleansing, "Cleansing", 2, 10, SpellEffectKind.Cleansing, MasterOfBlessings,
+                "Removes harmful magic from a friendly stack, or helpful magic from an enemy.", new[] { 40, 60, 80, 100 }, SpellShape.Square4),
+            new EffectSpellData(SpellId.Regeneration, "Regeneration", 2, 8, SpellEffectKind.Regeneration, "",
                 "Heals a living friendly stack at the start of its turns, and revives its fallen.", new[] { 1, 2, 3, 4 }),
-            new LightSpellData(SpellId.RighteousMight, "Righteous Might", 3, 6, SpellEffectKind.Blessing, MasterOfWrath,
+            new EffectSpellData(SpellId.RighteousMight, "Righteous Might", 3, 6, SpellEffectKind.Blessing, MasterOfWrath,
                 "Raises the Attack of a friendly stack.", new[] { 3, 6, 9, 12 }),
-            new LightSpellData(SpellId.DeflectMissile, "Deflect Missile", 3, 6, SpellEffectKind.Blessing, MasterOfAbjuration,
+            new EffectSpellData(SpellId.DeflectMissile, "Deflect Missile", 3, 6, SpellEffectKind.Blessing, MasterOfAbjuration,
                 "Shields a friendly stack from ranged attacks.", new[] { 25, 40, 55, 70 }),
-            new LightSpellData(SpellId.MagicalImmunity, "Magical Immunity", 4, 7, SpellEffectKind.Immunity, "",
+            new EffectSpellData(SpellId.MagicalImmunity, "Magical Immunity", 4, 7, SpellEffectKind.Immunity, "",
                 "Frees a friendly stack from all magic, good and bad, and makes it immune to spells.", new[] { 2, 3, 4, 5 }),
-            new LightSpellData(SpellId.Teleportation, "Teleportation", 4, 8, SpellEffectKind.Teleportation, "",
+            new EffectSpellData(SpellId.Teleportation, "Teleportation", 4, 8, SpellEffectKind.Teleportation, "",
                 "Takes a friendly stack to any free place on the battlefield.", new[] { 0, 0, 0, 0 }),
-            new LightSpellData(SpellId.Resurrection, "Resurrection", 5, 15, SpellEffectKind.Resurrection, "",
+            new EffectSpellData(SpellId.Resurrection, "Resurrection", 5, 15, SpellEffectKind.Resurrection, "",
                 "Heals a friendly stack and revives its fallen for good, but every cast weakens its health.", new[] { 20, 40, 60, 240 })
         };
         private static readonly int[] ResurrectionPower = { 5, 10, 15, 30 };
 
         /// <summary>
-        /// Rules of a Light Magic spell, or null if it is another school's or deals damage.
+        /// Rules of a spell that deals no damage, or null if it does.
         /// </summary>
-        public static LightSpellData GetLightSpell(SpellId id)
+        public static EffectSpellData GetEffectSpell(SpellId id)
         {
             int index = (int)id - DamageSpells.Length;
-            return index >= 0 && index < LightSpells.Length ? LightSpells[index] : null;
+            if (index < 0) return null;
+            return index < LightSpells.Length ? LightSpells[index] : DarkSpells[index - LightSpells.Length];
         }
+
+        public static bool IsLightSpell(SpellId id) => (int)id >= DamageSpells.Length && (int)id < DamageSpells.Length + LightSpells.Length;
 
         // --- Blessings ---
 
@@ -93,7 +99,7 @@ namespace HommClone.Creatures
         /// </summary>
         public static int GetBlessingAmount(SpellId id, SpellMastery mastery, int spellPower)
         {
-            return id == SpellId.Regeneration ? 75 + 5 * Mathf.Max(0, spellPower) : GetLightSpell(id).amounts[(int)mastery];
+            return id == SpellId.Regeneration ? 75 + 5 * Mathf.Max(0, spellPower) : GetEffectSpell(id).amounts[(int)mastery];
         }
 
         /// <summary>
@@ -101,15 +107,7 @@ namespace HommClone.Creatures
         /// </summary>
         public static int GetBlessingTurns(SpellId id, SpellMastery mastery, int spellPower)
         {
-            return id == SpellId.Regeneration ? GetLightSpell(id).amounts[(int)mastery] : GetSpellDuration(spellPower);
-        }
-
-        /// <summary>
-        /// Least damage a stack rolls. Divine Strength lifts it `strength` percent of the way up to the maximum.
-        /// </summary>
-        public static int GetMinimumRoll(int minDamage, int maxDamage, int count, int strength)
-        {
-            return minDamage * count + (int)((long)(maxDamage - minDamage) * count * strength / 100);
+            return id == SpellId.Regeneration ? GetEffectSpell(id).amounts[(int)mastery] : GetSpellDuration(spellPower);
         }
 
         /// <summary>
@@ -162,7 +160,7 @@ namespace HommClone.Creatures
 
         public static int GetResurrectedHealth(SpellMastery mastery, int spellPower)
         {
-            return GetLightSpell(SpellId.Resurrection).amounts[(int)mastery] + ResurrectionPower[(int)mastery] * Mathf.Max(0, spellPower);
+            return GetEffectSpell(SpellId.Resurrection).amounts[(int)mastery] + ResurrectionPower[(int)mastery] * Mathf.Max(0, spellPower);
         }
 
         /// <summary>

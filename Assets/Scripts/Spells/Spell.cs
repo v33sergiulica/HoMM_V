@@ -6,16 +6,24 @@ namespace HommClone.Spells
 {
     public enum SpellType { Damage, Buff, Debuff }
     public enum MagicSchool { Light, Dark, Destructive, Summoning }
-    public enum SpellElement { None, Fire, Water, Air, Earth, Holy }
+    public enum SpellElement { None, Fire, Water, Air, Earth, Holy, Unholy }
     public enum SpellMastery { None = 0, Basic = 1, Advanced = 2, Expert = 3 }
 
     /// <summary>
     /// What a spell does to each stack it affects. The battle AI only casts kinds it can simulate.
     /// </summary>
-    public enum SpellEffectKind { Unsupported, Damage, Slow, Blessing, Regeneration, Cleansing, Immunity, Teleportation, Resurrection }
+    public enum SpellEffectKind
+    {
+        Unsupported, Damage,
+        Blessing, Regeneration, Cleansing, Immunity, Teleportation, Resurrection, Vampirism,
+
+        // Hostile effects. Curse is any that no kind of creature is immune to
+        Curse, Slow, Weakness, Vulnerability, Decay, Confusion, Frenzy, Blindness, Control
+    }
 
     /// <summary>
-    /// Spells whose numbers are in CombatRules: first those of GetDamageSpell, then those of GetLightSpell.
+    /// Spells whose numbers are in CombatRules: first those of GetDamageSpell, then those of GetEffectSpell. The assets
+    /// in Resources/Spells store these by number, so they have to be updated when the order changes.
     /// </summary>
     public enum SpellId : byte
     {
@@ -34,6 +42,7 @@ namespace HommClone.Spells
         DeepFreeze,
         DivineVengeance,
         WordOfLight,
+        CurseOfTheNetherworld,
 
         DivineStrength,
         Haste,
@@ -44,7 +53,19 @@ namespace HommClone.Spells
         DeflectMissile,
         MagicalImmunity,
         Teleportation,
-        Resurrection
+        Resurrection,
+
+        Weakness,
+        Slow,
+        Sorrow,
+        Vulnerability,
+        Decay,
+        Suffering,
+        Confusion,
+        Frenzy,
+        Blindness,
+        PuppetMaster,
+        Vampirism
     }
 
     public enum SpellShape : byte
@@ -57,7 +78,7 @@ namespace HommClone.Spells
         Ring,       // The 8 tiles around the chosen one
         Wall,       // 3 tiles in a row, which can be turned
         Square5,
-        Army,       // Every friendly stack, wherever it is cast
+        Army,       // Every stack of the side it is for, wherever it is cast
         Battlefield // Everybody, wherever it is cast
     }
 
@@ -120,7 +141,6 @@ namespace HommClone.Spells
         /// Whether this is the version for many stacks that a hero's perk adds to a spell.
         /// </summary>
         public virtual bool IsMass => false;
-        public virtual bool IsMindMagic => false;
 
         /// <summary>
         /// Element that creature immunities, resistances and vulnerabilities to damaging spells refer to.
@@ -132,17 +152,16 @@ namespace HommClone.Spells
         /// <summary>
         /// Whether this spell, hostile or friendly, has any effect on the stack.
         /// </summary>
-        public bool CanAffect(CreatureStack target) => target != null && !target.IsDead && FindObjection(target) == null;
+        public bool CanAffect(ITimelineParticipant caster, CreatureStack target) => target != null && !target.IsDead && FindObjection(caster, target) == null;
 
         /// <summary>
         /// Why the spell has no effect on a living stack, or null if it has.
         /// </summary>
-        public virtual string FindObjection(CreatureStack target)
+        public virtual string FindObjection(ITimelineParticipant caster, CreatureStack target)
         {
             if (target.IsImmuneToMagic) return "Immune to Magic";
             if (SpellLevel <= target.SpellImmunity) return $"Immune to spells up to level {target.SpellImmunity}";
-            bool isImmune = CombatRules.IsImmuneToSpell(target.Traits, EffectKind, Element) || (IsMindMagic && target.IsImmuneToMindMagic);
-            return isImmune ? $"Immune to {SpellName}" : null;
+            return CombatRules.IsImmuneToSpell(target.Traits, EffectKind, Element) ? $"Immune to {SpellName}" : null;
         }
 
         /// <summary>
@@ -182,7 +201,9 @@ namespace HommClone.Spells
         /// <summary>
         /// Whether a spell aimed like this can be cast. Areas may be empty.
         /// </summary>
-        public bool CanCastAt(in SpellAim aim) => IsAreaOfEffect || CanAffect(aim.target);
+        public bool CanCastAt(ITimelineParticipant caster, in SpellAim aim) => IsAreaOfEffect || CanAffect(caster, aim.target);
+
+        protected static bool IsNeutral(ITimelineParticipant caster) => caster is CreatureStack stack && stack.IsNeutral;
 
         /// <summary>
         /// Executes the spell.

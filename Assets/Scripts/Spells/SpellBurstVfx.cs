@@ -27,6 +27,7 @@ namespace HommClone.Spells
                 case SpellElement.Air: return new Color(1f, 0.88f, 0.4f);
                 case SpellElement.Earth: return new Color(0.85f, 0.63f, 0.35f);
                 case SpellElement.Holy: return new Color(1f, 0.92f, 0.55f);
+                case SpellElement.Unholy: return new Color(0.72f, 0.38f, 1f);
                 default: return new Color(0.8f, 0.55f, 1f);
             }
         }

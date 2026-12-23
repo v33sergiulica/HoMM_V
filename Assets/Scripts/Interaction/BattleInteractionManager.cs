@@ -200,11 +200,11 @@ namespace HommClone.Interaction
                 _uiManager.HideSpellTargetingHint();
             }
 
-            if (_turnManager != null && _turnManager.ActiveUnit is CreatureStack { IsDiving: true } diver)
+            if (_turnManager != null && _turnManager.ActiveUnit is CreatureStack { ActsOnItsOwn: true } stack)
             {
-                // The strike was chosen a turn ago, so nobody has anything to decide
+                // Nobody has anything to decide
                 IsBusy = true;
-                StartCoroutine(diver.ResolveDiveCoroutine(EndTurn));
+                StartCoroutine(stack.ActOnItsOwnCoroutine(EndTurn));
                 return;
             }
 
@@ -1399,8 +1399,8 @@ namespace HommClone.Interaction
             foreach (var stack in _turnManager.ActiveStacks)
             {
                 if (stack == null || stack.IsDead) continue;
-                if (stack.PlayerIndex == 1) p1Alive = true;
-                else if (stack.PlayerIndex == 2) p2Alive = true;
+                if (stack.HomePlayer == 1) p1Alive = true;
+                else if (stack.HomePlayer == 2) p2Alive = true;
             }
 
             return !p1Alive || !p2Alive;

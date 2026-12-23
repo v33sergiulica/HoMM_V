@@ -70,7 +70,7 @@ namespace HommClone.Spells
             switch (Shape)
             {
                 case SpellShape.Target:
-                    if (target != null) hits.Add(Measure(target, fullDamage));
+                    if (target != null) hits.Add(Measure(caster, target, fullDamage));
                     break;
 
                 case SpellShape.Chain:
@@ -79,11 +79,11 @@ namespace HommClone.Spells
                     {
                         position = stack.GridPosition,
                         isLarge = stack.IsLarge,
-                        isAlive = CanAffect(stack)
+                        isAlive = CanAffect(caster, stack)
                     }).ToArray();
                     int[] chain = new int[CombatRules.ChainLightningHops + 1];
                     int length = CombatRules.FindLightningChain(links, links.Length, stacks.IndexOf(target), chain);
-                    for (int i = 0; i < length; i++) hits.Add(Measure(stacks[chain[i]], CombatRules.GetChainDamage(fullDamage, i)));
+                    for (int i = 0; i < length; i++) hits.Add(Measure(caster, stacks[chain[i]], CombatRules.GetChainDamage(fullDamage, i)));
                     break;
 
                 default:
@@ -92,7 +92,8 @@ namespace HommClone.Spells
                     {
                         if (!CombatRules.IsInSpellArea(Shape, isTurned, tile, stack.GridPosition, stack.IsLarge)) continue;
                         if (Element == SpellElement.Holy && !CombatRules.IsHarmedByHoly(stack.Traits)) continue;
-                        SpellHit hit = Measure(stack, fullDamage);
+                        if (Element == SpellElement.Unholy && stack.Traits.Has(CreatureTrait.Undead | CreatureTrait.Demonic)) continue;
+                        SpellHit hit = Measure(caster, stack, fullDamage);
                         if (Id == SpellId.Armageddon && gridManager != null &&
                             CombatRules.IsUnderRocks(gridManager.Width, gridManager.Height, stack.GridPosition, stack.IsLarge))
                         {
@@ -110,19 +111,18 @@ namespace HommClone.Spells
             return CombatRules.GetFullSpellDamage(Id, mastery, caster.SpellPower + GetPowerBonus(caster), IsNeutral(caster));
         }
 
-        private SpellHit Measure(CreatureStack stack, int fullDamage)
+        private SpellHit Measure(ITimelineParticipant caster, CreatureStack stack, int fullDamage)
         {
+            bool canAffect = CanAffect(caster, stack);
             if (Id == SpellId.DivineVengeance) fullDamage = CombatRules.GetVengeanceDamage(fullDamage, stack.Frags);
             stack.GetNeighbourTraits(out CreatureTrait allies, out CreatureTrait enemies);
             return new SpellHit
             {
                 stack = stack,
-                isImmune = !CanAffect(stack),
-                damage = CanAffect(stack) ? CombatRules.GetSpellDamage(fullDamage, Element, stack.Traits, allies, enemies, stack.FireMark) : 0
+                isImmune = !canAffect,
+                damage = canAffect ? CombatRules.GetSpellDamage(fullDamage, Element, stack.Traits, allies, enemies, stack.FireMark) : 0
             };
         }
-
-        private static bool IsNeutral(ITimelineParticipant caster) => caster is CreatureStack stack && stack.IsNeutral;
 
         /// <summary>
         /// Extra effect the caster's perks add, or None.
@@ -137,7 +137,9 @@ namespace HommClone.Spells
         /// </summary>
         public int GetPowerBonus(ITimelineParticipant caster)
         {
-            return Id == SpellId.WordOfLight && caster is Heroes.Hero hero && hero.HasPerk(CombatRules.MasterOfWrath) ? CombatRules.WrathPowerBonus : 0;
+            if (!(caster is Heroes.Hero hero)) return 0;
+            if (Id == SpellId.WordOfLight && hero.HasPerk(CombatRules.MasterOfWrath)) return CombatRules.WrathPowerBonus;
+            return Id == SpellId.CurseOfTheNetherworld && hero.HasPerk(CombatRules.MasterOfPain) ? CombatRules.PainPowerBonus : 0;
         }
 
         // --- Texts ---
@@ -160,6 +162,7 @@ namespace HommClone.Spells
                 case SpellElement.Air: return " <color=#FFE066>Lightning</color>";
                 case SpellElement.Earth: return " <color=#C8A060>Earth</color>";
                 case SpellElement.Holy: return " <color=#FFF0A8>Holy</color>";
+                case SpellElement.Unholy: return " <color=#C080FF>Unholy</color>";
                 default: return " magical";
             }
         }
@@ -169,7 +172,7 @@ namespace HommClone.Spells
         /// </summary>
         public string DescribeExtras(ITimelineParticipant caster, SpellMastery mastery)
         {
-            string text = GetPowerBonus(caster) > 0 ? $"\nMaster of Wrath: <b>+{GetPowerBonus(caster)}</b> Spell Power" : "";
+            string text = GetPowerBonus(caster) > 0 ? $"\nMaster of {(Id == SpellId.WordOfLight ? "Wrath" : "Pain")}: <b>+{GetPowerBonus(caster)}</b> Spell Power" : "";
             if (Shape == SpellShape.Wall) text += $"\nBurns for <b>{CombatRules.FirewallTurns}</b> of the caster's turns";
             if (Id == SpellId.DeepFreeze) text += $"\nFrostbite: <b>+{CombatRules.GetFrostbite(mastery, caster.SpellPower)}%</b> physical damage until its next turn";
             switch (GetRider(caster))
@@ -185,7 +188,7 @@ namespace HommClone.Spells
 
         public override void Apply(ITimelineParticipant caster, in SpellAim aim, SpellMastery mastery)
         {
-            if (caster == null || !CanCastAt(aim)) return;
+            if (caster == null || !CanCastAt(caster, aim)) return;
             Vector2Int tile = IsAreaOfEffect ? aim.tile : aim.target.GridPosition;
             Cast(caster, FindHits(caster, aim.target, tile, aim.isTurned, mastery, Everybody), tile, aim.isTurned, mastery);
         }

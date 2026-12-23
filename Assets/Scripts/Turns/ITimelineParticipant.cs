@@ -17,6 +17,7 @@ namespace HommClone.Turns
 
         /// <summary>Decides how hard its magic is to remove, and how well it removes that of others.</summary>
         int CasterLevel { get; }
+        Spells.SpellMastery GetMasteryForSpell(Spells.Spell spell);
         void OnTurnStart();
     }
 }

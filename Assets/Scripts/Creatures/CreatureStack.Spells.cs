@@ -58,21 +58,9 @@ namespace HommClone.Creatures
         private void ResetSpellState()
         {
             _resurrections = 0;
+            _homePlayer = 0;
             Frags = 0;
         }
-
-        // --- Damage range ---
-
-        /// <summary>
-        /// Least damage the whole stack rolls, before Attack and Defense.
-        /// </summary>
-        public int GetMinimumRoll() => GetMinimumRoll(GetEffectAmount(StrengthEffect));
-        public int GetMinimumRoll(int strength) => CombatRules.GetMinimumRoll(MinDamage, MaxDamage, count, strength);
-
-        /// <summary>
-        /// Least damage of a single creature, for the stack's data sheet.
-        /// </summary>
-        public int BlessedMinDamage => CombatRules.GetMinimumRoll(MinDamage, MaxDamage, 1, GetEffectAmount(StrengthEffect));
 
         // --- Blessings ---
 
@@ -115,6 +103,7 @@ namespace HommClone.Creatures
                     break;
                 case SpellId.Regeneration:
                     effect.effectName = RegenerationEffect;
+                    effect.hasOwnClock = true;
                     change = $"{CombatRules.GetRegeneratedHealth(MaxHealth, amount)} health per turn";
                     break;
                 case SpellId.MagicalImmunity:
