@@ -34,7 +34,8 @@ namespace HommClone.Creatures
         Invisibility,
         Channeling,
         StealAmmunition,
-        WheelOfFortune
+        WheelOfFortune,
+        ResurrectAllies
     }
 
     /// <summary>
@@ -73,6 +74,7 @@ namespace HommClone.Creatures
         public bool isFriendly;
         public bool isInvisible;
         public bool isWounded;  // Its top creature is not at full health
+        public bool hasLosses;  // Has less health than at the start of the battle
         public bool isCursed;   // Has a harmful magical effect
         public bool isAnchored; // Cannot be moved by others
         public bool isAdjacent; // To the user
@@ -216,6 +218,7 @@ namespace HommClone.Creatures
         public const float FlamestrikeFactor = 1.2f;
         public const float ForestRageInitiative = 5f;
         public const int MaxFortune = 3;
+        public const int HealthPerArchangel = 100; // Restored by Resurrect Allies
 
         /// <summary>
         /// Where a diving stack is while it is in the air: far from everybody, so no aura, area or push reaches it.
@@ -247,7 +250,8 @@ namespace HommClone.Creatures
             { "invisibility", ActivatedAbility.Invisibility },
             { "channeling", ActivatedAbility.Channeling },
             { "stealammunition", ActivatedAbility.StealAmmunition },
-            { "wheeloffortune", ActivatedAbility.WheelOfFortune }
+            { "wheeloffortune", ActivatedAbility.WheelOfFortune },
+            { "resurrectallies", ActivatedAbility.ResurrectAllies }
         };
 
         /// <summary>
@@ -275,6 +279,7 @@ namespace HommClone.Creatures
                 case ActivatedAbility.RageOfTheForest: // Lasts for the rest of the battle
                 case ActivatedAbility.Invisibility:
                 case ActivatedAbility.StealAmmunition:
+                case ActivatedAbility.ResurrectAllies:
                     return 1;
                 case ActivatedAbility.WheelOfFortune:
                     return 3;
@@ -297,6 +302,7 @@ namespace HommClone.Creatures
                     return AbilityTarget.Enemy;
                 case ActivatedAbility.LayHands:
                 case ActivatedAbility.Repair:
+                case ActivatedAbility.ResurrectAllies:
                     return AbilityTarget.Friend;
                 case ActivatedAbility.TeleportOther:
                 case ActivatedAbility.WheelOfFortune:
@@ -394,6 +400,7 @@ namespace HommClone.Creatures
                 case ActivatedAbility.LayHands: return victim.isInReach && (victim.isWounded || victim.isCursed);
                 case ActivatedAbility.TeleportOther: return victim.isInReach && !victim.isAdjacent && !victim.isAnchored && victim.hasRoom;
                 case ActivatedAbility.Repair: return victim.isWounded && victim.traits.Has(CreatureTrait.Mechanical);
+                case ActivatedAbility.ResurrectAllies: return victim.hasLosses && !IsImmuneToSpell(victim.traits, SpellEffectKind.Resurrection, SpellElement.None);
                 case ActivatedAbility.StealAmmunition: return victim.isInReach && victim.ammo > 0;
                 case ActivatedAbility.WheelOfFortune: return !victim.traits.Has(CreatureTrait.ImmuneToMagic);
                 default: return true;
@@ -541,6 +548,8 @@ namespace HommClone.Creatures
         public static int GetSiphonShare(int siphoned, int casters, int index) => siphoned / casters + (index < siphoned % casters ? 1 : 0);
 
         public static int GetRepairAmount(int stackSize, int currentHealth, int maxHealth) => Mathf.Min(5 * stackSize, maxHealth - currentHealth);
+
+        public static int GetAllyResurrection(int stackSize) => HealthPerArchangel * stackSize;
 
         public static int GetStolenAmmo(int stackSize, int weeklyGrowth) => stackSize / Mathf.Max(1, weeklyGrowth);
 

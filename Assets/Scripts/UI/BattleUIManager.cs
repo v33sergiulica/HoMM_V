@@ -3846,7 +3846,7 @@ namespace HommClone.UI
             { "Ranged Retaliation", "Shoots back at enemy shooters." },
             { "Regeneration", "Heals 30-50 health at the start of each turn. Does not revive the dead." },
             { "Repair", "Once per battle, repairs 5 health per creature in this stack on a damaged Mechanical stack. Does not restore the destroyed." },
-            { "Resurrect Allies", "Can restore fallen creatures in an allied stack." },
+            { "Resurrect Allies", $"Once per battle: restores {CombatRules.HealthPerArchangel} health per creature to an allied stack that still has survivors, reviving its fallen. Does not work on Mechanical or Elemental creatures." },
             { "Rider Charge", "Ignores 20% of the target's Defense for every tile walked before the attack." },
             { "Rush Dive", "Once per battle, 5 or more creatures disappear for a turn, then strike all enemies in a chosen line for 75% damage. Nobody can retaliate." },
             { "Scatter Shot", "Shoots at an area of 3x3 tiles, dealing 50% damage to all stacks there, friend or foe." },

@@ -156,6 +156,7 @@ namespace HommClone.AI
                 isFriendly = target.playerIndex == user.playerIndex,
                 isInvisible = target.invisibleTurns > 0,
                 isWounded = target.currentHealth < target.maxHealth,
+                hasLosses = target.MissingHealth > 0,
                 isCursed = target.IsCursed,
                 isAnchored = isTeleport && IsAnchored(target),
                 isAdjacent = AreAdjacent(user.gridPosition, user.isLarge, target.gridPosition, target.isLarge),
@@ -545,6 +546,9 @@ namespace HommClone.AI
                     break;
                 case ActivatedAbility.Repair:
                     target.Heal(CombatRules.GetRepairAmount(user.count, target.currentHealth, target.maxHealth));
+                    break;
+                case ActivatedAbility.ResurrectAllies:
+                    target.Heal(CombatRules.GetAllyResurrection(user.count));
                     break;
                 case ActivatedAbility.TeleportOther:
                     RefreshOccupants();

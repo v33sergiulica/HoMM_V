@@ -66,7 +66,8 @@ namespace HommClone.AI
                     break;
 
                 default:
-                    if (includeEffects || CombatRules.IsDamaging(user.ability) || user.ability == ActivatedAbility.LayHands || user.ability == ActivatedAbility.Repair)
+                    if (includeEffects || CombatRules.IsDamaging(user.ability) || user.ability == ActivatedAbility.LayHands ||
+                        user.ability == ActivatedAbility.Repair || user.ability == ActivatedAbility.ResurrectAllies)
                     {
                         AddTargetedUses(state, user, reach, candidates, context);
                     }
@@ -145,6 +146,9 @@ namespace HommClone.AI
                         int healing = target.maxHealth - target.currentHealth;
                         if (user.ability == ActivatedAbility.Repair) healing = CombatRules.GetRepairAmount(user.count, target.currentHealth, target.maxHealth);
                         value = (float)healing / Mathf.Max(1, target.maxHealth) * target.aiValuePerUnit + (target.IsCursed ? 0.1f * target.Power : 0f);
+                        break;
+                    case ActivatedAbility.ResurrectAllies:
+                        value = (float)Mathf.Min(target.MissingHealth, CombatRules.GetAllyResurrection(user.count)) / target.maxHealth * target.aiValuePerUnit;
                         break;
                     case ActivatedAbility.TeleportOther:
                         // Worth it to pin a shooter, or to free a friendly one

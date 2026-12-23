@@ -214,6 +214,7 @@ namespace HommClone.Creatures
                 isFriendly = target.playerIndex == playerIndex,
                 isInvisible = target.IsInvisible,
                 isWounded = target.currentHealth < target.MaxHealth,
+                hasLosses = target.HasLosses,
                 isCursed = target.HasMagicalEffect(isPositive: false),
                 isAnchored = target.IsAnchored,
                 isAdjacent = IsAdjacentTo(target),
@@ -646,6 +647,8 @@ namespace HommClone.Creatures
                     return "Immune";
                 case ActivatedAbility.Repair:
                     return target.Traits.Has(CreatureTrait.Mechanical) ? "Not damaged" : "Only repairs machines";
+                case ActivatedAbility.ResurrectAllies:
+                    return target.HasLosses ? "Immune" : "Nothing to heal";
                 case ActivatedAbility.TeleportOther when target.IsAnchored:
                     return "Holds its ground";
                 case ActivatedAbility.StealAmmunition when !target.creatureData.IsRanged || target.currentAmmo <= 0:
@@ -684,6 +687,9 @@ namespace HommClone.Creatures
                     return target.IsAnchored ? "\nIt holds its ground" : "\nDrags it 1 tile closer";
                 case ActivatedAbility.Repair:
                     return $"\nRepairs {CombatRules.GetRepairAmount(count, target.currentHealth, target.MaxHealth)} health";
+                case ActivatedAbility.ResurrectAllies:
+                    target.PreviewResurrection(CombatRules.GetAllyResurrection(count), out int healed, out int revived, out _);
+                    return $"\nHeals {healed} health\nRevives {revived}";
                 case ActivatedAbility.Flamestrike:
                     return "\nLeaves a Mark of Fire";
                 case ActivatedAbility.Stormcaller:
@@ -850,6 +856,9 @@ namespace HommClone.Creatures
                     break;
                 case ActivatedAbility.Repair:
                     target.Heal(CombatRules.GetRepairAmount(count, target.currentHealth, target.MaxHealth));
+                    break;
+                case ActivatedAbility.ResurrectAllies:
+                    target.Resurrect(CombatRules.GetAllyResurrection(count));
                     break;
                 case ActivatedAbility.TeleportOther:
                     target.PutAt(FindTeleportTile(target).Value);
