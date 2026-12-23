@@ -96,6 +96,25 @@ namespace HommClone.AI
             candidates.KeepBest(start, context.blastCenters.Length);
         }
 
+        /// <summary>
+        /// Threat map that also covers the tiles the stack could leap to.
+        /// </summary>
+        private static float[] AddLeapTiles(VirtualBattleState state, VirtualStackState active, ActionBuffer candidates, float[] threatMap)
+        {
+            ReachMap reach = null;
+            for (int i = 0; active.ability == ActivatedAbility.Leap && i < candidates.Count; i++)
+            {
+                if (candidates[i].actionType != MinimaxActionType.UseAbility) continue;
+                reach ??= state.GetActiveReach(active);
+                int cell = state.ToCell(candidates[i].destinationTile);
+                if (reach.steps[cell] >= 0) continue;
+                reach.steps[cell] = 0;
+                reach.tiles[reach.count++] = cell;
+            }
+            if (reach == null && threatMap != null) return threatMap;
+            return state.CalculateThreatMap(active, reach ?? state.GetActiveReach(active));
+        }
+
         private static void AddTargetedUses(VirtualBattleState state, VirtualStackState user, ReachMap reach, ActionBuffer candidates, SearchContext context)
         {
             int start = candidates.Count;

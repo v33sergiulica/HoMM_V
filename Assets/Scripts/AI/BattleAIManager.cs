@@ -296,14 +296,7 @@ namespace HommClone.AI
                 Debug.Log($"[AI] Thinking for active stack: {activeStack.gameObject.name} (Player {actingPlayerIndex})...");
 
                 // 1. Gather all active opposing stacks
-                List<CreatureStack> enemies = new List<CreatureStack>();
-                foreach (var stack in _turnManager.ActiveStacks)
-                {
-                    if (stack != null && !stack.IsDead && stack.PlayerIndex != actingPlayerIndex)
-                    {
-                        enemies.Add(stack);
-                    }
-                }
+                List<CreatureStack> enemies = _turnManager.ActiveStacks.FindAll(stack => stack != null && !stack.IsDead && stack.PlayerIndex != actingPlayerIndex);
 
                 if (enemies.Count == 0)
                 {
@@ -353,6 +346,8 @@ namespace HommClone.AI
                     AbortBeforeCommit(turnToken);
                     yield break;
                 }
+
+                enemies.RemoveAll(enemy => enemy.IsHiddenFrom(actingPlayerIndex));
 
                 // 2. Evaluate all candidate actions
                 List<AICandidateAction> candidates = new List<AICandidateAction>();
@@ -700,7 +695,7 @@ namespace HommClone.AI
                         minDamage = stack.MinDamage,
                         maxDamage = stack.MaxDamage,
                         luck = stack.Luck,
-                        luckDamageMultiplier = GetExpectedLuckMultiplier(stack.Luck),
+                        luckDamageMultiplier = CombatRules.GetExpectedLuckMultiplier(stack.Luck),
                         moraleBeforeAura = stack.MoraleBeforeAura,
                         deathStarePenalty = stack.Data.GetDeathStareMoralePenalty(),
                         isGoodMoraleTurn = stack.HasHadGoodMoraleExtraTurn,
@@ -725,13 +720,19 @@ namespace HommClone.AI
                         spells = stack.IsSpellCaster ? BuildVirtualSpells(stack.Spells, stack.GetMasteryForSpell) : null,
                         maxMana = stack.IsSpellCaster ? stack.MaxMana : 0,
                         currentMana = stack.IsSpellCaster ? stack.CurrentMana : 0,
-                        initiativeBeforeEffects = stack.Initiative
+                        initiativeBeforeEffects = stack.Initiative,
+                        ability = stack.Ability,
+                        abilityUses = stack.AbilityUsesLeft,
+                        isForestRaging = stack.IsForestRaging,
+                        channelBonus = stack.ChannelBonus
                     });
                     AddActiveEffects(vState.stacks[vState.stacks.Count - 1], stack);
+                    HideStack(vState, stack);
                 }
             }
             AddRoots(vState);
             AddGroundFire(vState);
+            AddClouds(vState);
 
             foreach (var participant in _turnManager.ActiveParticipants)
             {
@@ -748,7 +749,8 @@ namespace HommClone.AI
                         currentHealth = 1,
                         maxHealth = 1,
                         attack = hero.Attack,
-                        heroSpellPower = hero.SpellPower,
+                        heroSpellPower = hero.SpellPower - CreatureStack.GetStrongestChannel(hero.PlayerIndex),
+                        knowledge = hero.Knowledge,
                         initiative = hero.Initiative,
                         initiativeBeforeEffects = hero.Initiative,
                         atb = hero.ATB,
@@ -806,6 +808,31 @@ namespace HommClone.AI
             if (fire != null) vState.fire.CopyFrom(fire);
         }
 
+        private void AddClouds(VirtualBattleState vState)
+        {
+            ThunderClouds clouds = _turnManager.Clouds;
+            if (clouds == null && !vState.stacks.Exists(s => s.ability == ActivatedAbility.Stormcaller)) return;
+            vState.clouds = new ThunderClouds();
+            if (clouds != null) vState.clouds.CopyFrom(clouds);
+        }
+
+        /// <summary>
+        /// Takes stacks that dive, or that the acting player cannot see, off the simulated board. The AI must not know
+        /// more than a player would: where an invisible enemy stands, or where a diving one will strike.
+        /// </summary>
+        private void HideStack(VirtualBattleState vState, CreatureStack stack)
+        {
+            int player = _turnManager.ActiveUnit.PlayerIndex;
+            if (!stack.IsHiddenFrom(player)) return;
+            int index = vState.stacks.Count - 1;
+            VirtualStackState vStack = vState.stacks[index];
+            vStack.gridPosition = VirtualBattleState.GetPlaceOffBoard(index);
+            vStack.isDiving = stack.IsDiving;
+            vStack.isUnseen = !stack.IsDiving;
+            vStack.diveOrigin = stack.DiveOrigin;
+            vStack.diveTile = stack.PlayerIndex == player ? stack.DiveTile : CombatRules.OffBoard;
+        }
+
         private static void AddActiveEffects(VirtualStackState vStack, CreatureStack stack)
         {
             foreach (var effect in stack.ActiveEffects)
@@ -836,6 +863,20 @@ namespace HommClone.AI
                     case CreatureStack.RoarEffect:
                         vStack.roarMorale = 1;
                         vStack.roarTurns = turns;
+                        break;
+                    case CreatureStack.DashEffect:
+                        vStack.dashBonus = effect.initiativeChange;
+                        vStack.dashTurns = turns;
+                        break;
+                    case CreatureStack.InvisibleEffect:
+                        vStack.invisibleTurns = turns;
+                        break;
+                    case CreatureStack.FortuneEffect:
+                        vStack.fortuneLuck = stack.FortuneLuck;
+                        vStack.fortuneTurns = turns;
+                        break;
+                    case CreatureStack.BerserkEffect:
+                        vStack.berserkShift = stack.BerserkShift;
                         break;
                     default:
                         if (effect.initiativeChange > 0f)
@@ -882,7 +923,7 @@ namespace HommClone.AI
             float bestValue = float.NegativeInfinity;
             foreach (var stack in _turnManager.ActiveStacks)
             {
-                if (stack == null || stack.IsDead || stack.PlayerIndex == hero.PlayerIndex) continue;
+                if (stack == null || stack.IsDead || stack.PlayerIndex == hero.PlayerIndex || stack.IsHiddenFrom(hero.PlayerIndex)) continue;
                 int maxHealth = Mathf.Max(1, stack.Data.MaxHealth);
                 int health = (stack.Count - 1) * maxHealth + stack.CurrentHealth;
                 int damage = CombatRules.GetHeroStrikeDamage(hero.Attack, stack.Defense);
@@ -917,15 +958,6 @@ namespace HommClone.AI
             return null;
         }
 
-        /// <summary>
-        /// Average effect of CreatureStack.CalculateRawDamage's luck roll: 10% chance per point to double (or halve) damage.
-        /// </summary>
-        private static float GetExpectedLuckMultiplier(int luck)
-        {
-            float chance = Mathf.Clamp01(Mathf.Abs(luck) * 0.1f);
-            return luck >= 0 ? 1f + chance : 1f - 0.5f * chance;
-        }
-
         private IEnumerator ExecuteMinimaxActionCoroutine(CreatureStack activeStack, MinimaxAction action)
         {
             if (_gridManager == null)
@@ -942,6 +974,12 @@ namespace HommClone.AI
                 yield return StartCoroutine(spell.IsAreaOfEffect
                     ? activeStack.CastSpellAtTileCoroutine(spell, action.targetTile, null)
                     : activeStack.CastSpellCoroutine(spell, spellTarget, null));
+                yield break;
+            }
+
+            if (action.actionType == MinimaxActionType.UseAbility && activeStack.CanUseAbilityOn(targetStack, action.targetTile))
+            {
+                yield return StartCoroutine(activeStack.UseAbilityCoroutine(targetStack, action.targetTile, null));
                 yield break;
             }
 
@@ -1028,7 +1066,7 @@ namespace HommClone.AI
             {
                 foreach (var s in _turnManager.ActiveStacks)
                 {
-                    if (s != null && !s.IsDead && s.PlayerIndex != activeStack.PlayerIndex)
+                    if (s != null && !s.IsDead && s.PlayerIndex != activeStack.PlayerIndex && !s.IsHiddenFrom(activeStack.PlayerIndex))
                     {
                         scoreTargets.Add(s);
                     }

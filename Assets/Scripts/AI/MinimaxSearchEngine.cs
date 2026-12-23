@@ -14,24 +14,25 @@ namespace HommClone.AI
         Defend,
         Wait,
         HeroStrike,
-        CastSpell
+        CastSpell,
+        UseAbility
     }
 
     public class MinimaxAction
     {
         public MinimaxActionType actionType;
         public int activeStackId;
-        public int targetStackId;         // 0 for an area spell, which has a target tile instead
+        public int targetStackId;         // 0 for an area spell or ability, which has a target tile instead
         public Vector2Int destinationTile; // Where the acting stack walks to
         public int tilesWalked;           // Length of that walk
         public int spellIndex;            // Index in the caster's spell list
-        public Vector2Int targetTile;     // Centre of an area spell
-        public bool isDamageSpell;
+        public Vector2Int targetTile;     // Centre of an area spell, or the tile chosen for an ability
+        public bool dealsDamage;          // Of a spell or an activated ability
         public float score;
         public int searchDepthReached;
         public bool isHoldingBack; // Neither attacks nor closes in: Defend, Wait, or a move that passes up an attack
 
-        public bool IsAttack => IsCreatureAttack || actionType == MinimaxActionType.HeroStrike || isDamageSpell;
+        public bool IsAttack => IsCreatureAttack || actionType == MinimaxActionType.HeroStrike || dealsDamage;
         internal bool IsCreatureAttack => actionType == MinimaxActionType.RangedAttack || actionType == MinimaxActionType.MeleeAttack;
 
         // Move ordering: higher class first, then higher value, then generation order
@@ -67,7 +68,7 @@ namespace HommClone.AI
             action.tilesWalked = 0;
             action.spellIndex = -1;
             action.targetTile = destination;
-            action.isDamageSpell = false;
+            action.dealsDamage = false;
             action.score = 0f;
             action.searchDepthReached = 0;
             action.isHoldingBack = type == MinimaxActionType.Defend || type == MinimaxActionType.Wait;
@@ -172,7 +173,7 @@ namespace HommClone.AI
     /// Search engine implementing Iterative Deepening Minimax with Alpha-Beta pruning,
     /// time-budget controls, and tactical Danger Zone candidate tile selection.
     /// </summary>
-    public static class MinimaxSearchEngine
+    public static partial class MinimaxSearchEngine
     {
         /// <summary>
         /// Reusable board and action list for one level of the search tree.
@@ -227,7 +228,7 @@ namespace HommClone.AI
             // A hero stands off the board, so none of the positional preferences apply
             if (!activeStack.isHero)
             {
-                threatMap ??= initialState.CalculateThreatMap(activeStack, initialState.GetActiveReach(activeStack));
+                threatMap = AddLeapTiles(initialState, activeStack, candidates, threatMap);
                 CalculateRootBonuses(context, activeStack, candidates, threatMap);
             }
 
@@ -281,7 +282,7 @@ namespace HommClone.AI
         {
             foreach (var s in state.stacks)
             {
-                s.powerPerMana = s.maxMana > 0 ? settings.manaReserveValue * s.Power / s.maxMana : 0f;
+                s.powerPerMana = s.maxMana > 0 && s.spells != null && s.spells.Length > 0 ? settings.manaReserveValue * s.Power / s.maxMana : 0f;
             }
             foreach (var hero in state.heroes)
             {
@@ -290,7 +291,7 @@ namespace HommClone.AI
                 {
                     if (s.playerIndex == hero.playerIndex) armyPower += s.Power;
                 }
-                hero.powerPerMana = hero.maxMana > 0 ? settings.manaReserveValue * armyPower / hero.maxMana : 0f;
+                hero.powerPerMana = hero.maxMana > 0 && hero.spells != null && hero.spells.Length > 0 ? settings.manaReserveValue * armyPower / hero.maxMana : 0f;
             }
         }
 
@@ -311,7 +312,8 @@ namespace HommClone.AI
                 }
 
                 string isChosen = (cand == bestAction) ? " <color=yellow>* SELECTED *</color>" : "";
-                string actionName = cand.actionType == MinimaxActionType.CastSpell ? activeStack.spells[cand.spellIndex].name : cand.actionType.ToString();
+                string actionName = cand.actionType == MinimaxActionType.CastSpell ? activeStack.spells[cand.spellIndex].name
+                    : cand.actionType == MinimaxActionType.UseAbility ? activeStack.ability.ToString() : cand.actionType.ToString();
                 debugMsg.Append($"- <b>{actionName}</b> | Target: {targetName} | Tile: {cand.targetTile} | Score: <b>{cand.score:F1}</b>{isChosen}\n");
             }
 
@@ -415,7 +417,7 @@ namespace HommClone.AI
 
             foreach (var enemy in state.stacks)
             {
-                if (enemy == null || enemy.IsDead || enemy.playerIndex != enemyPlayerIndex) continue;
+                if (enemy == null || enemy.IsDead || enemy.playerIndex != enemyPlayerIndex || enemy.IsHiddenFrom(mover.playerIndex)) continue;
 
                 int[] distMap = state.GetDistanceMap(mover, enemy);
                 int pathDist = distMap[state.ToCell(mover.gridPosition)];
@@ -485,7 +487,11 @@ namespace HommClone.AI
                         break;
 
                     case MinimaxActionType.CastSpell:
-                        if (action.isDamageSpell) fraction = settings.attackTieBreaker;
+                        if (action.dealsDamage) fraction = settings.attackTieBreaker;
+                        break;
+
+                    case MinimaxActionType.UseAbility:
+                        fraction = action.dealsDamage ? settings.attackTieBreaker - settings.sacrificePenalty * GetRetaliationDeathChance(action, context) : -impatience;
                         break;
 
                     case MinimaxActionType.MoveOnly:
@@ -501,6 +507,11 @@ namespace HommClone.AI
                         fraction = hasAttack ? -settings.waitPenalty - impatience : -(settings.waitBeforeAdvancePenalty + impatience) * standoffFactor;
                         break;
                 }
+                if (action.actionType == MinimaxActionType.UseAbility && (CombatRules.IsDive(active.ability) || active.ability == ActivatedAbility.Invisibility))
+                {
+                    action.rootBonus = fraction * ownShare; // Nobody can touch it for now
+                    continue;
+                }
                 // Every action is charged for the tile it ends on, so staying put in danger is not free
                 bool returns = action.actionType == MinimaxActionType.MeleeAttack && active.abilities.Has(CombatAbility.StrikeAndReturn);
                 float expectedDamage = threatMap[state.ToCell(returns ? active.gridPosition : action.destinationTile)];
@@ -514,11 +525,13 @@ namespace HommClone.AI
         /// </summary>
         private static float GetRetaliationDeathChance(MinimaxAction action, SearchContext context)
         {
-            if (action.actionType != MinimaxActionType.MeleeAttack) return 0f;
+            bool isLeap = action.actionType == MinimaxActionType.UseAbility && context.nodes[0].state.GetStackById(action.activeStackId).ability == ActivatedAbility.Leap;
+            if (action.actionType != MinimaxActionType.MeleeAttack && !isLeap) return 0f;
 
             VirtualBattleState state = context.nodes[0].state;
             VirtualBattleState outcome = SimulateAction(0, action, false, context);
             if (!outcome.GetStackById(action.activeStackId).IsDead) return 0f;
+            if (isLeap) return 1f;
 
             return 1f - state.GetFearChance(state.GetStackById(action.activeStackId), state.GetStackById(action.targetStackId), action.destinationTile, action.tilesWalked);
         }
@@ -564,7 +577,7 @@ namespace HommClone.AI
             }
             else if (action.actionType == MinimaxActionType.MoveOnly)
             {
-                active.MoveTo(action.destinationTile, action.tilesWalked);
+                state.Walk(active, action.destinationTile, action.tilesWalked);
             }
             else if (action.actionType == MinimaxActionType.Defend)
             {
@@ -578,6 +591,10 @@ namespace HommClone.AI
             else if (action.actionType == MinimaxActionType.CastSpell)
             {
                 state.SimulateSpell(active, active.spells[action.spellIndex], state.GetStackById(action.targetStackId), action.targetTile);
+            }
+            else if (action.actionType == MinimaxActionType.UseAbility)
+            {
+                state.SimulateAbility(active, state.GetStackById(action.targetStackId), action.targetTile, action.destinationTile, action.tilesWalked);
             }
 
             if (action.actionType == MinimaxActionType.Wait) state.EndWait(active);
@@ -613,7 +630,7 @@ namespace HommClone.AI
                 bool spreads = VirtualBattleState.HasSideHits(activeStack, false);
                 foreach (var enemy in state.stacks)
                 {
-                    if (enemy.IsDead || enemy.playerIndex != enemyPlayerIndex) continue;
+                    if (enemy.IsDead || enemy.playerIndex != enemyPlayerIndex || enemy.IsHiddenFrom(activeStack.playerIndex)) continue;
                     MinimaxAction shot = candidates.Add(MinimaxActionType.RangedAttack, activeStack.id, enemy.id, activeStack.gridPosition);
                     SetAttackOrder(shot, state.CalculateRangedDamage(activeStack, enemy), enemy, 3);
                     if (spreads) shot.orderValue += state.CalculateSideValue(activeStack, enemy, activeStack.gridPosition, false, 0, reach, killBonus);
@@ -624,7 +641,7 @@ namespace HommClone.AI
             bool hitsOthers = VirtualBattleState.HasSideHits(activeStack, true);
             foreach (var enemy in state.stacks)
             {
-                if (enemy.IsDead || enemy.playerIndex != enemyPlayerIndex) continue;
+                if (enemy.IsDead || enemy.playerIndex != enemyPlayerIndex || enemy.IsHiddenFrom(activeStack.playerIndex)) continue;
 
                 int tileCount = CollectMeleeTiles(state, activeStack, enemy, reach, context.meleeTiles);
                 if (tileCount == 0) continue;
@@ -663,7 +680,10 @@ namespace HommClone.AI
             // 5. Spells
             if (activeStack.currentMana > 0) AddSpellCandidates(state, activeStack, includeDelayingActions, candidates, context);
 
-            // 6. Hold Position Options
+            // 6. Activated ability
+            AddAbilityCandidates(state, activeStack, reach, includeDelayingActions, candidates, context);
+
+            // 7. Hold Position Options
             candidates.Add(MinimaxActionType.Defend, activeStack.id, 0, activeStack.gridPosition);
             if (includeDelayingActions && !activeStack.hasJustWaited)
             {
@@ -678,7 +698,7 @@ namespace HommClone.AI
         {
             foreach (var enemy in state.stacks)
             {
-                if (enemy.IsDead || enemy.playerIndex == hero.playerIndex) continue;
+                if (enemy.IsDead || enemy.playerIndex == hero.playerIndex || enemy.IsHiddenFrom(hero.playerIndex)) continue;
                 MinimaxAction strike = candidates.Add(MinimaxActionType.HeroStrike, hero.id, enemy.id, hero.gridPosition);
                 SetAttackOrder(strike, state.CalculateHeroStrikeDamage(hero, enemy), enemy, 3);
             }
@@ -714,7 +734,7 @@ namespace HommClone.AI
                 foreach (var target in state.stacks)
                 {
                     bool isFriendly = target.playerIndex == caster.playerIndex;
-                    if (isFriendly != (spell.kind == SpellEffectKind.Haste) || !target.CanBeAffectedBySpell(spell)) continue;
+                    if (isFriendly != (spell.kind == SpellEffectKind.Haste) || !target.CanBeAffectedBySpell(spell) || target.IsHiddenFrom(caster.playerIndex)) continue;
 
                     if (isDamage)
                     {
@@ -750,11 +770,11 @@ namespace HommClone.AI
             }
         }
 
-        private static MinimaxAction AddSpell(ActionBuffer candidates, VirtualStackState caster, int spellIndex, int targetId, bool isDamageSpell)
+        private static MinimaxAction AddSpell(ActionBuffer candidates, VirtualStackState caster, int spellIndex, int targetId, bool dealsDamage)
         {
             MinimaxAction cast = candidates.Add(MinimaxActionType.CastSpell, caster.id, targetId, caster.gridPosition);
             cast.spellIndex = spellIndex;
-            cast.isDamageSpell = isDamageSpell;
+            cast.dealsDamage = dealsDamage;
             return cast;
         }
 
@@ -936,7 +956,7 @@ namespace HommClone.AI
                 bool isBlocked = false;
                 foreach (var enemy in state.stacks)
                 {
-                    if (enemy.IsDead || enemy.playerIndex != enemyPlayerIndex) continue;
+                    if (enemy.IsDead || enemy.playerIndex != enemyPlayerIndex || enemy.IsHiddenFrom(active.playerIndex)) continue;
                     nearest = Mathf.Min(nearest, Vector2Int.Distance(tile, enemy.gridPosition));
                     if (canShoot)
                     {

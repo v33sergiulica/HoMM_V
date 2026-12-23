@@ -274,7 +274,7 @@ namespace HommClone.Creatures
         /// </summary>
         public int GetDamage(Vector2Int origin, bool isLarge)
         {
-            if (_burningTiles == 0) return 0;
+            if (_burningTiles == 0 || origin.x < 0) return 0; // Nobody in the air gets burnt
             int cell = origin.x + origin.y * _width;
             if (!isLarge) return _damage[cell];
             return Mathf.Max(Mathf.Max(_damage[cell], _damage[cell + 1]), Mathf.Max(_damage[cell + _width], _damage[cell + _width + 1]));

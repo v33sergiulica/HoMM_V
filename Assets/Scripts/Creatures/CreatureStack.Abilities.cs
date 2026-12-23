@@ -78,6 +78,11 @@ namespace HommClone.Creatures
         public bool IsHiddenFromViewer => _isDiving || (IsInvisible && IsHiddenFrom(Viewer));
 
         /// <summary>
+        /// Rage of the Forest, which lasts for the rest of the battle.
+        /// </summary>
+        public bool IsForestRaging => _isForestRaging;
+
+        /// <summary>
         /// Spell Power this stack lends its hero through Channeling.
         /// </summary>
         public int ChannelBonus { get; private set; }
