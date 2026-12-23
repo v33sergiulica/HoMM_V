@@ -41,7 +41,7 @@ namespace HommClone.Heroes
         public float Initiative => 10f; // Heroes have initiative 10
         public Sprite Icon => icon;
         public bool IsDead => false; // Heroes are sidelined and never die directly in combat
-        public int SpellPower => spellPower;
+        public int SpellPower => spellPower + CreatureStack.GetStrongestChannel(playerIndex);
 
         // Hero Properties
         public int Attack => attack;

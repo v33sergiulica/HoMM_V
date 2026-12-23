@@ -29,6 +29,7 @@ namespace HommClone.Turns
         private int _incorporealStreak; // Hits (positive) or misses (negative) in a row on Incorporeal stacks
 
         private FireGround _fireGround;
+        private ThunderClouds _clouds;
 
         public ITimelineParticipant ActiveUnit => _activeParticipant;
 
@@ -36,6 +37,11 @@ namespace HommClone.Turns
         /// Tiles set on fire by Liquid Flame Breath; null until the first one burns.
         /// </summary>
         public FireGround FireGround => _fireGround;
+
+        /// <summary>
+        /// Thunderclouds over the arena; null until a Stormcaller makes the first one.
+        /// </summary>
+        public ThunderClouds Clouds => _clouds;
         
         // Backward compatibility getters
         public CreatureStack ActiveStack => _activeParticipant as CreatureStack;
@@ -332,6 +338,7 @@ namespace HommClone.Turns
             _participatingHeroP2 = heroes.Find(h => h.PlayerIndex == 2);
             _incorporealStreak = 0;
             _fireGround = null;
+            _clouds = null;
 
             // Snapshot starting stacks before combat begins so wiped stacks remain in Post-Battle Summary
             _initialStackSnapshots.Clear();
@@ -387,54 +394,7 @@ namespace HommClone.Turns
 
             if (!p1Alive || !p2Alive)
             {
-                _activeParticipant = null;
-
-                var manager = HommClone.World.GameDataManager.GetOrCreateInstance();
-                bool isPvP = manager != null && manager.isPvPBattle;
-                bool isQuickDuel = manager != null &&
-                    (manager.battleLaunchMode == HommClone.World.GameDataManager.BattleLaunchMode.QuickDuel ||
-                     manager.gameMode == HommClone.World.GameDataManager.GameMode.QuickDuel);
-                bool isChallenge = manager != null &&
-                    (manager.battleLaunchMode == HommClone.World.GameDataManager.BattleLaunchMode.Challenge ||
-                     manager.gameMode == HommClone.World.GameDataManager.GameMode.Challenge);
-                int activePlayerIdx = manager != null ? manager.activePlayerIndex : 1;
-
-                string winner;
-                if (isChallenge)
-                {
-                    winner = p1Alive ? "Player 1" : "Monsters";
-                }
-                else if (isPvP || isQuickDuel)
-                {
-                    winner = p1Alive ? "Player 1" : (p2Alive ? "Player 2" : "No one");
-                }
-                else
-                {
-                    // In PvE combat, Side 1 (p1Alive) is the active player's hero army!
-                    winner = p1Alive ? $"Player {activePlayerIdx}" : "Monsters";
-                }
-
-                Debug.Log($"[TurnManager] Battle completed! Winner: {winner}");
-
-                if (manager != null)
-                {
-                    manager.isReturningFromBattle = !isQuickDuel && !isChallenge;
-                    manager.battleWon = p1Alive;
-                }
-
-                if (HommClone.Audio.AudioManager.Instance != null)
-                {
-                    if (p1Alive) HommClone.Audio.AudioManager.Instance.PlayVictorySound();
-                    else HommClone.Audio.AudioManager.Instance.PlayDefeatSound();
-                }
-
-                var uiManager = FindFirstObjectByType<UI.BattleUIManager>();
-                if (uiManager != null)
-                {
-                    uiManager.ShowVictoryMessage(winner);
-                }
-
-                OnTurnChanged?.Invoke();
+                CompleteBattle(p1Alive, p2Alive);
                 return;
             }
 
@@ -481,6 +441,7 @@ namespace HommClone.Turns
                 }
 
                 AdvanceGroundFire(minTicks);
+                AdvanceClouds(minTicks);
 
                 // Step 3: Clamp the active participant to exactly 100 to prevent float precision drift
                 nextParticipant.ATB = 100f;
@@ -491,7 +452,7 @@ namespace HommClone.Turns
                 bool isAsleep = nextParticipant is CreatureStack sleepingStack && sleepingStack.IsAsleep;
 
                 // --- BAD MORALE CHECK (PvE only to avoid multiplayer desync) ---
-                if (!isPvP && !isAsleep && nextParticipant is CreatureStack activeStack && activeStack.Morale < 0)
+                if (!isPvP && !isAsleep && nextParticipant is CreatureStack activeStack && !activeStack.IsDiving && activeStack.Morale < 0)
                 {
                     float badMoraleChance = Mathf.Clamp(-activeStack.Morale * 0.1f, 0f, 1f);
                     if (BattleRng.Shared.NextFloat() < badMoraleChance)
@@ -543,8 +504,79 @@ namespace HommClone.Turns
                 // Step 4: Tick status effects, clear defend bonuses, and reset retaliation for the stack starting its turn
                 _activeParticipant.OnTurnStart();
                 if (_activeParticipant is CreatureStack startingStack) RaidEnemyMana(startingStack);
+                foreach (CreatureStack troop in troops)
+                {
+                    if (troop.IsInvisible) troop.RefreshVisibility(); // Hotseat players take turns at the screen
+                }
                 OnTurnChanged?.Invoke();
             }
+        }
+
+        /// <summary>
+        /// Ends the battle, records the result and shows it.
+        /// </summary>
+        private void CompleteBattle(bool p1Alive, bool p2Alive)
+        {
+            _activeParticipant = null;
+
+            var manager = HommClone.World.GameDataManager.GetOrCreateInstance();
+            bool isPvP = manager != null && manager.isPvPBattle;
+            bool isQuickDuel = manager != null &&
+                (manager.battleLaunchMode == HommClone.World.GameDataManager.BattleLaunchMode.QuickDuel ||
+                 manager.gameMode == HommClone.World.GameDataManager.GameMode.QuickDuel);
+            bool isChallenge = manager != null &&
+                (manager.battleLaunchMode == HommClone.World.GameDataManager.BattleLaunchMode.Challenge ||
+                 manager.gameMode == HommClone.World.GameDataManager.GameMode.Challenge);
+            int activePlayerIdx = manager != null ? manager.activePlayerIndex : 1;
+
+            string winner;
+            if (isChallenge)
+            {
+                winner = p1Alive ? "Player 1" : "Monsters";
+            }
+            else if (isPvP || isQuickDuel)
+            {
+                winner = p1Alive ? "Player 1" : (p2Alive ? "Player 2" : "No one");
+            }
+            else
+            {
+                // In PvE combat, Side 1 (p1Alive) is the active player's hero army!
+                winner = p1Alive ? $"Player {activePlayerIdx}" : "Monsters";
+            }
+
+            Debug.Log($"[TurnManager] Battle completed! Winner: {winner}");
+
+            if (manager != null)
+            {
+                manager.isReturningFromBattle = !isQuickDuel && !isChallenge;
+                manager.battleWon = p1Alive;
+            }
+
+            if (HommClone.Audio.AudioManager.Instance != null)
+            {
+                if (p1Alive) HommClone.Audio.AudioManager.Instance.PlayVictorySound();
+                else HommClone.Audio.AudioManager.Instance.PlayDefeatSound();
+            }
+
+            var uiManager = FindFirstObjectByType<UI.BattleUIManager>();
+            if (uiManager != null)
+            {
+                uiManager.ShowVictoryMessage(winner);
+            }
+
+            OnTurnChanged?.Invoke();
+        }
+
+        /// <summary>
+        /// Flee: the battle ends at once and the other side wins it.
+        /// </summary>
+        public void Flee(int playerIndex)
+        {
+            if (_activeParticipant == null) return;
+            Heroes.Hero hero = GetParticipatingHero(playerIndex);
+            UI.BattleUIManager.LogCombatEvent(
+                $"{UI.BattleUIManager.FormatParticipantTag(hero != null ? hero.Name : $"Player {playerIndex}", playerIndex)} flees from the battle.");
+            CompleteBattle(playerIndex != 1, playerIndex != 2);
         }
 
         /// <summary>
@@ -600,11 +632,35 @@ namespace HommClone.Turns
         }
 
         /// <summary>
-        /// A stack that ends its turn on burning ground takes fire damage. Waiting does not end a turn.
+        /// Creates a thundercloud over the 3x3 tiles around `centre`.
+        /// </summary>
+        public void AddCloud(Vector2Int centre, int stackSize, float initiative)
+        {
+            _clouds ??= new ThunderClouds();
+            _clouds.Add(centre, stackSize, initiative);
+            ShowClouds();
+        }
+
+        private void AdvanceClouds(float ticks)
+        {
+            if (_clouds == null || _clouds.Count == 0) return;
+            _clouds.Advance(ticks);
+            ShowClouds();
+        }
+
+        private void ShowClouds()
+        {
+            foreach (Tile tile in FindObjectsByType<Tile>(FindObjectsSortMode.None)) tile.SetClouded(_clouds.Covers(tile.GridPosition));
+        }
+
+        /// <summary>
+        /// A stack that ends its turn on burning ground or under a thundercloud takes damage. Waiting does not end a turn.
         /// </summary>
         private void BurnActiveStack()
         {
-            if (_fireGround != null && _activeParticipant is CreatureStack stack) stack.SufferGroundFire(_fireGround);
+            if (!(_activeParticipant is CreatureStack stack)) return;
+            if (_fireGround != null) stack.SufferGroundFire(_fireGround);
+            if (_clouds != null) stack.SufferThundercloud(_clouds);
         }
 
         /// <summary>

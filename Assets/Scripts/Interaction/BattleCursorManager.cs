@@ -16,7 +16,8 @@ namespace HommClone.Interaction
             Default = 0,
             Move = 1,
             Ranged = 2,
-            Melee = 3
+            Melee = 3,
+            Ability = 4
         }
 
         private const int Size = 32;
@@ -28,6 +29,7 @@ namespace HommClone.Interaction
         private Texture2D _rangedCursor;
         private Vector2 _rangedHotspot;
         private Texture2D _moveCursor;
+        private Texture2D _abilityCursor;
         private bool _initialized;
 
         // Currently applied OS cursor state
@@ -54,6 +56,7 @@ namespace HommClone.Interaction
 
             _rangedCursor = BuildRangedArrowCursor(out _rangedHotspot);
             _moveCursor = BuildMoveCursor();
+            _abilityCursor = BuildAbilityCursor();
         }
 
         /// <summary>
@@ -83,6 +86,13 @@ namespace HommClone.Interaction
         {
             EnsureInitialized();
             _pendingKind = CursorKind.Ranged;
+            _pendingMeleeDir = -1;
+        }
+
+        public void SetAbility()
+        {
+            EnsureInitialized();
+            _pendingKind = CursorKind.Ability;
             _pendingMeleeDir = -1;
         }
 
@@ -160,6 +170,10 @@ namespace HommClone.Interaction
                     EnsureInitialized();
                     Cursor.SetCursor(_moveCursor, new Vector2(16f, 16f), CursorMode.Auto);
                     break;
+                case CursorKind.Ability:
+                    EnsureInitialized();
+                    Cursor.SetCursor(_abilityCursor, new Vector2(16f, 16f), CursorMode.Auto);
+                    break;
                 case CursorKind.Ranged:
                     EnsureInitialized();
                     Cursor.SetCursor(_rangedCursor, _rangedHotspot, CursorMode.Auto);
@@ -217,10 +231,43 @@ namespace HommClone.Interaction
                 _moveCursor = null;
             }
 
+            if (_abilityCursor != null)
+            {
+                UnityEngine.Object.Destroy(_abilityCursor);
+                _abilityCursor = null;
+            }
+
             _initialized = false;
         }
 
         #region Procedural 32x32 Cursor Generators
+        /// <summary>
+        /// Builds a golden aiming ring with four spikes around an azure spark, for activated abilities.
+        /// </summary>
+        private static Texture2D BuildAbilityCursor()
+        {
+            Color[] pixels = new Color[Size * Size];
+            Color goldBright = new Color(0.97f, 0.80f, 0.30f, 1f);
+            Color goldDark = new Color(0.72f, 0.52f, 0.16f, 1f);
+            Color spark = new Color(0.55f, 0.90f, 1.00f, 1f);
+            for (int y = 0; y < Size; y++)
+            {
+                for (int x = 0; x < Size; x++)
+                {
+                    float dx = Mathf.Abs(x - 15.5f);
+                    float dy = Mathf.Abs(y - 15.5f);
+                    float radius = Mathf.Sqrt(dx * dx + dy * dy);
+                    Color color = Color.clear;
+                    if (radius >= 8.5f && radius <= 11f) color = y > 15 ? goldBright : goldDark;
+                    if (Mathf.Min(dx, dy) <= 1.2f && radius >= 5.5f && radius <= 14.5f) color = goldBright;
+                    if (dx + dy <= 3.2f) color = spark;
+                    pixels[y * Size + x] = color;
+                }
+            }
+            ApplySilhouetteOutline(pixels, new Color(0.05f, 0.04f, 0.03f, 0.96f));
+            return CreateCursorTexture("Cursor_Ability", pixels);
+        }
+
         private static Texture2D BuildMeleeSwordCursor(float angleDeg, out Vector2 hotspot)
         {
             Color[] pixels = new Color[Size * Size];

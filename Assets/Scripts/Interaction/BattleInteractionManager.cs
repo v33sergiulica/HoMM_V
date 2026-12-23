@@ -13,7 +13,7 @@ namespace HommClone.Interaction
     /// Manages player mouse inputs, tile highlighting for movement/combat ranges,
     /// directional hover targeting on enemy units, and triggering movement/melee actions.
     /// </summary>
-    public class BattleInteractionManager : MonoBehaviour
+    public partial class BattleInteractionManager : MonoBehaviour
     {
         public static BattleInteractionManager Instance { get; private set; }
 
@@ -186,6 +186,7 @@ namespace HommClone.Interaction
         {
             _selectedSpell = null;
             _isSpellTargetingMode = false;
+            _isAbilityTargetingMode = false;
             _lastActiveStack = null;
             _lastMeleeTargetStack = null;
             _lastMeleeApproachTile = null;
@@ -196,6 +197,14 @@ namespace HommClone.Interaction
             {
                 _uiManager.HideHoverTooltip();
                 _uiManager.HideSpellTargetingHint();
+            }
+
+            if (_turnManager != null && _turnManager.ActiveUnit is CreatureStack { IsDiving: true } diver)
+            {
+                // The strike was chosen a turn ago, so nobody has anything to decide
+                IsBusy = true;
+                StartCoroutine(diver.ResolveDiveCoroutine(EndTurn));
+                return;
             }
 
             if (!_isBusy && !_suppressAutoDrainOnBusyClear)
@@ -276,13 +285,14 @@ namespace HommClone.Interaction
 
             // High-priority Spell Cancel: intercept Right-Click and Escape BEFORE right-click unit
             // inspection AND BEFORE IsPointerOverGameObject so cancelling never opens ShowUnitInfoPanel.
-            if (_isSpellTargetingMode)
+            if (_isSpellTargetingMode || _isAbilityTargetingMode)
             {
                 bool rightClickCancel = Mouse.current.rightButton.wasPressedThisFrame;
                 bool escapeCancel = Keyboard.current != null && Keyboard.current.escapeKey.wasPressedThisFrame;
                 if (rightClickCancel || escapeCancel)
                 {
-                    CancelSpellTargeting();
+                    if (_isAbilityTargetingMode) CancelAbilityTargeting();
+                    else CancelSpellTargeting();
                     if (escapeCancel)
                     {
                         UI.MedievalUITheme.ConsumeEscapeThisFrame();
@@ -297,7 +307,7 @@ namespace HommClone.Interaction
             }
 
             // Handle right-click detailed info sheet on CreatureStacks or Heroes
-            if (!_isSpellTargetingMode && Mouse.current.rightButton.wasPressedThisFrame)
+            if (!_isSpellTargetingMode && !_isAbilityTargetingMode && Mouse.current.rightButton.wasPressedThisFrame)
             {
                 Ray infoRay = Camera.main.ScreenPointToRay(Mouse.current.position.ReadValue());
                 if (Physics.Raycast(infoRay, out RaycastHit infoHit, 100f))
@@ -399,9 +409,16 @@ namespace HommClone.Interaction
                         HighlightUnitReachableRange(uiSecondary);
                     }
                     ClearFocusHighlights();
+                    if (_uiManager != null && _uiManager.IsAbilityButtonHovered) ShowInstantAbilityArea(activeUnit as CreatureStack);
                 }
                 if (_cursorManager != null) _cursorManager.SetDefault();
                 if (_uiManager != null) _uiManager.HideHoverTooltip();
+                return;
+            }
+
+            if (_isAbilityTargetingMode && activeUnit is CreatureStack abilityUser)
+            {
+                HandleAbilityTargeting(abilityUser);
                 return;
             }
 
@@ -585,7 +602,7 @@ namespace HommClone.Interaction
                         Tile t = _gridManager.GetTileAt(pos);
                         if (t == null) continue;
 
-                        CreatureStack occ = _gridManager.GetCreatureAt(pos);
+                        CreatureStack occ = _gridManager.GetVisibleCreatureAt(pos, activeUnit.PlayerIndex);
                         if (occ != null && !occ.IsHero && _selectedSpell.CanAffect(occ))
                         {
                             if (affectedStacks.Add(occ))
@@ -701,19 +718,7 @@ namespace HommClone.Interaction
             }
 
             // Single-target spell raycast (check direct stack collider first, then underlying tile occupant)
-            CreatureStack hitStack = null;
-            if (Physics.Raycast(spellRay, out RaycastHit spellHit, 100f))
-            {
-                hitStack = spellHit.collider.GetComponentInParent<CreatureStack>();
-            }
-            if (hitStack == null)
-            {
-                Tile hoveredTile = ResolveUnderlyingTile(spellRay);
-                if (hoveredTile != null)
-                {
-                    hitStack = _gridManager.GetCreatureAt(hoveredTile.GridPosition);
-                }
-            }
+            CreatureStack hitStack = FindHoveredStack(spellRay, activeUnit.PlayerIndex);
 
             if (hitStack != null && !hitStack.IsDead && !hitStack.IsHero)
             {
@@ -846,6 +851,17 @@ namespace HommClone.Interaction
                     }
                 }
             }
+        }
+
+        /// <summary>
+        /// The visible stack under the pointer, whether it points at its model or at one of its tiles.
+        /// </summary>
+        private CreatureStack FindHoveredStack(Ray ray, int viewer)
+        {
+            CreatureStack stack = Physics.Raycast(ray, out RaycastHit hit, 100f) ? hit.collider.GetComponentInParent<CreatureStack>() : null;
+            if (stack != null) return stack;
+            Tile tile = ResolveUnderlyingTile(ray);
+            return tile != null ? _gridManager.GetVisibleCreatureAt(tile.GridPosition, viewer) : null;
         }
 
         /// <summary>
@@ -1070,7 +1086,7 @@ namespace HommClone.Interaction
                             Tile neighbor = _gridManager.GetTileAt(nPos);
                             if (neighbor == null) continue;
 
-                            var occupant = _gridManager.GetCreatureAt(neighbor.GridPosition);
+                            var occupant = _gridManager.GetVisibleCreatureAt(neighbor.GridPosition, activeStack.PlayerIndex);
                             if (occupant == null || occupant == activeStack)
                             {
                                 bool isAdjacent = false;
@@ -1287,13 +1303,13 @@ namespace HommClone.Interaction
                                 Camera.main,
                                 origin => origin != activeStack.GridPosition
                                     && _reachableTiles.ContainsKey(origin)
-                                    && _gridManager.IsAreaClearForLarge(origin, activeStack),
+                                    && _gridManager.LooksFree(origin, activeStack),
                                 out resolvedOrigin);
                         }
                     }
                     else if (_reachableTiles.ContainsKey(hitTile.GridPosition) && hitTile.GridPosition != activeStack.GridPosition)
                     {
-                        var occupant = _gridManager.GetCreatureAt(hitTile.GridPosition);
+                        var occupant = _gridManager.GetVisibleCreatureAt(hitTile.GridPosition, activeStack.PlayerIndex);
                         if (occupant == null || occupant == activeStack)
                         {
                             canMoveHere = true;
@@ -1401,7 +1417,7 @@ namespace HommClone.Interaction
                 // Layer 1: Highlight all occupied tiles of active enemy stacks in soft crimson
                 foreach (var stack in _turnManager.ActiveStacks)
                 {
-                    if (stack != null && !stack.IsDead && stack.PlayerIndex != hero.PlayerIndex)
+                    if (stack != null && !stack.IsDead && stack.PlayerIndex != hero.PlayerIndex && !stack.IsHiddenFrom(hero.PlayerIndex))
                     {
                         foreach (Vector2Int pos in stack.GetOccupiedTiles())
                         {
@@ -1464,7 +1480,7 @@ namespace HommClone.Interaction
 
         private void HighlightUnitReachableRange(CreatureStack unit)
         {
-            if (unit == null || unit.IsDead || unit.Data == null || _gridManager == null) return;
+            if (unit == null || unit.IsDead || unit.Data == null || unit.IsHiddenFromViewer || _gridManager == null) return;
 
             // Recompute secondary BFS only when the inspected/hovered troop or its state changes
             if (_cachedSecondaryUnit != unit || _cachedSecondaryPos != unit.GridPosition || _cachedSecondarySpeed != unit.Speed)
@@ -1613,6 +1629,7 @@ namespace HommClone.Interaction
         public void StartSpellTargeting(Spells.Spell spell)
         {
             if (spell == null) return;
+            _isAbilityTargetingMode = false;
             Spells.Spell canonical = Spells.SpellCatalog.Canonicalize(spell);
             _selectedSpell = canonical != null ? canonical : spell;
             _isSpellTargetingMode = true;
@@ -1671,28 +1688,7 @@ namespace HommClone.Interaction
 
         private bool IsDestinationFootprintAvailable(CreatureStack movingStack, Vector2Int destination)
         {
-            if (_gridManager == null || movingStack == null) return false;
-
-            int maxOffset = movingStack.IsLarge ? 1 : 0;
-            for (int dx = 0; dx <= maxOffset; dx++)
-            {
-                for (int dy = 0; dy <= maxOffset; dy++)
-                {
-                    Vector2Int checkPos = new Vector2Int(destination.x + dx, destination.y + dy);
-                    if (_gridManager.GetTileAt(checkPos) == null)
-                    {
-                        return false;
-                    }
-
-                    CreatureStack occupant = _gridManager.GetCreatureAt(checkPos);
-                    if (occupant != null && occupant != movingStack && !occupant.IsDead)
-                    {
-                        return false;
-                    }
-                }
-            }
-
-            return true;
+            return _gridManager != null && movingStack != null && _gridManager.LooksFree(destination, movingStack);
         }
 
         private bool IsCombatFinished()
@@ -1745,6 +1741,7 @@ namespace HommClone.Interaction
             {
                 case Network.NetBattleActionType.Wait:
                 case Network.NetBattleActionType.Defend:
+                case Network.NetBattleActionType.Flee:
                     return BattleActionRejectReason.None;
 
                 case Network.NetBattleActionType.Move:
@@ -1773,7 +1770,7 @@ namespace HommClone.Interaction
                     {
                         return BattleActionRejectReason.InvalidActor;
                     }
-                    CreatureStack target = _gridManager.GetCreatureAt(action.targetPos);
+                    CreatureStack target = _gridManager.GetVisibleCreatureAt(action.targetPos, action.sourcePlayerIndex);
                     if (target == null || target.IsDead || target.IsHero || target.PlayerIndex == attacker.PlayerIndex)
                     {
                         return BattleActionRejectReason.InvalidTarget;
@@ -1800,7 +1797,7 @@ namespace HommClone.Interaction
                     {
                         return BattleActionRejectReason.InvalidActionState;
                     }
-                    CreatureStack target = _gridManager.GetCreatureAt(action.targetPos);
+                    CreatureStack target = _gridManager.GetVisibleCreatureAt(action.targetPos, action.sourcePlayerIndex);
                     if (target == null || target.IsDead || target.IsHero || target.PlayerIndex == attacker.PlayerIndex)
                     {
                         return BattleActionRejectReason.InvalidTarget;
@@ -1815,7 +1812,7 @@ namespace HommClone.Interaction
                     {
                         return BattleActionRejectReason.InvalidActor;
                     }
-                    CreatureStack target = _gridManager.GetCreatureAt(action.targetPos);
+                    CreatureStack target = _gridManager.GetVisibleCreatureAt(action.targetPos, action.sourcePlayerIndex);
                     if (target == null || target.IsDead || target.IsHero || target.PlayerIndex == hero.PlayerIndex)
                     {
                         return BattleActionRejectReason.InvalidTarget;
@@ -1869,7 +1866,7 @@ namespace HommClone.Interaction
                         return BattleActionRejectReason.None;
                     }
 
-                    CreatureStack target = _gridManager.GetCreatureAt(action.targetPos);
+                    CreatureStack target = _gridManager.GetVisibleCreatureAt(action.targetPos, action.sourcePlayerIndex);
                     if (target == null || target.IsDead || target.IsHero)
                     {
                         return BattleActionRejectReason.InvalidTarget;
@@ -1886,6 +1883,14 @@ namespace HommClone.Interaction
                     }
 
                     return BattleActionRejectReason.None;
+                }
+
+                case Network.NetBattleActionType.UseAbility:
+                {
+                    if (!(activeUnit is CreatureStack user) || user.GridPosition != action.unitPos) return BattleActionRejectReason.InvalidActor;
+                    return user.CanUseAbilityOn(FindAbilityTarget(user, action), action.attackFromPos)
+                        ? BattleActionRejectReason.None
+                        : BattleActionRejectReason.InvalidTarget;
                 }
 
                 default:
@@ -1916,7 +1921,7 @@ namespace HommClone.Interaction
                 case Network.NetBattleActionType.MeleeAttack:
                 {
                     CreatureStack attacker = _turnManager.ActiveUnit as CreatureStack;
-                    CreatureStack target = _gridManager.GetCreatureAt(action.targetPos);
+                    CreatureStack target = _gridManager.GetVisibleCreatureAt(action.targetPos, action.sourcePlayerIndex);
                     IsBusy = true;
                     attacker.LastAction = CreatureStack.StackLastActionType.Attack;
                     if (action.path != null && action.path.Count > 0)
@@ -1942,7 +1947,7 @@ namespace HommClone.Interaction
                 case Network.NetBattleActionType.RangedAttack:
                 {
                     CreatureStack attacker = _turnManager.ActiveUnit as CreatureStack;
-                    CreatureStack target = _gridManager.GetCreatureAt(action.targetPos);
+                    CreatureStack target = _gridManager.GetVisibleCreatureAt(action.targetPos, action.sourcePlayerIndex);
                     IsBusy = true;
                     attacker.LastAction = CreatureStack.StackLastActionType.Attack;
                     StartCoroutine(attacker.RangedAttackCoroutine(target, () =>
@@ -1955,7 +1960,7 @@ namespace HommClone.Interaction
                 case Network.NetBattleActionType.HeroAttack:
                 {
                     Heroes.Hero hero = _turnManager.ActiveUnit as Heroes.Hero;
-                    CreatureStack target = _gridManager.GetCreatureAt(action.targetPos);
+                    CreatureStack target = _gridManager.GetVisibleCreatureAt(action.targetPos, action.sourcePlayerIndex);
                     IsBusy = true;
                     StartCoroutine(hero.DirectAttackCoroutine(target, () =>
                     {
@@ -1987,7 +1992,7 @@ namespace HommClone.Interaction
                     }
                     else
                     {
-                        CreatureStack target = _gridManager.GetCreatureAt(action.targetPos);
+                        CreatureStack target = _gridManager.GetVisibleCreatureAt(action.targetPos, action.sourcePlayerIndex);
                         if (_turnManager.ActiveUnit is Heroes.Hero hero)
                         {
                             StartCoroutine(hero.CastSpellCoroutine(spell, target, () =>
@@ -2015,6 +2020,20 @@ namespace HommClone.Interaction
                 case Network.NetBattleActionType.Defend:
                 {
                     _turnManager.ExecuteDefend();
+                    break;
+                }
+
+                case Network.NetBattleActionType.UseAbility:
+                {
+                    CreatureStack user = (CreatureStack)_turnManager.ActiveUnit;
+                    IsBusy = true;
+                    StartCoroutine(user.UseAbilityCoroutine(FindAbilityTarget(user, action), action.attackFromPos, EndTurn));
+                    break;
+                }
+
+                case Network.NetBattleActionType.Flee:
+                {
+                    _turnManager.Flee(action.sourcePlayerIndex);
                     break;
                 }
 

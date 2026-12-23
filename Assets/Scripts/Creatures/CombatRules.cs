@@ -157,6 +157,7 @@ namespace HommClone.Creatures
         public readonly CreatureTrait traits;
         public readonly CombatAbility abilities;
         public readonly CreatureTrait allies; // Combined traits of the adjacent friendly stacks
+        public readonly CreatureTrait enemies;
         public readonly bool isShooter;
         public readonly int attack;
         public readonly int defense;
@@ -170,6 +171,7 @@ namespace HommClone.Creatures
             this.traits = traits;
             this.abilities = abilities;
             this.allies = allies;
+            this.enemies = enemies;
             this.isShooter = isShooter;
             this.attack = CombatRules.GetAttack(attack, traits, allies | enemies);
             this.defense = CombatRules.GetDefense(defense, traits, allies | enemies, hasMoved);
@@ -291,7 +293,7 @@ namespace HommClone.Creatures
     /// Combat arithmetic shared by the real battle and the AI's simulation, so that both always agree.
     /// Neighbours are passed as the combined traits of adjacent stacks: several identical auras never add up.
     /// </summary>
-    public static class CombatRules
+    public static partial class CombatRules
     {
         public const int FullDamageRange = 6;   // Shots beyond this many tiles deal half damage
         public const int PreciseShotRange = 2;
@@ -1134,8 +1136,10 @@ namespace HommClone.Creatures
         /// </summary>
         public static bool CanResistSpell(SpellEffectKind kind, CreatureTrait own, CreatureTrait allies)
         {
-            return (kind == SpellEffectKind.Damage || kind == SpellEffectKind.Slow) && (own | allies).Has(CreatureTrait.AuraOfMagicResistance);
+            return (kind == SpellEffectKind.Damage || kind == SpellEffectKind.Slow) && CanResistMagic(own, allies);
         }
+
+        public static bool CanResistMagic(CreatureTrait own, CreatureTrait allies) => (own | allies).Has(CreatureTrait.AuraOfMagicResistance);
 
         /// <summary>
         /// Spell damage left after resistances and vulnerabilities. Each one applies to what the others left over,

@@ -2518,9 +2518,25 @@ namespace HommClone.UI
             }
         }
 
+        /// <summary>
+        /// True while the pointer is on the button of the active stack's ability.
+        /// </summary>
+        public bool IsAbilityButtonHovered { get; private set; }
+
         public void ShowSpellTargetingHint(Spell spell)
         {
-            if (spell == null || _canvasObj == null) return;
+            if (spell == null) return;
+            ShowTargetingHint(spell.SpellName, spell.IsAreaOfEffect
+                ? "Left-Click any tile: Cast (Friendly Fire)"
+                : "Left-Click: Cast");
+        }
+
+        /// <summary>
+        /// Shows what is being targeted, and how, at the top of the screen.
+        /// </summary>
+        public void ShowTargetingHint(string actionName, string prompt)
+        {
+            if (_canvasObj == null) return;
 
             if (_spellTargetingHintBar == null)
             {
@@ -2569,12 +2585,9 @@ namespace HommClone.UI
                 _spellTargetingHintText.raycastTarget = false;
             }
 
-            string cleanName = MedievalUITheme.SanitizeAscii(spell.SpellName);
-            string castPrompt = spell.IsAreaOfEffect
-                ? "Left-Click any tile: Cast (Friendly Fire)"
-                : "Left-Click: Cast";
+            string cleanName = MedievalUITheme.SanitizeAscii(actionName);
             _spellTargetingHintText.text =
-                $"Targeting: <color={MedievalUITheme.HexGold}><b>{cleanName}</b></color>  |  {castPrompt}  |  Right-Click / Esc: Cancel";
+                $"Targeting: <color={MedievalUITheme.HexGold}><b>{cleanName}</b></color>  |  {prompt}  |  Right-Click / Esc: Cancel";
             _spellTargetingHintBar.SetActive(true);
             _spellTargetingHintBar.transform.SetAsLastSibling();
         }
@@ -4022,24 +4035,28 @@ namespace HommClone.UI
             { "Aura of Fire, Ice, Lightning Vulnerability", "This creature and all adjacent stacks, including allies, take 50% more damage from Fire, Ice and Lightning spells." },
             { "Aura of Magic Resistance", "This creature and adjacent friendly stacks have a 30% chance to completely resist hostile spells." },
             { "Bash", "Attacks have a chance to stun: the target's ATB drops to 0 and it cannot retaliate. Mechanical creatures are immune." },
-            { "Battle Dive", "Can dive from above onto a target tile for bonus damage." },
+            { "Battle Dive", "Takes off and strikes a chosen tile on its next turn, dealing double damage to whoever is there, friend or foe. Then lands on a random free tile." },
             { "Battle Frenzy", "Each retaliation deals 1.5 times the damage of the one before, until this creature's next turn." },
             { "Battle Rage", "After taking damage: +5 Attack and +2 Initiative for 2 turns." },
             { "Bear Roar", "Attacks may frighten each enemy in front, resetting its ATB. If any is frightened, the target cannot retaliate and this creature gets +1 Morale and 10% extra health for 2 turns." },
+            { "Berserker Rage", "Turns all Defense into Attack until its next turn and attacks the nearest enemy in reach, or a friend if there is none. The victim cannot retaliate." },
             { "Blade of Slaughter", "+2 damage for every creature in the enemy stack." },
             { "Bravery", "Morale is never below +1." },
+            { "Call Lightning", "Strikes a chosen enemy with 30 Air damage per creature in this stack. Magic-proof does not help against it." },
             { "Caster", "Can cast combat spells using its Mana pool." },
             { "Chain Shot", "Shots jump to the 3 nearest other stacks, friend or foe, losing half their damage every time. Demons are not affected." },
             { "Champion Charge", "After walking more than 2 tiles, attacks also deal 50% damage to the stack directly behind the target, friend or foe." },
+            { "Channeling", "Raises its hero's Spell Power by its own, up to the hero's Knowledge, for as long as the stack lives. Several channeling stacks do not add up." },
             { "Cleave", "Strikes again at once if the attack kills at least one creature." },
             { "Crippling Wound", "Hits have a chance to reduce the target's Speed by 40% and Initiative by 20% for 2 turns." },
             { "Crossfire", "Shots also hit enemies directly beside the target, in a cross." },
             { "Cursing Attack", "Melee strikes weaken enemies so they deal minimum damage." },
             { "Dampen Magic", "Adjacent friendly stacks take no damage from Magic Attack shots." },
+            { "Dash", "Skips this turn. Its Initiative is doubled for its next 3 actions." },
             { "Deadly Strike", "25% chance to kill half of the enemy stack." },
             { "Death Cloud", "Shots also deal 50% damage to all stacks next to the target, friend or foe, except Undead." },
             { "Death Stare", "This creature decreases all enemy stacks' Morale by -1." },
-            { "Death Wail", "Unleashes a wail that damages nearby enemies and lowers Morale." },
+            { "Death Wail", "Damages all living enemies within 3 tiles, more the lower their Morale. The damage halves with every tile of distance." },
             { "Defensive Stance", "+5 Defense until the stack moves from its starting tile." },
             { "Demonic", "This creature is a demon. It is immune to Chain Shot." },
             { "Double Attack", "Strikes twice. The second strike comes after the enemy's retaliation." },
@@ -4048,18 +4065,21 @@ namespace HommClone.UI
             { "Energy Channel", "While this creature is alive, its hero pays 25% less mana for spells." },
             { "Enraged", "Gains Attack for the rest of the battle whenever a friendly stack dies." },
             { "Entangling Roots", "Melee hits hold the target in place for as long as the two stacks touch. While it holds an enemy, the stack cannot be pushed aside." },
+            { "Explosion", "Once per battle, burns all adjacent stacks, friend or foe, with Fire damage that depends on its Spell Power." },
             { "Fear Attack", "There's a chance the enemy attacked by this creature panics and tries to run to the edge of the arena to get as far away from the creature as possible, losing all initiative accumulated by this time. (Doesn't affect creatures immune to Mind-related spells). The target's ATB value is reset to 0." },
             { "Festering Aura", "All adjacent stacks except Undead, friend or foe, get -3 Attack, -2 Defense and -1 Morale." },
             { "Fire Breath", "Attacks also hit whoever stands directly behind the target, friend or foe." },
             { "Fire Proof 50%", "Takes 50% less damage from Fire spells." },
             { "Fire Shield", "Melee attackers take 20% of the damage they deal back as Fire damage." },
+            { "Flamestrike", "Once per battle, attacks any enemy on the field for 20% more damage and leaves a Mark of Fire." },
             { "Flamewave", "Attacks have a chance to send a cone of fire 5 tiles deep behind the target. It hits enemies, more weakly in every row." },
             { "Flyer", "Flies over obstacles and other creatures during movement." },
             { "Flying", "Flies over obstacles and other creatures during movement." },
             { "Force Arrow", "Shots ignore half of the target's Defense and may stun it and push it back 1 tile." },
             { "Frightful Aura", "Adjacent enemy stacks get -3 Morale." },
             { "Giant Slayer", "+4 Attack and +4 Defense when fighting a Large Creature." },
-            { "Harm Touch", "Strikes with a lethal touch that slays a target unit and strips buffs." },
+            { "Harm Touch", "Kills one creature in an enemy stack within reach and dispels all helpful magic on it." },
+            { "Harpoon Strike", "A shot that deals normal damage and drags the target 1 tile closer." },
             { "Hold Ground", "Cannot be forced off its starting tile by enemies." },
             { "Immune to Air", "Damaging Air spells cannot harm this creature." },
             { "Immune to Blind", "Cannot be blinded by spells or creature abilities." },
@@ -4071,10 +4091,12 @@ namespace HommClone.UI
             { "Immune to Water", "Damaging Water spells cannot harm this creature." },
             { "Incinerate", "Attacks on adjacent enemies deal 50% more damage and cannot be retaliated." },
             { "Incorporeal", "Non-magical attacks have a 50% chance to miss, but never miss or hit more than twice in a row." },
+            { "Invisibility", "Once per battle, becomes invisible for 3 turns, or until it attacks, stops next to an enemy or is run into. Enemies cannot target it or retaliate against its attack." },
             { "Jousting", "+5% damage for every tile walked before the attack." },
             { "Large Creature", "Occupies a 2x2 footprint on the battlefield." },
             { "Large Shield", "Takes 50% less damage from non-magical shooting attacks." },
-            { "Lay Hands", "Can heal and cure an allied stack once per battle." },
+            { "Lay Hands", "Completely heals one creature in a friendly stack within reach and dispels all harmful magic on it." },
+            { "Leap", "Leaps over everything next to an enemy, at least 2 tiles and up to twice its Speed, and attacks with 10% more Attack per tile. The retaliation deals triple damage." },
             { "Life Drain", "Heals and revives this stack for half of the damage it deals, up to its starting size." },
             { "Liquid Flame Breath", "Sets the target's tiles on fire for 2 turns. Whoever ends a turn there takes 10 Fire damage per creature in this stack." },
             { "Lizard Bite", "The lizard bites adjacent enemies for 50% damage when a friendly stack attacks them." },
@@ -4085,6 +4107,7 @@ namespace HommClone.UI
             { "Magma Shield", "Melee attackers take 40% of the damage they deal back as Fire damage." },
             { "Mana Destroyer", "On its first turn, destroys enemy hero mana equal to a quarter of the stack size." },
             { "Mana Drain", "Attacks drain the target's mana, one point per creature in this stack. Every point heals or revives 19 health, up to the starting stack size." },
+            { "Mana Feed", "Hands all of its mana to its hero." },
             { "Mana Stealer", "On its first turn, steals enemy hero mana equal to a quarter of the stack size for its own hero." },
             { "Mark of Fire", "Hits have a chance to double all Fire damage the target takes for 2 turns." },
             { "Mechanical", "Morale is always neutral. Immune to Poison-, Blind- and Mind-related magic. Cannot be resurrected or healed by a First Aid Tent." },
@@ -4097,25 +4120,31 @@ namespace HommClone.UI
             { "Precise Shot", "Ignores the target's Defense when shooting from less than 3 tiles away." },
             { "Prismatic Breath", "Breathes 1 to 5 tiles in a random direction behind the target, hitting friend and foe. Luck makes it longer." },
             { "Purge", "Dispels positive enchantments from struck enemy stacks." },
+            { "Rage of the Forest", "Turns half of its Defense into Attack and gains 5 Initiative for the rest of the battle, but loses Entangling Roots." },
             { "Range Penalty", "Always deals 50% damage when shooting, but has no melee penalty." },
             { "Ranged Retaliation", "Shoots back at enemy shooters." },
             { "Regeneration", "Heals 30-50 health at the start of each turn. Does not revive the dead." },
+            { "Repair", "Once per battle, repairs 5 health per creature in this stack on a damaged Mechanical stack. Does not restore the destroyed." },
             { "Resurrect Allies", "Can restore fallen creatures in an allied stack." },
             { "Rider Charge", "Ignores 20% of the target's Defense for every tile walked before the attack." },
-            { "Rush Dive", "Dives through enemies in a line for heavy damage." },
-            { "Scatter Shot", "Fires an area volley striking a 3x3 zone." },
+            { "Rush Dive", "Once per battle, 5 or more creatures disappear for a turn, then strike all enemies in a chosen line for 75% damage. Nobody can retaliate." },
+            { "Scatter Shot", "Shoots at an area of 3x3 tiles, dealing 50% damage to all stacks there, friend or foe." },
             { "Searing Aura", "Adjacent enemies take 10 Fire damage per creature in this stack at the start of their turn." },
             { "Shield Allies", "Adjacent friendly stacks take 50% less damage from non-magical shooting attacks." },
             { "Shield Wall", "Takes 10% less melee damage for every tile the attacker walked, up to 90%." },
             { "Shooter", "Attacks from afar while unblocked and holding ammunition." },
+            { "Siphon Mana", "Drains mana from the enemy hero, an eighth of a point per creature in this stack, and shares it among friendly casters." },
             { "Six-headed Attack", "Attacks hit all adjacent enemies at once." },
             { "Sorrow Strike", "Reduces the target's Morale and Luck on impact." },
             { "Spray Attack", "Attacks also hit enemies on the 2 tiles beside the target." },
-            { "Steal Ammunition", "Drains ammunition from enemy ranged units." },
+            { "Steal Ammunition", "Once per battle, steals shots from an enemy shooter within reach: one per week of growth in this stack." },
+            { "Storm Bolt", "Once per battle, hurls a Storm Strike at any enemy on the field." },
             { "Storm Strike", "Lightning jumps from the target to all enemies next to it, and on from there, with full strength." },
+            { "Stormcaller", "Creates a thundercloud over 3x3 tiles for 3 turns. It deals 10 Air damage per creature in this stack at once and to whoever ends a turn there, and weakens shots from inside." },
             { "Strike and Return", "Returns to its starting tile after attacking." },
             { "Take Roots", "Defending gives +50% Defense and unlimited retaliation until the next turn." },
             { "Taxpayer", "Generates daily Gold for its kingdom." },
+            { "Teleport Other", "Brings any stack within reach, friend or foe, to the closest free place next to this creature." },
             { "Three-headed Attack", "Attacks also hit enemies on the tiles next to the target." },
             { "Torpor", "Attacks have a chance to put a living target to sleep for 2 turns. Damage wakes it, but it cannot retaliate against that hit." },
             { "Undead", "This creature is not alive (like all other Necropolis creatures) and its morale is always neutral. It cannot be affected by Poison-, Blind- or Mind-related magic." },
@@ -4124,6 +4153,7 @@ namespace HommClone.UI
             { "War Dance Combo", "Attacks also deal 50% damage to all other adjacent enemies." },
             { "Warding Arrows", "Shots have a chance to delay the target by 0.2 of a turn." },
             { "Weakening Strike", "Every hit lowers the target's Attack and Defense by 2 for the rest of the battle." },
+            { "Wheel of Fortune", "Three times per battle, gives a friendly stack 1 to 3 Luck or takes as much from an enemy." },
             { "Wheeling Attack", "On its way to the target, deals 25% damage to all enemies it passes. They cannot retaliate." },
             { "Whirlwind", "Attacks hit all enemies on the 6 tiles in front of this creature." },
         };

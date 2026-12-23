@@ -184,6 +184,8 @@ namespace HommClone.AI
                 return;
             }
 
+            if (_turnManager.ActiveUnit is CreatureStack { IsDiving: true }) return; // Strikes on its own
+
             // Trigger AI for Player 2 (always in PvE) or Player 1 (when Auto-Combat is enabled)
             if (IsPlayerControlledByAI(_turnManager.ActiveUnit.PlayerIndex) && !_turnManager.ActiveUnit.IsDead)
             {
@@ -1067,17 +1069,7 @@ namespace HommClone.AI
 
         private bool IsFootprintClearLive(CreatureStack stack, Vector2Int origin)
         {
-            if (_gridManager == null || stack == null) return false;
-            if (stack.IsLarge)
-            {
-                return _gridManager.IsAreaClearForLarge(origin, stack);
-            }
-
-            Tile tile = _gridManager.GetTileAt(origin);
-            if (tile == null || tile.IsObstacle) return false;
-
-            CreatureStack occ = _gridManager.GetCreatureAt(origin);
-            return occ == null || occ == stack;
+            return _gridManager != null && stack != null && _gridManager.LooksFree(origin, stack);
         }
 
         private bool IsFootprintAdjacentToStack(Vector2Int origin, bool isLarge, CreatureStack target)

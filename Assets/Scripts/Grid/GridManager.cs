@@ -253,6 +253,35 @@ namespace HommClone.Grid
             return null;
         }
 
+        /// <summary>
+        /// Same, but without the invisible stacks of the other player.
+        /// </summary>
+        public CreatureStack GetVisibleCreatureAt(Vector2Int position, int viewer)
+        {
+            CreatureStack stack = GetCreatureAt(position);
+            return stack != null && stack.IsHiddenFrom(viewer) ? null : stack;
+        }
+
+        /// <summary>
+        /// Whether a stack could stop on this origin tile, as far as its player can see.
+        /// </summary>
+        public bool LooksFree(Vector2Int origin, CreatureStack stack)
+        {
+            int span = stack.IsLarge ? 1 : 0;
+            for (int dx = 0; dx <= span; dx++)
+            {
+                for (int dy = 0; dy <= span; dy++)
+                {
+                    Vector2Int position = new Vector2Int(origin.x + dx, origin.y + dy);
+                    Tile tile = GetTileAt(position);
+                    if (tile == null || tile.IsObstacle) return false;
+                    CreatureStack occupant = GetVisibleCreatureAt(position, stack.PlayerIndex);
+                    if (occupant != null && occupant != stack) return false;
+                }
+            }
+            return true;
+        }
+
         private Turns.TurnManager GetTurnManager()
         {
             if (_turnManager == null) _turnManager = FindFirstObjectByType<Turns.TurnManager>();
@@ -260,10 +289,10 @@ namespace HommClone.Grid
         }
 
         /// <summary>
-        /// Records every living stack's footprint. Rebuilt for each reachability query, because stacks move,
-        /// spawn and die in between.
+        /// Records the footprint of every living stack a player can see. Rebuilt for each reachability query, because
+        /// stacks move, spawn and die in between.
         /// </summary>
-        private void RefreshOccupancy()
+        private void RefreshOccupancy(int viewer)
         {
             if (_occupancy == null || _occupancy.GetLength(0) != width || _occupancy.GetLength(1) != height)
             {
@@ -279,7 +308,7 @@ namespace HommClone.Grid
 
             foreach (var participant in turnManager.ActiveParticipants)
             {
-                if (!(participant is CreatureStack stack) || stack == null || stack.IsDead) continue;
+                if (!(participant is CreatureStack stack) || stack == null || stack.IsDead || stack.IsHiddenFrom(viewer)) continue;
 
                 int span = stack.IsLarge ? 1 : 0;
                 for (int dx = 0; dx <= span; dx++)
@@ -353,7 +382,8 @@ namespace HommClone.Grid
         public Dictionary<Vector2Int, List<Vector2Int>> GetReachableTiles(Vector2Int start, int range, bool isFlying, bool isLarge = false)
         {
             Dictionary<Vector2Int, List<Vector2Int>> reachable = new Dictionary<Vector2Int, List<Vector2Int>>();
-            RefreshOccupancy();
+            CreatureStack mover = GetCreatureAt(start);
+            RefreshOccupancy(mover != null ? mover.PlayerIndex : 0);
             CreatureStack self = IsPositionInBounds(start) ? _occupancy[start.x, start.y] : null;
 
             if (isFlying)

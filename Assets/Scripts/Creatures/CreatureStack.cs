@@ -13,7 +13,7 @@ namespace HommClone.Creatures
     /// Represents a dynamic stack of similar creatures standing on a grid coordinate.
     /// Manages combat states, health pools, movement paths, and action animations.
     /// </summary>
-    public class CreatureStack : MonoBehaviour, Turns.ITimelineParticipant
+    public partial class CreatureStack : MonoBehaviour, Turns.ITimelineParticipant
     {
         [Header("Creature Configuration")]
         [SerializeField] private CreatureData creatureData;
@@ -226,6 +226,7 @@ namespace HommClone.Creatures
             _retaliationsSinceTurn = 0;
             _returnPath = null;
             _entanglers.Clear();
+            ResetAbilityState();
             // Agility starts the battle as if the stack had just walked as far as it can
             _tilesWalked = CombatAbilities.Has(CombatAbility.Agility) ? Speed : 0;
             activeEffects.Clear();
@@ -1116,7 +1117,14 @@ namespace HommClone.Creatures
 
         public CreatureTrait Traits => creatureData != null ? creatureData.Traits : CreatureTrait.None;
 
-        public CombatAbility CombatAbilities => creatureData != null ? creatureData.CombatAbilities : CombatAbility.None;
+        public CombatAbility CombatAbilities
+        {
+            get
+            {
+                CombatAbility abilities = creatureData != null ? creatureData.CombatAbilities : CombatAbility.None;
+                return _isForestRaging ? abilities & ~CombatAbility.EntanglingRoots : abilities;
+            }
+        }
 
         private bool _hasMoved = false;
         private bool _hasRaidedMana = false;
@@ -1180,7 +1188,7 @@ namespace HommClone.Creatures
         /// Held in place by the roots of a treant that still touches it.
         /// </summary>
         public bool IsEntangled => _entanglers.Count > 0 && _entanglers.Exists(IsHeldBy);
-        public bool IsHeldBy(CreatureStack treant) => treant != null && !treant.IsDead && _entanglers.Contains(treant) && IsAdjacentTo(treant);
+        public bool IsHeldBy(CreatureStack treant) => treant != null && !treant.IsDead && !treant._isForestRaging && _entanglers.Contains(treant) && IsAdjacentTo(treant);
 
         /// <summary>
         /// Whether this treant's roots hold an enemy, which anchors the treant itself too.
@@ -1250,12 +1258,20 @@ namespace HommClone.Creatures
             return CombatRules.CanResistSpell(spell.EffectKind, Traits, allies);
         }
 
+        private bool CanResistMagic()
+        {
+            GetNeighbourTraits(out CreatureTrait allies, out _);
+            return CombatRules.CanResistMagic(Traits, allies);
+        }
+
         /// <summary>
         /// Rolls whether an Aura of Magic Resistance shrugs off the whole spell, and shows it.
         /// </summary>
-        public bool ResistsSpell(Spell spell)
+        public bool ResistsSpell(Spell spell) => CanResistSpell(spell) && ResistsMagic(spell.SpellName);
+
+        private bool ResistsMagic(string source)
         {
-            if (!CanResistSpell(spell) || BattleRng.Shared.NextFloat() >= CombatRules.SpellResistChance) return false;
+            if (!CanResistMagic() || BattleRng.Shared.NextFloat() >= CombatRules.SpellResistChance) return false;
 
             var uiManager = FindFirstObjectByType<UI.BattleUIManager>();
             if (uiManager != null)
@@ -1263,7 +1279,7 @@ namespace HommClone.Creatures
                 uiManager.SpawnDamageText(transform.position + Vector3.up * 1.8f, "Resisted!", new Color(0.55f, 0.8f, 1f));
             }
             UI.BattleUIManager.LogCombatEvent(
-                $"{UI.BattleUIManager.FormatParticipantTag(Name, playerIndex)} <color={UI.MedievalUITheme.HexAzure}>resists</color> {spell.SpellName}!");
+                $"{UI.BattleUIManager.FormatParticipantTag(Name, playerIndex)} <color={UI.MedievalUITheme.HexAzure}>resists</color> {source}!");
             return true;
         }
 
@@ -1329,7 +1345,7 @@ namespace HommClone.Creatures
         {
             if (IsDead || attacker == null || attacker.IsDead || IsAsleep) return false;
             if (CombatRules.PreventsRetaliation(attacker.CombatAbilities, tilesWalked)) return false;
-            if (attacker.HasNoEnemyRetaliation) return false;
+            if (attacker.HasNoEnemyRetaliation || attacker._deniesRetaliation || attacker.IsInvisible) return false;
             return HasUnlimitedRetaliation || !hasRetaliatedThisRound;
         }
 
@@ -1543,6 +1559,7 @@ namespace HommClone.Creatures
             ResetRetaliation();
             _tilesWalked = 0;
             _returnPath = null;
+            _wasIntercepted = false;
 
             // Clear defend and Leadership perk bonuses
             if (_hasDefendedBonus)
@@ -1625,6 +1642,7 @@ namespace HommClone.Creatures
             {
                 // 1. Consume mana
                 ConsumeMana(spell.ManaCost);
+                if (spell.EffectKind == SpellEffectKind.Damage) Reveal();
                 SpellMastery mastery = GetMasteryForSpell(spell);
                 Debug.Log($"[Spell Cast] {gameObject.name} casts {spell.SpellName} ({mastery}). Mana remaining: {currentMana}/{MaxMana}");
 
@@ -1690,6 +1708,7 @@ namespace HommClone.Creatures
             try
             {
                 ConsumeMana(spell.ManaCost);
+                if (spell.EffectKind == SpellEffectKind.Damage) Reveal();
                 SpellMastery mastery = GetMasteryForSpell(spell);
                 Debug.Log($"[Spell Cast] {gameObject.name} casts {spell.SpellName} ({mastery}) at ({targetTile.x}, {targetTile.y}). Mana remaining: {currentMana}/{MaxMana}");
 
@@ -1744,6 +1763,7 @@ namespace HommClone.Creatures
         private int GetShotDamage(int rawDamage, CreatureStack target, int distance)
         {
             int footprintDistance = CombatRules.GetFootprintDistance(gridPosition, IsLarge, target.GridPosition, target.IsLarge);
+            rawDamage = CombatRules.ScaleRawDamage(rawDamage, GetShotShare());
             return CombatRules.GetShotDamage(rawDamage, ToCombatant(), target.ToCombatant(), distance, footprintDistance);
         }
 
@@ -1960,7 +1980,7 @@ namespace HommClone.Creatures
             int selfSpan = IsLarge ? 1 : 0;
             foreach (var other in turnManager.ActiveStacks)
             {
-                if (other == null || other.IsDead || other.PlayerIndex == this.playerIndex) continue;
+                if (other == null || other.IsDead || other.IsInvisible || other.PlayerIndex == this.playerIndex) continue;
 
                 int otherSpan = other.IsLarge ? 1 : 0;
                 Vector2Int otherPos = other.GridPosition;
@@ -2019,7 +2039,8 @@ namespace HommClone.Creatures
         /// </summary>
         public System.Collections.IEnumerator MeleeAttackCoroutine(CreatureStack target, System.Action onComplete)
         {
-            if (target == null || target.IsDead || this.IsDead)
+            // Running into an invisible enemy on the way already used up the attack
+            if (target == null || target.IsDead || this.IsDead || _wasIntercepted)
             {
                 onComplete?.Invoke();
                 yield break;
@@ -2092,6 +2113,7 @@ namespace HommClone.Creatures
 
             int tilesWalked = _tilesWalked;
             bool canRetaliate = target.CanRetaliateAgainst(this, tilesWalked);
+            Reveal();
 
             List<CreatureStack> passed = FindStacksAlongRoute(target, _returnPath);
             if (passed.Count > 0)
@@ -2264,7 +2286,7 @@ namespace HommClone.Creatures
                 {
                     position = stack.gridPosition,
                     isLarge = stack.IsLarge,
-                    isAlive = !stack.IsDead,
+                    isAlive = !stack.IsDead && !stack._isDiving,
                     isFriendly = stack.playerIndex == playerIndex,
                     traits = stack.Traits
                 };
@@ -2384,6 +2406,7 @@ namespace HommClone.Creatures
 
             gridPosition = realPosition;
             _hasMoved = hadMoved;
+            hits.RemoveAll(hit => hit.stack.IsHiddenFrom(playerIndex));
             return hits;
         }
 
@@ -2420,6 +2443,7 @@ namespace HommClone.Creatures
         /// </summary>
         private List<CreatureStack> FindHelpers(CreatureStack target)
         {
+            if (target.playerIndex == playerIndex) return new List<CreatureStack>(); // Nobody joins a berserk attack on a friend
             return _allBattleStacks.FindAll(stack => stack != null && stack != this && !stack.IsDead && !stack.IsAsleep &&
                 stack.playerIndex == playerIndex && GetAssistShare(stack) > 0f && stack.IsAdjacentTo(target));
         }
@@ -2628,11 +2652,13 @@ namespace HommClone.Creatures
                 target.TakePoison(CombatRules.GetPoisonDamage(abilities, count, out int turns), turns);
             }
             if (RollsEffect(CombatAbility.CripplingWound, target, chance)) target.SufferCripplingWound();
-            if (RollsEffect(CombatAbility.MarkOfFire, target, chance))
-            {
-                target.AddStatusEffect(new ActiveStatusEffect { effectName = FireMarkEffect, duration = CombatRules.EffectTurns });
-                target.ShowEffect("Mark of Fire!", "#ff7733", "bears a", "Mark of Fire");
-            }
+            if (RollsEffect(CombatAbility.MarkOfFire, target, chance)) target.SufferFireMark();
+        }
+
+        private void SufferFireMark()
+        {
+            AddStatusEffect(new ActiveStatusEffect { effectName = FireMarkEffect, duration = CombatRules.EffectTurns });
+            ShowEffect("Mark of Fire!", "#ff7733", "bears a", "Mark of Fire");
         }
 
         /// <summary>
@@ -2857,13 +2883,9 @@ namespace HommClone.Creatures
         /// </summary>
         private void PushAwayFrom(CreatureStack attacker)
         {
-            if ((Traits.Has(CreatureTrait.HoldGround) && !_hasMoved) || IsHoldingSomebody) return;
+            if (IsAnchored) return;
             Vector2Int destination = gridPosition + CombatRules.GetPushStep(attacker.gridPosition, attacker.IsLarge, gridPosition, IsLarge);
-            if (destination == gridPosition || !IsFree(destination)) return;
-            gridPosition = destination;
-            _hasMoved = true;
-            if (isActiveAndEnabled) StartCoroutine(SlideToGridPositionCoroutine());
-            else SnapToGridPosition();
+            if (destination != gridPosition && IsFree(destination)) PutAt(destination);
         }
 
         private System.Collections.IEnumerator SlideToGridPositionCoroutine()
@@ -2922,6 +2944,7 @@ namespace HommClone.Creatures
                 bool canRetaliate = target.CanShootBackAt(this);
                 Debug.Log($"[Ranged Attack] {gameObject.name} attacks {target.gameObject.name}. Ammo remaining: {currentAmmo - 1}/{creatureData.MaxAmmo}");
                 currentAmmo--;
+                Reveal();
                 for (int shots = CombatAbilities.Has(CombatAbility.DoubleShot) ? 2 : 1; shots > 0 && !target.IsDead; shots--)
                 {
                     FaceTarget(target.transform.position);
@@ -3113,6 +3136,7 @@ namespace HommClone.Creatures
             float chance = GetTriggerChance(attacker);
             int rawDamage = CalculateRawDamage();
             int damage = attacker.DodgesAttack(Traits) ? 0 : CombatRules.GetRetaliationDamage(rawDamage, ToCombatant(), attacker.ToCombatant(), earlierRetaliations);
+            if (attacker._isLeaping) damage = Mathf.RoundToInt(damage * CombatRules.LeapRetaliation);
             int dealt = Hit(attacker, damage, "retaliates against", out _);
             if (dealt > 0)
             {
@@ -3233,9 +3257,16 @@ namespace HommClone.Creatures
                     }
                 }
 
-                for (int i = startIndex; i < path.Count; i++)
+                CreatureStack ambusher = null; // Invisible enemy in the way, which nobody saw when the path was chosen
+                for (int i = startIndex; i < path.Count && ambusher == null; i++)
                 {
                     Vector2Int node = path[i];
+                    ambusher = FindHiddenEnemyAt(node);
+                    if (ambusher != null)
+                    {
+                        if (!creatureData.IsFlying) break;
+                        node = FindLandingBeside(ambusher);
+                    }
                     Tile tile = gridManager.GetTileAt(node);
                     if (tile != null)
                     {
@@ -3282,7 +3313,10 @@ namespace HommClone.Creatures
                     HommClone.Audio.AudioManager.Instance.StopMoveSound();
                 }
 
-                if (attackTarget != null && !attackTarget.IsDead)
+                if (ambusher != null) yield return FightAmbusherCoroutine(ambusher);
+                else if (attackTarget == null) RevealBesideEnemy();
+
+                if (attackTarget != null && !attackTarget.IsDead && ambusher == null)
                 {
                     FaceTarget(attackTarget.transform.position);
                 }

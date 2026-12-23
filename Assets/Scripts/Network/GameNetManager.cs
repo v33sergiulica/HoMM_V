@@ -80,7 +80,9 @@ namespace HommClone.Network
         CastSpell = 5,
         Wait = 6,
         Defend = 7,
-        ReturnToWorld = 8
+        ReturnToWorld = 8,
+        UseAbility = 9,
+        Flee = 10
     }
 
     [System.Serializable]

@@ -189,10 +189,18 @@ namespace HommClone.Creatures
         /// </summary>
         public CombatAbility CombatAbilities => _combatAbilities ??= ResolveCombatAbilities();
 
+        [System.NonSerialized] private ActivatedAbility? _activatedAbility;
+
+        /// <summary>
+        /// The ability this creature type can use instead of attacking, looked up once and then cached.
+        /// </summary>
+        public ActivatedAbility ActivatedAbility => _activatedAbility ??= ResolveActivatedAbility();
+
         private void OnValidate()
         {
             _traits = null;
             _combatAbilities = null;
+            _activatedAbility = null;
         }
 
         private CombatAbility ResolveCombatAbilities()
@@ -218,6 +226,23 @@ namespace HommClone.Creatures
                 default:
                     return result;
             }
+        }
+
+        /// <summary>
+        /// The data sheet entry behind ActivatedAbility, for its name and description.
+        /// </summary>
+        public CreatureAbility ActivatedAbilitySource => abilities?.Find(ability => ability != null && GetActivatedAbility(ability) != ActivatedAbility.None);
+
+        private static ActivatedAbility GetActivatedAbility(CreatureAbility ability)
+        {
+            ActivatedAbility result = CombatRules.GetActivatedAbility(NormalizeAbilityKey(ability.AbilityName));
+            return result != ActivatedAbility.None ? result : CombatRules.GetActivatedAbility(NormalizeAbilityKey(ability.name));
+        }
+
+        private ActivatedAbility ResolveActivatedAbility()
+        {
+            CreatureAbility source = ActivatedAbilitySource;
+            return source != null ? GetActivatedAbility(source) : ActivatedAbility.None;
         }
 
         private CreatureTrait ResolveTraits()

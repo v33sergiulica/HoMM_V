@@ -18,6 +18,7 @@ namespace HommClone.Grid
         private const float SecondaryRangeWorldY = 0.508f;
         private const float FocusOverlayWorldY = 0.511f;
         private const float FireWorldY = 0.514f;
+        private const float CloudWorldY = 0.516f;
 
         private const float BaseBorderScale = 0.995f;
         private const float PrimaryRangeScale = 0.965f;
@@ -50,11 +51,13 @@ namespace HommClone.Grid
         private Renderer _secondaryRangeRenderer;
         private Renderer _focusRenderer;
         private Renderer _fireRenderer;
+        private Renderer _cloudRenderer;
 
         private MaterialPropertyBlock _highlightPropBlock;
         private MaterialPropertyBlock _secondaryPropBlock;
         private MaterialPropertyBlock _focusPropBlock;
         private MaterialPropertyBlock _firePropBlock;
+        private MaterialPropertyBlock _cloudPropBlock;
 
         private static Texture2D _sharedGridBorderTexture;
         private static Texture2D _sharedPrimaryFrameTexture;
@@ -298,6 +301,24 @@ namespace HommClone.Grid
                 _fireRenderer = quad.GetComponent<MeshRenderer>();
             }
             ApplyLayerTint(_fireRenderer, ref _firePropBlock, new Color(1f, 0.38f, 0.05f, 0.95f));
+        }
+
+        /// <summary>
+        /// Marks a tile under a thundercloud, which stays until the cloud is gone.
+        /// </summary>
+        public void SetClouded(bool isClouded)
+        {
+            if (!isClouded)
+            {
+                if (_cloudRenderer != null) _cloudRenderer.enabled = false;
+                return;
+            }
+            if (_cloudRenderer == null)
+            {
+                GameObject quad = CreateOverlayQuad("TileCloudQuad", CloudWorldY, FocusPathStepScale, GetSharedFocusMaterial());
+                _cloudRenderer = quad.GetComponent<MeshRenderer>();
+            }
+            ApplyLayerTint(_cloudRenderer, ref _cloudPropBlock, new Color(0.38f, 0.48f, 0.95f, 0.9f));
         }
 
         /// <summary>
