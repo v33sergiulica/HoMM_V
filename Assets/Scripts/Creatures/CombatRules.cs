@@ -163,10 +163,12 @@ namespace HommClone.Creatures
         public readonly int defense;
         public readonly int count;
         public readonly int maxHealth;
+        public readonly int frostbite; // Extra physical damage it takes, in percent
 
         /// <param name="tilesMoved">Tiles walked since its last turn started, which Agility turns into Defense.</param>
+        /// <param name="armourBurn">1 while fire has softened its armour.</param>
         public Combatant(CreatureTrait traits, CombatAbility abilities, CreatureTrait allies, CreatureTrait enemies, bool isShooter,
-            int attack, int defense, bool hasMoved, int tilesMoved, int count, int maxHealth)
+            int attack, int defense, bool hasMoved, int tilesMoved, int count, int maxHealth, float armourBurn, int frostbite)
         {
             this.traits = traits;
             this.abilities = abilities;
@@ -176,8 +178,10 @@ namespace HommClone.Creatures
             this.attack = CombatRules.GetAttack(attack, traits, allies | enemies);
             this.defense = CombatRules.GetDefense(defense, traits, allies | enemies, hasMoved);
             if (abilities.Has(CombatAbility.Agility)) this.defense += 2 * tilesMoved;
+            this.defense = CombatRules.GetBurntDefense(this.defense, armourBurn);
             this.count = count;
             this.maxHealth = maxHealth;
+            this.frostbite = frostbite;
         }
     }
 
@@ -221,71 +225,122 @@ namespace HommClone.Creatures
     }
 
     /// <summary>
-    /// Burning ground left by Liquid Flame Breath. Time is measured in ticks of the ATB timeline. Every tile
-    /// remembers only the newest fire, and whoever ends its turn in several of them takes the strongest.
+    /// Burning ground left by Liquid Flame Breath and Firewalls. Time is measured in ticks of the ATB timeline. Every tile
+    /// remembers only the newest fire, and whoever stands in several of them takes the strongest.
     /// </summary>
     public sealed class FireGround
     {
+        /// <summary>
+        /// The fire that burns a stack; without damage if none does.
+        /// </summary>
+        public struct Flame
+        {
+            public int damage;   // Before resistances
+            public bool isWall;
+            public int meltTurns; // How long it softens the armour, 0 if it does not
+        }
+
         private readonly int _width;
-        private readonly int[] _damage;
+        private readonly int _height;
+        private readonly Flame[] _flames;
         private readonly float[] _ticksLeft;
         private int _burningTiles;
+        private int _wallTiles;
 
         public FireGround(int width, int height)
         {
             _width = width;
-            _damage = new int[width * height];
+            _height = height;
+            _flames = new Flame[width * height];
             _ticksLeft = new float[width * height];
         }
 
         public bool IsEmpty => _burningTiles == 0;
-        public bool IsBurning(Vector2Int tile) => _burningTiles > 0 && _damage[tile.x + tile.y * _width] > 0;
+        public bool HasWalls => _wallTiles > 0;
+        public bool IsBurning(Vector2Int tile) => _burningTiles > 0 && _flames[tile.x + tile.y * _width].damage > 0;
 
         public void Ignite(Vector2Int origin, bool isLarge, int damage, float ticks)
         {
             int span = isLarge ? 1 : 0;
             for (int y = origin.y; y <= origin.y + span; y++)
             {
-                for (int x = origin.x; x <= origin.x + span; x++)
-                {
-                    int cell = x + y * _width;
-                    if (_damage[cell] == 0) _burningTiles++;
-                    _damage[cell] = damage;
-                    _ticksLeft[cell] = ticks;
-                }
+                for (int x = origin.x; x <= origin.x + span; x++) SetFlame(x + y * _width, new Flame { damage = damage }, ticks);
             }
+        }
+
+        /// <summary>
+        /// Raises a Firewall. Whatever sticks out of the battlefield is lost.
+        /// </summary>
+        public void RaiseWall(Vector2Int centre, bool isTurned, int damage, int meltTurns, float ticks)
+        {
+            for (int side = -1; side <= 1; side++)
+            {
+                int x = centre.x + (isTurned ? 0 : side);
+                int y = centre.y + (isTurned ? side : 0);
+                if (x < 0 || y < 0 || x >= _width || y >= _height) continue;
+                SetFlame(x + y * _width, new Flame { damage = damage, isWall = true, meltTurns = meltTurns }, ticks);
+            }
+        }
+
+        private void SetFlame(int cell, in Flame flame, float ticks)
+        {
+            if (_flames[cell].damage > 0) _burningTiles--;
+            if (_flames[cell].isWall) _wallTiles--;
+            if (flame.damage > 0) _burningTiles++;
+            if (flame.isWall) _wallTiles++;
+            _flames[cell] = flame;
+            _ticksLeft[cell] = ticks;
         }
 
         public void Advance(float ticks)
         {
             if (_burningTiles == 0) return;
-            for (int cell = 0; cell < _damage.Length; cell++)
+            for (int cell = 0; cell < _flames.Length; cell++)
             {
-                if (_damage[cell] == 0) continue;
+                if (_flames[cell].damage == 0) continue;
                 _ticksLeft[cell] -= ticks;
-                if (_ticksLeft[cell] > 0.001f) continue;
-                _damage[cell] = 0;
-                _burningTiles--;
+                if (_ticksLeft[cell] <= 0.001f) SetFlame(cell, default, 0f);
             }
         }
 
         /// <summary>
-        /// Fire damage, before resistances, waiting for a stack that ends its turn here.
+        /// The fire waiting for a stack that stands here at the end of its turn.
         /// </summary>
-        public int GetDamage(Vector2Int origin, bool isLarge)
+        /// <param name="onlyWalls">Ignores everything but Firewalls, which also burn a stack that waits.</param>
+        public Flame GetFlame(Vector2Int origin, bool isLarge, bool onlyWalls = false)
         {
-            if (_burningTiles == 0 || origin.x < 0) return 0; // Nobody in the air gets burnt
-            int cell = origin.x + origin.y * _width;
-            if (!isLarge) return _damage[cell];
-            return Mathf.Max(Mathf.Max(_damage[cell], _damage[cell + 1]), Mathf.Max(_damage[cell + _width], _damage[cell + _width + 1]));
+            return FindFlame(origin, isLarge, onlyWalls, CombatRules.OffBoard, false);
+        }
+
+        /// <summary>
+        /// The Firewall that burns a stack for stepping from one tile to another. Tiles it already stood on do not count.
+        /// </summary>
+        public Flame GetWallAhead(Vector2Int from, Vector2Int to, bool isLarge) => FindFlame(to, isLarge, true, from, isLarge);
+
+        private Flame FindFlame(Vector2Int origin, bool isLarge, bool onlyWalls, Vector2Int ignored, bool isIgnoredLarge)
+        {
+            Flame hottest = default;
+            if (_burningTiles == 0 || origin.x < 0 || (onlyWalls && _wallTiles == 0)) return hottest; // Nobody in the air gets burnt
+            int span = isLarge ? 1 : 0;
+            for (int y = origin.y; y <= origin.y + span; y++)
+            {
+                for (int x = origin.x; x <= origin.x + span; x++)
+                {
+                    Flame flame = _flames[x + y * _width];
+                    if (flame.damage <= hottest.damage || (onlyWalls && !flame.isWall)) continue;
+                    if (CombatRules.GetFootprintDistance(ignored, isIgnoredLarge, new Vector2Int(x, y), false) > 0) hottest = flame;
+                }
+            }
+            return hottest;
         }
 
         public void CopyFrom(FireGround source)
         {
             if (_burningTiles == 0 && source._burningTiles == 0) return;
-            Array.Copy(source._damage, _damage, _damage.Length);
+            Array.Copy(source._flames, _flames, _flames.Length);
             Array.Copy(source._ticksLeft, _ticksLeft, _ticksLeft.Length);
             _burningTiles = source._burningTiles;
+            _wallTiles = source._wallTiles;
         }
     }
 
@@ -897,7 +952,7 @@ namespace HommClone.Creatures
             int damage = ScaleDamage(rawDamage, attacker.attack + GetGiantSlayerBonus(attacker, target), defense + GetGiantSlayerBonus(target, attacker));
             if (attacker.abilities.Has(CombatAbility.BladeOfSlaughter)) damage += 2 * target.count;
             if (attacker.abilities.Has(CombatAbility.VorpalSword)) damage += target.maxHealth;
-            return damage;
+            return AddFrostbite(damage, target.frostbite);
         }
 
         /// <summary>
@@ -915,7 +970,8 @@ namespace HommClone.Creatures
             int defense = target.defense + GetGiantSlayerBonus(target, attacker);
             if (attacker.traits.Has(CreatureTrait.PreciseShot) && footprintDistance <= PreciseShotRange) defense = Mathf.Min(0, defense);
             if (attacker.abilities.Has(CombatAbility.ForceArrow) && defense > 0) defense -= defense / 2;
-            return ScaleDamage(rawDamage, attacker.attack + GetGiantSlayerBonus(attacker, target), defense);
+            int damage = ScaleDamage(rawDamage, attacker.attack + GetGiantSlayerBonus(attacker, target), defense);
+            return attacker.traits.Has(CreatureTrait.MagicAttack) ? damage : AddFrostbite(damage, target.frostbite);
         }
 
         /// <summary>
@@ -929,9 +985,9 @@ namespace HommClone.Creatures
         /// <summary>
         /// Damage of a sideline hero's strike: 10 per point of Attack. It is neither a shot nor magical.
         /// </summary>
-        public static int GetHeroStrikeDamage(int heroAttack, int targetDefense)
+        public static int GetHeroStrikeDamage(int heroAttack, int targetDefense, int targetFrostbite)
         {
-            return ScaleDamage(10 * heroAttack, heroAttack, targetDefense);
+            return AddFrostbite(ScaleDamage(10 * heroAttack, heroAttack, targetDefense), targetFrostbite);
         }
 
         private static int GetGiantSlayerBonus(in Combatant fighter, in Combatant opponent)

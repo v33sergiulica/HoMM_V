@@ -93,9 +93,23 @@ namespace HommClone.Creatures
         public string Name => creatureData != null ? creatureData.CreatureName : gameObject.name;
         public Sprite Icon => creatureData != null ? creatureData.Icon : null;
         public float ATB { get => atb; set => atb = value; }
-        public float Initiative => Mathf.Max(1f, (creatureData != null ? creatureData.Initiative : 10f) + _initiativeModifier);
+        public float Initiative => Mathf.Max(1f, UnlimitedInitiative);
+        /// <summary>
+        /// Initiative before its lower limit of 1, so that effects can be taken off again.
+        /// </summary>
+        public float UnlimitedInitiative => (creatureData != null ? creatureData.Initiative : 10f) + _initiativeModifier;
         public void AddInitiativeModifier(float amount) => _initiativeModifier += amount;
         public bool IsHero => false;
+
+        /// <summary>
+        /// Initiative the stack would have without an effect it may be under.
+        /// </summary>
+        public float GetInitiativeWithout(string effectName)
+        {
+            ActiveStatusEffect effect = FindEffect(effectName);
+            if (effect == null) return Initiative;
+            return Mathf.Max(1f, UnlimitedInitiative - effect.initiativeChange);
+        }
 
         // Getters & Setters
         public CreatureData Data => creatureData;
@@ -132,7 +146,7 @@ namespace HommClone.Creatures
 
         public SpellMastery GetMasteryForSpell(Spell spell)
         {
-            if (spell == null) return SpellMastery.Basic;
+            if (spell == null) return SpellMastery.None;
             EnsureCasterSpellsResolved();
             for (int i = 0; i < _resolvedCasterEntries.Count; i++)
             {
@@ -143,7 +157,7 @@ namespace HommClone.Creatures
             }
 
             CasterAbility casterAbility = GetAbility<CasterAbility>();
-            return casterAbility != null ? casterAbility.Mastery : SpellMastery.Basic;
+            return casterAbility != null ? casterAbility.Mastery : SpellCatalog.DefaultCreatureMastery;
         }
 
         private void EnsureCasterSpellsResolved()
@@ -1223,6 +1237,11 @@ namespace HommClone.Creatures
             }
         }
 
+        public static List<CreatureStack> FindLiving(System.Predicate<CreatureStack> condition)
+        {
+            return _allBattleStacks.FindAll(stack => stack != null && !stack.IsDead && condition(stack));
+        }
+
         public static bool HasLivingStackWith(int player, CreatureTrait trait)
         {
             return _allBattleStacks.Exists(s => s != null && !s.IsDead && s.playerIndex == player && s.Traits.Has(trait));
@@ -1232,7 +1251,8 @@ namespace HommClone.Creatures
         {
             GetNeighbourTraits(out CreatureTrait allies, out CreatureTrait enemies);
             return new Combatant(Traits, CombatAbilities, allies, enemies, creatureData != null && creatureData.IsRanged,
-                AttackBeforeAuras, DefenseBeforeAuras, _hasMoved, _tilesWalked, count, creatureData != null ? creatureData.MaxHealth : 1);
+                AttackBeforeAuras, DefenseBeforeAuras, _hasMoved, _tilesWalked, count, creatureData != null ? creatureData.MaxHealth : 1,
+                FindEffect(ArmourBurnEffect) != null ? 1f : 0f, Frostbite);
         }
 
         /// <summary>
@@ -1311,14 +1331,17 @@ namespace HommClone.Creatures
         }
 
         /// <summary>
-        /// Takes the damage of the burning ground this stack ends its turn on.
+        /// Takes the damage of the burning ground this stack ends its turn on, or of a Firewall it walks into. Only the
+        /// Firewall is a spell that can be resisted.
         /// </summary>
-        public void SufferGroundFire(FireGround fire)
+        public void SufferFlame(FireGround.Flame flame)
         {
-            int damage = fire.GetDamage(gridPosition, IsLarge);
-            if (IsDead || damage <= 0) return;
+            if (IsDead || flame.damage <= 0) return;
             GetNeighbourTraits(out CreatureTrait allies, out CreatureTrait enemies);
-            SufferEffectDamage(CombatRules.GetSpellDamage(damage, SpellElement.Fire, Traits, allies, enemies, FireMark), "burns in the <color=#FF7733>liquid flame</color>");
+            int damage = CombatRules.GetSpellDamage(flame.damage, SpellElement.Fire, Traits, allies, enemies, FireMark);
+            if (damage <= 0 || (flame.isWall && ResistsMagic("the Firewall"))) return;
+            SufferEffectDamage(damage, flame.isWall ? "burns in the <color=#FF7733>Firewall</color>" : "burns in the <color=#FF7733>liquid flame</color>");
+            if (flame.meltTurns > 0) SufferSpellRider(SpellRider.Burn, flame.meltTurns);
         }
 
         /// <summary>
@@ -1331,6 +1354,7 @@ namespace HommClone.Creatures
             return CombatRules.GetManaRaid(count);
         }
 
+        public bool IsNeutral => creatureData != null && creatureData.FactionType == Faction.Neutrals;
         public bool IsUndead => creatureData != null && creatureData.IsUndead;
         public bool IsImmuneToMagic => creatureData != null && creatureData.IsImmuneToMagic;
         public bool IsImmuneToMindMagic => creatureData != null && creatureData.IsImmuneToMindMagic;
@@ -1501,22 +1525,9 @@ namespace HommClone.Creatures
         }
 
         /// <summary>
-        /// Calculates the dynamic Spell Power of the stack based on its current size and weekly growth.
-        /// Formula: 4 * SQRT[NOWOG] + NOWOG - 0.75 where NOWOG = count / weeklyGrowth
+        /// Spell Power of the stack, from its current size and weekly growth.
         /// </summary>
-        public int SpellPower
-        {
-            get
-            {
-                if (creatureData == null || count <= 0) return 1;
-                
-                int growth = Mathf.Max(1, creatureData.WeeklyGrowth);
-                float nowog = (float)count / growth;
-                float spVal = 4f * Mathf.Sqrt(nowog) + nowog - 0.75f;
-                
-                return Mathf.Max(1, Mathf.RoundToInt(spVal));
-            }
-        }
+        public int SpellPower => creatureData == null || count <= 0 ? 1 : CombatRules.GetCreatureSpellPower(count, creatureData.WeeklyGrowth);
 
         /// <summary>
         /// Returns the total power of this stack on the battlefield (used by AI or army evaluation).
@@ -1626,7 +1637,7 @@ namespace HommClone.Creatures
                     onComplete?.Invoke();
                     yield break;
                 }
-                yield return CastSpellAtTileCoroutine(spell, target.GridPosition, onComplete);
+                yield return CastSpellAtTileCoroutine(spell, target.GridPosition, false, onComplete);
                 yield break;
             }
 
@@ -1695,7 +1706,7 @@ namespace HommClone.Creatures
         /// <summary>
         /// Performs an area-of-effect spellcast centered on any valid battle grid tile (occupied or empty).
         /// </summary>
-        public System.Collections.IEnumerator CastSpellAtTileCoroutine(Spells.Spell spell, Vector2Int targetTile, System.Action onComplete)
+        public System.Collections.IEnumerator CastSpellAtTileCoroutine(Spells.Spell spell, Vector2Int targetTile, bool isTurned, System.Action onComplete)
         {
             if (spell == null || this.IsDead || currentMana < spell.ManaCost)
             {
@@ -1731,7 +1742,7 @@ namespace HommClone.Creatures
                     }
                 }
 
-                spell.ApplyEffectAtTile(this, targetTile, mastery);
+                spell.ApplyEffectAtTile(this, targetTile, isTurned, mastery);
 
                 yield return new WaitForSeconds(1.5f);
 
@@ -3257,8 +3268,10 @@ namespace HommClone.Creatures
                     }
                 }
 
+                FireGround fire = GetTurnManager()?.FireGround;
+                bool isBurnt = false;          // A walk leads through a Firewall only once
                 CreatureStack ambusher = null; // Invisible enemy in the way, which nobody saw when the path was chosen
-                for (int i = startIndex; i < path.Count && ambusher == null; i++)
+                for (int i = startIndex; i < path.Count && ambusher == null && !IsDead; i++)
                 {
                     Vector2Int node = path[i];
                     ambusher = FindHiddenEnemyAt(node);
@@ -3302,7 +3315,10 @@ namespace HommClone.Creatures
                         transform.position = targetPos;
                         _hasMoved |= gridPosition != node;
                         _tilesWalked += Mathf.Abs(node.x - gridPosition.x) + Mathf.Abs(node.y - gridPosition.y);
+                        FireGround.Flame wall = fire != null && !isBurnt ? fire.GetWallAhead(gridPosition, node, IsLarge) : default;
                         gridPosition = node;
+                        isBurnt |= wall.damage > 0;
+                        SufferFlame(wall);
                     }
                 }
 
@@ -3313,7 +3329,8 @@ namespace HommClone.Creatures
                     HommClone.Audio.AudioManager.Instance.StopMoveSound();
                 }
 
-                if (ambusher != null) yield return FightAmbusherCoroutine(ambusher);
+                if (IsDead) attackTarget = null;
+                else if (ambusher != null) yield return FightAmbusherCoroutine(ambusher);
                 else if (attackTarget == null) RevealBesideEnemy();
 
                 if (attackTarget != null && !attackTarget.IsDead && ambusher == null)
@@ -3462,6 +3479,7 @@ namespace HommClone.Creatures
         public int duration; // Remaining duration in rounds
         public float initiativeChange; // Initiative added (or removed, if negative) while active
         public int damagePerTurn; // Damage taken at the start of each of the stack's turns
+        public int frostbite; // Extra physical damage taken, in percent
         public System.Action<CreatureStack> onRemove;
     }
 }

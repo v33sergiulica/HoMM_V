@@ -718,10 +718,10 @@ namespace HommClone.AI
                         aiValuePerUnit = stack.Data.AIValue,
                         creatureType = stack.Data,
                         weeklyGrowth = stack.Data.WeeklyGrowth,
-                        spells = stack.IsSpellCaster ? BuildVirtualSpells(stack.Spells, stack.GetMasteryForSpell) : null,
+                        spells = stack.IsSpellCaster ? BuildVirtualSpells(stack, stack.Spells, stack.GetMasteryForSpell) : null,
                         maxMana = stack.IsSpellCaster ? stack.MaxMana : 0,
                         currentMana = stack.IsSpellCaster ? stack.CurrentMana : 0,
-                        initiativeBeforeEffects = stack.Initiative,
+                        initiativeBeforeEffects = stack.UnlimitedInitiative,
                         ability = stack.Ability,
                         abilityUses = stack.AbilityUsesLeft,
                         isForestRaging = stack.IsForestRaging,
@@ -732,7 +732,6 @@ namespace HommClone.AI
                 }
             }
             AddRoots(vState);
-            AddGroundFire(vState);
             AddClouds(vState);
 
             foreach (var participant in _turnManager.ActiveParticipants)
@@ -755,19 +754,20 @@ namespace HommClone.AI
                         initiative = hero.Initiative,
                         initiativeBeforeEffects = hero.Initiative,
                         atb = hero.ATB,
-                        spells = BuildVirtualSpells(hero.Spells, hero.ResolveMasteryForSpell),
+                        spells = BuildVirtualSpells(hero, hero.Spells, hero.ResolveMasteryForSpell),
                         maxMana = hero.MaxMana,
                         currentMana = hero.CurrentMana
                     });
                 }
             }
+            AddGroundFire(vState);
             return vState;
         }
 
         /// <summary>
         /// Converts a spell list, keeping its order so that MinimaxAction.spellIndex also points into the real list.
         /// </summary>
-        private static VirtualSpell[] BuildVirtualSpells(List<Spell> spells, System.Func<Spell, SpellMastery> getMastery)
+        private static VirtualSpell[] BuildVirtualSpells(ITimelineParticipant caster, List<Spell> spells, System.Func<Spell, SpellMastery> getMastery)
         {
             VirtualSpell[] result = new VirtualSpell[spells.Count];
             for (int i = 0; i < result.Length; i++)
@@ -777,11 +777,13 @@ namespace HommClone.AI
                 {
                     name = spell.SpellName,
                     kind = spell.EffectKind,
+                    id = spell.Id,
+                    mastery = getMastery(spell),
                     element = spell.Element,
-                    magnitude = spell.GetMagnitude(getMastery(spell)),
+                    shape = spell.Shape,
+                    rider = spell is DestructiveSpell destructive ? destructive.GetRider(caster) : SpellRider.None,
+                    isWeakened = caster is CreatureStack stack && stack.IsNeutral,
                     manaCost = spell.ManaCost,
-                    isArea = spell.IsAreaOfEffect,
-                    radius = Mathf.Max(0, spell.AreaRadius),
                     isMindMagic = spell.IsMindMagic
                 };
             }
@@ -804,9 +806,14 @@ namespace HommClone.AI
         private void AddGroundFire(VirtualBattleState vState)
         {
             FireGround fire = _turnManager.FireGround;
-            if (fire == null && !vState.stacks.Exists(s => s.abilities.Has(CombatAbility.LiquidFlame))) return;
+            if (fire == null && !vState.stacks.Exists(s => s.abilities.Has(CombatAbility.LiquidFlame) || KnowsFirewall(s)) && !vState.heroes.Exists(KnowsFirewall)) return;
             vState.fire = new FireGround(vState.gridWidth, vState.gridHeight);
             if (fire != null) vState.fire.CopyFrom(fire);
+        }
+
+        private static bool KnowsFirewall(VirtualStackState caster)
+        {
+            return caster.spells != null && System.Array.Exists(caster.spells, spell => spell.shape == SpellShape.Wall);
         }
 
         private void AddClouds(VirtualBattleState vState)
@@ -858,6 +865,13 @@ namespace HommClone.AI
                         vStack.fireMark = 1f;
                         vStack.fireMarkTurns = turns;
                         break;
+                    case CreatureStack.ArmourBurnEffect:
+                        vStack.armourBurn = 1f;
+                        vStack.armourBurnTurns = turns;
+                        break;
+                    case CreatureStack.FrostbiteEffect:
+                        vStack.frostbite = effect.frostbite;
+                        break;
                     case CreatureStack.RageEffect:
                         vStack.rageTurns = turns;
                         break;
@@ -905,7 +919,7 @@ namespace HommClone.AI
                 TryResolveCast(hero, hero.Spells, hero.CurrentMana, action, out Spell spell, out CreatureStack spellTarget))
             {
                 yield return StartCoroutine(spell.IsAreaOfEffect
-                    ? hero.CastSpellAtTileCoroutine(spell, action.targetTile, null)
+                    ? hero.CastSpellAtTileCoroutine(spell, action.targetTile, action.isTurned, null)
                     : hero.CastSpellCoroutine(spell, spellTarget, null));
                 yield break;
             }
@@ -927,7 +941,7 @@ namespace HommClone.AI
                 if (stack == null || stack.IsDead || stack.PlayerIndex == hero.PlayerIndex || stack.IsHiddenFrom(hero.PlayerIndex)) continue;
                 int maxHealth = Mathf.Max(1, stack.Data.MaxHealth);
                 int health = (stack.Count - 1) * maxHealth + stack.CurrentHealth;
-                int damage = CombatRules.GetHeroStrikeDamage(hero.Attack, stack.Defense);
+                int damage = CombatRules.GetHeroStrikeDamage(hero.Attack, stack.Defense, stack.Frostbite);
                 float value = (float)Mathf.Min(damage, health) / maxHealth * stack.Data.AIValue;
                 if (value > bestValue)
                 {
@@ -973,7 +987,7 @@ namespace HommClone.AI
             {
                 activeStack.LastAction = CreatureStack.StackLastActionType.None;
                 yield return StartCoroutine(spell.IsAreaOfEffect
-                    ? activeStack.CastSpellAtTileCoroutine(spell, action.targetTile, null)
+                    ? activeStack.CastSpellAtTileCoroutine(spell, action.targetTile, action.isTurned, null)
                     : activeStack.CastSpellCoroutine(spell, spellTarget, null));
                 yield break;
             }

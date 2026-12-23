@@ -27,6 +27,7 @@ namespace HommClone.AI
         public int tilesWalked;           // Length of that walk
         public int spellIndex;            // Index in the caster's spell list
         public Vector2Int targetTile;     // Centre of an area spell, or the tile chosen for an ability
+        public bool isTurned;             // Of a wall
         public bool dealsDamage;          // Of a spell or an activated ability
         public float score;
         public int searchDepthReached;
@@ -68,6 +69,7 @@ namespace HommClone.AI
             action.tilesWalked = 0;
             action.spellIndex = -1;
             action.targetTile = destination;
+            action.isTurned = false;
             action.dealsDamage = false;
             action.score = 0f;
             action.searchDepthReached = 0;
@@ -166,6 +168,7 @@ namespace HommClone.AI
 
         public int maxMeleeTilesPerTarget = 3; // Best approach tiles searched per melee target
         public int maxSpellTargets = 3;        // Best targets (or area spell tiles) searched per spell
+        public int maxDamageCasts = 6;         // Best uses searched over all damaging spells, so a full spellbook stays fast
 
         // Worth of a full mana pool, as a share of the caster's own power (for a hero, of the army's). Keeps casts
         // that gain nothing over a free action from being chosen.
@@ -195,6 +198,7 @@ namespace HommClone.AI
             public SearchNode[] nodes; // nodes[0] is the real position, nodes[n] the board after n simulated actions
             public readonly MeleeTile[] meleeTiles = new MeleeTile[32];
             public Vector2Int[] blastCenters;
+            public bool[] blastTurned;
             public float[] blastValues;
             public Stopwatch stopwatch;
             public long timeBudgetMs;
@@ -217,6 +221,7 @@ namespace HommClone.AI
                 stopwatch = Stopwatch.StartNew(),
                 timeBudgetMs = (long)(settings.maxThinkingTimeSeconds * 1000f),
                 blastCenters = new Vector2Int[Mathf.Max(1, settings.maxSpellTargets)],
+                blastTurned = new bool[Mathf.Max(1, settings.maxSpellTargets)],
                 blastValues = new float[Mathf.Max(1, settings.maxSpellTargets)]
             };
             SetManaValues(initialState, settings);
@@ -600,12 +605,16 @@ namespace HommClone.AI
                 VirtualStackState target = state.GetStackById(action.targetStackId);
                 // Move first to destination tile if different
                 Vector2Int origin = active.gridPosition;
-                ulong passed = state.MoveToAttack(active, target, action.destinationTile, action.tilesWalked);
+                ulong passed = state.MoveToAttack(active, target, action.destinationTile, action.tilesWalked, out VirtualBattleState.WallCrossing homeward);
                 if (target != null && !target.IsDead)
                 {
                     state.SimulateMeleeAttack(active, target, fearTriggers, action.tilesWalked, passed);
                 }
-                if (active.abilities.Has(CombatAbility.StrikeAndReturn)) active.MoveTo(origin, action.tilesWalked);
+                if (active.abilities.Has(CombatAbility.StrikeAndReturn) && !active.IsDead)
+                {
+                    active.MoveTo(origin, action.tilesWalked);
+                    state.Burn(active, homeward);
+                }
             }
             else if (action.actionType == MinimaxActionType.MoveOnly)
             {
@@ -622,7 +631,7 @@ namespace HommClone.AI
             }
             else if (action.actionType == MinimaxActionType.CastSpell)
             {
-                state.SimulateSpell(active, active.spells[action.spellIndex], state.GetStackById(action.targetStackId), action.targetTile);
+                state.SimulateSpell(active, active.spells[action.spellIndex], state.GetStackById(action.targetStackId), action.targetTile, action.isTurned);
             }
             else if (action.actionType == MinimaxActionType.UseAbility)
             {
@@ -738,68 +747,101 @@ namespace HommClone.AI
         }
 
         /// <summary>
-        /// Adds the best few targets of every affordable spell. Only stacks the spell can affect are considered,
-        /// and damage a free attack would deal anyway is never bought with mana.
+        /// Adds the best uses of the affordable spells: the damaging ones that remove the most power for their mana, and
+        /// a few targets for each of the others, which only pay off on later turns.
         /// </summary>
         private static void AddSpellCandidates(VirtualBattleState state, VirtualStackState caster, bool includeEffects, ActionBuffer candidates, SearchContext context)
         {
             if (caster.spells == null) return;
 
-            int limit = Mathf.Max(1, context.settings.maxSpellTargets);
-            bool canShoot = caster.isRanged && caster.currentAmmo > 0 && !state.IsShooterBlocked(caster);
-
+            int start = candidates.Count;
             for (int index = 0; index < caster.spells.Length; index++)
             {
                 VirtualSpell spell = caster.spells[index];
-                if (spell.kind == SpellEffectKind.Unsupported || caster.currentMana < state.GetManaCost(caster, spell)) continue;
-
-                bool isDamage = spell.kind == SpellEffectKind.Damage;
-                if (spell.isArea)
-                {
-                    if (isDamage) AddBlastCandidates(state, caster, index, candidates, context);
-                    continue;
-                }
-                // Haste and Slow only pay off on later turns, so replies on the last ply skip them
-                if (!isDamage && !includeEffects) continue;
-
-                int start = candidates.Count;
-                foreach (var target in state.stacks)
-                {
-                    bool isFriendly = target.playerIndex == caster.playerIndex;
-                    if (isFriendly != (spell.kind == SpellEffectKind.Haste) || !target.CanBeAffectedBySpell(spell) || target.IsHiddenFrom(caster.playerIndex)) continue;
-
-                    if (isDamage)
-                    {
-                        int damage = state.CalculateSpellDamage(caster, spell, target);
-                        int freeDamage = caster.isHero ? state.CalculateHeroStrikeDamage(caster, target)
-                            : canShoot ? state.CalculateRangedDamage(caster, target) : 0;
-                        if (freeDamage >= Mathf.Min(damage, target.TotalHealth)) continue;
-                        SetAttackOrder(AddSpell(candidates, caster, index, target.id, true), damage, target, 3);
-                    }
-                    else
-                    {
-                        // Renewing an effect that still has turns left would mostly waste the cast
-                        if ((isFriendly ? target.hasteTurns : target.slowTurns) > 1) continue;
-                        MinimaxAction cast = AddSpell(candidates, caster, index, target.id, false);
-                        cast.orderClass = 2;
-                        cast.orderValue = target.Power * spell.magnitude;
-                    }
-                }
-                candidates.KeepBest(start, limit);
+                if (spell.kind != SpellEffectKind.Damage || caster.currentMana < state.GetManaCost(caster, spell)) continue;
+                if (spell.IsArea) AddBlastCandidates(state, caster, index, candidates, context);
+                else AddBoltCandidates(state, caster, index, candidates, context);
             }
+            candidates.KeepBest(start, context.settings.maxDamageCasts);
+
+            for (int index = 0; includeEffects && index < caster.spells.Length; index++)
+            {
+                VirtualSpell spell = caster.spells[index];
+                bool isKnown = spell.kind == SpellEffectKind.Haste || spell.kind == SpellEffectKind.Slow;
+                if (isKnown && caster.currentMana >= state.GetManaCost(caster, spell)) AddTempoCandidates(state, caster, index, candidates, context);
+            }
+        }
+
+        /// <summary>
+        /// Targets of a damaging spell without an area. Damage that a free attack would deal anyway is never bought with mana.
+        /// </summary>
+        private static void AddBoltCandidates(VirtualBattleState state, VirtualStackState caster, int spellIndex, ActionBuffer candidates, SearchContext context)
+        {
+            VirtualSpell spell = caster.spells[spellIndex];
+            float killBonus = context.settings.weightKillShot * 0.01f;
+            bool canShoot = caster.isRanged && caster.currentAmmo > 0 && !state.IsShooterBlocked(caster);
+            int start = candidates.Count;
+            foreach (var target in state.stacks)
+            {
+                if (target.playerIndex == caster.playerIndex || !target.CanBeAffectedBySpell(spell) || target.IsHiddenFrom(caster.playerIndex)) continue;
+
+                int freeDamage = caster.isHero ? state.CalculateHeroStrikeDamage(caster, target)
+                    : canShoot ? state.CalculateRangedDamage(caster, target) : 0;
+                float value;
+                if (spell.shape == SpellShape.Chain)
+                {
+                    value = state.CalculateChainValue(caster, spell, target, killBonus);
+                    if (value <= VirtualBattleState.GetDamageValue(target, freeDamage, killBonus)) continue;
+                }
+                else
+                {
+                    int damage = state.CalculateSpellDamage(caster, spell, target);
+                    if (freeDamage >= Mathf.Min(damage, target.TotalHealth)) continue;
+                    value = VirtualBattleState.GetDamageValue(target, damage, killBonus);
+                }
+                SetSpellOrder(state, caster, AddSpell(candidates, caster, spellIndex, target.id, true), value);
+            }
+            candidates.KeepBest(start, context.blastCenters.Length);
         }
 
         private static void AddBlastCandidates(VirtualBattleState state, VirtualStackState caster, int spellIndex, ActionBuffer candidates, SearchContext context)
         {
             int count = state.FindBestBlasts(caster, caster.spells[spellIndex], context.settings.weightKillShot * 0.01f,
-                context.blastCenters, context.blastValues, context.blastCenters.Length);
+                context.blastCenters, context.blastTurned, context.blastValues, context.blastCenters.Length);
             for (int i = 0; i < count; i++)
             {
                 MinimaxAction cast = AddSpell(candidates, caster, spellIndex, 0, true);
                 cast.targetTile = context.blastCenters[i];
-                cast.orderClass = 3;
-                cast.orderValue = context.blastValues[i];
+                cast.isTurned = context.blastTurned[i];
+                SetSpellOrder(state, caster, cast, context.blastValues[i]);
             }
+        }
+
+        /// <summary>
+        /// Damaging spells compete by the power they remove, minus what their mana is worth.
+        /// </summary>
+        private static void SetSpellOrder(VirtualBattleState state, VirtualStackState caster, MinimaxAction cast, float value)
+        {
+            cast.orderClass = 3;
+            cast.orderValue = value - state.GetManaCost(caster, caster.spells[cast.spellIndex]) * caster.powerPerMana;
+        }
+
+        private static void AddTempoCandidates(VirtualBattleState state, VirtualStackState caster, int spellIndex, ActionBuffer candidates, SearchContext context)
+        {
+            VirtualSpell spell = caster.spells[spellIndex];
+            bool isHaste = spell.kind == SpellEffectKind.Haste;
+            // Renewing an effect that still has turns left, or would last no longer, wastes the cast
+            int enoughTurns = Mathf.Min(2, CombatRules.GetSpellDuration(state.GetSpellPower(caster)));
+            int start = candidates.Count;
+            foreach (var target in state.stacks)
+            {
+                if ((target.playerIndex == caster.playerIndex) != isHaste || !target.CanBeAffectedBySpell(spell) || target.IsHiddenFrom(caster.playerIndex)) continue;
+                if ((isHaste ? target.hasteTurns : target.slowTurns) >= enoughTurns) continue;
+                MinimaxAction cast = AddSpell(candidates, caster, spellIndex, target.id, false);
+                cast.orderClass = 2;
+                cast.orderValue = target.Power;
+            }
+            candidates.KeepBest(start, context.blastCenters.Length);
         }
 
         private static MinimaxAction AddSpell(ActionBuffer candidates, VirtualStackState caster, int spellIndex, int targetId, bool dealsDamage)

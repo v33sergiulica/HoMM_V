@@ -18,6 +18,11 @@ namespace HommClone.Spells
         private static readonly Dictionary<string, Sprite> _iconByKey = new Dictionary<string, Sprite>(StringComparer.OrdinalIgnoreCase);
         private static bool _loaded = false;
 
+        /// <summary>
+        /// Mastery of creature casters unless their spell or caster ability says otherwise.
+        /// </summary>
+        public const SpellMastery DefaultCreatureMastery = SpellMastery.Advanced;
+
         private static readonly int[] MageGuildSlotsPerLevel = { 5, 4, 3, 2, 1 };
 
         /// <summary>
@@ -92,6 +97,13 @@ namespace HommClone.Spells
             //    so any icon assigned on a duplicate copy is harvested without creating duplicate entries.
             Spell[] loadedSpells = Resources.FindObjectsOfTypeAll<Spell>();
             RegisterSpellArray(loadedSpells, preferReplace: false);
+
+            // 4. Damaging spells without an asset exist only in code
+            foreach (SpellId id in Enum.GetValues(typeof(SpellId)))
+            {
+                if (id == SpellId.None || _byKey.ContainsKey(NormalizeKey(CombatRules.GetDamageSpell(id).name))) continue;
+                RegisterSpellArray(new Spell[] { DestructiveSpell.Create(id) }, preferReplace: false);
+            }
 
             _canonicalSpells.Sort((a, b) =>
             {
@@ -257,13 +269,9 @@ namespace HommClone.Spells
             if (spell == null) return 1;
 
             if (spell is HasteSpell || spell is SlowSpell) return 1;
-            if (spell is IceBoltSpell) return 2;
-            if (spell is FireballSpell) return 3;
 
             string key = NormalizeKey(spell);
             if (key == "haste" || key == "slow") return 1;
-            if (key == "icebolt") return 2;
-            if (key == "fireball") return 3;
 
             int mana = spell.ManaCost;
             if (mana <= 5) return 1;
@@ -469,27 +477,23 @@ namespace HommClone.Spells
                 return result;
             }
 
-            // Generic faction-scaled fallback for any other caster creature
-            SpellMastery fallbackMastery = (data.Tier >= 6 || data.UpgradeRank >= 2)
-                ? SpellMastery.Advanced
-                : (data.UpgradeRank == 1 ? SpellMastery.Intermediate : SpellMastery.Basic);
-
+            // Generic faction fallback for any other caster creature
             switch (data.FactionType)
             {
                 case Faction.Haven:
                 case Faction.Sylvan:
-                    AddEntryIfValid(result, haste, fallbackMastery);
+                    AddEntryIfValid(result, haste, DefaultCreatureMastery);
                     break;
                 case Faction.Necropolis:
                 case Faction.Dungeon:
-                    AddEntryIfValid(result, slow, fallbackMastery);
+                    AddEntryIfValid(result, slow, DefaultCreatureMastery);
                     break;
                 case Faction.Inferno:
                 case Faction.Fortress:
-                    AddEntryIfValid(result, fireball, fallbackMastery);
+                    AddEntryIfValid(result, fireball, DefaultCreatureMastery);
                     break;
                 default:
-                    AddEntryIfValid(result, iceBolt, fallbackMastery);
+                    AddEntryIfValid(result, iceBolt, DefaultCreatureMastery);
                     break;
             }
 
@@ -522,12 +526,12 @@ namespace HommClone.Spells
             {
                 case Faction.Haven:
                 case Faction.Sylvan:
-                    return new[] { MagicSchool.Light, MagicSchool.Destructive, MagicSchool.Dark };
+                    return new[] { MagicSchool.Light, MagicSchool.Destructive, MagicSchool.Dark, MagicSchool.Summoning };
                 case Faction.Necropolis:
                 case Faction.Dungeon:
-                    return new[] { MagicSchool.Dark, MagicSchool.Destructive, MagicSchool.Light };
+                    return new[] { MagicSchool.Dark, MagicSchool.Destructive, MagicSchool.Light, MagicSchool.Summoning };
                 default:
-                    return new[] { MagicSchool.Destructive, MagicSchool.Light, MagicSchool.Dark };
+                    return new[] { MagicSchool.Destructive, MagicSchool.Light, MagicSchool.Dark, MagicSchool.Summoning };
             }
         }
     }

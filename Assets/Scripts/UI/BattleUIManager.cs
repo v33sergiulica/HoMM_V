@@ -2272,9 +2272,11 @@ namespace HommClone.UI
         public void ShowSpellTargetingHint(Spell spell)
         {
             if (spell == null) return;
-            ShowTargetingHint(spell.SpellName, spell.IsAreaOfEffect
-                ? "Left-Click any tile: Cast (Friendly Fire)"
-                : "Left-Click: Cast");
+            string prompt = !spell.IsAreaOfEffect ? "Left-Click: Cast"
+                : spell.Shape == SpellShape.Battlefield ? "Left-Click: Cast (Friendly Fire)"
+                : "Left-Click any tile: Cast (Friendly Fire)";
+            if (spell.Shape == SpellShape.Wall) prompt += "  |  R: Turn";
+            ShowTargetingHint(spell.SpellName, prompt);
         }
 
         /// <summary>
@@ -2633,7 +2635,7 @@ namespace HommClone.UI
         private static List<MagicSchool> BuildOrderedSpellSchools()
         {
             List<MagicSchool> ordered = new List<MagicSchool>();
-            MagicSchool[] preferred = new MagicSchool[] { MagicSchool.Destructive, MagicSchool.Light, MagicSchool.Dark };
+            MagicSchool[] preferred = new MagicSchool[] { MagicSchool.Destructive, MagicSchool.Light, MagicSchool.Dark, MagicSchool.Summoning };
             for (int i = 0; i < preferred.Length; i++)
             {
                 if (System.Enum.IsDefined(typeof(MagicSchool), preferred[i]) && !ordered.Contains(preferred[i]))
@@ -2720,7 +2722,7 @@ namespace HommClone.UI
             bool canAfford = currentMana >= manaCost;
             Color schoolAccent = GetSchoolAccentColor(spell.School);
             SpellMastery castMastery = ResolveActiveCastMastery(active, spell, heroData);
-            string effectSummary = BuildSpellEffectSummary(spell, active.SpellPower, castMastery);
+            string effectSummary = spell.Summarize(active, castMastery);
 
             // Live SpellPower-Scaled Effect Description
             string schoolHex = ColorUtility.ToHtmlStringRGB(schoolAccent);
@@ -3517,8 +3519,9 @@ namespace HommClone.UI
             if (resolvedIcon != null) return resolvedIcon;
 
             string key;
-            if (spell is IceBoltSpell) key = "IceBolt";
-            else if (spell is FireballSpell) key = "Fireball";
+            if (spell.Id == SpellId.IceBolt) key = "IceBolt";
+            else if (spell.Id == SpellId.Fireball) key = "Fireball";
+            else if (spell.Id != SpellId.None) return SpellEmblemArt.Get(spell.Id);
             else if (spell is HasteSpell) key = "Haste";
             else if (spell is SlowSpell) key = "Slow";
             else key = $"School_{spell.School}";
@@ -3724,67 +3727,7 @@ namespace HommClone.UI
             {
                 return heroData.GetSchoolMastery(spell.School);
             }
-            return SpellMastery.Basic;
-        }
-
-        private static string BuildSpellEffectSummary(Spell spell, int spellPower, SpellMastery mastery)
-        {
-            if (spell == null) return "";
-            int sp = Mathf.Max(1, spellPower);
-
-            if (spell is IceBoltSpell)
-            {
-                float cst = mastery switch
-                {
-                    SpellMastery.Intermediate => 1.2f,
-                    SpellMastery.Advanced => 1.5f,
-                    SpellMastery.Expert => 2.0f,
-                    _ => 1.0f
-                };
-                int dmg = Mathf.RoundToInt(sp * (cst * cst * 20f));
-                return $"Deals <b>{dmg}</b> cold damage to a single enemy stack.";
-            }
-
-            if (spell is FireballSpell)
-            {
-                float mult = mastery switch
-                {
-                    SpellMastery.Intermediate => 20f,
-                    SpellMastery.Advanced => 25f,
-                    SpellMastery.Expert => 35f,
-                    _ => 15f
-                };
-                int dmg = Mathf.RoundToInt(sp * mult);
-                return $"Blasts a 3x3 area for <b>{dmg}</b> fire damage to all units (friendly fire).";
-            }
-
-            if (spell is HasteSpell)
-            {
-                int pct = mastery switch
-                {
-                    SpellMastery.Intermediate => 30,
-                    SpellMastery.Advanced => 45,
-                    SpellMastery.Expert => 60,
-                    _ => 20
-                };
-                return $"Increases allied stack Initiative by <b>+{pct}%</b> for {sp} rounds.";
-            }
-
-            if (spell is SlowSpell)
-            {
-                int pct = mastery switch
-                {
-                    SpellMastery.Intermediate => 30,
-                    SpellMastery.Advanced => 45,
-                    SpellMastery.Expert => 60,
-                    _ => 20
-                };
-                return $"Reduces enemy stack Initiative by <b>-{pct}%</b> for {sp} rounds.";
-            }
-
-            string raw = MedievalUITheme.SanitizeAscii(spell.Description);
-            if (!string.IsNullOrWhiteSpace(raw)) return raw;
-            return $"{spell.Type} spell ({mastery} mastery).";
+            return SpellMastery.None;
         }
 
         public void HideUnitInfoPanel()

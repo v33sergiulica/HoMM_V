@@ -34,7 +34,7 @@ namespace HommClone.Turns
         public ITimelineParticipant ActiveUnit => _activeParticipant;
 
         /// <summary>
-        /// Tiles set on fire by Liquid Flame Breath; null until the first one burns.
+        /// Tiles set on fire by Liquid Flame Breath or a Firewall; null until the first one burns.
         /// </summary>
         public FireGround FireGround => _fireGround;
 
@@ -616,6 +616,16 @@ namespace HommClone.Turns
             ShowGroundFire(gridManager);
         }
 
+        /// <param name="meltTurns">How long the wall softens the armour of whoever it burns, 0 if it does not.</param>
+        public void RaiseFirewall(Vector2Int centre, bool isTurned, int damage, int meltTurns, float casterInitiative)
+        {
+            var gridManager = FindFirstObjectByType<GridManager>();
+            if (gridManager == null) return;
+            _fireGround ??= new FireGround(gridManager.Width, gridManager.Height);
+            _fireGround.RaiseWall(centre, isTurned, damage, meltTurns, CombatRules.GetFirewallTicks(casterInitiative));
+            ShowGroundFire(gridManager);
+        }
+
         private void AdvanceGroundFire(float ticks)
         {
             if (_fireGround == null || _fireGround.IsEmpty) return;
@@ -660,13 +670,14 @@ namespace HommClone.Turns
         }
 
         /// <summary>
-        /// A stack that ends its turn on burning ground or under a thundercloud takes damage. Waiting does not end a turn.
+        /// A stack that ends its turn on burning ground or under a thundercloud takes damage. Waiting does not end a turn,
+        /// but a Firewall burns whoever stays in it, whatever it does.
         /// </summary>
-        private void BurnActiveStack()
+        private void BurnActiveStack(bool isWaiting = false)
         {
             if (!(_activeParticipant is CreatureStack stack)) return;
-            if (_fireGround != null) stack.SufferGroundFire(_fireGround);
-            if (_clouds != null) stack.SufferThundercloud(_clouds);
+            if (_fireGround != null && !stack.IsDiving) stack.SufferFlame(_fireGround.GetFlame(stack.GridPosition, stack.IsLarge, isWaiting));
+            if (_clouds != null && !isWaiting) stack.SufferThundercloud(_clouds);
         }
 
         /// <summary>
@@ -783,6 +794,7 @@ namespace HommClone.Turns
 
             // A Defend from an earlier turn would otherwise keep showing instead of the waiting badge
             if (_activeParticipant is CreatureStack stack) stack.LastAction = CreatureStack.StackLastActionType.None;
+            BurnActiveStack(isWaiting: true);
 
             _activeParticipant.ATB = 50f;
             AdvanceTimeToNextTurn();

@@ -12,12 +12,19 @@ namespace HommClone.AI
     {
         public string name;
         public SpellEffectKind kind;
+        public SpellId id;
+        public SpellMastery mastery;
         public SpellElement element;
-        public float magnitude; // Damage per point of Spell Power, or the share of initiative changed
-        public int manaCost;    // Before a hero's Energy Channel discount
-        public bool isArea;
-        public int radius;
+        public SpellShape shape;
+        public SpellRider rider; // Only if the caster has the perk for it
+        public bool isWeakened;  // Cast by a neutral creature
+        public int manaCost;     // Before a hero's Energy Channel discount
         public bool isMindMagic;
+
+        /// <summary>
+        /// Mirrors Spell.IsAreaOfEffect: cast at a tile instead of a stack.
+        /// </summary>
+        public bool IsArea => shape != SpellShape.Target && shape != SpellShape.Chain;
     }
 
     /// <summary>
@@ -96,6 +103,9 @@ namespace HommClone.AI
         public int woundTurns;
         public float fireMark;       // Extra share of Fire damage taken
         public int fireMarkTurns;
+        public int frostbite;        // Extra physical damage taken until the next turn, in percent
+        public float armourBurn;     // Chance that fire has softened its armour
+        public int armourBurnTurns;
         public int rageTurns;        // Battle Rage; its Attack is already part of `attack`
         public int roarMorale;       // Bear Roar, already part of `moraleBeforeAura`
         public int roarTurns;
@@ -135,9 +145,7 @@ namespace HommClone.AI
             get
             {
                 if (isHero) return heroSpellPower;
-                if (count <= 0) return 1;
-                float weeks = (float)count / Mathf.Max(1, weeklyGrowth);
-                return Mathf.Max(1, Mathf.RoundToInt(4f * Mathf.Sqrt(weeks) + weeks - 0.75f));
+                return count <= 0 ? 1 : CombatRules.GetCreatureSpellPower(count, weeklyGrowth);
             }
         }
 
@@ -158,6 +166,11 @@ namespace HommClone.AI
         }
 
         /// <summary>
+        /// Whether it suffers from magic that Lay Hands removes.
+        /// </summary>
+        public bool IsCursed => slowTurns > 0 || fortuneLuck < 0 || armourBurnTurns > 0 || frostbite > 0;
+
+        /// <summary>
         /// Stack power including the wounded top creature as a fraction, so chip damage has value.
         /// </summary>
         public float Power => IsDead ? 0f : (count - 1 + (float)currentHealth / Mathf.Max(1, maxHealth)) * aiValuePerUnit;
@@ -175,6 +188,7 @@ namespace HommClone.AI
             isRooted = false;
             sleepChance = 0f;
             sleepDelay = 0f;
+            frostbite = 0;
             defense -= defendBonus;
             defendBonus = 0;
             if (berserkShift != 0)
@@ -183,7 +197,7 @@ namespace HommClone.AI
                 defense += berserkShift;
                 berserkShift = 0;
             }
-            if ((hasteTurns | slowTurns | woundTurns | fireMarkTurns | rageTurns | roarTurns | dashTurns | invisibleTurns | fortuneTurns) != 0) TickEffects();
+            if ((hasteTurns | slowTurns | woundTurns | fireMarkTurns | armourBurnTurns | rageTurns | roarTurns | dashTurns | invisibleTurns | fortuneTurns) != 0) TickEffects();
         }
 
         private void TickEffects()
@@ -191,6 +205,7 @@ namespace HommClone.AI
             if (hasteTurns > 0 && --hasteTurns == 0) hasteBonus = 0f;
             if (slowTurns > 0 && --slowTurns == 0) slowPenalty = 0f;
             if (fireMarkTurns > 0 && --fireMarkTurns == 0) fireMark = 0f;
+            if (armourBurnTurns > 0 && --armourBurnTurns == 0) armourBurn = 0f;
             if (dashTurns > 0 && --dashTurns == 0) dashBonus = 0f;
             if (invisibleTurns > 0) invisibleTurns--;
             if (fortuneTurns > 0 && --fortuneTurns == 0) SetFortune(0);
@@ -211,23 +226,46 @@ namespace HommClone.AI
         }
 
         /// <summary>
-        /// Applies Haste or Slow. As in the real spells, the change is a share of the current initiative,
-        /// measured before an earlier cast of the same spell wears off. `chance` scales it to its expected value.
+        /// Haste or Slow that works with the given chance. As in the real spells, the change is a share of the initiative
+        /// without an earlier cast of the same spell, which it replaces.
         /// </summary>
         public void ApplyInitiativeSpell(VirtualSpell spell, int duration, float chance = 1f)
         {
-            float change = SpellFormulas.GetInitiativeChange(initiative, spell.magnitude) * chance;
+            float share = CombatRules.GetTempoShare(spell.mastery);
             if (spell.kind == SpellEffectKind.Haste)
             {
-                hasteBonus = change;
-                hasteTurns = Mathf.Max(1, duration);
+                float oldBonus = hasteBonus;
+                hasteBonus = 0f;
+                RefreshInitiative();
+                hasteBonus = Mathf.Lerp(oldBonus, CombatRules.GetInitiativeChange(initiative, share), chance);
+                RenewEffect(ref hasteTurns, chance, duration);
             }
             else
             {
-                slowPenalty = change;
-                slowTurns = Mathf.Max(1, duration);
+                float oldPenalty = slowPenalty;
+                slowPenalty = 0f;
+                RefreshInitiative();
+                slowPenalty = Mathf.Lerp(oldPenalty, CombatRules.GetInitiativeChange(initiative, share), chance);
+                RenewEffect(ref slowTurns, chance, duration);
             }
             RefreshInitiative();
+        }
+
+        /// <summary>
+        /// Mirrors CreatureStack.SufferSpellRider for an effect that happens with the given chance.
+        /// </summary>
+        public void SufferSpellRider(SpellRider rider, float chance, int turns)
+        {
+            if (IsDead) return;
+            if (rider == SpellRider.Freeze || rider == SpellRider.Stun)
+            {
+                atb = Mathf.Lerp(atb, CombatRules.GetAtbAfterRider(atb, rider), chance);
+            }
+            else if (rider == SpellRider.Burn && !traits.Has(CreatureTrait.Armoured))
+            {
+                armourBurn = Mathf.Lerp(armourBurn, 1f, chance);
+                RenewEffect(ref armourBurnTurns, chance, turns);
+            }
         }
 
         private void RefreshInitiative()
@@ -295,6 +333,9 @@ namespace HommClone.AI
             {
                 slowPenalty = 0f;
                 slowTurns = 0;
+                armourBurn = 0f;
+                armourBurnTurns = 0;
+                frostbite = 0;
             }
             RefreshInitiative();
             if (isPositive ? fortuneLuck > 0 : fortuneLuck < 0)
@@ -331,9 +372,9 @@ namespace HommClone.AI
         /// <summary>
         /// An effect that is already active only starts over if triggering it again is likely.
         /// </summary>
-        private static void RenewEffect(ref int turns, float chance)
+        private static void RenewEffect(ref int turns, float chance, int duration = CombatRules.EffectTurns)
         {
-            if (turns == 0 || chance >= 0.5f) turns = CombatRules.EffectTurns;
+            if (turns == 0 || chance >= 0.5f) turns = duration;
         }
 
         private void StartBattleRage()
@@ -449,6 +490,9 @@ namespace HommClone.AI
             woundTurns = source.woundTurns;
             fireMark = source.fireMark;
             fireMarkTurns = source.fireMarkTurns;
+            frostbite = source.frostbite;
+            armourBurn = source.armourBurn;
+            armourBurnTurns = source.armourBurnTurns;
             rageTurns = source.rageTurns;
             roarMorale = source.roarMorale;
             roarTurns = source.roarTurns;
@@ -565,9 +609,10 @@ namespace HommClone.AI
         public readonly ReachMap probeReach;   // Any other stack
         public readonly float[] threat;
         public readonly int[][] distanceMaps;  // Filled on demand; obstacles never change during a search
-        public readonly float[] blastValue;    // Net value of an area spell centred on each cell
+        public readonly float[] blastValue;    // Net value of an area spell centred on each cell, then of a turned one
         public readonly ulong[] blastVictims;  // Which stacks it would hit, one bit per index in `stacks`
         public readonly int[] blastDamage;     // Damage of the area spell or attack being resolved, per index in `stacks`
+        public readonly int[] chain = new int[CombatRules.ChainLightningHops + 1]; // Stacks a Chain Lightning strikes
         public readonly AreaStack[] areaStacks; // The stacks, as the rules for attacks that hit several of them see them
         public readonly CreatureTrait traitsInBattle; // Every trait any stack has, to skip looking for absent auras
         public readonly CombatAbility abilitiesInBattle;
@@ -586,8 +631,8 @@ namespace HommClone.AI
             probeReach = new ReachMap(cells);
             threat = new float[cells];
             distanceMaps = new int[cells * 8][];
-            blastValue = new float[cells];
-            blastVictims = new ulong[cells];
+            blastValue = new float[cells * 2];
+            blastVictims = new ulong[cells * 2];
             blastDamage = new int[state.stacks.Count];
             areaStacks = new AreaStack[state.stacks.Count];
             foreach (var stack in state.stacks)
@@ -611,7 +656,7 @@ namespace HommClone.AI
         public int gridHeight = 12;
         public bool[,] obstacles;
         public bool usesMorale;
-        public FireGround fire; // Only set in battles with a Liquid Flame Breath
+        public FireGround fire; // Only set in battles with a Liquid Flame Breath or a Firewall
         public ThunderClouds clouds; // Only set in battles with a Stormcaller
 
         private SearchScratch _scratch;
@@ -760,7 +805,7 @@ namespace HommClone.AI
         {
             GetNeighbourTraits(stack, out CreatureTrait allies, out CreatureTrait enemies);
             return new Combatant(stack.traits, stack.abilities, allies, enemies, stack.isRanged, stack.attack, stack.defense,
-                stack.hasMoved, stack.tilesWalked, stack.count, stack.maxHealth);
+                stack.hasMoved, stack.tilesWalked, stack.count, stack.maxHealth, stack.armourBurn, stack.frostbite);
         }
 
         /// <summary>
@@ -789,7 +834,7 @@ namespace HommClone.AI
         /// </summary>
         public void EndAction(VirtualStackState stack)
         {
-            if (fire != null && !stack.isHero && !stack.IsDead) Damage(stack, GetGroundFireDamage(stack, stack.gridPosition));
+            if (fire != null && !stack.isHero) Burn(stack, fire.GetFlame(stack.gridPosition, stack.isLarge));
             if (clouds != null && !stack.isHero && !stack.IsDead) Damage(stack, GetCloudDamage(stack, stack.gridPosition));
             float goodMoraleChance = stack.isGoodMoraleTurn ? 0f : Mathf.Clamp01(GetMorale(stack) * 0.1f);
             stack.atb = 50f * goodMoraleChance;
@@ -798,10 +843,11 @@ namespace HommClone.AI
         }
 
         /// <summary>
-        /// Mirrors TurnManager's Wait: ATB 50, no morale roll.
+        /// Mirrors TurnManager's Wait: ATB 50, no morale roll. Of all fires only a Firewall burns a stack that waits.
         /// </summary>
         public void EndWait(VirtualStackState stack)
         {
+            if (fire != null && !stack.isHero) Burn(stack, fire.GetFlame(stack.gridPosition, stack.isLarge, onlyWalls: true));
             stack.atb = 50f;
             stack.hasJustWaited = true;
         }
@@ -909,17 +955,6 @@ namespace HommClone.AI
                 total += CombatRules.GetSearingDamage(other.count, stack.traits, allies, enemies, stack.fireMark);
             }
             return total;
-        }
-
-        /// <summary>
-        /// Damage a stack takes for ending its turn on this tile while the ground burns.
-        /// </summary>
-        private int GetGroundFireDamage(VirtualStackState stack, Vector2Int tile)
-        {
-            int damage = fire.GetDamage(tile, stack.isLarge);
-            if (damage == 0) return 0;
-            GetNeighbourTraits(stack, out CreatureTrait allies, out CreatureTrait enemies);
-            return CombatRules.GetSpellDamage(damage, SpellElement.Fire, stack.traits, allies, enemies, stack.fireMark);
         }
 
         /// <summary>
@@ -1448,7 +1483,7 @@ namespace HommClone.AI
                 for (int i = -1; i < moverReach.count; i++)
                 {
                     int cell = i < 0 ? ownCell : moverReach.tiles[i];
-                    threat[cell] += GetGroundFireDamage(mover, ToPosition(cell));
+                    threat[cell] += GetFlameDamage(mover, fire.GetFlame(ToPosition(cell), mover.isLarge));
                 }
             }
             if (clouds != null && clouds.Count > 0)
@@ -1781,17 +1816,25 @@ namespace HommClone.AI
         }
 
         /// <summary>
-        /// Walks the attacker to `destination` and returns the enemies its Wheeling Attack passes, if it has one.
+        /// Walks the attacker to `destination`, which may take it through a Firewall. Returns the enemies its Wheeling
+        /// Attack passes, if it has one.
         /// </summary>
-        public ulong MoveToAttack(VirtualStackState attacker, VirtualStackState target, Vector2Int destination, int tilesWalked)
+        /// <param name="homeward">The Firewall waiting on the way back.</param>
+        public ulong MoveToAttack(VirtualStackState attacker, VirtualStackState target, Vector2Int destination, int tilesWalked, out WallCrossing homeward)
         {
             ulong passed = 0UL;
-            if (attacker.abilities.Has(CombatAbility.WheelingAttack) && destination != attacker.gridPosition)
+            WallCrossing outward = default;
+            homeward = default;
+            bool isWheeling = attacker.abilities.Has(CombatAbility.WheelingAttack);
+            bool hasWalls = fire != null && fire.HasWalls;
+            if ((isWheeling || hasWalls) && destination != attacker.gridPosition)
             {
                 RefreshOccupants();
                 ScanReach(attacker, null, Scratch.probeReach);
-                passed = FindStacksAlongRoute(attacker, target, destination, Scratch.probeReach);
+                if (isWheeling) passed = FindStacksAlongRoute(attacker, target, destination, Scratch.probeReach);
+                if (hasWalls) FindWallsOnRoute(attacker, destination, Scratch.probeReach, out outward, out homeward);
             }
+            Burn(attacker, outward);
             attacker.MoveTo(destination, tilesWalked);
             return passed;
         }
@@ -2146,133 +2189,7 @@ namespace HommClone.AI
         /// </summary>
         public int CalculateHeroStrikeDamage(VirtualStackState hero, VirtualStackState target)
         {
-            return GetExpectedDamage(CombatRules.GetHeroStrikeDamage(hero.attack, GetCombatant(target).defense), CreatureTrait.None, target);
-        }
-
-        /// <summary>
-        /// Expected damage of a spell: mirrors Spell.GetDamage, averaged over Magic Resistance.
-        /// </summary>
-        public int CalculateSpellDamage(VirtualStackState caster, VirtualSpell spell, VirtualStackState target)
-        {
-            // As in the real spells, only area damage treats a Spell Power of 0 as 1
-            int spellPower = spell.isArea ? Mathf.Max(1, GetSpellPower(caster)) : GetSpellPower(caster);
-            GetNeighbourTraits(target, out CreatureTrait allies, out CreatureTrait enemies);
-            int damage = CombatRules.GetSpellDamage(SpellFormulas.GetDamage(spellPower, spell.magnitude), spell.element, target.traits, allies, enemies, target.fireMark);
-            return CombatRules.CanResistSpell(spell.kind, target.traits, allies) ? Mathf.RoundToInt(damage * (1f - CombatRules.SpellResistChance)) : damage;
-        }
-
-        /// <summary>
-        /// Chance that a spell gets past the target's Magic Resistance.
-        /// </summary>
-        private float GetSpellHitChance(VirtualSpell spell, VirtualStackState target)
-        {
-            GetNeighbourTraits(target, out CreatureTrait allies, out _);
-            return CombatRules.CanResistSpell(spell.kind, target.traits, allies) ? 1f - CombatRules.SpellResistChance : 1f;
-        }
-
-        private static bool IsInBlast(VirtualStackState stack, Vector2Int center, int radius)
-        {
-            int span = stack.isLarge ? 1 : 0;
-            return stack.gridPosition.x <= center.x + radius && stack.gridPosition.x + span >= center.x - radius &&
-                   stack.gridPosition.y <= center.y + radius && stack.gridPosition.y + span >= center.y - radius;
-        }
-
-        /// <summary>
-        /// Spends the mana and applies the spell. Area spells hit every stack around `center`, friend or foe;
-        /// other spells affect only `target`.
-        /// </summary>
-        public void SimulateSpell(VirtualStackState caster, VirtualSpell spell, VirtualStackState target, Vector2Int center)
-        {
-            int manaCost = GetManaCost(caster, spell);
-            if (caster.IsDead || caster.currentMana < manaCost) return;
-
-            if (spell.isArea)
-            {
-                caster.currentMana -= manaCost;
-                if (spell.kind == SpellEffectKind.Damage) caster.invisibleTurns = 0;
-                // All damage is measured before anyone dies, since the caster or an aura may be caught in the blast
-                int[] blastDamage = Scratch.blastDamage;
-                for (int i = 0; i < stacks.Count; i++)
-                {
-                    bool isHit = stacks[i].CanBeAffectedBySpell(spell) && IsInBlast(stacks[i], center, spell.radius);
-                    blastDamage[i] = isHit ? CalculateSpellDamage(caster, spell, stacks[i]) : 0;
-                }
-                for (int i = 0; i < stacks.Count; i++) Damage(stacks[i], blastDamage[i]);
-                return;
-            }
-
-            if (target == null || !target.CanBeAffectedBySpell(spell)) return;
-            caster.currentMana -= manaCost;
-            if (spell.kind == SpellEffectKind.Damage) caster.invisibleTurns = 0;
-            if (spell.kind == SpellEffectKind.Damage) Damage(target, CalculateSpellDamage(caster, spell, target));
-            else target.ApplyInitiativeSpell(spell, GetSpellPower(caster), GetSpellHitChance(spell, target));
-        }
-
-        /// <summary>
-        /// Finds the best tiles to centre a damaging area spell on, by enemy power removed minus own power removed.
-        /// Only tiles with a positive net value count, and each one hits a different set of stacks.
-        /// Returns how many of `centers` were filled, best first.
-        /// </summary>
-        public int FindBestBlasts(VirtualStackState caster, VirtualSpell spell, float killBonus, Vector2Int[] centers, float[] values, int limit)
-        {
-            ClearBlasts();
-            for (int i = 0; i < stacks.Count; i++)
-            {
-                VirtualStackState stack = stacks[i];
-                if (!stack.CanBeAffectedBySpell(spell) || stack.IsHiddenFrom(caster.playerIndex)) continue;
-
-                float value = GetDamageValue(stack, CalculateSpellDamage(caster, spell, stack), killBonus);
-                AddToBlasts(i, spell.radius, stack.playerIndex == caster.playerIndex ? -value : value);
-            }
-            return PickBlasts(centers, values, limit);
-        }
-
-        private void ClearBlasts()
-        {
-            System.Array.Clear(Scratch.blastValue, 0, Scratch.blastValue.Length);
-            System.Array.Clear(Scratch.blastVictims, 0, Scratch.blastVictims.Length);
-        }
-
-        /// <summary>
-        /// Adds what hitting a stack is worth to every tile whose blast would reach it.
-        /// </summary>
-        private void AddToBlasts(int stackIndex, int radius, float value)
-        {
-            VirtualStackState stack = stacks[stackIndex];
-            int reach = radius + (stack.isLarge ? 1 : 0);
-            for (int y = Mathf.Max(0, stack.gridPosition.y - radius); y <= Mathf.Min(gridHeight - 1, stack.gridPosition.y + reach); y++)
-            {
-                for (int x = Mathf.Max(0, stack.gridPosition.x - radius); x <= Mathf.Min(gridWidth - 1, stack.gridPosition.x + reach); x++)
-                {
-                    Scratch.blastValue[x + y * gridWidth] += value;
-                    Scratch.blastVictims[x + y * gridWidth] |= 1UL << stackIndex;
-                }
-            }
-        }
-
-        private int PickBlasts(Vector2Int[] centers, float[] values, int limit)
-        {
-            float[] blastValue = Scratch.blastValue;
-            ulong[] blastVictims = Scratch.blastVictims;
-            int count = 0;
-            while (count < limit)
-            {
-                int best = -1;
-                for (int cell = 0; cell < blastValue.Length; cell++)
-                {
-                    if (blastValue[cell] > 0f && (best < 0 || blastValue[cell] > blastValue[best])) best = cell;
-                }
-                if (best < 0) break;
-
-                centers[count] = ToPosition(best);
-                values[count++] = blastValue[best];
-                ulong victims = blastVictims[best];
-                for (int cell = 0; cell < blastValue.Length; cell++)
-                {
-                    if (blastVictims[cell] == victims) blastValue[cell] = 0f;
-                }
-            }
-            return count;
+            return GetExpectedDamage(CombatRules.GetHeroStrikeDamage(hero.attack, GetCombatant(target).defense, target.frostbite), CreatureTrait.None, target);
         }
 
         /// <summary>

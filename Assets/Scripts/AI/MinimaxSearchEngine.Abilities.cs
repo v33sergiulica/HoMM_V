@@ -38,7 +38,7 @@ namespace HommClone.AI
                 case ActivatedAbility.ScatterShot:
                 case ActivatedAbility.Stormcaller:
                     int squares = state.FindBestSquares(user, killBonus, context.settings.weightBlockShooters * 0.01f,
-                        context.blastCenters, context.blastValues, context.blastCenters.Length);
+                        context.blastCenters, context.blastTurned, context.blastValues, context.blastCenters.Length);
                     AddTileUses(user, squares, candidates, context);
                     break;
 
@@ -144,7 +144,7 @@ namespace HommClone.AI
                     case ActivatedAbility.Repair:
                         int healing = target.maxHealth - target.currentHealth;
                         if (user.ability == ActivatedAbility.Repair) healing = CombatRules.GetRepairAmount(user.count, target.currentHealth, target.maxHealth);
-                        value = (float)healing / Mathf.Max(1, target.maxHealth) * target.aiValuePerUnit + (target.slowTurns > 0 ? 0.1f * target.Power : 0f);
+                        value = (float)healing / Mathf.Max(1, target.maxHealth) * target.aiValuePerUnit + (target.IsCursed ? 0.1f * target.Power : 0f);
                         break;
                     case ActivatedAbility.TeleportOther:
                         // Worth it to pin a shooter, or to free a friendly one

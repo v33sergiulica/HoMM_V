@@ -32,6 +32,8 @@ namespace HommClone.Creatures
         public const string InvisibleEffect = "Invisible";
         public const string FortuneEffect = "Wheel of Fortune";
         public const string BerserkEffect = "Berserker Rage";
+        public const string ArmourBurnEffect = "Burnt Armour";
+        public const string FrostbiteEffect = "Frostbite";
 
         private int _abilityUsesLeft;
         private bool _isForestRaging;
@@ -258,6 +260,7 @@ namespace HommClone.Creatures
 
         private bool HasMagicalEffect(bool isPositive)
         {
+            if (!isPositive && (FindEffect(ArmourBurnEffect) != null || FindEffect(FrostbiteEffect) != null)) return true;
             return FindEffect(isPositive ? HasteEffect : SlowEffect) != null || (isPositive ? FortuneLuck > 0 : FortuneLuck < 0);
         }
 
@@ -267,7 +270,47 @@ namespace HommClone.Creatures
         private void Dispel(bool isPositive)
         {
             RemoveEffect(isPositive ? HasteEffect : SlowEffect);
+            if (!isPositive)
+            {
+                RemoveEffect(ArmourBurnEffect);
+                RemoveEffect(FrostbiteEffect);
+            }
             if (isPositive ? FortuneLuck > 0 : FortuneLuck < 0) RemoveEffect(FortuneEffect);
+        }
+
+        // --- Effects of damaging spells ---
+
+        /// <summary>
+        /// Extra physical damage the stack takes after a Deep Freeze, in percent.
+        /// </summary>
+        public int Frostbite => FindEffect(FrostbiteEffect)?.frostbite ?? 0;
+
+        public void SufferFrostbite(int percent)
+        {
+            AddStatusEffect(new ActiveStatusEffect { effectName = FrostbiteEffect, duration = 1, frostbite = percent });
+            ShowEffect($"Frostbite!\n<size=75%>+{percent}% physical damage</size>", "#88ddff", "suffers from", "Frostbite");
+        }
+
+        /// <summary>
+        /// Extra effect that the caster's perk adds to a spell which has just hurt this stack.
+        /// </summary>
+        /// <param name="turns">How long burnt armour stays weak.</param>
+        public void SufferSpellRider(SpellRider rider, int turns)
+        {
+            switch (rider)
+            {
+                case SpellRider.Burn:
+                    if (Traits.Has(CreatureTrait.Armoured)) break;
+                    AddStatusEffect(new ActiveStatusEffect { effectName = ArmourBurnEffect, duration = turns });
+                    ShowEffect("Burnt armour!\n<size=75%>-50% Defense</size>", "#ff7733", "has its", "armour burnt");
+                    break;
+                case SpellRider.Freeze:
+                case SpellRider.Stun:
+                    SetATB(CombatRules.GetAtbAfterRider(atb, rider));
+                    if (rider == SpellRider.Freeze) ShowEffect("Frozen!", "#88ddff", "is", "frozen");
+                    else ShowEffect("Stunned!", "#ffe066", "is", "stunned");
+                    break;
+            }
         }
 
         // --- Tiles ---
@@ -718,7 +761,7 @@ namespace HommClone.Creatures
                     case ActivatedAbility.LayHands:
                         List<Vector2Int> path = FindPathBeside(target, GetReachableWithOwnTile());
                         if (path != null && path.Count > 0) yield return MoveAlongPathCoroutine(path, null);
-                        if (!_wasIntercepted && !target.IsDead) yield return PlayAbilityCoroutine(target, tile);
+                        if (!IsDead && !_wasIntercepted && !target.IsDead) yield return PlayAbilityCoroutine(target, tile);
                         break;
                     default:
                         yield return PlayAbilityCoroutine(target, tile);

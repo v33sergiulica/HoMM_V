@@ -94,23 +94,24 @@ namespace HommClone.World
 
         public HommClone.Spells.SpellMastery GetSchoolMastery(HommClone.Spells.MagicSchool school)
         {
-            if (secondarySkills == null) return HommClone.Spells.SpellMastery.Basic;
+            if (secondarySkills == null) return HommClone.Spells.SpellMastery.None;
             HommClone.Heroes.SecondarySkillType targetSkill = HommClone.Heroes.SecondarySkillType.LightMagic;
             switch (school)
             {
                 case HommClone.Spells.MagicSchool.Light: targetSkill = HommClone.Heroes.SecondarySkillType.LightMagic; break;
                 case HommClone.Spells.MagicSchool.Dark: targetSkill = HommClone.Heroes.SecondarySkillType.DarkMagic; break;
                 case HommClone.Spells.MagicSchool.Destructive: targetSkill = HommClone.Heroes.SecondarySkillType.DestructiveMagic; break;
+                default: return HommClone.Spells.SpellMastery.None; // No skill teaches Summoning yet
             }
 
             var slot = secondarySkills.Find(s => s != null && s.type == targetSkill);
-            if (slot == null) return HommClone.Spells.SpellMastery.Basic;
+            if (slot == null) return HommClone.Spells.SpellMastery.None;
             switch (slot.rank)
             {
                 case HommClone.Heroes.SkillRank.Basic: return HommClone.Spells.SpellMastery.Basic;
                 case HommClone.Heroes.SkillRank.Advanced: return HommClone.Spells.SpellMastery.Advanced;
                 case HommClone.Heroes.SkillRank.Expert: return HommClone.Spells.SpellMastery.Expert;
-                default: return HommClone.Spells.SpellMastery.Basic;
+                default: return HommClone.Spells.SpellMastery.None;
             }
         }
 

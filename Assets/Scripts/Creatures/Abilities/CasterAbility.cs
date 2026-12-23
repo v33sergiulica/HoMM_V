@@ -12,7 +12,7 @@ namespace HommClone.Creatures
     {
         [Header("Spell Book Configuration")]
         [SerializeField] private List<Spells.Spell> spells = new List<Spells.Spell>();
-        [SerializeField] private SpellMastery mastery = SpellMastery.Basic;
+        [SerializeField] private SpellMastery mastery = SpellCatalog.DefaultCreatureMastery;
 
         public List<Spells.Spell> Spells => spells;
         public SpellMastery Mastery => mastery;

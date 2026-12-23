@@ -30,9 +30,7 @@ namespace HommClone.Heroes
 
         private float atb = 0f;
         private int currentMana;
-        private SpellMastery _lightMastery = SpellMastery.Basic;
-        private SpellMastery _darkMastery = SpellMastery.Basic;
-        private SpellMastery _destructiveMastery = SpellMastery.Basic;
+        private HommClone.World.HeroData _data; // Skills and perks; null for a hero without any
 
         // ITimelineParticipant implementations
         public string Name => heroName;
@@ -70,15 +68,8 @@ namespace HommClone.Heroes
         public void SyncSpellsFromData(HommClone.World.HeroData data)
         {
             spells.Clear();
-            _lightMastery = SpellMastery.Basic;
-            _darkMastery = SpellMastery.Basic;
-            _destructiveMastery = SpellMastery.Basic;
-
+            _data = data;
             if (data == null) return;
-
-            _lightMastery = data.GetSchoolMastery(MagicSchool.Light);
-            _darkMastery = data.GetSchoolMastery(MagicSchool.Dark);
-            _destructiveMastery = data.GetSchoolMastery(MagicSchool.Destructive);
 
             if (data.knownSpells != null)
             {
@@ -97,15 +88,10 @@ namespace HommClone.Heroes
 
         public SpellMastery ResolveMasteryForSpell(Spell spell)
         {
-            if (spell == null) return SpellMastery.Basic;
-            switch (spell.School)
-            {
-                case MagicSchool.Light: return _lightMastery;
-                case MagicSchool.Dark: return _darkMastery;
-                case MagicSchool.Destructive: return _destructiveMastery;
-                default: return SpellMastery.Basic;
-            }
+            return spell == null || _data == null ? SpellMastery.None : _data.GetSchoolMastery(spell.School);
         }
+
+        public bool HasPerk(string perkId) => _data != null && _data.HasUnlockedPerk(perkId);
 
         public bool KnowsSpell(Spell spell)
         {
@@ -166,7 +152,7 @@ namespace HommClone.Heroes
             var view = GetComponent<Hero3DView>();
             if (view != null) view.PlayAttackAnimation();
 
-            int finalDamage = target.DodgesAttack(CreatureTrait.None) ? 0 : CombatRules.GetHeroStrikeDamage(attack, target.Defense);
+            int finalDamage = target.DodgesAttack(CreatureTrait.None) ? 0 : CombatRules.GetHeroStrikeDamage(attack, target.Defense, target.Frostbite);
             
             // Apply damage
             int countBefore = target.Count;
@@ -209,7 +195,7 @@ namespace HommClone.Heroes
                     onComplete?.Invoke();
                     yield break;
                 }
-                yield return CastSpellAtTileCoroutine(spell, target.GridPosition, onComplete);
+                yield return CastSpellAtTileCoroutine(spell, target.GridPosition, false, onComplete);
                 yield break;
             }
 
@@ -235,7 +221,7 @@ namespace HommClone.Heroes
         /// <summary>
         /// Launches an area-of-effect spell centered on any valid battle grid tile (occupied or empty).
         /// </summary>
-        public System.Collections.IEnumerator CastSpellAtTileCoroutine(Spell spell, Vector2Int targetTile, System.Action onComplete)
+        public System.Collections.IEnumerator CastSpellAtTileCoroutine(Spell spell, Vector2Int targetTile, bool isTurned, System.Action onComplete)
         {
             if (spell == null || currentMana < spell.GetManaCost(this))
             {
@@ -249,7 +235,7 @@ namespace HommClone.Heroes
 
             if (TryGetComponent<Hero3DView>(out Hero3DView view)) view.PlayCastAnimation();
 
-            spell.ApplyEffectAtTile(this, targetTile, mastery);
+            spell.ApplyEffectAtTile(this, targetTile, isTurned, mastery);
 
             yield return new WaitForSeconds(1.5f);
             onComplete?.Invoke();

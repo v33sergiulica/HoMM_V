@@ -5,9 +5,9 @@ using HommClone.Turns;
 namespace HommClone.Spells
 {
     public enum SpellType { Damage, Buff, Debuff }
-    public enum MagicSchool { Light, Dark, Destructive }
+    public enum MagicSchool { Light, Dark, Destructive, Summoning }
     public enum SpellElement { None, Fire, Water, Air, Earth }
-    public enum SpellMastery { Basic, Intermediate, Advanced, Expert }
+    public enum SpellMastery { None = 0, Basic = 1, Advanced = 2, Expert = 3 }
 
     /// <summary>
     /// What a spell does to each stack it affects. The battle AI only casts kinds it can simulate.
@@ -15,23 +15,41 @@ namespace HommClone.Spells
     public enum SpellEffectKind { Unsupported, Damage, Haste, Slow }
 
     /// <summary>
-    /// Spell arithmetic shared by the real spells and the AI's battle simulation.
+    /// The damaging spells. Their numbers are in CombatRules.GetDamageSpell.
     /// </summary>
-    public static class SpellFormulas
+    public enum SpellId : byte
     {
-        public static int GetDamage(int spellPower, float damagePerPower)
-        {
-            return Mathf.RoundToInt(spellPower * damagePerPower);
-        }
-
-        /// <summary>
-        /// Initiative gained or lost: a share of the current value, rounded to 1 decimal place, at least 1.
-        /// </summary>
-        public static float GetInitiativeChange(float initiative, float share)
-        {
-            return Mathf.Max(1f, Mathf.Round(initiative * share * 10f) / 10f);
-        }
+        None,
+        EldritchArrow,
+        StoneSpikes,
+        LightningBolt,
+        IceBolt,
+        Fireball,
+        CircleOfWinter,
+        Firewall,
+        ChainLightning,
+        MeteorShower,
+        Implosion,
+        Armageddon,
+        DeepFreeze
     }
+
+    public enum SpellShape : byte
+    {
+        Target,     // A single stack
+        Chain,      // A stack, then the ones closest to it
+        Cross,      // A tile and the 4 beside it
+        Square3,
+        Ring,       // The 8 tiles around the chosen one
+        Wall,       // 3 tiles in a row, which can be turned
+        Square5,
+        Battlefield // Everybody, wherever it is cast
+    }
+
+    /// <summary>
+    /// Extra effect that a hero's perk adds to damaging spells.
+    /// </summary>
+    public enum SpellRider : byte { None, Burn, Freeze, Stun }
 
     /// <summary>
     /// Base class for castable spells. Blueprints are created as ScriptableObjects.
@@ -46,16 +64,25 @@ namespace HommClone.Spells
         [SerializeField] private Sprite icon;
         [SerializeField] [TextArea(2, 4)] private string description = "";
 
-        public string SpellName => spellName;
-        public int ManaCost => manaCost;
-        public int SpellLevel => spellLevel > 1 ? Mathf.Clamp(spellLevel, 1, 5) : SpellCatalog.GetDefaultSpellLevel(this);
-        public SpellType Type => spellType;
-        public MagicSchool School => magicSchool;
+        public virtual string SpellName => spellName;
+        public virtual int ManaCost => manaCost;
+        public virtual int SpellLevel => spellLevel > 1 ? Mathf.Clamp(spellLevel, 1, 5) : SpellCatalog.GetDefaultSpellLevel(this);
+        public virtual SpellType Type => spellType;
+        public virtual MagicSchool School => magicSchool;
         public Sprite Icon => icon;
-        public string Description => description;
+        public virtual string Description => description;
 
-        public virtual bool IsAreaOfEffect => false;
-        public virtual int AreaRadius => 0;
+        /// <summary>
+        /// Which damaging spell this is, if any.
+        /// </summary>
+        public virtual SpellId Id => SpellId.None;
+
+        public virtual SpellShape Shape => SpellShape.Target;
+
+        /// <summary>
+        /// Whether the spell is cast at a tile instead of a stack.
+        /// </summary>
+        public bool IsAreaOfEffect => Shape != SpellShape.Target && Shape != SpellShape.Chain;
         public virtual bool IsMindMagic => false;
 
         /// <summary>
@@ -64,11 +91,6 @@ namespace HommClone.Spells
         public virtual SpellElement Element => SpellElement.None;
 
         public virtual SpellEffectKind EffectKind => SpellEffectKind.Unsupported;
-
-        /// <summary>
-        /// Strength at the given mastery: damage per point of Spell Power, or the share of initiative changed.
-        /// </summary>
-        public virtual float GetMagnitude(SpellMastery mastery) => 0f;
 
         /// <summary>
         /// Whether this spell, hostile or friendly, has any effect on the stack.
@@ -80,23 +102,32 @@ namespace HommClone.Spells
         }
 
         /// <summary>
-        /// Damage this spell deals to the stack, including its resistances and the auras around it.
-        /// </summary>
-        public int GetDamage(ITimelineParticipant caster, CreatureStack target, SpellMastery mastery)
-        {
-            int spellPower = IsAreaOfEffect ? Mathf.Max(1, caster.SpellPower) : caster.SpellPower;
-            target.GetNeighbourTraits(out CreatureTrait allies, out CreatureTrait enemies);
-            return CombatRules.GetSpellDamage(SpellFormulas.GetDamage(spellPower, GetMagnitude(mastery)), Element, target.Traits, allies, enemies, target.FireMark);
-        }
-
-        /// <summary>
         /// Mana the caster pays. Heroes get a discount from Energy Channel.
         /// </summary>
         public int GetManaCost(ITimelineParticipant caster)
         {
             return caster is Heroes.Hero
-                ? CombatRules.GetHeroSpellCost(manaCost, CreatureStack.HasLivingStackWith(caster.PlayerIndex, CreatureTrait.EnergyChannel))
-                : manaCost;
+                ? CombatRules.GetHeroSpellCost(ManaCost, CreatureStack.HasLivingStackWith(caster.PlayerIndex, CreatureTrait.EnergyChannel))
+                : ManaCost;
+        }
+
+        public static string Describe(SpellMastery mastery) => mastery == SpellMastery.None ? "no mastery" : $"{mastery} mastery";
+
+        /// <summary>
+        /// What the spell does when this caster casts it, for the spellbook.
+        /// </summary>
+        public virtual string Summarize(ITimelineParticipant caster, SpellMastery mastery)
+        {
+            string text = UI.MedievalUITheme.SanitizeAscii(Description);
+            return string.IsNullOrWhiteSpace(text) ? $"{Type} spell ({Describe(mastery)})." : text;
+        }
+
+        /// <summary>
+        /// What the spell would do to a stack, for the tooltip while choosing a target.
+        /// </summary>
+        public virtual string DescribeEffect(ITimelineParticipant caster, CreatureStack target, SpellMastery mastery)
+        {
+            return $"Cost: <color={UI.MedievalUITheme.HexAzure}><b>{GetManaCost(caster)} MP</b></color>";
         }
 
         /// <summary>
@@ -108,7 +139,8 @@ namespace HommClone.Spells
         /// Executes an area-of-effect spell centered on any valid battle grid tile
         /// (occupied or empty). Non-AoE spells forward to ApplyEffect when a living stack occupies the tile.
         /// </summary>
-        public virtual void ApplyEffectAtTile(ITimelineParticipant caster, Vector2Int centerTile, SpellMastery mastery)
+        /// <param name="isTurned">Whether the player turned a wall.</param>
+        public virtual void ApplyEffectAtTile(ITimelineParticipant caster, Vector2Int centerTile, bool isTurned, SpellMastery mastery)
         {
             var gridManager = FindFirstObjectByType<Grid.GridManager>();
             CreatureStack occupant = gridManager != null ? gridManager.GetCreatureAt(centerTile) : null;

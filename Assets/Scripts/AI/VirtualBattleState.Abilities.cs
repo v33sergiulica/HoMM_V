@@ -38,7 +38,7 @@ namespace HommClone.AI
         /// <summary>
         /// Spell Power of a caster; a hero's includes the strongest Channeling of its army.
         /// </summary>
-        private int GetSpellPower(VirtualStackState caster)
+        public int GetSpellPower(VirtualStackState caster)
         {
             return caster.isHero ? caster.heroSpellPower + GetStrongestChannel(caster.playerIndex) : caster.SpellPower;
         }
@@ -63,10 +63,19 @@ namespace HommClone.AI
         }
 
         /// <summary>
-        /// Walks a stack to a tile it ends its move on. Stopping next to an enemy gives an invisible stack away.
+        /// Walks a stack to a tile it ends its move on, which may take it through a Firewall. Stopping next to an enemy
+        /// gives an invisible stack away.
         /// </summary>
         public void Walk(VirtualStackState stack, Vector2Int tile, int steps)
         {
+            WallCrossing wall = default;
+            if (fire != null && fire.HasWalls && tile != stack.gridPosition)
+            {
+                RefreshOccupants();
+                ScanReach(stack, null, Scratch.probeReach);
+                FindWallsOnRoute(stack, tile, Scratch.probeReach, out wall, out _);
+            }
+            Burn(stack, wall);
             stack.MoveTo(tile, steps);
             RevealBesideEnemy(stack);
         }
@@ -144,7 +153,7 @@ namespace HommClone.AI
                 isFriendly = target.playerIndex == user.playerIndex,
                 isInvisible = target.invisibleTurns > 0,
                 isWounded = target.currentHealth < target.maxHealth,
-                isCursed = target.slowTurns > 0 || target.fortuneLuck < 0,
+                isCursed = target.IsCursed,
                 isAnchored = isTeleport && IsAnchored(target),
                 isAdjacent = AreAdjacent(user.gridPosition, user.isLarge, target.gridPosition, target.isLarge),
                 isInReach = walk >= 0,
@@ -429,7 +438,7 @@ namespace HommClone.AI
         /// Best tiles for Scatter Shot or a thundercloud, best first; each one hits a different set of stacks.
         /// Returns how many of `centers` were filled.
         /// </summary>
-        public int FindBestSquares(VirtualStackState user, float killBonus, float shooterWeight, Vector2Int[] centers, float[] values, int limit)
+        public int FindBestSquares(VirtualStackState user, float killBonus, float shooterWeight, Vector2Int[] centers, bool[] turned, float[] values, int limit)
         {
             ClearBlasts();
             bool isCloud = user.ability == ActivatedAbility.Stormcaller;
@@ -439,7 +448,7 @@ namespace HommClone.AI
                 if (stack.IsDead || stack.IsHiddenFrom(user.playerIndex)) continue;
                 float value = GetDamageValue(stack, CalculateStrikeDamage(user, stack), killBonus);
                 if (isCloud && stack.isRanged && stack.currentAmmo > 0) value += stack.Power * shooterWeight * Mathf.Min(0.9f, user.count * 0.01f);
-                AddToBlasts(i, 1, stack.playerIndex == user.playerIndex ? -value : value);
+                AddToBlasts(i, Spells.SpellShape.Square3, stack.playerIndex == user.playerIndex ? -value : value);
             }
             if (isCloud && clouds.Count > 0)
             {
@@ -448,7 +457,7 @@ namespace HommClone.AI
                     if (!clouds.CanAdd(ToPosition(cell))) Scratch.blastValue[cell] = 0f;
                 }
             }
-            return PickBlasts(centers, values, limit);
+            return PickBlasts(centers, turned, values, limit);
         }
 
         /// <summary>
@@ -521,11 +530,13 @@ namespace HommClone.AI
                     break;
                 case ActivatedAbility.HarmTouch:
                     Walk(user, destination, tilesWalked);
+                    if (user.IsDead) break;
                     target.Dispel(true);
                     Damage(target, CalculateStrikeDamage(user, target));
                     break;
                 case ActivatedAbility.LayHands:
                     Walk(user, destination, tilesWalked);
+                    if (user.IsDead) break;
                     target.Dispel(false);
                     target.Heal(target.maxHealth - target.currentHealth);
                     break;
@@ -571,7 +582,7 @@ namespace HommClone.AI
                     break;
                 case ActivatedAbility.BerserkerRage:
                     user.GoBerserk();
-                    ulong passed = MoveToAttack(user, target, destination, tilesWalked);
+                    ulong passed = MoveToAttack(user, target, destination, tilesWalked, out _);
                     SimulateMeleeAttack(user, target, false, tilesWalked, passed, 0f);
                     break;
                 case ActivatedAbility.BattleDive:
