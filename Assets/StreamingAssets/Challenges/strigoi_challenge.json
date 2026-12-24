@@ -3,13 +3,15 @@
   "title": "Strigoi Slayer",
   "description": "A stake through the heart and ashes to the wind. You broke the curse and ended the Strigoi's reign of terror.",
   "currencyName": "Romanian Coin",
-  "budget": 5000,
+  "budget": 2000,
+  "rngSeed": 67,
+  "balanced": true,
   "playerHeroName": "Alupigus King",
   "playerHeroFaction": "Haven",
-  "playerHeroAttack": 3,
-  "playerHeroDefense": 3,
-  "playerHeroSpellPower": 2,
-  "playerHeroKnowledge": 2,
+  "playerHeroAttack": 5,
+  "playerHeroDefense": 5,
+  "playerHeroSpellPower": 5,
+  "playerHeroKnowledge": 5,
   "enemyArmy": [
     {
       "creatureId": "Strigoi",
@@ -20,93 +22,79 @@
     {
       "creatureId": "Conscript",
       "costPerUnit": 10,
-      "maxCount": 100
+      "maxCount": 1000
     },
     {
       "creatureId": "Marksman",
       "costPerUnit": 20,
-      "maxCount": 100
+      "maxCount": 1000
     },
     {
       "creatureId": "Crossbow-man",
       "costPerUnit": 20,
-      "maxCount": 100
+      "maxCount": 1000
     },
     {
       "creatureId": "Zombie",
       "costPerUnit": 15,
-      "maxCount": 100
+      "maxCount": 1000
     },
     {
       "creatureId": "Arcane Archer",
       "costPerUnit": 50,
-      "maxCount": 100
+      "maxCount": 1000
+    },
+    {
+      "creatureId": "Blood Sister",
+      "costPerUnit": 35,
+      "maxCount": 1000
+    },
+    {
+      "creatureId": "Minotaur Guard",
+      "costPerUnit": 50,
+      "maxCount": 1000
     }
   ],
   "spellShop": [
     {
       "spellId": "Haste",
-      "cost": 200
+      "cost": 75
     },
     {
-      "spellId": "Ice Bolt",
-      "cost": 50
-    },
-    {
-      "spellId": "Slow",
-      "cost": 200
-    },
-    {
-      "spellId": "FireBall",
-      "cost": 50
+      "spellId": "Divine Strength",
+      "cost": 75
     }
   ],
-  "artifactShop": [
+  "artifactShop": [],
+  "skillShop": [
     {
-      "artifactId": "sword_might",
-      "cost": 150
+      "skill": "LightMagic",
+      "rank": "Basic",
+      "cost": 50
     },
     {
-      "artifactId": "shield_dead",
-      "cost": 200
+      "skill": "LightMagic",
+      "rank": "Advanced",
+      "cost": 75
     },
     {
-      "artifactId": "ring_leadership",
-      "cost": 150
-    },
-    {
-      "artifactId": "tome_fire",
-      "cost": 250
-    },
-    {
-      "artifactId": "dragon_armor",
-      "cost": 300
+      "skill": "LightMagic",
+      "rank": "Expert",
+      "cost": 100
     }
   ],
   "perkShop": [
     {
       "perkId": "frenzy",
-      "cost": 150
+      "cost": 50
     },
     {
       "perkId": "archery",
-      "cost": 200
+      "cost": 75
     },
     {
       "perkId": "sharpshooter",
-      "cost": 250
-    },
-    {
-      "perkId": "tactics",
       "cost": 100
-    },
-    {
-      "perkId": "fervent_strike",
-      "cost": 150
-    },
-    {
-      "perkId": "fear",
-      "cost": 200
     }
   ]
 }
