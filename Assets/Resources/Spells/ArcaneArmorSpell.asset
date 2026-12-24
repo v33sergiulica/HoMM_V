@@ -1,0 +1,22 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: c6aa64ffb7e8e52488189d59d31064a4, type: 3}
+  m_Name: ArcaneArmorSpell
+  m_EditorClassIdentifier: 
+  spellName: Arcane Armor
+  manaCost: 20
+  spellLevel: 5
+  spellType: 1
+  magicSchool: 3
+  icon: {fileID: 0}
+  description: "Shields a friendly stack from part of all damage until the shield is used up."
+  spellId: 46
