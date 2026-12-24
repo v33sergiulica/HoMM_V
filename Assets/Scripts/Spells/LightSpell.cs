@@ -43,7 +43,7 @@ namespace HommClone.Spells
                 case SpellId.Cleansing: return $"Chance to remove an effect: <b>{amount}%</b>, +3% per level above its caster, -3% per level below";
                 case SpellId.Regeneration: return $"Heals <b>{CombatRules.GetBlessingAmount(Id, mastery, caster.SpellPower)}%</b> of one creature's health each turn{duration}";
                 case SpellId.MagicalImmunity: return $"Immune to spells up to level <b>{amount}</b>{duration}";
-                case SpellId.Resurrection: return $"Restores <b>{CombatRules.GetResurrectedHealth(mastery, caster.SpellPower)}</b> health. Each cast takes 10% of the creatures' original health until the battle ends";
+                case SpellId.Resurrection: return $"Restores <b>{CombatRules.GetResurrectedHealth(Id, mastery, caster.SpellPower)}</b> health. Each cast takes 10% of the creatures' original health until the battle ends";
                 default: return "Heavy creatures need 2x2 free tiles";
             }
         }
@@ -59,7 +59,7 @@ namespace HommClone.Spells
                     return $"Damage before Attack and Defense: {target.GetMinimumRoll()}-{target.GetMaximumRoll()} -> <b>{lowest}-{target.GetMaximumRoll()}</b>{duration}";
                 case SpellId.Haste:
                     float initiative = target.GetInitiativeWithout(CreatureStack.HasteEffect);
-                    return $"Initiative: {target.InitiativeBeforeControl:0.0} -> <b>{initiative + CombatRules.GetHasteBonus(initiative, amount):0.0}</b>{duration}";
+                    return $"Initiative: {target.Initiative:0.0} -> <b>{target.GetInitiativeFrom(initiative + CombatRules.GetHasteBonus(initiative, amount)):0.0}</b>{duration}";
                 case SpellId.Endurance:
                     return $"Defense: {target.Defense} -> <b>{target.Defense - target.GetEffectAmount(CreatureStack.EnduranceEffect) + amount}</b>{duration}";
                 case SpellId.RighteousMight:
@@ -74,9 +74,7 @@ namespace HommClone.Spells
                     string removed = $"{target.DescribeMagic(EffectNature.Curse)}{target.DescribeMagic(EffectNature.Blessing)}";
                     return $"Immune to spells up to level <b>{amount}</b>{duration}{(removed == "" ? "" : $"\nRemoves:{removed}")}";
                 case SpellId.Resurrection:
-                    target.PreviewResurrection(CombatRules.GetResurrectedHealth(mastery, caster.SpellPower), out int healed, out int revived, out int maxHealth);
-                    return $"Restores <b>{healed}</b> health, revives <color={UI.MedievalUITheme.HexEmerald}><b>{revived}</b></color>\n" +
-                           $"Health of each creature: {target.MaxHealth} -> <b>{maxHealth}</b> until the battle ends";
+                    return DescribeResurrection(target, CombatRules.GetResurrectedHealth(Id, mastery, caster.SpellPower));
                 default:
                     return "Choose the stack, then where to take it";
             }
@@ -107,8 +105,7 @@ namespace HommClone.Spells
                     target.TeleportTo(tile);
                     break;
                 case SpellEffectKind.Resurrection:
-                    target.Resurrect(CombatRules.GetResurrectedHealth(mastery, caster.SpellPower));
-                    target.WeakenHealth();
+                    target.Resurrect(Id, CombatRules.GetResurrectedHealth(Id, mastery, caster.SpellPower));
                     break;
                 default:
                     target.Bless(Id, amount, turns, caster.CasterLevel);

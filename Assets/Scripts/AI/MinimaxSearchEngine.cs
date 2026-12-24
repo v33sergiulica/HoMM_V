@@ -141,6 +141,7 @@ namespace HommClone.AI
     public class MinimaxSettings
     {
         public float maxThinkingTimeSeconds = 2.0f;
+        public int maxActions = 0; // If set, stops after simulating this many actions instead, so the choice is the same on every computer
         public int maxDepth = 6;
         public float weightKillShot = 25f;    // 25% bonus of killed stack power
         public float weightBlockShooters = 15f; // 15% power boost for blocking shooters
@@ -205,7 +206,9 @@ namespace HommClone.AI
             public Stopwatch stopwatch;
             public long timeBudgetMs;
 
-            public bool IsOutOfTime => stopwatch.ElapsedMilliseconds >= timeBudgetMs;
+            public int simulatedActions;
+
+            public bool IsOutOfTime => settings.maxActions > 0 ? simulatedActions >= settings.maxActions : stopwatch.ElapsedMilliseconds >= timeBudgetMs;
         }
 
         public static MinimaxAction FindBestAction(VirtualBattleState initialState, int activeStackId, MinimaxSettings settings)
@@ -281,7 +284,7 @@ namespace HommClone.AI
             }
 
             context.stopwatch.Stop();
-            LogCandidates(initialState, activeStack, candidates, bestAction, maxDepthReached, context.stopwatch.ElapsedMilliseconds);
+            LogCandidates(initialState, activeStack, candidates, bestAction, maxDepthReached, context);
 
             bestAction.searchDepthReached = maxDepthReached;
             return bestAction;
@@ -307,10 +310,10 @@ namespace HommClone.AI
             }
         }
 
-        private static void LogCandidates(VirtualBattleState state, VirtualStackState activeStack, ActionBuffer candidates, MinimaxAction bestAction, int depthReached, long elapsedMs)
+        private static void LogCandidates(VirtualBattleState state, VirtualStackState activeStack, ActionBuffer candidates, MinimaxAction bestAction, int depthReached, SearchContext context)
         {
             StringBuilder debugMsg = new StringBuilder(4096);
-            debugMsg.Append($"<b>[Minimax AI Engine]</b> Unit: <b>{activeStack.name}</b> | Depth Reached: <b>{depthReached}</b> ({elapsedMs} ms)\n");
+            debugMsg.Append($"<b>[Minimax AI Engine]</b> Unit: <b>{activeStack.name}</b> | Depth Reached: <b>{depthReached}</b> ({context.stopwatch.ElapsedMilliseconds} ms, {context.simulatedActions} actions)\n");
             debugMsg.Append("<b>Evaluated Candidate Actions</b> (pruned actions show an upper bound):\n");
 
             for (int i = 0; i < candidates.Count; i++)
@@ -366,6 +369,7 @@ namespace HommClone.AI
         /// </summary>
         private static VirtualBattleState SimulateAction(int ply, MinimaxAction action, bool fearTriggers, SearchContext context)
         {
+            context.simulatedActions++;
             VirtualBattleState nextState = context.nodes[ply + 1].state;
             nextState.CopyFrom(context.nodes[ply].state);
             ApplyActionToVirtualState(nextState, action, fearTriggers);
@@ -429,7 +433,7 @@ namespace HommClone.AI
 
             foreach (var enemy in state.stacks)
             {
-                if (enemy == null || enemy.IsDead || enemy.playerIndex != enemyPlayerIndex || enemy.IsHiddenFrom(mover.playerIndex)) continue;
+                if (enemy == null || enemy.IsDead || enemy.IsObject || enemy.playerIndex != enemyPlayerIndex || enemy.IsHiddenFrom(mover.playerIndex)) continue;
 
                 int[] distMap = state.GetDistanceMap(mover, enemy);
                 int pathDist = distMap[state.ToCell(mover.gridPosition)];
@@ -478,7 +482,7 @@ namespace HommClone.AI
             float ownShare = active.Power / Mathf.Max(1f, enemyPower) * 100f;
 
             bool hasAttack = false;
-            for (int i = 0; i < candidates.Count; i++) hasAttack |= candidates[i].IsCreatureAttack;
+            for (int i = 0; i < candidates.Count; i++) hasAttack |= candidates[i].IsCreatureAttack && !state.GetStackById(candidates[i].targetStackId).IsObject;
 
             FindNearestEnemyWithDistanceMap(state, active, enemyPlayerIndex, out VirtualStackState moveTarget, out int[] moveDistMap);
             float impatience = settings.impatiencePerPassiveTurn * settings.passiveTurns;
@@ -672,15 +676,19 @@ namespace HommClone.AI
 
             // 2. Melee Attack Options, from tiles reachable this turn or the current one
             bool hitsOthers = VirtualBattleState.HasSideHits(activeStack, true);
+            bool hasAttackAvailable = false; // An object may be in reach too, but it is not what the army came for
+            for (int i = 0; i < candidates.Count; i++) hasAttackAvailable |= !state.GetStackById(candidates[i].targetStackId).IsObject;
             foreach (var enemy in state.stacks)
             {
                 if (enemy.IsDead || enemy.playerIndex != enemyPlayerIndex || enemy.IsHiddenFrom(activeStack.playerIndex)) continue;
 
                 int tileCount = CollectMeleeTiles(state, activeStack, enemy, reach, context.meleeTiles);
                 if (tileCount == 0) continue;
+                hasAttackAvailable |= !enemy.IsObject;
 
                 if (includeDelayingActions && threatMap == null) threatMap = state.CalculateThreatMap(activeStack, reach);
                 tileCount = KeepBestMeleeTiles(state, activeStack, enemy, reach, threatMap, context, tileCount);
+                if (enemy.IsObject) tileCount = 1;
 
                 bool isChangedByWalking = VirtualBattleState.IsChangedByWalking(activeStack, enemy);
                 int damage = 0;
@@ -694,8 +702,6 @@ namespace HommClone.AI
                     if (hitsOthers) strike.orderValue += state.CalculateSideValue(activeStack, enemy, strike.destinationTile, true, tilesWalked, reach, killBonus);
                 }
             }
-
-            bool hasAttackAvailable = candidates.Count > 0;
 
             // 3. Approach Tiles (ONLY if no direct attack available, OR allowKitingWhenAttackAvailable is true)
             if (!hasAttackAvailable || context.settings.allowKitingWhenAttackAvailable)
@@ -731,7 +737,7 @@ namespace HommClone.AI
         {
             foreach (var enemy in state.stacks)
             {
-                if (enemy.IsDead || enemy.playerIndex == hero.playerIndex || enemy.IsHiddenFrom(hero.playerIndex)) continue;
+                if (enemy.IsDead || !CombatRules.CanHeroStrike(enemy.traits) || enemy.playerIndex == hero.playerIndex || enemy.IsHiddenFrom(hero.playerIndex)) continue;
                 MinimaxAction strike = candidates.Add(MinimaxActionType.HeroStrike, hero.id, enemy.id, hero.gridPosition);
                 SetAttackOrder(strike, state.CalculateHeroStrikeDamage(hero, enemy), enemy, 3);
             }
@@ -781,7 +787,7 @@ namespace HommClone.AI
             {
                 if (target.playerIndex == caster.playerIndex || !target.CanBeAffectedBySpell(spell) || target.IsHiddenFrom(caster.playerIndex)) continue;
 
-                int freeDamage = caster.isHero ? state.CalculateHeroStrikeDamage(caster, target)
+                int freeDamage = caster.isHero ? (CombatRules.CanHeroStrike(target.traits) ? state.CalculateHeroStrikeDamage(caster, target) : 0)
                     : canShoot ? state.CalculateRangedDamage(caster, target) : 0;
                 float value;
                 if (spell.shape == SpellShape.Chain)
@@ -792,8 +798,15 @@ namespace HommClone.AI
                 else
                 {
                     int damage = state.CalculateSpellDamage(caster, spell, target);
-                    if (freeDamage >= Mathf.Min(damage, target.TotalHealth)) continue;
                     value = VirtualBattleState.GetDamageValue(target, damage, killBonus);
+                    if (spell.id == SpellId.WaspSwarm)
+                    {
+                        // The time it costs its victim may be worth more than the damage
+                        float lost = target.atb - CombatRules.LoseAtb(target.atb, CombatRules.GetSwarmAtbLoss(spell.mastery));
+                        value += context.settings.weightTempo * target.Power * lost * 0.01f;
+                        if (value <= VirtualBattleState.GetDamageValue(target, freeDamage, killBonus)) continue;
+                    }
+                    else if (freeDamage >= Mathf.Min(damage, target.TotalHealth)) continue;
                 }
                 SetSpellOrder(state, caster, AddSpell(candidates, caster, spellIndex, target.id, true), value);
             }
@@ -835,6 +848,12 @@ namespace HommClone.AI
                 for (int i = 0; i < count; i++) AddEffect(state, candidates, caster, spellIndex, context.teleportedIds[i], context.blastCenters[i], context.blastValues[i]);
                 return;
             }
+            if (spell.IsPlaced)
+            {
+                int count = state.FindBestPlaces(caster, spell, context.settings.weightBlockShooters * 0.01f, context.blastCenters, context.blastTurned, context.blastValues, limit);
+                for (int i = 0; i < count; i++) AddEffect(state, candidates, caster, spellIndex, 0, context.blastCenters[i], context.blastValues[i], context.blastTurned[i]);
+                return;
+            }
             if (spell.IsArea)
             {
                 int count = state.FindBestEffectAreas(caster, spell, context.settings.weightTempo, context.blastCenters, context.blastTurned, context.blastValues, limit);
@@ -850,10 +869,11 @@ namespace HommClone.AI
             candidates.KeepBest(start, limit);
         }
 
-        private static void AddEffect(VirtualBattleState state, ActionBuffer candidates, VirtualStackState caster, int spellIndex, int targetId, Vector2Int tile, float value)
+        private static void AddEffect(VirtualBattleState state, ActionBuffer candidates, VirtualStackState caster, int spellIndex, int targetId, Vector2Int tile, float value, bool isTurned = false)
         {
             MinimaxAction cast = AddSpell(candidates, caster, spellIndex, targetId, false);
             cast.targetTile = tile;
+            cast.isTurned = isTurned;
             SetSpellOrder(state, caster, cast, value);
             if (caster.spells[spellIndex].kind != SpellEffectKind.Resurrection) cast.orderClass = 2; // Pays off later
         }
@@ -872,6 +892,7 @@ namespace HommClone.AI
         private static void SetAttackOrder(MinimaxAction action, int damage, VirtualStackState target, int orderClass)
         {
             int targetHealth = target.TotalHealth;
+            damage = target.GetUnabsorbed(damage);
             action.orderClass = damage >= targetHealth ? 4 : orderClass;
             action.orderValue = (float)Mathf.Min(damage, targetHealth) / Mathf.Max(1, target.maxHealth) * target.aiValuePerUnit;
         }
@@ -961,7 +982,7 @@ namespace HommClone.AI
 
             foreach (var enemy in state.stacks)
             {
-                if (enemy == target || enemy.IsDead || enemy.playerIndex == attacker.playerIndex) continue;
+                if (enemy == target || enemy.IsDead || enemy.IsObject || enemy.playerIndex == attacker.playerIndex) continue;
                 if (!VirtualBattleState.AreAdjacent(tile, attacker.isLarge, enemy.gridPosition, enemy.isLarge)) continue;
 
                 if (enemy.CanShoot) value += enemy.Power * settings.weightBlockShooters * 0.01f;
@@ -1044,7 +1065,7 @@ namespace HommClone.AI
                 bool isBlocked = false;
                 foreach (var enemy in state.stacks)
                 {
-                    if (enemy.IsDead || enemy.playerIndex != enemyPlayerIndex || enemy.IsHiddenFrom(active.playerIndex)) continue;
+                    if (enemy.IsDead || enemy.IsObject || enemy.playerIndex != enemyPlayerIndex || enemy.IsHiddenFrom(active.playerIndex)) continue;
                     nearest = Mathf.Min(nearest, Vector2Int.Distance(tile, enemy.gridPosition));
                     if (canShoot)
                     {

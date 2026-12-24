@@ -16,13 +16,17 @@ namespace HommClone.Creatures
         public const string DeflectionEffect = "Deflect Missile";
         public const string ImmunityEffect = "Magical Immunity";
 
-        private int _resurrections;
+        private int _healthLoss;
 
         /// <summary>
-        /// Health of one creature. Every Resurrection takes some of it until the battle ends.
+        /// Health of one creature. Every Resurrection and Raise Dead takes some of it until the battle ends.
         /// </summary>
-        public int MaxHealth => creatureData == null ? 1 : CombatRules.GetMaxHealth(creatureData.MaxHealth, _resurrections);
-        public int Resurrections => _resurrections;
+        public int MaxHealth => creatureData == null ? 1 : CombatRules.GetMaxHealth(creatureData.MaxHealth, _healthLoss);
+
+        /// <summary>
+        /// Tenths of their original health that the creatures lost to resurrections.
+        /// </summary>
+        public int HealthLoss => _healthLoss;
         public int MissingHealth => StartingCount * MaxHealth - TotalHealth;
         public bool HasLosses => MissingHealth > 0;
 
@@ -45,11 +49,6 @@ namespace HommClone.Creatures
         /// </summary>
         public int Frags { get; private set; }
 
-        /// <summary>
-        /// Creatures that a spell called into the battle, whose death counts for nobody.
-        /// </summary>
-        public bool IsSummoned { get; set; }
-
         public void CountFrags(CreatureStack victim, int kills)
         {
             if (kills > 0 && victim.playerIndex != playerIndex && !victim.IsSummoned) Frags += kills * victim.creatureData.Tier;
@@ -57,7 +56,7 @@ namespace HommClone.Creatures
 
         private void ResetSpellState()
         {
-            _resurrections = 0;
+            _healthLoss = 0;
             _homePlayer = 0;
             Frags = 0;
         }
@@ -188,28 +187,27 @@ namespace HommClone.Creatures
         // --- Resurrection ---
 
         /// <summary>
-        /// Heals the stack and revives its fallen creatures for good, up to its size at the start of the battle.
+        /// Heals the stack and revives its fallen creatures, up to its size at the start of the battle. Then every creature
+        /// loses some of its health until the battle ends. Raise Dead only lends the living.
         /// </summary>
-        public void Resurrect(int health) => Heal(health);
-
-        /// <summary>
-        /// Every creature of the stack loses a tenth of its original health until the battle ends.
-        /// </summary>
-        public void WeakenHealth()
+        public void Resurrect(SpellId id, int health)
         {
-            _resurrections++;
+            int countBefore = count;
+            Heal(health);
+            if (id == SpellId.RaiseDead && !creatureData.IsUndead) _temporaryCount += count - countBefore;
+            _healthLoss += CombatRules.GetHealthLoss(id);
             currentHealth = Mathf.Min(currentHealth, MaxHealth);
             UpdateVisualLabels();
         }
 
-        public void PreviewResurrection(int health, out int healed, out int revived, out int maxHealth)
+        public void PreviewResurrection(SpellId id, int health, out int healed, out int revived, out int maxHealth)
         {
             int newCount = count;
             int newHealth = currentHealth;
             CombatRules.Heal(ref newCount, ref newHealth, MaxHealth, StartingCount, health);
             healed = (newCount - 1) * MaxHealth + newHealth - TotalHealth;
             revived = newCount - count;
-            maxHealth = CombatRules.GetMaxHealth(creatureData.MaxHealth, _resurrections + 1);
+            maxHealth = CombatRules.GetMaxHealth(creatureData.MaxHealth, _healthLoss + CombatRules.GetHealthLoss(id));
         }
 
         // --- Teleportation ---

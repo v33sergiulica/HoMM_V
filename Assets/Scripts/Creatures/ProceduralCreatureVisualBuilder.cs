@@ -77,6 +77,11 @@ namespace HommClone.Creatures
         {
             visualHeight = 1.15f;
             if (data == null || parent == null) return false;
+            if (data.Traits.IsObject())
+            {
+                visualHeight = BuildConjuredObject(data, parent);
+                return true;
+            }
 
             int rank = ResolveUpgradeRank(data);
             int tier = Mathf.Clamp(data.Tier, 1, 7);

@@ -110,6 +110,9 @@ namespace HommClone.Turns
             _isVerticalLayout = _gridManager != null && _gridManager.Width < _gridManager.Height;
             _p1IsAtLowIndex = true;
 
+            // A challenge with a fixed seed builds the arena, places the enemy and rolls the dice from it
+            if (launchData != null && launchData.ChallengeRngSeed != 0) launchData.SetPendingBattleRngSeed(launchData.ChallengeRngSeed);
+
             if (_gridManager != null)
             {
                 Grid.BattleArenaEnvironment.GetOrCreate(_gridManager).BuildArena(_gridManager);
@@ -1526,6 +1529,13 @@ namespace HommClone.Turns
                 if (_turnManager != null) _turnManager.RegisterParticipant(_sidelineHeroP2);
             }
 
+            // With a fixed seed, only where the stacks stand counts, not the order in which they were placed
+            if (combatGameData != null && combatGameData.ChallengeRngSeed != 0)
+            {
+                _p1Placed.RemoveAll(stack => stack == null);
+                _p1Placed.Sort((a, b) => a.GridPosition.y != b.GridPosition.y ? a.GridPosition.y.CompareTo(b.GridPosition.y) : a.GridPosition.x.CompareTo(b.GridPosition.x));
+            }
+
             // Placed Creature Stacks
             foreach (var stack in _p1Placed)
             {
@@ -1552,7 +1562,7 @@ namespace HommClone.Turns
             if (gameData != null && gameData.TryConsumePendingBattleRngSeed(out int syncedSeed))
             {
                 BattleRng.InitializeShared(syncedSeed);
-                Debug.Log($"[BattleSetupManager] Seeded BattleRng with synchronized PvP seed: {syncedSeed}");
+                Debug.Log($"[BattleSetupManager] Seeded BattleRng with fixed seed: {syncedSeed}");
             }
             else
             {
@@ -1616,10 +1626,12 @@ namespace HommClone.Turns
             }
 
             // Shuffle valid start locations
+            var gameData = GameDataManager.Instance;
+            BattleRng placementRng = new BattleRng(gameData != null && gameData.TryPeekPendingBattleRngSeed(out int seed) ? seed : Random.Range(1, int.MaxValue));
             for (int i = 0; i < validTiles.Count; i++)
             {
                 Vector2Int temp = validTiles[i];
-                int randomIndex = Random.Range(i, validTiles.Count);
+                int randomIndex = placementRng.Range(i, validTiles.Count);
                 validTiles[i] = validTiles[randomIndex];
                 validTiles[randomIndex] = temp;
             }
@@ -1924,7 +1936,24 @@ namespace HommClone.Turns
         private void SpawnStackAt(CreatureData data, int count, int playerIndex, Vector2Int position)
         {
             if (_gridManager == null) return;
+            CreatureStack stack = SpawnStack(data, count, playerIndex, position);
 
+            // Register in setup list
+            if (playerIndex == 1)
+            {
+                _p1Placed.Add(stack);
+            }
+            else
+            {
+                _p2Placed.Add(stack);
+            }
+        }
+
+        /// <summary>
+        /// Creates a stack on the battlefield. Whoever joins a battle that has begun must also be registered with the TurnManager.
+        /// </summary>
+        public CreatureStack SpawnStack(CreatureData data, int count, int playerIndex, Vector2Int position)
+        {
             Vector3 worldPos = GetWorldPositionOf(position);
             GameObject stackGo;
 
@@ -1973,16 +2002,7 @@ namespace HommClone.Turns
 
             stack.Initialize(data, count, playerIndex, position);
             stack.FaceDefaultDirection();
-
-            // Register in setup list
-            if (playerIndex == 1)
-            {
-                _p1Placed.Add(stack);
-            }
-            else
-            {
-                _p2Placed.Add(stack);
-            }
+            return stack;
         }
 
         private void ReturnStackToReserve(CreatureStack stack)

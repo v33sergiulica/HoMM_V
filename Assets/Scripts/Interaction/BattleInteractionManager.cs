@@ -487,7 +487,7 @@ namespace HommClone.Interaction
                     secondaryTarget = hitStack;
                 }
 
-                if (hitStack != null && hitStack.PlayerIndex != hero.PlayerIndex && !hitStack.IsDead && !hitStack.IsHero)
+                if (hitStack != null && hitStack.PlayerIndex != hero.PlayerIndex && !hitStack.IsDead && !hitStack.IsHero && CombatRules.CanHeroStrike(hitStack.Traits))
                 {
                     // Layer 3: Crisp crimson target highlight across full 1x1 or 2x2 footprint
                     foreach (Vector2Int pos in hitStack.GetOccupiedTiles())
@@ -1112,7 +1112,7 @@ namespace HommClone.Interaction
                 // Layer 1: Highlight all occupied tiles of active enemy stacks in soft crimson
                 foreach (var stack in _turnManager.ActiveStacks)
                 {
-                    if (stack != null && !stack.IsDead && stack.PlayerIndex != hero.PlayerIndex && !stack.IsHiddenFrom(hero.PlayerIndex))
+                    if (stack != null && !stack.IsDead && stack.PlayerIndex != hero.PlayerIndex && !stack.IsHiddenFrom(hero.PlayerIndex) && CombatRules.CanHeroStrike(stack.Traits))
                     {
                         foreach (Vector2Int pos in stack.GetOccupiedTiles())
                         {
@@ -1511,7 +1511,7 @@ namespace HommClone.Interaction
                         return BattleActionRejectReason.InvalidActor;
                     }
                     CreatureStack target = _gridManager.GetVisibleCreatureAt(action.targetPos, action.sourcePlayerIndex);
-                    if (target == null || target.IsDead || target.IsHero || target.PlayerIndex == hero.PlayerIndex)
+                    if (target == null || target.IsDead || target.IsHero || target.PlayerIndex == hero.PlayerIndex || !CombatRules.CanHeroStrike(target.Traits))
                     {
                         return BattleActionRejectReason.InvalidTarget;
                     }

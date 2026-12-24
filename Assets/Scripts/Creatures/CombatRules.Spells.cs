@@ -106,7 +106,12 @@ namespace HommClone.Creatures
         /// <summary>
         /// Rules of a damaging spell, or null if this is another kind of spell.
         /// </summary>
-        public static DamageSpellData GetDamageSpell(SpellId id) => (int)id < DamageSpells.Length ? DamageSpells[(int)id] : null;
+        public static DamageSpellData GetDamageSpell(SpellId id)
+        {
+            if ((int)id < DamageSpells.Length) return DamageSpells[(int)id];
+            int index = (int)id - (int)SpellId.FistOfWrath;
+            return index >= 0 && index < SummoningDamageSpells.Length ? SummoningDamageSpells[index] : null;
+        }
 
         // --- Casters ---
 
@@ -222,6 +227,7 @@ namespace HommClone.Creatures
                 case SpellShape.Wall: return isTurned ? dx == 0 && dy <= 1 : dx <= 1 && dy == 0;
                 case SpellShape.Square4: return tile.x >= centre.x - 1 && tile.x <= centre.x + 2 && tile.y >= centre.y - 1 && tile.y <= centre.y + 2;
                 case SpellShape.Square5: return dx <= 2 && dy <= 2;
+                case SpellShape.LargeTile: return tile.x >= centre.x && tile.x <= centre.x + 1 && tile.y >= centre.y && tile.y <= centre.y + 1;
                 case SpellShape.Army:
                 case SpellShape.Battlefield: return true;
                 default: return dx + dy == 0;
@@ -244,6 +250,7 @@ namespace HommClone.Creatures
             switch (shape)
             {
                 case SpellShape.Target:
+                case SpellShape.Tile:
                 case SpellShape.Chain: return 0;
                 case SpellShape.Square4:
                 case SpellShape.Square5: return 2;

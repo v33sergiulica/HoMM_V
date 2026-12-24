@@ -94,8 +94,7 @@ namespace HommClone.AI
             sorrow = magic;
             if (change == 0) return;
             moraleBeforeAura += change;
-            luck += change;
-            luckDamageMultiplier = CombatRules.GetExpectedLuckMultiplier(luck);
+            SetLuck(luck + change);
         }
 
         private void SetVulnerability(LastingMagic magic)

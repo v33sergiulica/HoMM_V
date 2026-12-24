@@ -69,7 +69,7 @@ namespace HommClone.Spells
                            $"<b>{target.GetMinimumRoll(target.Count, strength, amount)}-{target.GetMaximumRoll(target.Count, amount)}</b>{duration}";
                 case SpellId.Slow:
                     float initiative = target.GetInitiativeWithout(CreatureStack.SlowEffect);
-                    return $"Initiative: {target.InitiativeBeforeControl:0.0} -> <b>{Mathf.Max(1f, initiative - CombatRules.GetSlowPenalty(initiative, amount)):0.0}</b>{duration}";
+                    return $"Initiative: {target.Initiative:0.0} -> <b>{target.GetInitiativeFrom(Mathf.Max(1f, initiative - CombatRules.GetSlowPenalty(initiative, amount))):0.0}</b>{duration}";
                 case SpellId.Sorrow:
                     return $"Morale and Luck: <b>-{amount}</b>{(target.IsUndead || target.Traits.Has(CreatureTrait.Mechanical) ? " (its Morale never changes)" : "")}{duration}";
                 case SpellId.Vulnerability:
@@ -90,7 +90,7 @@ namespace HommClone.Spells
                     return $"Cannot act for <b>{turns:0.##}</b> turns, or until it is attacked{(amount > 0 ? "\nDoes not strike back at that attack" : "")}";
                 case SpellId.PuppetMaster:
                     return $"Obeys you for <b>{turns:0.##}</b> turns\nInitiative: {target.Initiative:0.0} -> " +
-                           $"<b>{CombatRules.GetControlledInitiative(target.InitiativeBeforeControl, amount):0.0}</b>. Never strikes back{(HasPuppet(caster) ? "\nReleases the stack you control now" : "")}";
+                           $"<b>{CombatRules.GetControlledInitiative(target.AddSteadyMorale(target.InitiativeBeforeControl), amount):0.0}</b>. Never strikes back{(HasPuppet(caster) ? "\nReleases the stack you control now" : "")}";
                 default:
                     float drain = target.LifeDrain - target.GetEffectAmount(CreatureStack.VampirismEffect) / 100f + amount / 100f;
                     return $"Drains <b>{drain:P0}</b> of its damage as life, and counts as undead{(target.IsControlled ? "\nFrees it from your control!" : "")}{duration}";

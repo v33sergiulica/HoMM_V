@@ -56,7 +56,7 @@ namespace HommClone.AI
             int damage = clouds == null ? 0 : clouds.GetDamage(tile, stack.isLarge);
             if (damage == 0) return 0;
             GetNeighbourTraits(stack, out CreatureTrait allies, out CreatureTrait enemies);
-            damage = CombatRules.GetSpellDamage(damage, Spells.SpellElement.Air, stack.traits, allies, enemies, 0f);
+            damage = GetHarm(stack, CombatRules.GetSpellDamage(damage, Spells.SpellElement.Air, stack.traits, allies, enemies, 0f));
             return CombatRules.CanResistMagic(stack.traits, allies) ? Mathf.RoundToInt(damage * (1f - CombatRules.SpellResistChance)) : damage;
         }
 
@@ -66,19 +66,22 @@ namespace HommClone.AI
         }
 
         /// <summary>
-        /// Walks a stack to a tile it ends its move on, which may take it through a Firewall. Stopping next to an enemy
+        /// Walks a stack to a tile it ends its move on, which may take it through a Firewall or over mines. Stopping next to an enemy
         /// gives an invisible stack away.
         /// </summary>
         public void Walk(VirtualStackState stack, Vector2Int tile, int steps)
         {
             WallCrossing wall = default;
-            if (fire != null && fire.HasWalls && tile != stack.gridPosition)
+            bool hasWalls = fire != null && fire.HasWalls;
+            bool hasMines = tile != stack.gridPosition && MeetsMines(stack);
+            if (hasMines || (hasWalls && tile != stack.gridPosition))
             {
                 RefreshOccupants();
                 ScanReach(stack, null, Scratch.probeReach);
-                FindWallsOnRoute(stack, tile, Scratch.probeReach, out wall, out _);
+                if (hasWalls) FindWallsOnRoute(stack, tile, Scratch.probeReach, out wall, out _);
             }
             Burn(stack, wall);
+            if (hasMines) TriggerMines(stack, tile, Scratch.probeReach);
             stack.MoveTo(tile, steps);
             RevealBesideEnemy(stack);
         }
@@ -87,6 +90,7 @@ namespace HommClone.AI
         {
             stack.gridPosition = tile;
             stack.hasMoved = true;
+            TriggerMines(stack, tile);
             RevealBesideEnemy(stack);
         }
 
@@ -243,7 +247,7 @@ namespace HommClone.AI
                     float value = GetDamageValue(target, tileDamage, 0f);
                     foreach (var enemy in stacks)
                     {
-                        if (enemy == target || enemy.IsDead || enemy.playerIndex == user.playerIndex) continue;
+                        if (enemy == target || enemy.IsDead || enemy.IsObject || enemy.playerIndex == user.playerIndex) continue;
                         if (!AreAdjacent(tile, user.isLarge, enemy.gridPosition, enemy.isLarge)) continue;
                         value += enemy.CanShoot ? enemy.Power * shooterWeight : -0.05f * user.Power;
                     }
@@ -369,7 +373,7 @@ namespace HommClone.AI
         /// </summary>
         private static int GetExpectedStrikeDamage(in AbilityStrike strike, in StrikeVictim victim, VirtualStackState user, VirtualStackState stack)
         {
-            int damage = CombatRules.GetStrikeDamage(strike, victim);
+            int damage = GetHarm(stack, CombatRules.GetStrikeDamage(strike, victim));
             if (CombatRules.IsPhysicalDamage(strike.ability)) return GetExpectedDamage(damage, user.traits, stack);
             return CombatRules.IsMagicalDamage(strike.ability) && CombatRules.CanResistMagic(stack.traits, victim.stats.allies)
                 ? Mathf.RoundToInt(damage * (1f - CombatRules.SpellResistChance))
@@ -381,7 +385,7 @@ namespace HommClone.AI
         /// </summary>
         public int CalculateStrikeDamage(VirtualStackState user, VirtualStackState target)
         {
-            if (user.ability == ActivatedAbility.HarmTouch) return target.currentHealth + target.bonusHealth;
+            if (user.ability == ActivatedAbility.HarmTouch) return GetHarm(target, target.currentHealth + target.bonusHealth);
             return GetExpectedStrikeDamage(GetStrike(user, target.gridPosition), GetStrikeVictim(user, target), user, target);
         }
 
@@ -410,7 +414,7 @@ namespace HommClone.AI
 
         private int LandStrike(VirtualStackState user, VirtualStackState victim, int damage)
         {
-            float trigger = GetTriggerChance(user, victim);
+            float trigger = GetHitEffectChance(user, victim);
             int dealt = Damage(victim, damage, user);
             if (dealt > 0 && CombatRules.IsPhysicalDamage(user.ability)) ApplyLastingEffects(user, victim, dealt, GetHitChance(user, victim), trigger);
             return dealt;
@@ -529,7 +533,7 @@ namespace HommClone.AI
                     if (LandStrike(user, target, CalculateStrikeDamage(user, target)) > 0 && !target.IsDead) target.SufferFireMark(GetHitChance(user, target));
                     break;
                 case ActivatedAbility.Stormcaller:
-                    clouds.Add(tile, user.count, user.initiative);
+                    clouds.Add(tile, user.count, GetInitiative(user));
                     StrikeArea(user, tile);
                     break;
                 case ActivatedAbility.HarmTouch:
@@ -615,6 +619,7 @@ namespace HommClone.AI
             int bonus = CombatRules.GetLeapAttackBonus(user.attack, CombatRules.GetLeapDistance(user.gridPosition, tile));
             user.gridPosition = tile;
             user.hasMoved = true;
+            TriggerMines(user, tile);
             user.attack += bonus;
             SimulateMeleeAttack(user, target, false, 0, 0UL, CombatRules.LeapRetaliation);
             user.attack -= bonus;
@@ -671,6 +676,7 @@ namespace HommClone.AI
             diver.gridPosition = ChooseLandingTile(diver);
             diver.isDiving = false;
             diver.hasMoved = true;
+            TriggerMines(diver, diver.gridPosition);
         }
 
         private static bool IsKnownDive(VirtualStackState diver) => diver.isDiving && diver.diveTile.x >= 0;
@@ -682,7 +688,7 @@ namespace HommClone.AI
         /// </summary>
         private float AdjustPower(VirtualStackState stack, float power, float tempoWeight, float shooterWeight)
         {
-            if (stack.IsEnchanted || stack.resurrections > 0) power = AdjustPowerForMagic(stack, power, tempoWeight);
+            if (stack.IsEnchanted || stack.healthLoss > 0) power = AdjustPowerForMagic(stack, power, tempoWeight);
             if (stack.isForestRaging) power *= 1f + tempoWeight * CombatRules.ForestRageInitiative / Mathf.Max(1f, stack.initiativeBeforeEffects - CombatRules.ForestRageInitiative);
             if (stack.fortuneTurns > 0) power *= 1f + tempoWeight * 0.1f * stack.fortuneLuck * Mathf.Min(1f, stack.fortuneTurns / 3f);
             if (stack.invisibleTurns > 0) power *= 1f + 0.02f * stack.invisibleTurns;

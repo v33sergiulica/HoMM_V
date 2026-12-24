@@ -19,7 +19,8 @@ namespace HommClone.Spells
         /// <param name="isMass">Creates the version for many stacks, which costs a hero with the right perk twice the mana.</param>
         public static EffectSpell Create(SpellId id, bool isMass = false)
         {
-            EffectSpell spell = CombatRules.IsLightSpell(id) ? CreateInstance<LightSpell>() : CreateInstance<DarkSpell>();
+            EffectSpell spell = CombatRules.IsLightSpell(id) ? CreateInstance<LightSpell>()
+                : CombatRules.IsSummoningSpell(id) ? CreateInstance<SummoningSpell>() : CreateInstance<DarkSpell>();
             spell.spellId = id;
             spell._isMass = isMass;
             spell.name = spell.SpellName;
@@ -35,7 +36,7 @@ namespace HommClone.Spells
         public override int SpellLevel => Rules.level;
         public override string Description => Rules.description;
         public override SpellEffectKind EffectKind => Rules.kind;
-        public override SpellShape Shape => IsMass ? Rules.massShape : SpellShape.Target;
+        public override SpellShape Shape => IsMass ? Rules.massShape : Rules.shape;
         protected abstract string HexColor { get; }
 
         /// <summary>
@@ -80,19 +81,36 @@ namespace HommClone.Spells
             return area;
         }
 
+        /// <summary>
+        /// Effect of Resurrection or Raise Dead on a stack, for the tooltip.
+        /// </summary>
+        protected string DescribeResurrection(CreatureStack target, int health)
+        {
+            target.PreviewResurrection(Id, health, out int healed, out int revived, out int maxHealth);
+            return $"Restores <b>{healed}</b> health, revives <color={UI.MedievalUITheme.HexEmerald}><b>{revived}</b></color>\n" +
+                   $"Health of each creature: {target.MaxHealth} -> <b>{maxHealth}</b> until the battle ends";
+        }
+
         // --- Casting ---
 
         public override void Apply(ITimelineParticipant caster, in SpellAim aim, SpellMastery mastery)
         {
             if (caster == null || !CanCastAt(caster, aim)) return;
 
-            List<CreatureStack> targets = FindTargets(caster, aim, DamageSpell.Everybody);
-            Debug.Log($"[Spell Cast] {caster.Name} casts {SpellName}. SpellPower: {caster.SpellPower}, Mastery: {mastery}, Stacks: {targets.Count}");
-            string whom = IsAreaOfEffect || targets.Count == 0 ? "" : $" on {UI.BattleUIManager.FormatParticipantTag(aim.target.Name, aim.target.PlayerIndex)}";
+            Debug.Log($"[Spell Cast] {caster.Name} casts {SpellName}. SpellPower: {caster.SpellPower}, Mastery: {mastery}");
+            string whom = IsAreaOfEffect ? "" : $" on {UI.BattleUIManager.FormatParticipantTag(aim.target.Name, aim.target.PlayerIndex)}";
             UI.BattleUIManager.LogCombatEvent($"{UI.BattleUIManager.FormatParticipantTag(caster.Name, caster.PlayerIndex)} casts <color={HexColor}>{SpellName}</color>{whom}.");
 
-            Color color = SpellBurstVfx.GetColor(School == MagicSchool.Light ? SpellElement.Holy : SpellElement.Unholy);
-            foreach (CreatureStack target in targets)
+            ApplyAt(caster, aim, mastery);
+        }
+
+        /// <summary>
+        /// Does the work of the spell, which is on everybody it reaches unless it is cast at free tiles.
+        /// </summary>
+        protected virtual void ApplyAt(ITimelineParticipant caster, in SpellAim aim, SpellMastery mastery)
+        {
+            Color color = SpellBurstVfx.GetColor(School);
+            foreach (CreatureStack target in FindTargets(caster, aim, DamageSpell.Everybody))
             {
                 if (!CanAffect(caster, target) || target.ResistsSpell(this)) continue;
                 SpellBurstVfx.Play(target, color);

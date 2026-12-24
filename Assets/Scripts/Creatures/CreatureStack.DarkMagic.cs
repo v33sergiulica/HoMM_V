@@ -51,9 +51,9 @@ namespace HommClone.Creatures
         public bool MissesTurn => IsAsleep || IsBlind;
 
         /// <summary>
-        /// Whether nobody decides what the stack does on its turn: it ends a dive or is in Frenzy.
+        /// Whether nobody decides what the stack does on its turn: it ends a dive, is in Frenzy or is a hive.
         /// </summary>
-        public bool ActsOnItsOwn => _isDiving || IsFrenzied;
+        public bool ActsOnItsOwn => _isDiving || IsFrenzied || IsHive;
 
         /// <summary>
         /// Whether this stack's own attack treats another as an enemy. In Frenzy it knows no friends.
@@ -260,7 +260,11 @@ namespace HommClone.Creatures
         /// <summary>
         /// Plays the whole turn of a stack that acts on its own.
         /// </summary>
-        public IEnumerator ActOnItsOwnCoroutine(Action onComplete) => _isDiving ? ResolveDiveCoroutine(onComplete) : AttackInFrenzyCoroutine(onComplete);
+        public IEnumerator ActOnItsOwnCoroutine(Action onComplete)
+        {
+            if (IsHive) return SendSwarmCoroutine(onComplete);
+            return _isDiving ? ResolveDiveCoroutine(onComplete) : AttackInFrenzyCoroutine(onComplete);
+        }
 
         private IEnumerator AttackInFrenzyCoroutine(Action onComplete)
         {

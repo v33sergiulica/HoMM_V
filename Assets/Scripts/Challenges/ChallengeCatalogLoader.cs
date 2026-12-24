@@ -90,6 +90,7 @@ namespace HommClone.Challenges
                     if (def.troopShop == null) def.troopShop = new List<ChallengeTroopShopEntry>();
                     if (def.spellShop == null) def.spellShop = new List<ChallengeSpellShopEntry>();
                     if (def.artifactShop == null) def.artifactShop = new List<ChallengeArtifactShopEntry>();
+                    if (def.skillShop == null) def.skillShop = new List<ChallengeSkillShopEntry>();
                     if (def.perkShop == null) def.perkShop = new List<ChallengePerkShopEntry>();
 
                     results.Add(def);
@@ -254,6 +255,25 @@ namespace HommClone.Challenges
             return null;
         }
 
+        /// <summary>
+        /// Reads a skill rank for sale. Fails, with a warning, on an unknown skill or rank.
+        /// </summary>
+        public static bool TryResolveSkill(ChallengeSkillShopEntry entry, out SecondarySkillType skill, out SkillRank rank, bool logWarningIfMissing = true)
+        {
+            skill = default;
+            rank = default;
+            if (entry == null) return false;
+            if (Enum.TryParse(NormalizeCompactKey(entry.skill), true, out skill) && Enum.IsDefined(typeof(SecondarySkillType), skill)
+                && SecondarySkillSlot.IsSelectableSkill(skill)
+                && Enum.TryParse(NormalizeCompactKey(entry.rank), true, out rank) && Enum.IsDefined(typeof(SkillRank), rank))
+            {
+                return true;
+            }
+
+            if (logWarningIfMissing) Debug.LogWarning($"[ChallengeCatalogLoader] Unknown skill '{entry.skill}' or rank '{entry.rank}' in a skillShop.");
+            return false;
+        }
+
         public static Faction ResolveFaction(string factionName, Faction fallback = Faction.Haven)
         {
             if (string.IsNullOrWhiteSpace(factionName)) return fallback;
@@ -268,7 +288,7 @@ namespace HommClone.Challenges
     /// <summary>
     /// Tracks a player's active selections in the Challenge Draft Screen and enforces budget limits
     /// plus the Perk-to-Skill Rank rule (buying a perk grants +1 parent primary skill rank capped at Expert;
-    /// refunding decrements it cleanly).
+    /// refunding decrements it cleanly). Skill ranks for sale add to those.
     /// </summary>
     public class ChallengeDraftState
     {
@@ -277,8 +297,9 @@ namespace HommClone.Challenges
         private readonly int[] _troopCounts;
         private readonly bool[] _boughtSpells;
         private readonly bool[] _boughtArtifacts;
+        private readonly bool[] _boughtSkills;
         private readonly bool[] _boughtPerks;
-        private readonly Dictionary<SecondarySkillType, int> _rawParentSkillPerkCounts = new Dictionary<SecondarySkillType, int>();
+        private readonly Dictionary<SecondarySkillType, int> _rawSkillRanks = new Dictionary<SecondarySkillType, int>();
 
         public int Budget => Definition != null ? Mathf.Max(0, Definition.budget) : 0;
         public int CurrencySpent { get; private set; }
@@ -290,6 +311,7 @@ namespace HommClone.Challenges
             _troopCounts = new int[Definition.troopShop != null ? Definition.troopShop.Count : 0];
             _boughtSpells = new bool[Definition.spellShop != null ? Definition.spellShop.Count : 0];
             _boughtArtifacts = new bool[Definition.artifactShop != null ? Definition.artifactShop.Count : 0];
+            _boughtSkills = new bool[Definition.skillShop != null ? Definition.skillShop.Count : 0];
             _boughtPerks = new bool[Definition.perkShop != null ? Definition.perkShop.Count : 0];
             CurrencySpent = 0;
         }
@@ -318,15 +340,16 @@ namespace HommClone.Challenges
 
         public bool IsSpellBought(int index) => index >= 0 && index < _boughtSpells.Length && _boughtSpells[index];
         public bool IsArtifactBought(int index) => index >= 0 && index < _boughtArtifacts.Length && _boughtArtifacts[index];
+        public bool IsSkillBought(int index) => index >= 0 && index < _boughtSkills.Length && _boughtSkills[index];
         public bool IsPerkBought(int index) => index >= 0 && index < _boughtPerks.Length && _boughtPerks[index];
 
         /// <summary>
-        /// Returns effective parent primary skill rank granted by currently bought perks:
+        /// Returns effective primary skill rank granted by currently bought perks and skill ranks:
         /// 0 = None, 1 = Basic, 2 = Advanced, 3 = Expert (capped at Expert).
         /// </summary>
         public int GetParentSkillRankValue(SecondarySkillType skillType)
         {
-            if (!_rawParentSkillPerkCounts.TryGetValue(skillType, out int rawCount) || rawCount <= 0)
+            if (!_rawSkillRanks.TryGetValue(skillType, out int rawCount) || rawCount <= 0)
             {
                 return 0;
             }
@@ -336,7 +359,7 @@ namespace HommClone.Challenges
         public Dictionary<SecondarySkillType, SkillRank> GetGrantedPrimarySkills()
         {
             var result = new Dictionary<SecondarySkillType, SkillRank>();
-            foreach (var kvp in _rawParentSkillPerkCounts)
+            foreach (var kvp in _rawSkillRanks)
             {
                 if (kvp.Value > 0)
                 {
@@ -418,6 +441,62 @@ namespace HommClone.Challenges
         }
 
         /// <summary>
+        /// Whether the lower ranks of a skill for sale have been bought.
+        /// </summary>
+        public bool IsSkillUnlocked(int index)
+        {
+            if (!TryGetSkill(index, out SecondarySkillType skill, out SkillRank rank)) return false;
+            for (int i = 0; i < _boughtSkills.Length; i++)
+            {
+                if (!_boughtSkills[i] && TryGetSkill(i, out SecondarySkillType other, out SkillRank otherRank) && other == skill && otherRank < rank) return false;
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// Buys or refunds a rank of a primary skill. Refunding one also refunds the ranks above it.
+        /// </summary>
+        public bool TryToggleSkill(int index)
+        {
+            if (!TryGetSkill(index, out SecondarySkillType skill, out SkillRank rank)) return false;
+            if (!_boughtSkills[index])
+            {
+                if (!IsSkillUnlocked(index) || RemainingCurrency < Mathf.Max(0, Definition.skillShop[index].cost)) return false;
+                SetSkillBought(index, skill, true);
+                return true;
+            }
+
+            for (int i = 0; i < _boughtSkills.Length; i++)
+            {
+                if (_boughtSkills[i] && TryGetSkill(i, out SecondarySkillType other, out SkillRank otherRank) && other == skill && otherRank >= rank) SetSkillBought(i, skill, false);
+            }
+            return true;
+        }
+
+        private bool TryGetSkill(int index, out SecondarySkillType skill, out SkillRank rank)
+        {
+            skill = default;
+            rank = default;
+            return index >= 0 && index < _boughtSkills.Length && ChallengeCatalogLoader.TryResolveSkill(Definition.skillShop[index], out skill, out rank, logWarningIfMissing: false);
+        }
+
+        private void SetSkillBought(int index, SecondarySkillType skill, bool isBought)
+        {
+            int cost = Mathf.Max(0, Definition.skillShop[index].cost);
+            _boughtSkills[index] = isBought;
+            CurrencySpent = Mathf.Max(0, CurrencySpent + (isBought ? cost : -cost));
+            ChangeSkillRank(skill, isBought ? 1 : -1);
+        }
+
+        private void ChangeSkillRank(SecondarySkillType skill, int change)
+        {
+            _rawSkillRanks.TryGetValue(skill, out int rank);
+            rank = Mathf.Max(0, rank + change);
+            if (rank == 0) _rawSkillRanks.Remove(skill);
+            else _rawSkillRanks[skill] = rank;
+        }
+
+        /// <summary>
         /// Buys or refunds a Hero Perk. Buying automatically grants +1 rank to that perk's parent primary skill
         /// (None -> Basic -> Advanced -> Expert, capped at Expert). Refunding decrements it cleanly.
         /// </summary>
@@ -434,25 +513,14 @@ namespace HommClone.Challenges
             {
                 _boughtPerks[index] = false;
                 CurrencySpent = Mathf.Max(0, CurrencySpent - cost);
-
-                if (resolvedPerk != null && _rawParentSkillPerkCounts.TryGetValue(resolvedPerk.ParentSkill, out int curRaw))
-                {
-                    int nextRaw = Mathf.Max(0, curRaw - 1);
-                    if (nextRaw == 0) _rawParentSkillPerkCounts.Remove(resolvedPerk.ParentSkill);
-                    else _rawParentSkillPerkCounts[resolvedPerk.ParentSkill] = nextRaw;
-                }
+                if (resolvedPerk != null) ChangeSkillRank(resolvedPerk.ParentSkill, -1);
                 return true;
             }
 
             if (RemainingCurrency < cost) return false;
             _boughtPerks[index] = true;
             CurrencySpent += cost;
-
-            if (resolvedPerk != null)
-            {
-                _rawParentSkillPerkCounts.TryGetValue(resolvedPerk.ParentSkill, out int curRaw);
-                _rawParentSkillPerkCounts[resolvedPerk.ParentSkill] = curRaw + 1;
-            }
+            if (resolvedPerk != null) ChangeSkillRank(resolvedPerk.ParentSkill, 1);
             return true;
         }
 
@@ -518,7 +586,7 @@ namespace HommClone.Challenges
                 }
             }
 
-            // 4. Bought Perks + Auto-Granted Parent Primary Skill Ranks (None -> Basic -> Advanced -> Expert)
+            // 4. Bought Perks + Primary Skill Ranks they grant or that were bought (None -> Basic -> Advanced -> Expert)
             for (int i = 0; i < _boughtPerks.Length; i++)
             {
                 if (!_boughtPerks[i]) continue;

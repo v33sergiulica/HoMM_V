@@ -28,7 +28,23 @@ namespace HommClone.Spells
                 case SpellElement.Earth: return new Color(0.85f, 0.63f, 0.35f);
                 case SpellElement.Holy: return new Color(1f, 0.92f, 0.55f);
                 case SpellElement.Unholy: return new Color(0.72f, 0.38f, 1f);
+                case SpellElement.Physical: return new Color(0.85f, 0.88f, 0.92f);
+                case SpellElement.Insects: return new Color(0.85f, 0.85f, 0.25f);
                 default: return new Color(0.8f, 0.55f, 1f);
+            }
+        }
+
+        /// <summary>
+        /// Colour of the spells of a school that have no element.
+        /// </summary>
+        public static Color GetColor(MagicSchool school)
+        {
+            switch (school)
+            {
+                case MagicSchool.Light: return GetColor(SpellElement.Holy);
+                case MagicSchool.Dark: return GetColor(SpellElement.Unholy);
+                case MagicSchool.Summoning: return new Color(0.40f, 0.90f, 0.52f);
+                default: return GetColor(SpellElement.None);
             }
         }
 
@@ -66,7 +82,8 @@ namespace HommClone.Spells
             }
         }
 
-        public static void Play(CreatureStack stack, Color color) => Spawn(stack.transform.position, color, 0.6f);
+        public static void Play(CreatureStack stack, Color color) => Play(stack.transform.position, color);
+        public static void Play(Vector3 position, Color color) => Spawn(position, color, 0.6f);
 
         private static void Spawn(Vector3 position, Color color, float size)
         {

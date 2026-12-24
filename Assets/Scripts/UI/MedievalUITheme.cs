@@ -3306,6 +3306,18 @@ namespace HommClone.UI
                     DrawDisc(tex, new Vector2(32, 24), 7f, IvoryLight);
                     break;
 
+                case SecondarySkillType.SummoningMagic: // A star in a summoning circle
+                    FillMedallionBackdrop(tex, new Color(0.05f, 0.20f, 0.14f, 1f), new Color(0.12f, 0.42f, 0.28f, 1f));
+                    DrawRing(tex, new Vector2(32, 32), 22f, 2.5f, EmeraldBright);
+                    for (int i = 0; i < 5; i++)
+                    {
+                        float a = (0.25f + i * 0.4f) * Mathf.PI * 2f * 0.5f + Mathf.PI * 0.25f;
+                        float b = a + Mathf.PI * 0.8f;
+                        DrawCapsule(tex, new Vector2(32, 32) + new Vector2(Mathf.Cos(a), Mathf.Sin(a)) * 20f, new Vector2(32, 32) + new Vector2(Mathf.Cos(b), Mathf.Sin(b)) * 20f, 2.2f, GoldHighlight);
+                    }
+                    DrawDisc(tex, new Vector2(32, 32), 4.5f, IvoryLight);
+                    break;
+
                 default: // Logistics fallback for any legacy reference
                     FillMedallionBackdrop(tex, new Color(0.12f, 0.20f, 0.12f, 1f), new Color(0.24f, 0.38f, 0.22f, 1f));
                     DrawCapsule(tex, new Vector2(14, 32), new Vector2(44, 32), 4.5f, GoldHighlight);

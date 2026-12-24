@@ -265,9 +265,14 @@ namespace HommClone.Grid
         /// <summary>
         /// Whether a stack could stop on this origin tile, as far as its player can see.
         /// </summary>
-        public bool LooksFree(Vector2Int origin, CreatureStack stack)
+        public bool LooksFree(Vector2Int origin, CreatureStack stack) => LooksFree(origin, stack.IsLarge, stack.PlayerIndex, stack);
+
+        /// <summary>
+        /// Whether a tile, or 2x2 of them, looks free to a player. The place of `self` counts as free.
+        /// </summary>
+        public bool LooksFree(Vector2Int origin, bool isLarge, int viewer, CreatureStack self = null)
         {
-            int span = stack.IsLarge ? 1 : 0;
+            int span = isLarge ? 1 : 0;
             for (int dx = 0; dx <= span; dx++)
             {
                 for (int dy = 0; dy <= span; dy++)
@@ -275,8 +280,8 @@ namespace HommClone.Grid
                     Vector2Int position = new Vector2Int(origin.x + dx, origin.y + dy);
                     Tile tile = GetTileAt(position);
                     if (tile == null || tile.IsObstacle) return false;
-                    CreatureStack occupant = GetVisibleCreatureAt(position, stack.PlayerIndex);
-                    if (occupant != null && occupant != stack) return false;
+                    CreatureStack occupant = GetVisibleCreatureAt(position, viewer);
+                    if (occupant != null && occupant != self) return false;
                 }
             }
             return true;

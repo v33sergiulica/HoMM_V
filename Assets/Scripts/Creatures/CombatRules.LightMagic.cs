@@ -21,7 +21,16 @@ namespace HommClone.Creatures
         public readonly string massPerk; // Lets a hero cast it on many stacks for twice the mana; empty if nothing does
         public readonly SpellShape massShape;
         public readonly string description;
+        public readonly SpellShape shape; // Of the version for one stack, or of a spell cast at tiles
         public readonly int[] amounts;
+        public readonly int[] perPower; // Added to the amounts for each point of Spell Power; null if nothing is
+
+        public EffectSpellData(SpellId id, string name, int level, int manaCost, SpellEffectKind kind, string description, SpellShape shape, int[] amounts, int[] perPower = null)
+            : this(id, name, level, manaCost, kind, "", description, amounts)
+        {
+            this.shape = shape;
+            this.perPower = perPower;
+        }
 
         public EffectSpellData(SpellId id, string name, int level, int manaCost, SpellEffectKind kind, string massPerk, string description, int[] amounts,
             SpellShape massShape = SpellShape.Army)
@@ -46,7 +55,6 @@ namespace HommClone.Creatures
         public const string MasterOfBlessings = "master_of_blessings";
         public const string MasterOfWrath = "master_of_wrath";
         public const string MasterOfAbjuration = "master_of_abjuration";
-        public const int WrathPowerBonus = 4;        // Spell Power that Master of Wrath adds to Word of Light
         public const int SureDispel = 1000;          // Base chance of a dispel that never fails
         private const int DispelChancePerLevel = 3;
         private const int VengeancePowerOffset = 7;
@@ -86,7 +94,10 @@ namespace HommClone.Creatures
         {
             int index = (int)id - DamageSpells.Length;
             if (index < 0) return null;
-            return index < LightSpells.Length ? LightSpells[index] : DarkSpells[index - LightSpells.Length];
+            if (index < LightSpells.Length) return LightSpells[index];
+            if (id < SpellId.FistOfWrath) return DarkSpells[index - LightSpells.Length];
+            index = (int)id - (int)SpellId.RaiseDead;
+            return index < 0 ? null : SummoningSpells[index];
         }
 
         public static bool IsLightSpell(SpellId id) => (int)id >= DamageSpells.Length && (int)id < DamageSpells.Length + LightSpells.Length;
@@ -158,17 +169,26 @@ namespace HommClone.Creatures
 
         // --- Resurrection ---
 
-        public static int GetResurrectedHealth(SpellMastery mastery, int spellPower)
+        /// <summary>
+        /// Health that Resurrection or Raise Dead restores.
+        /// </summary>
+        public static int GetResurrectedHealth(SpellId id, SpellMastery mastery, int spellPower)
         {
+            if (id == SpellId.RaiseDead) return GetSummoningAmount(id, mastery, spellPower);
             return GetEffectSpell(SpellId.Resurrection).amounts[(int)mastery] + ResurrectionPower[(int)mastery] * Mathf.Max(0, spellPower);
         }
 
         /// <summary>
-        /// Health of one creature after a number of resurrections, which take a tenth of the original value each.
+        /// Tenths of its creatures' original health that a stack loses to one cast of Resurrection or Raise Dead.
         /// </summary>
-        public static int GetMaxHealth(int originalHealth, int resurrections)
+        public static int GetHealthLoss(SpellId id) => id == SpellId.RaiseDead ? RaiseDeadHealthLoss : ResurrectionHealthLoss;
+
+        /// <summary>
+        /// Health of one creature that lost some tenths of the original value to resurrections.
+        /// </summary>
+        public static int GetMaxHealth(int originalHealth, int healthLoss)
         {
-            return resurrections == 0 ? originalHealth : Mathf.Max(1, (originalHealth * Mathf.Max(0, 10 - resurrections) + 5) / 10);
+            return healthLoss == 0 ? originalHealth : Mathf.Max(1, (originalHealth * Mathf.Max(0, 10 - healthLoss) + 5) / 10);
         }
     }
 }

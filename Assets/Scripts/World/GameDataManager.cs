@@ -101,7 +101,7 @@ namespace HommClone.World
                 case HommClone.Spells.MagicSchool.Light: targetSkill = HommClone.Heroes.SecondarySkillType.LightMagic; break;
                 case HommClone.Spells.MagicSchool.Dark: targetSkill = HommClone.Heroes.SecondarySkillType.DarkMagic; break;
                 case HommClone.Spells.MagicSchool.Destructive: targetSkill = HommClone.Heroes.SecondarySkillType.DestructiveMagic; break;
-                default: return HommClone.Spells.SpellMastery.None; // No skill teaches Summoning yet
+                case HommClone.Spells.MagicSchool.Summoning: targetSkill = HommClone.Heroes.SecondarySkillType.SummoningMagic; break;
             }
 
             var slot = secondarySkills.Find(s => s != null && s.type == targetSkill);
@@ -386,6 +386,8 @@ namespace HommClone.World
         public int activeChallengeCurrencySpent = 0;
         public string activeChallengeCurrencyName = "";
         public int activeChallengeBudget = 0;
+        [System.NonSerialized] private int _challengeRngSeed = 0;
+        [System.NonSerialized] private bool _isChallengeBalanced = false;
         [System.NonSerialized] public bool openChallengesOnMainMenuReturn = false;
         public WorldMapPreset selectedMapPreset = WorldMapPreset.Medium;
         public int selectedMapSize = 72;
@@ -433,7 +435,9 @@ namespace HommClone.World
             int budget,
             int currencySpent,
             HeroData playerHero,
-            List<ArmySlot> enemyArmy)
+            List<ArmySlot> enemyArmy,
+            int rngSeed = 0,
+            bool isBalanced = false)
         {
             gameMode = GameMode.Challenge;
             battleLaunchMode = BattleLaunchMode.Challenge;
@@ -441,6 +445,8 @@ namespace HommClone.World
             activeChallengeCurrencyName = string.IsNullOrEmpty(currencyName) ? "Gold" : currencyName;
             activeChallengeBudget = Mathf.Max(0, budget);
             activeChallengeCurrencySpent = Mathf.Max(0, currencySpent);
+            _challengeRngSeed = rngSeed;
+            _isChallengeBalanced = isBalanced;
             openChallengesOnMainMenuReturn = false;
 
             isPvPBattle = false;
@@ -471,6 +477,24 @@ namespace HommClone.World
 
             _hasInitializedArmiesOnce = true;
         }
+
+        private bool IsChallenge => battleLaunchMode == BattleLaunchMode.Challenge || gameMode == GameMode.Challenge;
+
+        /// <summary>
+        /// Fixed seed of the current challenge, 0 if its battles are random.
+        /// </summary>
+        public int ChallengeRngSeed => IsChallenge ? _challengeRngSeed : 0;
+
+        /// <summary>
+        /// Whether attacks deal average damage and Luck changes it steadily. Only challenges can ask for it.
+        /// </summary>
+        public bool IsBalancedBattle => IsChallenge && _isChallengeBalanced;
+
+        /// <summary>
+        /// Whether Good and Bad Morale may strike by chance. Never against other players, whose games would drift apart, nor
+        /// in balanced battles, where Morale changes the Initiative instead.
+        /// </summary>
+        public bool RollsMorale => !isPvPBattle && !IsBalancedBattle;
 
         /// <summary>
         /// Resets transient Quick Duel / Challenge battle state cleanly when returning to Main Menu
@@ -1239,7 +1263,7 @@ namespace HommClone.World
 
         public void InitializeStarterArmies(List<CreatureData> availableCreatures = null)
         {
-            if (battleLaunchMode == BattleLaunchMode.Challenge || gameMode == GameMode.Challenge)
+            if (IsChallenge)
             {
                 if (player1Hero == null) player1Hero = new HeroData();
                 if (player1Hero.army == null) player1Hero.army = new List<ArmySlot>();

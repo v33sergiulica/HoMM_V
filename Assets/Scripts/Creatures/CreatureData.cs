@@ -175,6 +175,7 @@ namespace HommClone.Creatures
             return false;
         }
 
+        [System.NonSerialized] private CreatureTrait _conjuredTraits;
         [System.NonSerialized] private CreatureTrait? _traits;
 
         /// <summary>
@@ -195,6 +196,30 @@ namespace HommClone.Creatures
         /// The ability this creature type can use instead of attacking, looked up once and then cached.
         /// </summary>
         public ActivatedAbility ActivatedAbility => _activatedAbility ??= ResolveActivatedAbility();
+
+        /// <summary>
+        /// Data of something that a spell calls into the battle, and that has no asset of its own.
+        /// </summary>
+        /// <param name="model">Creature whose looks and abilities it has, or null for an object.</param>
+        public static CreatureData Conjure(string conjuredName, in ConjuredStats stats, CreatureData model = null)
+        {
+            CreatureData data = model != null ? Instantiate(model) : CreateInstance<CreatureData>();
+            data.name = conjuredName;
+            data.creatureName = conjuredName;
+            if (model == null) data.faction = Faction.Academy;
+            data.tier = stats.tier;
+            data.maxHealth = stats.health;
+            data.attack = stats.attack;
+            data.defense = stats.defense;
+            data.minDamage = stats.minDamage;
+            data.maxDamage = stats.maxDamage;
+            data.speed = stats.speed;
+            data.initiative = stats.initiative;
+            data.manualPower = stats.power;
+            data._conjuredTraits = stats.traits;
+            data.OnValidate();
+            return data;
+        }
 
         private void OnValidate()
         {
@@ -247,7 +272,7 @@ namespace HommClone.Creatures
 
         private CreatureTrait ResolveTraits()
         {
-            CreatureTrait traits = CreatureTrait.None;
+            CreatureTrait traits = _conjuredTraits;
             if (abilities == null) return traits;
             foreach (CreatureAbility ability in abilities)
             {

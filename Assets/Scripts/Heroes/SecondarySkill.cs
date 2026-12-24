@@ -13,7 +13,8 @@ namespace HommClone.Heroes
         Armorer,     // Increases Army Defense (+2, +3, +4)
         LightMagic,  // Master Light Magic Spells (Basic/Advanced/Expert Mastery)
         DarkMagic,   // Master Dark Magic Spells (Basic/Advanced/Expert Mastery)
-        DestructiveMagic // Master Destructive Magic Spells (Basic/Advanced/Expert Mastery)
+        DestructiveMagic, // Master Destructive Magic Spells (Basic/Advanced/Expert Mastery)
+        SummoningMagic // Master Summoning Magic Spells (Basic/Advanced/Expert Mastery)
     }
 
     public enum SkillRank
@@ -47,6 +48,7 @@ namespace HommClone.Heroes
                 case SecondarySkillType.LightMagic:       return "Light Magic";
                 case SecondarySkillType.DarkMagic:        return "Dark Magic";
                 case SecondarySkillType.DestructiveMagic: return "Destructive Magic";
+                case SecondarySkillType.SummoningMagic:   return "Summoning Magic";
                 default:                                  return skillType.ToString();
             }
         }
@@ -81,6 +83,8 @@ namespace HommClone.Heroes
                     return $"Increases potency and unlocks Advanced/Expert effects for Dark Magic Spells ({rank} Mastery)";
                 case SecondarySkillType.DestructiveMagic:
                     return $"Increases damage output and unlocks Advanced/Expert effects for Destructive Spells ({rank} Mastery)";
+                case SecondarySkillType.SummoningMagic:
+                    return $"Strengthens Summoning Magic Spells and the creatures they call ({rank} Mastery)";
                 default:
                     return "";
             }

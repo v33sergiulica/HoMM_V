@@ -19,6 +19,7 @@ namespace HommClone.Grid
         private const float FocusOverlayWorldY = 0.511f;
         private const float FireWorldY = 0.514f;
         private const float CloudWorldY = 0.516f;
+        private const float MineSize = 0.8f;
 
         private const float BaseBorderScale = 0.995f;
         private const float PrimaryRangeScale = 0.965f;
@@ -52,6 +53,7 @@ namespace HommClone.Grid
         private Renderer _focusRenderer;
         private Renderer _fireRenderer;
         private Renderer _cloudRenderer;
+        private GameObject _mine;
 
         private MaterialPropertyBlock _highlightPropBlock;
         private MaterialPropertyBlock _secondaryPropBlock;
@@ -319,6 +321,21 @@ namespace HommClone.Grid
                 _cloudRenderer = quad.GetComponent<MeshRenderer>();
             }
             ApplyLayerTint(_cloudRenderer, ref _cloudPropBlock, new Color(0.38f, 0.48f, 0.95f, 0.9f));
+        }
+
+        /// <summary>
+        /// Shows a mine to the player who laid it, until it goes off.
+        /// </summary>
+        public void SetMined(bool isMined)
+        {
+            if (_mine != null) _mine.SetActive(isMined);
+            else if (isMined)
+            {
+                _mine = Creatures.ProceduralCreatureVisualBuilder.BuildMine(transform);
+                _mine.transform.position = new Vector3(transform.position.x, ArenaGroundSurfaceY, transform.position.z);
+                Vector3 scale = transform.lossyScale; // Tiles may be flattened cubes
+                _mine.transform.localScale = new Vector3(MineSize / scale.x, MineSize / scale.y, MineSize / scale.z);
+            }
         }
 
         /// <summary>

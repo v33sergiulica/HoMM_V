@@ -115,6 +115,7 @@ namespace HommClone.Spells
         {
             bool canAffect = CanAffect(caster, stack);
             if (Id == SpellId.DivineVengeance) fullDamage = CombatRules.GetVengeanceDamage(fullDamage, stack.Frags);
+            if (Element == SpellElement.Physical) fullDamage = CombatRules.AddFrostbite(fullDamage, stack.Frostbite);
             stack.GetNeighbourTraits(out CreatureTrait allies, out CreatureTrait enemies);
             return new SpellHit
             {
@@ -130,16 +131,6 @@ namespace HommClone.Spells
         public SpellRider GetRider(ITimelineParticipant caster)
         {
             return Rules.rider != SpellRider.None && caster is Heroes.Hero hero && hero.HasPerk(CombatRules.GetRiderPerk(Rules.rider)) ? Rules.rider : SpellRider.None;
-        }
-
-        /// <summary>
-        /// Extra Spell Power that the caster's perks give this spell.
-        /// </summary>
-        public int GetPowerBonus(ITimelineParticipant caster)
-        {
-            if (!(caster is Heroes.Hero hero)) return 0;
-            if (Id == SpellId.WordOfLight && hero.HasPerk(CombatRules.MasterOfWrath)) return CombatRules.WrathPowerBonus;
-            return Id == SpellId.CurseOfTheNetherworld && hero.HasPerk(CombatRules.MasterOfPain) ? CombatRules.PainPowerBonus : 0;
         }
 
         // --- Texts ---
@@ -163,6 +154,7 @@ namespace HommClone.Spells
                 case SpellElement.Earth: return " <color=#C8A060>Earth</color>";
                 case SpellElement.Holy: return " <color=#FFF0A8>Holy</color>";
                 case SpellElement.Unholy: return " <color=#C080FF>Unholy</color>";
+                case SpellElement.Physical: return " physical";
                 default: return " magical";
             }
         }
@@ -172,9 +164,10 @@ namespace HommClone.Spells
         /// </summary>
         public string DescribeExtras(ITimelineParticipant caster, SpellMastery mastery)
         {
-            string text = GetPowerBonus(caster) > 0 ? $"\nMaster of {(Id == SpellId.WordOfLight ? "Wrath" : "Pain")}: <b>+{GetPowerBonus(caster)}</b> Spell Power" : "";
+            string text = DescribePowerBonus(caster);
             if (Shape == SpellShape.Wall) text += $"\nBurns for <b>{CombatRules.FirewallTurns}</b> of the caster's turns";
             if (Id == SpellId.DeepFreeze) text += $"\nFrostbite: <b>+{CombatRules.GetFrostbite(mastery, caster.SpellPower)}%</b> physical damage until its next turn";
+            if (Id == SpellId.WaspSwarm && mastery > SpellMastery.None) text += $"\nTurn delay: <b>-{CombatRules.GetSwarmAtbLoss(mastery) / 100f:0.0}</b> ATB";
             switch (GetRider(caster))
             {
                 case SpellRider.Burn: text += "\nMaster of Fire: <b>-50%</b> Defense"; break;
@@ -240,6 +233,7 @@ namespace HommClone.Spells
                 if (hit.damage <= 0 || victim.IsDead) continue;
 
                 if (Shape != SpellShape.Chain || i == 0) victim.SufferSpellRider(rider, CombatRules.GetSpellDuration(spellPower), caster.CasterLevel);
+                if (Id == SpellId.WaspSwarm) victim.SetATB(CombatRules.LoseAtb(victim.ATB, CombatRules.GetSwarmAtbLoss(mastery)));
                 if (Id == SpellId.DeepFreeze) victim.SufferFrostbite(CombatRules.GetFrostbite(mastery, spellPower), caster.CasterLevel);
             }
 

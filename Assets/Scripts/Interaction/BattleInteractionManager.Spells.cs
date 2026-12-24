@@ -23,6 +23,7 @@ namespace HommClone.Interaction
         private static readonly Color CurseTargetColor = new Color(0.7f, 0.4f, 1f, 0.9f);
         private static readonly Color HolyAreaColor = new Color(1f, 0.93f, 0.55f, 0.62f);
         private static readonly Color CurseAreaColor = new Color(0.55f, 0.30f, 0.80f, 0.62f);
+        private static readonly Color SummoningAreaColor = new Color(0.36f, 0.88f, 0.50f, 0.72f);
         private const int MaxListedHits = 6;
 
         private bool _isWallTurned;
@@ -73,6 +74,13 @@ namespace HommClone.Interaction
                 ShowSpellArea(damaging, tile, hits, activeUnit.PlayerIndex);
                 tooltip += DescribeHits(damaging, hits, activeUnit, mastery);
             }
+            else if (spell is SummoningSpell { IsPlaced: true } summoning)
+            {
+                string objection = summoning.FindAreaObjection(activeUnit, aim);
+                PaintSpellArea(summoning, tile, objection == null ? SummoningAreaColor : SpellImmuneColor);
+                tooltip += DescribeShape(summoning);
+                tooltip += objection == null ? summoning.DescribePlacement(activeUnit, mastery) : $"<color={UI.MedievalUITheme.HexCrimson}>{objection}</color>";
+            }
             else if (spell is EffectSpell effect && effect.IsAreaOfEffect)
             {
                 List<CreatureStack> targets = effect.FindTargets(activeUnit, aim, activeUnit.PlayerIndex);
@@ -88,7 +96,7 @@ namespace HommClone.Interaction
             }
             ShowSpellTooltip(tooltip);
 
-            if (!Mouse.current.leftButton.wasPressedThisFrame) return;
+            if (!Mouse.current.leftButton.wasPressedThisFrame || !spell.CanCastAt(activeUnit, aim)) return;
             if (spell.EffectKind == SpellEffectKind.Teleportation) ChooseTeleportedStack(target);
             else CastSelectedSpell(activeUnit, aim);
         }
@@ -246,7 +254,7 @@ namespace HommClone.Interaction
 
         private bool IsValidRemoteAim(ITimelineParticipant caster, Spell spell, in SpellAim aim)
         {
-            if (spell.IsAreaOfEffect) return _gridManager.GetTileAt(aim.tile) != null;
+            if (spell.IsAreaOfEffect) return _gridManager.GetTileAt(aim.tile) != null && spell.CanCastAt(caster, aim);
             if (aim.target == null || aim.target.IsHero || !spell.CanTarget(caster, aim.target) || !spell.CanAffect(caster, aim.target)) return false;
             return spell.EffectKind != SpellEffectKind.Teleportation || aim.target.CanTeleportTo(aim.tile, caster.PlayerIndex);
         }

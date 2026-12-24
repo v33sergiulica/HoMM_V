@@ -67,8 +67,11 @@ namespace HommClone.Creatures
         ImmuneToFrenzy = 1UL << 42,
         ImmuneToPuppetMaster = 1UL << 43,
 
+        Object = 1UL << 44,       // Crystal, barrier or hive that a spell put on the battlefield
+        BladeBarrier = 1UL << 45, // Hardly harmed by shots and magic, and strikes back at whoever hits it in melee
+
         /// <summary>Not alive: immune to Mind magic and Regeneration.</summary>
-        NotLiving = Undead | Mechanical | Elemental,
+        NotLiving = Undead | Mechanical | Elemental | Object,
 
         AnyAura = ShieldAllies | AuraOfBravery | AuraOfMagicResistance | AuraOfVulnerability | FrightfulAura | FesteringAura | SearingAura | DampenMagic
     }
@@ -172,11 +175,12 @@ namespace HommClone.Creatures
         public readonly int maxHealth;
         public readonly int frostbite; // Extra physical damage it takes, in percent
         public readonly int deflection; // Ranged damage that Deflect Missile keeps off, in percent
+        public readonly int steadyLuck; // Luck in a balanced battle, 0 in others, where Luck is a chance
 
         /// <param name="tilesMoved">Tiles walked since its last turn started, which Agility turns into Defense.</param>
         /// <param name="armourBurn">1 while fire has softened its armour.</param>
         public Combatant(CreatureTrait traits, CombatAbility abilities, CreatureTrait allies, CreatureTrait enemies, bool isShooter,
-            int attack, int defense, bool hasMoved, int tilesMoved, int count, int maxHealth, float armourBurn, int frostbite, int deflection)
+            int attack, int defense, bool hasMoved, int tilesMoved, int count, int maxHealth, float armourBurn, int frostbite, int deflection, int steadyLuck)
         {
             this.traits = traits;
             this.abilities = abilities;
@@ -191,6 +195,7 @@ namespace HommClone.Creatures
             this.maxHealth = maxHealth;
             this.frostbite = frostbite;
             this.deflection = deflection;
+            this.steadyLuck = steadyLuck;
         }
     }
 
@@ -909,9 +914,20 @@ namespace HommClone.Creatures
             return defense;
         }
 
+        /// <summary>
+        /// Initiative in a balanced battle, where Morale is never a chance: 10% more or less per point, of which only
+        /// whole points count. A slow creature may not change at all.
+        /// </summary>
+        public static float AddSteadyMorale(float initiative, int morale)
+        {
+            if (morale == 0) return initiative;
+            int change = Mathf.FloorToInt(initiative * Mathf.Min(10, Mathf.Abs(morale)) / 10f + 0.001f);
+            return Mathf.Max(1f, morale > 0 ? initiative + change : initiative - change);
+        }
+
         public static int GetMorale(int morale, CreatureTrait own, CreatureTrait allies, CreatureTrait enemies)
         {
-            if (own.Has(CreatureTrait.Undead | CreatureTrait.Mechanical)) return 0;
+            if (own.Has(CreatureTrait.Undead | CreatureTrait.Mechanical | CreatureTrait.Object)) return 0;
             if (enemies.Has(CreatureTrait.FrightfulAura)) morale -= 3;
             if ((allies | enemies).Has(CreatureTrait.FesteringAura)) morale -= 1;
             if (own.Has(CreatureTrait.Bravery) || (own | allies).Has(CreatureTrait.AuraOfBravery)) return Mathf.Max(1, morale);
@@ -968,7 +984,7 @@ namespace HommClone.Creatures
             int damage = ScaleDamage(rawDamage, attacker.attack + GetGiantSlayerBonus(attacker, target), defense + GetGiantSlayerBonus(target, attacker));
             if (attacker.abilities.Has(CombatAbility.BladeOfSlaughter)) damage += 2 * target.count;
             if (attacker.abilities.Has(CombatAbility.VorpalSword)) damage += target.maxHealth;
-            return AddFrostbite(damage, target.frostbite);
+            return AddSteadyLuck(AddFrostbite(damage, target.frostbite), attacker.steadyLuck);
         }
 
         /// <summary>
@@ -988,7 +1004,8 @@ namespace HommClone.Creatures
             if (attacker.abilities.Has(CombatAbility.ForceArrow) && defense > 0) defense -= defense / 2;
             int damage = ScaleDamage(rawDamage, attacker.attack + GetGiantSlayerBonus(attacker, target), defense);
             damage = DeflectShot(damage, target.deflection);
-            return attacker.traits.Has(CreatureTrait.MagicAttack) ? damage : AddFrostbite(damage, target.frostbite);
+            if (!attacker.traits.Has(CreatureTrait.MagicAttack)) damage = AddFrostbite(damage, target.frostbite);
+            return WeakenAgainstBlades(AddSteadyLuck(damage, attacker.steadyLuck), target.traits);
         }
 
         /// <summary>
@@ -1005,6 +1022,19 @@ namespace HommClone.Creatures
         public static int GetHeroStrikeDamage(int heroAttack, int targetDefense, int targetFrostbite)
         {
             return AddFrostbite(ScaleDamage(10 * heroAttack, heroAttack, targetDefense), targetFrostbite);
+        }
+
+        /// <summary>
+        /// Raw damage of every attack in a balanced battle: halfway between the least and the most the stack could roll.
+        /// </summary>
+        public static int GetAverageRoll(int minimumRoll, int maximumRoll) => (int)(((long)minimumRoll + maximumRoll) / 2);
+
+        /// <summary>
+        /// Luck in a balanced battle: 10% of the final damage per point, more or less, and never a chance.
+        /// </summary>
+        private static int AddSteadyLuck(int damage, int luck)
+        {
+            return luck == 0 || damage <= 0 ? damage : Mathf.Max(1, (int)((long)damage * (10 + Mathf.Clamp(luck, -10, 10)) / 10));
         }
 
         private static int GetGiantSlayerBonus(in Combatant fighter, in Combatant opponent)
@@ -1075,6 +1105,7 @@ namespace HommClone.Creatures
         public static bool IsImmuneToHitEffect(CombatAbility ability, CreatureTrait target)
         {
             if (ability.Has(CombatAbility.Bash) && target.Has(CreatureTrait.Mechanical)) return true;
+            if (target.Has(CreatureTrait.Object)) return true;
             return ability.Has(CombatAbility.Poison | CombatAbility.StrongPoison | CombatAbility.Torpor) &&
                    target.Has(CreatureTrait.Undead | CreatureTrait.Mechanical | CreatureTrait.Elemental);
         }
@@ -1193,7 +1224,9 @@ namespace HommClone.Creatures
         /// </summary>
         public static bool IsImmuneToSpell(CreatureTrait own, SpellEffectKind kind, SpellElement element)
         {
+            if (element == SpellElement.Physical) return false; // Fist of Wrath is a blow, whoever threw it
             if (own.Has(CreatureTrait.ImmuneToMagic)) return true;
+            if (own.Has(CreatureTrait.Object) && kind != SpellEffectKind.Damage) return true;
             switch (kind)
             {
                 case SpellEffectKind.Damage: break;
@@ -1218,6 +1251,7 @@ namespace HommClone.Creatures
                 case SpellElement.Water: return own.Has(CreatureTrait.ImmuneToWater);
                 case SpellElement.Air: return own.Has(CreatureTrait.ImmuneToAir);
                 case SpellElement.Earth: return own.Has(CreatureTrait.ImmuneToEarth);
+                case SpellElement.Insects: return own.Has(CreatureTrait.NotLiving);
                 default: return false;
             }
         }
@@ -1226,9 +1260,9 @@ namespace HommClone.Creatures
         /// Whether an Aura of Magic Resistance gives the stack a chance to shrug off the whole spell.
         /// Friendly effects always work; damage and curses can be resisted no matter who casts them.
         /// </summary>
-        public static bool CanResistSpell(SpellEffectKind kind, CreatureTrait own, CreatureTrait allies)
+        public static bool CanResistSpell(SpellEffectKind kind, SpellElement element, CreatureTrait own, CreatureTrait allies)
         {
-            return (kind == SpellEffectKind.Damage || kind >= SpellEffectKind.Curse) && CanResistMagic(own, allies);
+            return element != SpellElement.Physical && (kind == SpellEffectKind.Damage || kind >= SpellEffectKind.Curse) && CanResistMagic(own, allies);
         }
 
         public static bool CanResistMagic(CreatureTrait own, CreatureTrait allies) => (own | allies).Has(CreatureTrait.AuraOfMagicResistance);
@@ -1236,10 +1270,12 @@ namespace HommClone.Creatures
         /// <summary>
         /// Spell damage left after resistances and vulnerabilities. Each one applies to what the others left over,
         /// so combined resistances never add up to immunity. `fireMark` is 1 under a Mark of Fire, which doubles Fire damage.
+        /// Nothing but Frostbite changes Physical damage.
         /// </summary>
         public static int GetSpellDamage(int damage, SpellElement element, CreatureTrait own, CreatureTrait allies, CreatureTrait enemies, float fireMark)
         {
             if (IsImmuneToSpell(own, SpellEffectKind.Damage, element)) return 0;
+            if (element == SpellElement.Physical) return damage;
 
             float share = 1f;
             if (own.Has(CreatureTrait.MagicProof25)) share *= 0.75f;
@@ -1249,7 +1285,7 @@ namespace HommClone.Creatures
             if ((own | allies | enemies).Has(CreatureTrait.AuraOfVulnerability) &&
                 (element == SpellElement.Fire || element == SpellElement.Water || element == SpellElement.Air)) share *= 1.5f;
             if (element == SpellElement.Fire) share *= 1f + fireMark;
-            return Mathf.RoundToInt(damage * share);
+            return WeakenAgainstBlades(Mathf.RoundToInt(damage * share), own);
         }
 
         /// <summary>

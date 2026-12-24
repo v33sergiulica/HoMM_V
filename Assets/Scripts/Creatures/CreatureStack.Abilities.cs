@@ -44,7 +44,7 @@ namespace HommClone.Creatures
         private bool _isLeaping;
         private bool _wasIntercepted;    // Ran into an invisible enemy, which ended the action it had planned
 
-        public ActivatedAbility Ability => creatureData != null ? creatureData.ActivatedAbility : ActivatedAbility.None;
+        public ActivatedAbility Ability => creatureData != null && !IsPhantom ? creatureData.ActivatedAbility : ActivatedAbility.None;
         public int AbilityUsesLeft => _abilityUsesLeft;
 
         /// <summary>
@@ -250,13 +250,13 @@ namespace HommClone.Creatures
         }
 
         /// <summary>
-        /// Held in place against pushes, pulls and teleports: by Hold Ground, or as a treant whose roots hold somebody.
+        /// Held in place against pushes, pulls and teleports: as an object, by Hold Ground, or as a treant whose roots hold somebody.
         /// </summary>
-        public bool IsAnchored => (Traits.Has(CreatureTrait.HoldGround) && !_hasMoved) || IsHoldingSomebody;
+        public bool IsAnchored => IsObject || (Traits.Has(CreatureTrait.HoldGround) && !_hasMoved) || IsHoldingSomebody;
 
         private bool TouchesEnemy()
         {
-            return _allBattleStacks.Exists(other => other != null && !other.IsDead && other.playerIndex != playerIndex && !other.IsInvisible && IsAdjacentTo(other));
+            return _allBattleStacks.Exists(other => other != null && !other.IsDead && other.playerIndex != playerIndex && !other.IsInvisible && !other.IsObject && IsAdjacentTo(other));
         }
 
         // --- Effects of damaging spells ---
@@ -586,8 +586,9 @@ namespace HommClone.Creatures
             bool isDive = CombatRules.IsDive(Ability);
             if (isDive) TakeOffFrom(realPosition); // By then it is in the air, away from every aura and out of its own way
 
-            AbilityStrike weakest = GetStrike(tile, GetMinimumRoll());
-            AbilityStrike strongest = GetStrike(tile, GetMaximumRoll());
+            GetRollRange(out int lowestRoll, out int highestRoll);
+            AbilityStrike weakest = GetStrike(tile, lowestRoll);
+            AbilityStrike strongest = GetStrike(tile, highestRoll);
             List<CreatureStack> victims = target != null ? new List<CreatureStack> { target } : FindStrikeVictims(weakest);
             foreach (CreatureStack victim in victims)
             {
@@ -674,7 +675,7 @@ namespace HommClone.Creatures
                     return $"\nHeals {target.MaxHealth - target.currentHealth} health" +
                            (target.HasMagicalEffect(isPositive: false) ? "\nDispels harmful magic" : "");
                 case ActivatedAbility.Dash:
-                    return $"\nInitiative: {Initiative:0.#} to {2f * Initiative:0.#} for its next {CombatRules.DashTurns} actions";
+                    return $"\nInitiative: {Initiative:0.#} to {GetInitiativeFrom(2f * InitiativeBeforeControl):0.#} for its next {CombatRules.DashTurns} actions";
                 case ActivatedAbility.BattleDive:
                     return "\nStrikes on its next turn, then lands on a random free tile";
                 case ActivatedAbility.RushDive:
@@ -688,7 +689,7 @@ namespace HommClone.Creatures
                 case ActivatedAbility.Repair:
                     return $"\nRepairs {CombatRules.GetRepairAmount(count, target.currentHealth, target.MaxHealth)} health";
                 case ActivatedAbility.ResurrectAllies:
-                    target.PreviewResurrection(CombatRules.GetAllyResurrection(count), out int healed, out int revived, out _);
+                    target.PreviewResurrection(SpellId.Resurrection, CombatRules.GetAllyResurrection(count), out int healed, out int revived, out _);
                     return $"\nHeals {healed} health\nRevives {revived}";
                 case ActivatedAbility.Flamestrike:
                     return "\nLeaves a Mark of Fire";
@@ -858,7 +859,7 @@ namespace HommClone.Creatures
                     target.Heal(CombatRules.GetRepairAmount(count, target.currentHealth, target.MaxHealth));
                     break;
                 case ActivatedAbility.ResurrectAllies:
-                    target.Resurrect(CombatRules.GetAllyResurrection(count));
+                    target.Heal(CombatRules.GetAllyResurrection(count));
                     break;
                 case ActivatedAbility.TeleportOther:
                     target.PutAt(FindTeleportTile(target).Value);
@@ -1040,6 +1041,7 @@ namespace HommClone.Creatures
             _hasMoved = true;
             yield return FlyCoroutine(end, 0.55f, 1.6f);
             SnapToGridPosition();
+            TriggerMines();
 
             AddAttackBonus(bonus);
             _isLeaping = true;
@@ -1115,6 +1117,7 @@ namespace HommClone.Creatures
                 SnapToGridPosition();
                 RefreshVisibility();
                 FaceDefaultDirection();
+                TriggerMines();
 
                 EndAnimation();
                 animEnded = true;
@@ -1167,6 +1170,7 @@ namespace HommClone.Creatures
             _hasMoved = true;
             if (isActiveAndEnabled) StartCoroutine(SlideToGridPositionCoroutine());
             else SnapToGridPosition();
+            TriggerMines();
             RevealBesideEnemy();
         }
 

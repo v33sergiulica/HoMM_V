@@ -23,6 +23,8 @@ namespace HommClone.AI
         [Tooltip("Nudge towards attacking when trades are equal, as a fraction of the acting stack's power.")]
         [SerializeField] private float attackTieBreaker = 0.02f;
         [SerializeField] private bool allowKitingWhenAttackAvailable = false;
+        [Tooltip("Actions simulated per turn in a battle with a fixed seed. A time limit would make the AI depend on how fast the computer is.")]
+        [SerializeField] private int seededSearchActions = 300000;
         public bool AIEnabled => aiEnabled;
 
         [Header("Utility Score Balancing Weights (100-Scale)")]
@@ -613,9 +615,12 @@ namespace HommClone.AI
         /// </summary>
         private IEnumerator SearchBestActionCoroutine(VirtualBattleState initialState, int activeId, int playerIndex, System.Action<MinimaxAction> onResult)
         {
+            var gameData = World.GameDataManager.Instance;
+            bool isSeeded = gameData != null && gameData.ChallengeRngSeed != 0;
             MinimaxSettings settings = new MinimaxSettings
             {
                 maxThinkingTimeSeconds = this.maxThinkingTimeSeconds,
+                maxActions = isSeeded ? Mathf.Max(1, seededSearchActions) : 0,
                 attackTieBreaker = this.attackTieBreaker,
                 passiveTurns = _passiveTurns[playerIndex],
                 weightKillShot = this.weightKillShot,
@@ -645,12 +650,12 @@ namespace HommClone.AI
                 _gridManager = FindFirstObjectByType<GridManager>();
             }
 
-            // Same rule as TurnManager: morale rolls only happen outside PvP battles
             var gameData = World.GameDataManager.Instance;
             VirtualBattleState vState = new VirtualBattleState
             {
-                usesMorale = gameData == null || !gameData.isPvPBattle
+                usesMorale = gameData == null || gameData.RollsMorale
             };
+            bool isBalanced = gameData != null && gameData.IsBalancedBattle;
             if (_gridManager != null)
             {
                 vState.gridWidth = _gridManager.Width;
@@ -687,24 +692,28 @@ namespace HommClone.AI
                         currentAmmo = stack.CurrentAmmo,
                         maxHealth = stack.MaxHealth,
                         originalHealth = stack.Data.MaxHealth,
-                        resurrections = stack.Resurrections,
+                        healthLoss = stack.HealthLoss,
+                        conjuredBy = stack.ConjuredBy,
+                        blastDamage = stack.BlastDamage,
                         frags = stack.Frags,
                         tier = stack.Data.Tier,
                         isSummoned = stack.IsSummoned,
                         casterLevel = stack.CasterLevel,
                         traits = stack.Traits,
-                        ownTraits = stack.Data.Traits,
+                        ownTraits = stack.IsPhantom ? stack.Data.Traits | CreatureTrait.Incorporeal : stack.Data.Traits,
                         abilities = stack.CombatAbilities,
                         attack = stack.AttackBeforeAuras,
                         defense = stack.DefenseBeforeAuras,
                         speed = stack.SpeedBeforeRoots,
-                        initiative = stack.Initiative,
+                        initiative = stack.TakesTurns ? stack.Initiative : 0f,
                         atb = stack.ATB,
                         defendBonus = stack.ExpiringDefenseBonus,
                         minDamage = stack.MinDamage,
                         maxDamage = stack.MaxDamage,
                         luck = stack.Luck,
-                        luckDamageMultiplier = CombatRules.GetExpectedLuckMultiplier(stack.Luck),
+                        isBalanced = isBalanced,
+                        steadyMorale = isBalanced ? stack.Morale : 0,
+                        luckDamageMultiplier = isBalanced ? 1f : CombatRules.GetExpectedLuckMultiplier(stack.Luck),
                         moraleBeforeAura = stack.MoraleBeforeAura,
                         deathStarePenalty = stack.Data.GetDeathStareMoralePenalty(),
                         isGoodMoraleTurn = stack.HasHadGoodMoraleExtraTurn,
@@ -723,7 +732,7 @@ namespace HommClone.AI
                         hasNoEnemyRetaliation = stack.HasNoEnemyRetaliation,
                         hasFearAttack = hasFear,
                         fearTriggerChance = fearChance,
-                        aiValuePerUnit = stack.Data.AIValue,
+                        aiValuePerUnit = stack.IsPhantom ? VirtualBattleState.GetPhantomWorth(stack.Data.AIValue) : stack.Data.AIValue,
                         creatureType = stack.Data,
                         weeklyGrowth = stack.Data.WeeklyGrowth,
                         spells = stack.IsSpellCaster ? BuildVirtualSpells(stack, stack.Spells, stack.GetMasteryForSpell) : null,
@@ -769,7 +778,13 @@ namespace HommClone.AI
                     });
                 }
             }
+            foreach (var participant in _turnManager.ActiveParticipants)
+            {
+                if (participant is Heroes.Hero hero && hero != null) AddConjured(vState, hero, isBalanced);
+            }
+            vState.ReserveSlots();
             AddGroundFire(vState);
+            AddMines(vState);
             return vState;
         }
 
@@ -799,10 +814,90 @@ namespace HommClone.AI
                     isWeakened = caster is CreatureStack stack && stack.IsNeutral,
                     manaCost = spell.ManaCost,
                     level = spell.SpellLevel,
-                    powerBonus = spell is DamageSpell strengthened ? strengthened.GetPowerBonus(caster) : 0
+                    powerBonus = spell.GetPowerBonus(caster)
                 };
             }
             return result;
+        }
+
+        /// <summary>
+        /// Prepares what the hero's Summoning spells would call, with what the hero adds to it.
+        /// </summary>
+        private static void AddConjured(VirtualBattleState vState, Heroes.Hero hero, bool isBalanced)
+        {
+            VirtualStackState caster = vState.GetStackById(hero.GetInstanceID());
+            var bonuses = new Heroes.HeroBattleModifiers();
+            if (hero.Data != null) bonuses = Heroes.HeroBattleModifiers.FromHero(hero.Data);
+            foreach (VirtualSpell spell in caster.spells)
+            {
+                if (spell.kind != SpellEffectKind.Summoning) continue;
+                int spellPower = hero.SpellPower + spell.powerBonus;
+                CreatureData data = ConjuredCreatures.Get(spell.id, spell.mastery, spellPower, hero.CasterLevel);
+                if (data == null) continue;
+
+                bool isObject = data.Traits.IsObject();
+                bool isHive = spell.id == SpellId.SummonHive;
+                int count = ConjuredCreatures.GetCount(spell.id, spell.mastery, spellPower);
+                int luck = isObject ? 0 : bonuses.luckBonus;
+                float initiative = isHive ? CombatRules.GetHiveInitiative(spell.mastery, spellPower) : data.Initiative;
+                spell.conjured = new VirtualStackState
+                {
+                    name = data.CreatureName,
+                    playerIndex = hero.PlayerIndex,
+                    homePlayer = hero.PlayerIndex,
+                    count = count,
+                    initialCount = count,
+                    startingCount = count,
+                    currentHealth = data.MaxHealth,
+                    maxHealth = data.MaxHealth,
+                    originalHealth = data.MaxHealth,
+                    currentAmmo = data.MaxAmmo,
+                    tier = data.Tier,
+                    isSummoned = true,
+                    conjuredBy = spell.id,
+                    blastDamage = spell.id == SpellId.ArcaneCrystal ? CombatRules.GetSummoningAmount(spell.id, spell.mastery, spellPower) : 0,
+                    casterLevel = CombatRules.GetCreatureLevel(data.Tier, data.UpgradeRank > 0),
+                    traits = data.Traits,
+                    ownTraits = data.Traits,
+                    abilities = data.CombatAbilities,
+                    attack = data.Attack + (isObject ? 0 : bonuses.attackBonus),
+                    defense = data.Defense + (isObject ? 0 : bonuses.defenseBonus),
+                    speed = isObject ? 0 : data.Speed,
+                    initiative = initiative,
+                    initiativeBeforeEffects = initiative,
+                    atb = isHive ? CombatRules.ExpectedHiveAtb : 0f,
+                    minDamage = data.MinDamage,
+                    maxDamage = data.MaxDamage,
+                    luck = luck,
+                    luckDamageMultiplier = isBalanced ? 1f : CombatRules.GetExpectedLuckMultiplier(luck),
+                    moraleBeforeAura = isObject ? 0 : bonuses.moraleBonus,
+                    isBalanced = isBalanced,
+                    deathStarePenalty = data.GetDeathStareMoralePenalty(),
+                    isRanged = data.IsRanged,
+                    isFlying = data.IsFlying,
+                    isLarge = data.Abilities != null && data.Abilities.Exists(ability => ability is LargeCreatureAbility),
+                    hasStandYourGround = hero.Data != null && hero.Data.HasUnlockedPerk("stand_your_ground"),
+                    hasUnlimitedRetaliation = data.HasUnlimitedRetaliation,
+                    hasFearAttack = data.HasFearAttack,
+                    fearTriggerChance = data.HasFearAttack ? data.GetFearAttackTriggerChance() : 0f,
+                    aiValuePerUnit = data.AIValue,
+                    creatureType = data,
+                    weeklyGrowth = data.WeeklyGrowth
+                };
+            }
+        }
+
+        /// <summary>
+        /// The AI knows where its own mines are. That the enemy has some too must come as a surprise.
+        /// </summary>
+        private void AddMines(VirtualBattleState vState)
+        {
+            int player = _turnManager.ActiveUnit.PlayerIndex;
+            MineField mines = _turnManager.Mines;
+            bool hasOwn = mines != null && mines.GetTotalDamage(player) > 0;
+            if (!hasOwn && !vState.heroes.Exists(hero => Knows(hero, SpellId.FireTrap))) return;
+            vState.mines = new MineField(vState.gridWidth, vState.gridHeight);
+            if (hasOwn) vState.mines.CopyFrom(mines, 3 - player);
         }
 
         private void AddRoots(VirtualBattleState vState)
@@ -826,9 +921,11 @@ namespace HommClone.AI
             if (fire != null) vState.fire.CopyFrom(fire);
         }
 
-        private static bool KnowsFirewall(VirtualStackState caster)
+        private static bool KnowsFirewall(VirtualStackState caster) => Knows(caster, SpellId.Firewall);
+
+        private static bool Knows(VirtualStackState caster, SpellId id)
         {
-            return caster.spells != null && System.Array.Exists(caster.spells, spell => spell.shape == SpellShape.Wall);
+            return caster.spells != null && System.Array.Exists(caster.spells, spell => spell.id == id);
         }
 
         private void AddClouds(VirtualBattleState vState)
@@ -922,6 +1019,9 @@ namespace HommClone.AI
                         vStack.slowTurns = turns;
                         vStack.slowLevel = effect.casterLevel;
                         break;
+                    case CreatureStack.ArcaneArmorEffect:
+                        vStack.Shield(effect.shield, effect.amount, effect.casterLevel);
+                        break;
                     case CreatureStack.StrengthEffect:
                         vStack.strength = magic;
                         break;
@@ -1007,7 +1107,7 @@ namespace HommClone.AI
             float bestValue = float.NegativeInfinity;
             foreach (var stack in _turnManager.ActiveStacks)
             {
-                if (stack == null || stack.IsDead || stack.PlayerIndex == hero.PlayerIndex || stack.IsHiddenFrom(hero.PlayerIndex)) continue;
+                if (stack == null || stack.IsDead || stack.PlayerIndex == hero.PlayerIndex || stack.IsHiddenFrom(hero.PlayerIndex) || !CombatRules.CanHeroStrike(stack.Traits)) continue;
                 int maxHealth = stack.MaxHealth;
                 int health = (stack.Count - 1) * maxHealth + stack.CurrentHealth;
                 int damage = CombatRules.GetHeroStrikeDamage(hero.Attack, stack.Defense, stack.Frostbite);
@@ -1147,7 +1247,7 @@ namespace HommClone.AI
             {
                 foreach (var s in _turnManager.ActiveStacks)
                 {
-                    if (s != null && !s.IsDead && s.PlayerIndex != activeStack.PlayerIndex && !s.IsHiddenFrom(activeStack.PlayerIndex))
+                    if (s != null && !s.IsDead && !s.IsObject && s.PlayerIndex != activeStack.PlayerIndex && !s.IsHiddenFrom(activeStack.PlayerIndex))
                     {
                         scoreTargets.Add(s);
                     }

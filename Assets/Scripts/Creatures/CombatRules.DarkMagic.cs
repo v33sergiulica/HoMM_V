@@ -11,7 +11,6 @@ namespace HommClone.Creatures
         public const string MasterOfCurses = "master_of_curses";
         public const string MasterOfMind = "master_of_mind";
         public const string MasterOfPain = "master_of_pain";
-        public const int PainPowerBonus = 4; // Spell Power that Master of Pain adds to Curse of the Netherworld
         private const int StrongestTier = 7; // Creatures only an Expert can control
 
         /// <summary>

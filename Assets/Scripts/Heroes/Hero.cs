@@ -42,6 +42,11 @@ namespace HommClone.Heroes
         public int SpellPower => spellPower + CreatureStack.GetStrongestChannel(playerIndex);
         public int CasterLevel => _data != null ? Mathf.Max(1, _data.level) : 1;
 
+        /// <summary>
+        /// Skills, perks and level behind this hero; null for one without any.
+        /// </summary>
+        public HommClone.World.HeroData Data => _data;
+
         // Hero Properties
         public int Attack => attack;
         public int Defense => defense;

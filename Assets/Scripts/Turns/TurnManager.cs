@@ -30,6 +30,7 @@ namespace HommClone.Turns
 
         private FireGround _fireGround;
         private ThunderClouds _clouds;
+        private MineField _mines;
 
         public ITimelineParticipant ActiveUnit => _activeParticipant;
 
@@ -42,6 +43,11 @@ namespace HommClone.Turns
         /// Thunderclouds over the arena; null until a Stormcaller makes the first one.
         /// </summary>
         public ThunderClouds Clouds => _clouds;
+
+        /// <summary>
+        /// Mines hidden by Fire Traps; null until the first one.
+        /// </summary>
+        public MineField Mines => _mines;
         
         // Backward compatibility getters
         public CreatureStack ActiveStack => _activeParticipant as CreatureStack;
@@ -127,7 +133,7 @@ namespace HommClone.Turns
                 BattleStackSnapshot snap = _initialStackSnapshots[i];
                 if (snap == null || snap.PlayerIndex != playerIndex || snap.Data == null) continue;
 
-                int surviving = (snap.StackRef != null && !snap.StackRef.IsDead) ? Mathf.Max(0, snap.StackRef.Count) : 0;
+                int surviving = snap.StackRef != null ? snap.StackRef.SurvivingCount : 0;
                 int lost = Mathf.Clamp(snap.InitialCount - surviving, 0, snap.InitialCount);
                 report.Add(new BattleStackCasualty(snap.Data, snap.InitialCount, surviving, lost));
             }
@@ -339,6 +345,7 @@ namespace HommClone.Turns
             _incorporealStreak = 0;
             _fireGround = null;
             _clouds = null;
+            _mines = null;
 
             // Snapshot starting stacks before combat begins so wiped stacks remain in Post-Battle Summary
             _initialStackSnapshots.Clear();
@@ -387,10 +394,10 @@ namespace HommClone.Turns
 
             CleanActiveParticipants();
 
-            // Check game over conditions: only check actual troops (ActiveStacks)
+            // Check game over conditions: only check actual troops, not the objects that spells put on the battlefield
             List<CreatureStack> troops = ActiveStacks;
-            bool p1Alive = troops.Any(s => s != null && !s.IsDead && s.HomePlayer == 1);
-            bool p2Alive = troops.Any(s => s != null && !s.IsDead && s.HomePlayer == 2);
+            bool p1Alive = troops.Any(s => s != null && !s.IsDead && !s.IsObject && s.HomePlayer == 1);
+            bool p2Alive = troops.Any(s => s != null && !s.IsDead && !s.IsObject && s.HomePlayer == 2);
 
             if (!p1Alive || !p2Alive)
             {
@@ -406,7 +413,7 @@ namespace HommClone.Turns
             // Step 1: Find who will reach 100 ATB first
             foreach (var participant in activeParticipants)
             {
-                if (participant == null || (participant is MonoBehaviour mb && mb == null)) continue;
+                if (participant == null || (participant is MonoBehaviour mb && mb == null) || !TakesTurns(participant)) continue;
                 float ticksNeeded = (100f - participant.ATB) / participant.Initiative;
                 
                 if (ticksNeeded < minTicks)
@@ -434,7 +441,7 @@ namespace HommClone.Turns
                 // Step 2: Advance everyone's ATB by the elapsed tick amount
                 foreach (var participant in activeParticipants)
                 {
-                    if (participant != null && !(participant is MonoBehaviour mb && mb == null))
+                    if (participant != null && !(participant is MonoBehaviour mb && mb == null) && TakesTurns(participant))
                     {
                         participant.ATB += participant.Initiative * minTicks;
                     }
@@ -448,12 +455,12 @@ namespace HommClone.Turns
                 nextParticipant.ATB = 100f;
 
                 var gdm = HommClone.World.GameDataManager.Instance;
-                bool isPvP = gdm != null && gdm.isPvPBattle;
+                bool rollsMorale = gdm == null || gdm.RollsMorale;
 
                 bool missesTurn = nextParticipant is CreatureStack idleStack && idleStack.MissesTurn;
 
-                // --- BAD MORALE CHECK (PvE only to avoid multiplayer desync) ---
-                if (!isPvP && !missesTurn && nextParticipant is CreatureStack activeStack && !activeStack.IsDiving && activeStack.Morale < 0)
+                // --- BAD MORALE CHECK ---
+                if (rollsMorale && !missesTurn && nextParticipant is CreatureStack activeStack && !activeStack.IsDiving && activeStack.Morale < 0)
                 {
                     float badMoraleChance = Mathf.Clamp(-activeStack.Morale * 0.1f, 0f, 1f);
                     if (BattleRng.Shared.NextFloat() < badMoraleChance)
@@ -509,6 +516,7 @@ namespace HommClone.Turns
                 {
                     if (troop.IsInvisible) troop.RefreshVisibility(); // Hotseat players take turns at the screen
                 }
+                ShowMines();
                 OnTurnChanged?.Invoke();
             }
         }
@@ -665,6 +673,61 @@ namespace HommClone.Turns
             ShowClouds();
         }
 
+        private static bool TakesTurns(ITimelineParticipant participant) => !(participant is CreatureStack stack) || stack.TakesTurns;
+
+        /// <summary>
+        /// Hides mines on random free tiles of 5x5, at most one on each. Returns how many found a place.
+        /// </summary>
+        public int LayMines(Vector2Int centre, int count, int damage, int owner)
+        {
+            var gridManager = FindFirstObjectByType<GridManager>();
+            if (gridManager == null) return 0;
+            _mines ??= new MineField(gridManager.Width, gridManager.Height);
+
+            var places = new List<Vector2Int>();
+            for (int y = 0; y < gridManager.Height; y++)
+            {
+                for (int x = 0; x < gridManager.Width; x++)
+                {
+                    var tile = new Vector2Int(x, y);
+                    if (CombatRules.IsTileInSpellArea(Spells.SpellShape.Square5, false, centre, tile) && !gridManager.IsTileOccupied(tile) && !_mines.HasMine(tile)) places.Add(tile);
+                }
+            }
+            int laid = Mathf.Min(count, places.Count);
+            for (int i = 0; i < laid; i++)
+            {
+                int choice = BattleRng.Shared.NextInt(i, places.Count);
+                (places[i], places[choice]) = (places[choice], places[i]);
+                _mines.Place(places[i], owner, damage);
+            }
+            ShowMines();
+            return laid;
+        }
+
+        /// <summary>
+        /// Sets off the mine under a stack of this player. Returns its damage, 0 if there is none or it is the player's own.
+        /// </summary>
+        public int DetonateMine(Vector2Int tile, int player)
+        {
+            int damage = _mines != null ? _mines.Detonate(tile, player) : 0;
+            if (damage == 0) return 0;
+            ShowMines();
+            var gridManager = FindFirstObjectByType<GridManager>();
+            Tile place = gridManager != null ? gridManager.GetTileAt(tile) : null;
+            if (place != null) Spells.SpellBurstVfx.Play(place.transform.position, Spells.SpellBurstVfx.GetColor(Spells.SpellElement.Fire));
+            return damage;
+        }
+
+        /// <summary>
+        /// Marks the mines of the player at the screen, and nobody else's.
+        /// </summary>
+        private void ShowMines()
+        {
+            if (_mines == null) return;
+            int viewer = CreatureStack.Viewer;
+            foreach (Tile tile in FindObjectsByType<Tile>(FindObjectsSortMode.None)) tile.SetMined(_mines.GetOwner(tile.GridPosition) == viewer);
+        }
+
         private void ShowClouds()
         {
             foreach (Tile tile in FindObjectsByType<Tile>(FindObjectsSortMode.None)) tile.SetClouded(_clouds.Covers(tile.GridPosition));
@@ -701,9 +764,8 @@ namespace HommClone.Turns
             SettleAction();
 
             var gdm = HommClone.World.GameDataManager.Instance;
-            bool isPvP = gdm != null && gdm.isPvPBattle;
 
-            if (!isPvP && _activeParticipant is CreatureStack activeStack && !activeStack.IsDead && activeStack.Morale > 0 && !activeStack.HasHadGoodMoraleExtraTurn)
+            if ((gdm == null || gdm.RollsMorale) && _activeParticipant is CreatureStack activeStack && !activeStack.IsDead && activeStack.Morale > 0 && !activeStack.HasHadGoodMoraleExtraTurn)
             {
                 float moraleChance = Mathf.Clamp(activeStack.Morale * 0.1f, 0f, 1f);
                 if (BattleRng.Shared.NextFloat() < moraleChance)
@@ -824,7 +886,7 @@ namespace HommClone.Turns
                 stack.ApplyDefendBonus(defendBonusAmount);
                 SettleAction();
 
-                if (!isPvP && !stack.IsDead && stack.Morale > 0 && !stack.HasHadGoodMoraleExtraTurn)
+                if ((gdm == null || gdm.RollsMorale) && !stack.IsDead && stack.Morale > 0 && !stack.HasHadGoodMoraleExtraTurn)
                 {
                     float moraleChance = Mathf.Clamp(stack.Morale * 0.1f, 0f, 1f);
                     if (BattleRng.Shared.NextFloat() < moraleChance)
@@ -876,7 +938,7 @@ namespace HommClone.Turns
             if (activeParticipants.Count == 0) return prediction;
 
             // Clone current state variables locally
-            List<SimulatedParticipantState> simulated = activeParticipants.Select(p => new SimulatedParticipantState(p)).ToList();
+            List<SimulatedParticipantState> simulated = activeParticipants.Where(TakesTurns).Select(p => new SimulatedParticipantState(p)).ToList();
 
             for (int i = 0; i < steps; i++)
             {

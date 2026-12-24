@@ -35,7 +35,9 @@ namespace HommClone.AI
         {
             GetNeighbourTraits(target, out CreatureTrait allies, out CreatureTrait enemies);
             int damage = CombatRules.GetSpellDamage(fullDamage, element, target.traits, allies, enemies, target.fireMark);
-            return CombatRules.CanResistMagic(target.traits, allies) ? Mathf.RoundToInt(damage * (1f - CombatRules.SpellResistChance)) : damage;
+            if (element == SpellElement.Physical) damage = CombatRules.AddFrostbite(damage, target.frostbite);
+            damage = GetHarm(target, damage);
+            return CombatRules.CanResistSpell(SpellEffectKind.Damage, element, target.traits, allies) ? Mathf.RoundToInt(damage * (1f - CombatRules.SpellResistChance)) : damage;
         }
 
         /// <summary>
@@ -44,7 +46,7 @@ namespace HommClone.AI
         private float GetSpellHitChance(VirtualSpell spell, VirtualStackState target)
         {
             GetNeighbourTraits(target, out CreatureTrait allies, out _);
-            return CombatRules.CanResistSpell(spell.kind, target.traits, allies) ? 1f - CombatRules.SpellResistChance : 1f;
+            return CombatRules.CanResistSpell(spell.kind, spell.element, target.traits, allies) ? 1f - CombatRules.SpellResistChance : 1f;
         }
 
         /// <summary>
@@ -109,7 +111,8 @@ namespace HommClone.AI
             int duration = CombatRules.GetSpellDuration(spellPower);
             if (spell.kind != SpellEffectKind.Damage)
             {
-                CastEffect(caster, spell, target, centre, spellPower);
+                if (spell.IsPlaced) Place(caster, spell, centre, isTurned, spellPower + spell.powerBonus);
+                else CastEffect(caster, spell, target, centre, spellPower + spell.powerBonus);
                 return;
             }
 
@@ -142,16 +145,18 @@ namespace HommClone.AI
             }
             if (spell.shape == SpellShape.Wall)
             {
-                fire.RaiseWall(centre, isTurned, fullDamage, spell.rider == SpellRider.Burn ? duration : 0, caster.casterLevel, CombatRules.GetFirewallTicks(caster.initiative));
+                fire.RaiseWall(centre, isTurned, fullDamage, spell.rider == SpellRider.Burn ? duration : 0, caster.casterLevel, CombatRules.GetFirewallTicks(GetInitiative(caster)));
             }
         }
 
         private void SufferSpellEffects(VirtualStackState stack, VirtualSpell spell, int spellPower, int duration, int casterLevel)
         {
             bool isFrostbite = spell.id == SpellId.DeepFreeze;
-            if ((spell.rider == SpellRider.None && !isFrostbite) || !stack.CanBeAffectedBySpell(spell)) return; // Rocks alone have no such effect
+            bool isSwarm = spell.id == SpellId.WaspSwarm;
+            if ((spell.rider == SpellRider.None && !isFrostbite && !isSwarm) || !stack.CanBeAffectedBySpell(spell)) return; // Rocks alone have no such effect
             float chance = GetSpellHitChance(spell, stack);
             stack.SufferSpellRider(spell.rider, chance, duration, casterLevel);
+            if (isSwarm) stack.atb = Mathf.Lerp(stack.atb, CombatRules.LoseAtb(stack.atb, CombatRules.GetSwarmAtbLoss(spell.mastery)), chance);
             if (!isFrostbite) return;
             stack.frostbite = Mathf.RoundToInt(Mathf.Lerp(stack.frostbite, CombatRules.GetFrostbite(spell.mastery, spellPower), chance));
             stack.frostbiteLevel = casterLevel;
@@ -168,7 +173,7 @@ namespace HommClone.AI
             if (flame.isWall && FirewallLevel <= stack.immunity.amount) return 0;
             if (flame.isWall) return GetExpectedSpellDamage(flame.damage, SpellElement.Fire, stack);
             GetNeighbourTraits(stack, out CreatureTrait allies, out CreatureTrait enemies);
-            return CombatRules.GetSpellDamage(flame.damage, SpellElement.Fire, stack.traits, allies, enemies, stack.fireMark);
+            return GetHarm(stack, CombatRules.GetSpellDamage(flame.damage, SpellElement.Fire, stack.traits, allies, enemies, stack.fireMark));
         }
 
         /// <summary>

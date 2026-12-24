@@ -384,6 +384,7 @@ namespace HommClone.Creatures
         public static bool CanTarget(ActivatedAbility ability, in AbilityVictim victim)
         {
             if (victim.isSelf || (victim.isInvisible && !victim.isFriendly)) return false;
+            if (victim.traits.Has(CreatureTrait.Object) && (!IsDamaging(ability) || ability == ActivatedAbility.HarmTouch)) return false;
             switch (GetAbilityTarget(ability))
             {
                 case AbilityTarget.Enemy when victim.isFriendly:
@@ -515,7 +516,7 @@ namespace HommClone.Creatures
         /// </summary>
         public static int GetDeathWailDamage(int stackSize, int morale, int distance, CreatureTrait target)
         {
-            if (distance > DeathWailRange || target.Has(CreatureTrait.Undead | CreatureTrait.Mechanical)) return 0;
+            if (distance > DeathWailRange || target.Has(CreatureTrait.Undead | CreatureTrait.Mechanical | CreatureTrait.Object)) return 0;
             int damage = Mathf.Max(0, 10 - morale) * 2 * stackSize;
             return damage >> (Mathf.Max(1, distance) - 1);
         }

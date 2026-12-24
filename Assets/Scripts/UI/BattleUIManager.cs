@@ -2232,9 +2232,9 @@ namespace HommClone.UI
 
             foreach (var stack in stacks)
             {
-                if (stack != null && stack.HomePlayer == playerIndex && !stack.IsDead && stack.Count > 0 && stack.Data != null)
+                if (stack != null && stack.HomePlayer == playerIndex && stack.SurvivingCount > 0 && stack.Data != null)
                 {
-                    result.Add(new World.ArmySlot(stack.Data, stack.Count));
+                    result.Add(new World.ArmySlot(stack.Data, stack.SurvivingCount));
                 }
             }
 
@@ -2274,6 +2274,8 @@ namespace HommClone.UI
             if (spell == null) return;
             string prompt = spell.EffectKind == SpellEffectKind.Teleportation ? "Left-Click the stack to take away"
                 : !spell.IsAreaOfEffect || spell.Shape == SpellShape.Army ? "Left-Click: Cast"
+                : spell is SummoningSpell { Shape: SpellShape.LargeTile } ? "Left-Click 2x2 free tiles: Cast"
+                : spell.EffectKind == SpellEffectKind.Summoning ? "Left-Click a free tile: Cast"
                 : spell is EffectSpell ? "Left-Click any tile: Cast"
                 : spell.Shape == SpellShape.Battlefield ? "Left-Click: Cast (Friendly Fire)"
                 : "Left-Click any tile: Cast (Friendly Fire)";

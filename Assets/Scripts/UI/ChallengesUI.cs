@@ -520,7 +520,7 @@ namespace HommClone.UI
             _tabBtnTroops = CreateTabButton(tabStrip.transform, "TabTroops", "TROOPS", out _tabLblTroops, () => SelectTab(DraftTab.Troops));
             _tabBtnSpells = CreateTabButton(tabStrip.transform, "TabSpells", "SPELLS", out _tabLblSpells, () => SelectTab(DraftTab.Spells));
             _tabBtnArtifacts = CreateTabButton(tabStrip.transform, "TabArtifacts", "ARTIFACTS", out _tabLblArtifacts, () => SelectTab(DraftTab.Artifacts));
-            _tabBtnPerks = CreateTabButton(tabStrip.transform, "TabPerks", "PERKS", out _tabLblPerks, () => SelectTab(DraftTab.Perks));
+            _tabBtnPerks = CreateTabButton(tabStrip.transform, "TabPerks", "SKILLS & PERKS", out _tabLblPerks, () => SelectTab(DraftTab.Perks));
 
             // Recessed aged tan/bronze Shop Scroll Well
             _shopScrollRect = CreateScrollWell(rightCol.transform, "ShopListWell", new Vector2(0f, 0f), new Vector2(0f, -54f), out Transform shopContent, useParchmentInsetWell: true);
@@ -628,7 +628,7 @@ namespace HommClone.UI
             eRect.anchoredPosition = new Vector2(24f, 42f);
             eRect.sizeDelta = new Vector2(-260f, 24f);
 
-            string budgetStr = $"<color=#F6D579><b>Budget: {def.budget:N0} {safeCurrency}</b></color>";
+            string budgetStr = $"<color=#F6D579><b>Budget: {def.budget:N0} {safeCurrency}</b></color>{DescribeRules(def, "#6EE787")}";
             string statusBadge = isCleared
                 ? $"   <color=#7A6A54>|</color>   <color=#6EE787><b>[CLEARED] Best: {prog.bestCurrencySpent:N0} / {def.budget:N0} {safeCurrency}</b></color>"
                 : "   <color=#7A6A54>|</color>   <color=#B8A88E>Not Cleared Yet</color>";
@@ -718,12 +718,12 @@ namespace HommClone.UI
             int troopStacks = _draftState != null ? _draftState.GetDistinctTroopStackCount() : 0;
             int spellCount = CountBoughtSpells();
             int artCount = CountBoughtArtifacts();
-            int perkCount = CountBoughtPerks();
+            int perkCount = CountBoughtPerks() + CountBoughtSkills();
 
             if (_tabLblTroops != null) _tabLblTroops.text = $"TROOPS ({troopStacks}/7)";
             if (_tabLblSpells != null) _tabLblSpells.text = $"SPELLS ({spellCount})";
             if (_tabLblArtifacts != null) _tabLblArtifacts.text = $"ARTIFACTS ({artCount})";
-            if (_tabLblPerks != null) _tabLblPerks.text = $"PERKS ({perkCount})";
+            if (_tabLblPerks != null) _tabLblPerks.text = $"SKILLS & PERKS ({perkCount})";
 
             MedievalUITheme.ApplyIronButton(_tabBtnTroops, _tabLblTroops, primaryAccent: _activeTab == DraftTab.Troops);
             MedievalUITheme.ApplyIronButton(_tabBtnSpells, _tabLblSpells, primaryAccent: _activeTab == DraftTab.Spells);
@@ -740,7 +740,7 @@ namespace HommClone.UI
 
             if (_draftTitleText != null)
             {
-                _draftTitleText.text = $"<b>{safeTitle}</b>";
+                _draftTitleText.text = $"<b>{safeTitle}</b>{DescribeRules(_activeChallenge, "#2E6B3A")}";
             }
 
             // Prominent Remaining readout in crisp espresso/burgundy ink on parchment
@@ -808,7 +808,7 @@ namespace HommClone.UI
             }
 
             // Scrollable Loadout Summary with 4 clean sections on dark walnut:
-            // 1. Drafted Army (X/7)  2. Spells  3. Artifacts  4. Perks (with inline granted skill ranks)
+            // 1. Drafted Army (X/7)  2. Spells  3. Artifacts  4. Skills & Perks (with inline skill ranks)
             var sb = new StringBuilder();
 
             // 1. Drafted Army
@@ -867,8 +867,8 @@ namespace HommClone.UI
                 sb.Append("<color=#B8A88E>  - None</color>\n");
             }
 
-            // 4. Perks (showing auto-granted primary skill ranks inline)
-            sb.Append("\n<color=#F6D579><b>Perks</b></color>\n");
+            // 4. Perks (showing bought and auto-granted primary skill ranks inline)
+            sb.Append("\n<color=#F6D579><b>Skills & Perks</b></color>\n");
             int listedPerks = 0;
             if (_activeChallenge.perkShop != null)
             {
@@ -890,7 +890,7 @@ namespace HommClone.UI
                 foreach (var kvp in grantedSkills)
                 {
                     if (skIdx > 0) sb.Append(", ");
-                    sb.Append(kvp.Key).Append(" (").Append(kvp.Value).Append(")");
+                    sb.Append(SecondarySkillSlot.FormatSkillType(kvp.Key)).Append(" (").Append(kvp.Value).Append(")");
                     skIdx++;
                 }
                 sb.Append("</b></color>\n");
@@ -999,6 +999,7 @@ namespace HommClone.UI
                     PopulateArtifactShop();
                     break;
                 case DraftTab.Perks:
+                    PopulateSkillShop();
                     PopulatePerkShop();
                     break;
             }
@@ -1245,12 +1246,57 @@ namespace HommClone.UI
             }
         }
 
+        private void PopulateSkillShop()
+        {
+            var list = _activeChallenge.skillShop;
+            if (list == null) return;
+
+            string currency = MedievalUITheme.SanitizeAscii(_activeChallenge.currencyName);
+            for (int i = 0; i < list.Count; i++)
+            {
+                ChallengeSkillShopEntry entry = list[i];
+                if (!ChallengeCatalogLoader.TryResolveSkill(entry, out SecondarySkillType type, out SkillRank rank)) continue;
+
+                var skill = new SecondarySkillSlot(type, rank);
+                bool bought = _draftState.IsSkillBought(i);
+                bool unlocked = _draftState.IsSkillUnlocked(i);
+                int cost = Mathf.Max(0, entry.cost);
+
+                GameObject row = CreateShopRowContainer("SkillRow_" + i, 86f, bought);
+                CreateRowIcon(row.transform, MedievalUITheme.GetSecondarySkillIcon(type), 58f);
+
+                string lockTag = unlocked ? "" : "  <size=88%><color=#FF8A80>[Buy the rank below first]</color></size>";
+                string info = $"<size=110%><color=#F4E9D5><b>{skill.GetDisplayName()}</b></color></size>{lockTag}\n" +
+                              $"<size=88%><color=#D8CAB2>{skill.GetDescription()}</color></size>\n" +
+                              $"<size=104%><color=#F6D579><b>{cost:N0} {currency}</b></color></size>";
+
+                TextMeshProUGUI lbl = CreateLabel(row.transform, "Info", info, 15f, CreamPrimary, TextAlignmentOptions.MidlineLeft);
+                RectTransform lRect = lbl.GetComponent<RectTransform>();
+                lRect.anchorMin = Vector2.zero;
+                lRect.anchorMax = Vector2.one;
+                lRect.offsetMin = new Vector2(84f, 6f);
+                lRect.offsetMax = new Vector2(-170f, -6f);
+
+                int idx = i;
+                Button btn = CreateCompactActionButton(row.transform, "BtnToggleSkill", bought ? "REFUND" : "BUY", new Vector2(138f, 38f), -16f, primaryAccent: !bought, destructiveAccent: bought);
+                btn.interactable = bought || (unlocked && _draftState.RemainingCurrency >= cost);
+                btn.onClick.AddListener(() =>
+                {
+                    if (_draftState.TryToggleSkill(idx))
+                    {
+                        RefreshDraftHeaderAndSummary();
+                        PopulateActiveShopTab();
+                    }
+                });
+            }
+        }
+
         private void PopulatePerkShop()
         {
             var list = _activeChallenge.perkShop;
             if (list == null || list.Count == 0)
             {
-                CreateEmptyShopNotice("No perks available in this challenge.");
+                if (_activeChallenge.skillShop == null || _activeChallenge.skillShop.Count == 0) CreateEmptyShopNotice("No skills or perks available in this challenge.");
                 return;
             }
 
@@ -1327,7 +1373,9 @@ namespace HommClone.UI
                 _draftState.Budget,
                 _draftState.CurrencySpent,
                 playerHero,
-                enemyArmy);
+                enemyArmy,
+                _activeChallenge.rngSeed,
+                _activeChallenge.balanced);
 
             _isOpen = false;
             if (_rootPanel != null) _rootPanel.SetActive(false);
@@ -1351,6 +1399,25 @@ namespace HommClone.UI
             if (_activeChallenge == null || _activeChallenge.artifactShop == null || _draftState == null) return 0;
             int n = 0;
             for (int i = 0; i < _activeChallenge.artifactShop.Count; i++) if (_draftState.IsArtifactBought(i)) n++;
+            return n;
+        }
+
+        /// <summary>
+        /// Special rules of a challenge, to go behind its title or budget.
+        /// </summary>
+        private static string DescribeRules(ChallengeDefinition def, string color)
+        {
+            string rules = "";
+            if (def.balanced) rules += $"   <size=80%><color={color}><b>BALANCED</b></color></size>";
+            if (def.rngSeed != 0) rules += $"   <size=80%><color={color}>Seed {def.rngSeed}</color></size>";
+            return rules;
+        }
+
+        private int CountBoughtSkills()
+        {
+            if (_activeChallenge == null || _activeChallenge.skillShop == null || _draftState == null) return 0;
+            int n = 0;
+            for (int i = 0; i < _activeChallenge.skillShop.Count; i++) if (_draftState.IsSkillBought(i)) n++;
             return n;
         }
 
