@@ -88,7 +88,8 @@ namespace HommClone.World
         {
             CombatRules.MasterOfBlessings, CombatRules.MasterOfAbjuration, CombatRules.MasterOfWrath,
             CombatRules.MasterOfCurses, CombatRules.MasterOfMind, CombatRules.MasterOfPain,
-            CombatRules.GetRiderPerk(SpellRider.Burn), CombatRules.GetRiderPerk(SpellRider.Freeze), CombatRules.GetRiderPerk(SpellRider.Stun)
+            CombatRules.GetRiderPerk(SpellRider.Burn), CombatRules.GetRiderPerk(SpellRider.Freeze), CombatRules.GetRiderPerk(SpellRider.Stun),
+            CombatRules.MasterOfLife, CombatRules.MasterOfEarthblood, CombatRules.MasterOfConjuration
         };
 
         public static readonly QuickDuel[] Duels =
@@ -227,6 +228,30 @@ namespace HommClone.World
                     perks = MasterPerks,
                     spells = new[] { SpellId.Haste, SpellId.DivineStrength, SpellId.Endurance, SpellId.Cleansing, SpellId.RighteousMight },
                     army = new[] { ("Archangel", 2), ("Champion", 3), ("Imperial Griffin", 9), ("Battle Griffin", 9), ("Squire", 20) }
+                }
+            },
+            new QuickDuel
+            {
+                name = "Conjurers' War (Summoning Magic)",
+                hint = "You know every Summoning spell. Keep the enemy behind walls and mines while your hive and Phoenix wear them down.",
+                player = new QuickDuelSide
+                {
+                    title = "Academy Conjurers", heroName = "Jhora", faction = Faction.Academy, knowledge = 20,
+                    expertSkills = new[] { SecondarySkillType.SummoningMagic },
+                    perks = MasterPerks,
+                    spells = new[]
+                    {
+                        SpellId.FistOfWrath, SpellId.FireTrap, SpellId.WaspSwarm, SpellId.RaiseDead, SpellId.ArcaneCrystal, SpellId.PhantomForces,
+                        SpellId.BladeBarrier, SpellId.SummonElementals, SpellId.SummonHive, SpellId.ArcaneArmor, SpellId.ConjurePhoenix
+                    },
+                    army = new[] { ("Titan", 1), ("Rakshasa Rani", 3), ("Djinn", 6), ("Mage", 12), ("Iron Golem", 20) }
+                },
+                enemy = new QuickDuelSide
+                {
+                    title = "Sylvan Wardens", heroName = "Elleshar", faction = Faction.Sylvan, knowledge = 15,
+                    expertSkills = new[] { SecondarySkillType.SummoningMagic },
+                    spells = new[] { SpellId.FistOfWrath, SpellId.WaspSwarm, SpellId.FireTrap, SpellId.ArcaneArmor, SpellId.SummonElementals, SpellId.PhantomForces },
+                    army = new[] { ("Emerald Dragon", 2), ("Savage Treant", 4), ("Silver Unicorn", 8), ("Druid Elder", 12), ("Blade Dancer", 35) }
                 }
             }
         };

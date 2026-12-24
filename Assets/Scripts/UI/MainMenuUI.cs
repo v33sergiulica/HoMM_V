@@ -418,6 +418,7 @@ namespace HommClone.UI
                 duelDetailsText.fontSizeMin = 13f;
                 duelDetailsText.fontSizeMax = 19f;
                 duelDetailsText.alignment = TextAlignmentOptions.TopLeft;
+                duelDetailsText.textWrappingMode = TextWrappingModes.Normal;
                 duelDetailsText.raycastTarget = false;
             }
 
