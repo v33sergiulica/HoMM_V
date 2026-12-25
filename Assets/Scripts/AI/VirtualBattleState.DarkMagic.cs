@@ -205,8 +205,10 @@ namespace HommClone.AI
             return true;
         }
 
-        private void DispelCurses(int baseChance, int level)
+        private void DispelCurses(int baseChance, int level, float odds)
         {
+            float GetChance(int baseChance, int level, int casterLevel) => odds * VirtualStackState.GetChance(baseChance, level, casterLevel);
+
             if (!HasCurse) return;
             weakness.Weaken(GetChance(baseChance, level, weakness.level));
             confusion.Weaken(GetChance(baseChance, level, confusion.level));
@@ -287,9 +289,10 @@ namespace HommClone.AI
     /// </summary>
     public partial class VirtualBattleState
     {
-        private void ApplyDarkMagic(VirtualStackState caster, VirtualSpell spell, VirtualStackState target, int spellPower)
+        /// <param name="chance">Chance that this spell is the one that is cast.</param>
+        private void ApplyDarkMagic(VirtualStackState caster, VirtualSpell spell, VirtualStackState target, int spellPower, float chance = 1f)
         {
-            float chance = GetSpellHitChance(spell, target);
+            chance *= GetSpellHitChance(spell, target);
             if (spell.kind == SpellEffectKind.Control)
             {
                 foreach (var stack in stacks)
@@ -305,10 +308,10 @@ namespace HommClone.AI
         /// <summary>
         /// Takes magic off a stack. One that is no longer controlled may find itself invisible beside an enemy.
         /// </summary>
-        private void Dispel(VirtualStackState stack, bool isPositive, int baseChance = CombatRules.SureDispel, int level = 0)
+        private void Dispel(VirtualStackState stack, bool isPositive, int baseChance = CombatRules.SureDispel, int level = 0, float odds = 1f)
         {
             int side = stack.playerIndex;
-            stack.Dispel(isPositive, baseChance, level);
+            stack.Dispel(isPositive, baseChance, level, odds);
             if (stack.playerIndex != side) RevealBesideEnemy(stack);
         }
 

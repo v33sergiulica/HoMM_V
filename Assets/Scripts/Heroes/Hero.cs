@@ -202,6 +202,7 @@ namespace HommClone.Heroes
 
             if (TryGetComponent<Hero3DView>(out Hero3DView view)) view.PlayCastAnimation();
 
+            yield return new WaitForSeconds(SpellBurstVfx.Announce(spell, transform.position + Vector3.up * 1.6f, aim));
             spell.Apply(this, aim, mastery);
 
             yield return new WaitForSeconds(1.5f);

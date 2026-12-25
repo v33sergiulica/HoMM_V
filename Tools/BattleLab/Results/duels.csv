@@ -1,0 +1,157 @@
+creature,faction,tier,rank,is_ranged,is_caster,power,duel_power,change,best_against,worst_against
+Gremlin,Academy,1,0,1,0,63,60,-0.047,Earth Elemental,Pit Spawn
+Master Gremlin,Academy,1,1,1,0,105,84,-0.198,Blood Fury,Mummy
+Gremlin Saboteur,Academy,1,2,1,0,105,97,-0.081,Champion,Mummy
+Stone Gargoyle,Academy,2,0,0,0,113,99,-0.122,Blood Fury,Pit Spawn
+Obsidian Gargoyle,Academy,2,1,0,0,172,150,-0.127,Air Elemental,Deep Hydra
+Elemental Gargoyle,Academy,2,2,0,0,180,154,-0.147,Air Elemental,Pit Spawn
+Iron Golem,Academy,3,0,0,0,243,175,-0.278,Nightmare,Blood Sister
+Steel Golem,Academy,3,1,0,0,357,271,-0.240,Hell Stallion,Blood Fury
+Magnetic Golem,Academy,3,2,0,0,355,247,-0.303,Mummy,Blood Fury
+Mage,Academy,4,0,1,1,498,458,-0.079,Blood Sister,Mummy
+Archmage,Academy,4,1,1,1,643,656,0.020,Blood Fury,Deep Hydra
+Battle Mage,Academy,4,2,1,1,642,600,-0.065,Blood Sister,Mummy
+Djinn,Academy,5,0,0,0,839,893,0.065,Arcane Archer,Earth Elemental
+Djinn Sultan,Academy,5,1,0,0,1126,1207,0.072,Air Elemental,Earth Elemental
+Djinn Vizier,Academy,5,2,0,0,1096,1184,0.080,Air Elemental,Earth Elemental
+Rakshasa Rani,Academy,6,0,0,0,2108,2475,0.174,Cerberus,Blood Fury
+Rakshasa Raja,Academy,6,1,0,0,2535,3403,0.342,Vampire Lord,Air Elemental
+Rakshasa Kshatra,Academy,6,2,0,0,2581,2895,0.122,Vampire Lord,Sprite
+Colossus,Academy,7,0,0,0,4822,5121,0.062,Vampire Lord,Air Elemental
+Titan,Academy,7,1,1,0,6095,7202,0.182,Air Elemental,Arcane Archer
+Storm Titan,Academy,7,2,1,0,6095,7089,0.163,Air Elemental,Arcane Archer
+Scout,Dungeon,1,0,1,0,180,156,-0.135,Blood Fury,Assassin
+Assassin,Dungeon,1,1,1,0,295,249,-0.155,Titan,Mummy
+Stalker,Dungeon,1,2,0,0,290,293,0.010,Arcane Archer,Air Elemental
+Blood Maiden,Dungeon,2,0,0,0,333,294,-0.118,Dryad,Spearwielder
+Blood Fury,Dungeon,2,1,0,0,484,687,0.419,Conscript,Scout
+Blood Sister,Dungeon,2,2,0,0,477,678,0.422,Hydra,Nightmare
+Minotaur,Dungeon,3,0,0,0,342,290,-0.153,Imperial Griffin,Air Elemental
+Minotaur Guard,Dungeon,3,1,0,0,474,364,-0.233,Cerberus,Air Elemental
+Minotaur Taskmaster,Dungeon,3,2,0,0,488,407,-0.167,Cerberus,Blood Fury
+Dark Raider,Dungeon,4,0,0,0,598,654,0.094,Blood Fury,Blood Sister
+Grim Raider,Dungeon,4,1,0,0,812,961,0.184,Blood Fury,Zombie
+Brisk Raider,Dungeon,4,2,0,0,833,858,0.031,Air Elemental,Earth Elemental
+Hydra,Dungeon,5,0,0,0,968,976,0.008,Lich,Blood Sister
+Deep Hydra,Dungeon,5,1,0,0,1324,1481,0.119,Battle Mage,Blood Fury
+Foul Hydra,Dungeon,5,2,0,0,1333,1614,0.211,Firehound,Hunter
+Shadow Witch,Dungeon,6,0,1,1,2193,1879,-0.143,Air Elemental,Assassin
+Shadow Matriarch,Dungeon,6,1,1,1,2537,2218,-0.126,Familiar,Assassin
+Shadow Mistress,Dungeon,6,2,0,1,2622,2853,0.088,Blood Sister,Air Elemental
+Shadow Dragon,Dungeon,7,0,0,0,5234,5904,0.128,Air Elemental,Pit Lord
+Black Dragon,Dungeon,7,1,0,0,6443,7698,0.195,Air Elemental,Peasant
+Red Dragon,Dungeon,7,2,0,0,6389,8866,0.388,Air Elemental,Pit Lord
+Defender,Fortress,1,0,0,0,70,60,-0.146,Phoenix,Blood Sister
+Shieldguard,Fortress,1,1,0,0,115,100,-0.134,Arcane Archer,Blood Fury
+Mountain Guard,Fortress,1,2,0,0,113,96,-0.150,Phoenix,Dryad
+Spearwielder,Fortress,2,0,1,0,115,87,-0.244,Air Elemental,Mummy
+Skirmisher,Fortress,2,1,1,0,171,159,-0.070,Air Elemental,Master Hunter
+Harpooner,Fortress,2,2,1,0,171,156,-0.089,Blood Fury,Mummy
+Bear Rider,Fortress,3,0,0,0,304,300,-0.012,Blood Sister,Firehound
+Blackbear Rider,Fortress,3,1,0,0,419,468,0.118,Blood Fury,Steel Golem
+Whitebear Rider,Fortress,3,2,0,0,422,553,0.311,Hunter,Rakshasa Rani
+Brawler,Fortress,4,0,0,0,318,257,-0.191,Sprite,Air Elemental
+Berserker,Fortress,4,1,0,0,434,489,0.128,Fire Dragon,Air Elemental
+Battlerager,Fortress,4,2,0,0,434,454,0.046,Air Elemental,Blood Fury
+Rune Priest,Fortress,5,0,1,1,932,797,-0.145,Air Elemental,Mummy
+Rune Patriarch,Fortress,5,1,1,1,1308,1136,-0.131,Harpooner,Squire
+Rune Keeper,Fortress,5,2,1,1,1329,1291,-0.029,Air Elemental,Black Dragon
+Thane,Fortress,6,0,0,0,2109,1427,-0.324,Air Elemental,Pit Lord
+Flame Lord,Fortress,6,1,0,0,2477,2924,0.180,Air Elemental,Earth Elemental
+Thunder Thane,Fortress,6,2,0,0,2437,1923,-0.211,Air Elemental,Pit Lord
+Fire Dragon,Fortress,7,0,0,0,4883,5392,0.104,Vampire Prince,Dryad
+Magma Dragon,Fortress,7,1,0,0,6100,7627,0.250,Nightmare,Blood Sister
+Lava Dragon,Fortress,7,2,0,0,6070,6818,0.123,Vampire Prince,Blood Fury
+Peasant,Haven,1,0,0,0,41,32,-0.210,Red Dragon,Blood Fury
+Conscript,Haven,1,1,0,0,72,61,-0.157,Emerald Dragon,Blood Fury
+Brute,Haven,1,2,0,0,72,60,-0.163,Pixie,Blood Fury
+Archer,Haven,2,0,1,0,140,122,-0.131,Earth Elemental,Mummy
+Marksman,Haven,2,1,1,0,199,178,-0.103,Earth Elemental,Mummy
+Crossbowman,Haven,2,2,1,0,203,207,0.018,Dryad,Shadow Mistress
+Footman,Haven,3,0,0,0,201,172,-0.143,Gremlin Saboteur,Blood Fury
+Squire,Haven,3,1,0,0,287,251,-0.125,Rune Patriarch,Dryad
+Vindicator,Haven,3,2,0,0,299,301,0.006,Vampire Lord,Dryad
+Griffin,Haven,4,0,0,0,524,516,-0.015,Blood Sister,Earth Elemental
+Imperial Griffin,Haven,4,1,0,0,716,1274,0.779,Air Elemental,Nightmare
+Battle Griffin,Haven,4,2,0,0,697,755,0.083,Air Elemental,Deep Hydra
+Priest,Haven,5,0,1,0,1086,940,-0.134,Rakshasa Rani,Mummy
+Inquisitor,Haven,5,1,1,1,1487,1352,-0.091,Air Elemental,Mummy
+Zealot,Haven,5,2,1,1,1523,1392,-0.086,Air Elemental,Arcane Archer
+Cavalier,Haven,6,0,0,0,2185,2494,0.141,Hunter,Magma Dragon
+Paladin,Haven,6,1,0,0,2520,3030,0.202,Arcane Archer,Blood Sister
+Champion,Haven,6,2,0,0,2520,3000,0.190,Air Elemental,Gremlin Saboteur
+Angel,Haven,7,0,0,0,4866,5153,0.059,Blood Fury,Pit Lord
+Archangel,Haven,7,1,0,0,6153,6990,0.136,Blood Fury,Pit Lord
+Seraph,Haven,7,2,0,1,6003,7130,0.188,Master Hunter,Pit Lord
+Imp,Inferno,1,0,0,0,75,61,-0.182,Sprite,Air Elemental
+Familiar,Inferno,1,1,0,0,124,101,-0.187,Vampire Lord,Air Elemental
+Vermin,Inferno,1,2,0,0,127,111,-0.122,Blood Fury,Spearwielder
+Horned Demon,Inferno,2,0,0,0,101,89,-0.124,Phoenix,Blood Fury
+Horned Overseer,Inferno,2,1,0,0,150,127,-0.155,Phoenix,Blood Fury
+Horned Grunt,Inferno,2,2,0,0,149,125,-0.160,Air Elemental,Archlich
+Hell Hound,Inferno,3,0,0,0,259,232,-0.102,Air Elemental,Earth Elemental
+Cerberus,Inferno,3,1,0,0,370,434,0.174,Plague Zombie,Nightmare
+Firehound,Inferno,3,2,0,0,338,398,0.176,Conscript,Vampire Prince
+Succubus,Inferno,4,0,1,0,511,436,-0.147,Earth Elemental,Mummy
+Succubus Mistress,Inferno,4,1,1,0,694,520,-0.251,Blood Fury,Mummy
+Succubus Seducer,Inferno,4,2,1,0,680,508,-0.253,Earth Elemental,Mummy
+Hell Charger,Inferno,5,0,0,0,1069,1169,0.093,Sprite,Earth Elemental
+Nightmare,Inferno,5,1,0,0,1415,1623,0.147,Sprite,Earth Elemental
+Hell Stallion,Inferno,5,2,0,0,1434,1809,0.262,Dryad,Earth Elemental
+Pit Fiend,Inferno,6,0,0,1,2102,1737,-0.174,Ghost Dragon,Vampire Lord
+Pit Lord,Inferno,6,1,0,1,2360,2365,0.002,Red Dragon,Vampire Lord
+Pit Spawn,Inferno,6,2,0,0,2448,3160,0.291,Peasant,Air Elemental
+Devil,Inferno,7,0,0,0,4868,5294,0.087,Air Elemental,Pit Lord
+Arch Devil,Inferno,7,1,0,0,5850,6601,0.128,Air Elemental,Pit Lord
+Arch Demon,Inferno,7,2,0,0,5860,6374,0.088,Air Elemental,Pit Lord
+Skeleton,Necropolis,1,0,0,0,54,46,-0.153,Vampire Prince,Air Elemental
+Skeleton Archer,Necropolis,1,1,1,0,84,73,-0.126,Earth Elemental,Pit Spawn
+Skeleton Warrior,Necropolis,1,2,0,0,85,85,0.000,Assassin,Air Elemental
+Zombie,Necropolis,2,0,0,0,105,92,-0.121,Nightmare,Pixie
+Plague Zombie,Necropolis,2,1,0,0,150,138,-0.078,Nightmare,Blood Fury
+Rot Zombie,Necropolis,2,2,0,0,145,133,-0.084,Crystal Dragon,Blood Fury
+Ghost,Necropolis,3,0,0,0,232,251,0.084,Sprite,Air Elemental
+Spectre,Necropolis,3,1,0,0,327,363,0.109,Mummy,Blood Fury
+Poltergeist,Necropolis,3,2,0,0,331,384,0.159,Air Elemental,Mage
+Vampire,Necropolis,4,0,0,0,518,777,0.501,Pit Fiend,Air Elemental
+Vampire Lord,Necropolis,4,1,0,0,739,1181,0.599,Plague Zombie,Emerald Dragon
+Vampire Prince,Necropolis,4,2,0,0,757,928,0.226,Firehound,Fire Dragon
+Lich,Necropolis,5,0,1,0,1166,1025,-0.121,Steel Golem,Hydra
+Archlich,Necropolis,5,1,1,1,1539,1644,0.068,Horned Grunt,Arcane Archer
+Lich Master,Necropolis,5,2,1,1,1541,1660,0.077,Steel Golem,Arcane Archer
+Wight,Necropolis,6,0,0,0,2204,2311,0.048,Vampire Prince,Master Gremlin
+Wraith,Necropolis,6,1,0,0,2588,2853,0.102,Magma Dragon,Air Elemental
+Banshee,Necropolis,6,2,0,0,2449,2747,0.122,Air Elemental,Pit Lord
+Bone Dragon,Necropolis,7,0,0,0,3174,3333,0.050,Blood Fury,Pit Lord
+Spectral Dragon,Necropolis,7,1,0,0,3905,4679,0.198,Air Elemental,Pit Lord
+Ghost Dragon,Necropolis,7,2,0,0,3872,4691,0.212,Air Elemental,Pit Lord
+Wolf,Neutrals,2,0,0,0,355,303,-0.146,Blood Fury,Air Elemental
+Fire Elemental,Neutrals,4,0,1,0,829,822,-0.008,Plague Zombie,Battle Mage
+Water Elemental,Neutrals,4,0,0,1,795,586,-0.262,Vampire Prince,Blood Fury
+Air Elemental,Neutrals,4,0,0,0,813,1155,0.420,Skeleton Warrior,Imperial Griffin
+Earth Elemental,Neutrals,4,0,0,0,856,744,-0.131,Hell Stallion,Blood Sister
+Mummy,Neutrals,5,0,0,1,1542,1754,0.138,Master Gremlin,Spectre
+Death Knight,Neutrals,6,0,0,0,2560,2917,0.139,Rot Zombie,Hunter
+Manticore,Neutrals,6,0,0,0,2523,2386,-0.054,Firehound,Blood Fury
+Phoenix,Neutrals,7,0,0,0,8576,6752,-0.213,Air Elemental,Earth Elemental
+Pixie,Sylvan,1,0,0,0,100,110,0.096,Plague Zombie,Vampire Prince
+Sprite,Sylvan,1,1,0,1,169,188,0.112,Vindicator,Nightmare
+Dryad,Sylvan,1,2,0,0,174,192,0.105,Vindicator,Hell Stallion
+Blade Dancer,Sylvan,2,0,0,0,191,172,-0.101,Hunter,Air Elemental
+War Dancer,Sylvan,2,1,0,0,311,218,-0.301,Master Hunter,Earth Elemental
+Wind Dancer,Sylvan,2,2,0,0,308,307,-0.005,Air Elemental,Earth Elemental
+Hunter,Sylvan,3,0,1,0,309,274,-0.113,Earth Elemental,Stalker
+Master Hunter,Sylvan,3,1,1,0,433,376,-0.131,Zombie,Stalker
+Arcane Archer,Sylvan,3,2,1,0,447,486,0.087,Hydra,Stalker
+Druid,Sylvan,4,0,1,1,635,601,-0.054,Death Knight,Vampire
+Druid Elder,Sylvan,4,1,1,1,846,847,0.001,Storm Titan,Assassin
+High Druid,Sylvan,4,2,1,1,862,726,-0.157,Manticore,Mummy
+Unicorn,Sylvan,5,0,0,0,1072,1097,0.023,Air Elemental,Earth Elemental
+Silver Unicorn,Sylvan,5,1,0,0,1441,1689,0.172,Blood Fury,Earth Elemental
+Pristine Unicorn,Sylvan,5,2,0,0,1457,1690,0.160,Air Elemental,Steel Golem
+Treant,Sylvan,6,0,0,0,1717,1913,0.114,Air Elemental,Blood Fury
+Ancient Treant,Sylvan,6,1,0,0,1993,2270,0.139,Imperial Griffin,Blood Fury
+Savage Treant,Sylvan,6,2,0,0,2032,2452,0.207,Imperial Griffin,Blood Sister
+Green Dragon,Sylvan,7,0,0,0,4942,5352,0.083,Air Elemental,Pit Lord
+Emerald Dragon,Sylvan,7,1,0,0,6028,6587,0.093,Air Elemental,Pit Lord
+Crystal Dragon,Sylvan,7,2,0,0,5905,6363,0.078,Air Elemental,Pit Lord

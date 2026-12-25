@@ -37,7 +37,7 @@ namespace HommClone.AI
 
                 case ActivatedAbility.ScatterShot:
                 case ActivatedAbility.Stormcaller:
-                    int squares = state.FindBestSquares(user, killBonus, context.settings.weightBlockShooters * 0.01f,
+                    int squares = state.FindBestSquares(user, killBonus, context.settings.weightShots,
                         context.blastCenters, context.blastTurned, context.blastValues, context.blastCenters.Length);
                     AddTileUses(user, squares, candidates, context);
                     break;
@@ -89,7 +89,7 @@ namespace HommClone.AI
             foreach (var enemy in state.stacks)
             {
                 if (enemy.IsDead || enemy.playerIndex == user.playerIndex || enemy.IsHiddenFrom(user.playerIndex)) continue;
-                if (!state.FindLeapTile(user, enemy, context.settings.weightBlockShooters * 0.01f, out Vector2Int tile, out int damage)) continue;
+                if (!state.FindLeapTile(user, enemy, context.settings.weightShots, out Vector2Int tile, out int damage)) continue;
                 MinimaxAction leap = AddAbility(candidates, user, enemy.id, tile, 2, 0f);
                 leap.destinationTile = tile;
                 SetAttackOrder(leap, damage, enemy, 2);
@@ -160,6 +160,11 @@ namespace HommClone.AI
                     case ActivatedAbility.WheelOfFortune:
                         // Spinning again for somebody who already has the luck mostly wastes a charge
                         if (isFriendly ? target.fortuneLuck > 0 : target.fortuneLuck < 0) continue;
+                        break;
+                    case ActivatedAbility.RandomCurse:
+                    case ActivatedAbility.RandomBlessing:
+                        value = state.GetRandomSpellValue(user, target, context.settings.weightTempo);
+                        if (value <= 0f) continue;
                         break;
                 }
 

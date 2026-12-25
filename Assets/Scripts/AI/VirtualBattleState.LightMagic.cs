@@ -41,7 +41,7 @@ namespace HommClone.AI
         {
             if (chance < 0.5f && turns > 0) magic = new LastingMagic { amount = magic.amount, turns = turns, level = level };
             magic.amount = Mathf.RoundToInt(Mathf.Lerp(amount, magic.amount, chance));
-            return magic;
+            return magic.amount == 0 ? default : magic;
         }
     }
 
@@ -65,6 +65,7 @@ namespace HommClone.AI
         public int fortuneLevel;
 
         public int casterLevel = 1;
+        public bool isNeutral; // Deals little damage with magic
         public int tier;
         public bool isSummoned;
         public int frags;
@@ -133,28 +134,34 @@ namespace HommClone.AI
             }
         }
 
-        public void Bless(SpellId id, int amount, int turns, int level)
+        /// <summary>
+        /// Mirrors CreatureStack.Bless for a blessing that is cast with the given chance.
+        /// </summary>
+        public void Bless(SpellId id, int amount, int turns, int level, float chance = 1f)
         {
             var magic = new LastingMagic { amount = amount, turns = turns, level = level };
             switch (id)
             {
-                case SpellId.DivineStrength: strength = magic; break;
-                case SpellId.DeflectMissile: deflection = magic; break;
-                case SpellId.Regeneration: regeneration = magic; break;
+                case SpellId.DivineStrength: strength = strength.Replace(magic, chance); break;
+                case SpellId.DeflectMissile: deflection = deflection.Replace(magic, chance); break;
+                case SpellId.Regeneration: regeneration = regeneration.Replace(magic, chance); break;
                 case SpellId.MagicalImmunity: immunity = magic; break;
                 case SpellId.Endurance:
-                    defense += amount - endurance.amount;
+                    magic = endurance.Replace(magic, chance);
+                    defense += magic.amount - endurance.amount;
                     endurance = magic;
                     break;
                 case SpellId.RighteousMight:
-                    attack += amount - might.amount;
+                    magic = might.Replace(magic, chance);
+                    attack += magic.amount - might.amount;
                     might = magic;
                     break;
                 case SpellId.Haste:
+                    float oldBonus = hasteBonus;
                     hasteBonus = 0f;
-                    hasteBonus = CombatRules.GetHasteBonus(InitiativeBeforeControl, amount);
-                    hasteTurns = turns;
-                    hasteLevel = level;
+                    hasteBonus = Mathf.Lerp(oldBonus, CombatRules.GetHasteBonus(InitiativeBeforeControl, amount), chance);
+                    RenewEffect(ref hasteTurns, chance, turns);
+                    if (chance >= 0.5f || oldBonus == 0f) hasteLevel = level;
                     RefreshInitiative();
                     break;
             }
@@ -166,11 +173,11 @@ namespace HommClone.AI
         /// </summary>
         private void SlowDown(int percent, int turns, int level, float chance)
         {
+            if (chance >= 0.5f || slowTurns == 0) slowLevel = level;
             float oldPenalty = slowPenalty;
             slowPenalty = 0f;
             slowPenalty = Mathf.Lerp(oldPenalty, CombatRules.GetSlowPenalty(InitiativeBeforeControl, percent), chance);
             RenewEffect(ref slowTurns, chance, turns);
-            if (chance >= 0.5f) slowLevel = level;
             RefreshInitiative();
         }
 
@@ -178,8 +185,11 @@ namespace HommClone.AI
         /// Mirrors CreatureStack.Dispel: removes the magic that helps, or the magic that harms. What may survive
         /// stays at its expected strength.
         /// </summary>
-        public void Dispel(bool isPositive, int baseChance = CombatRules.SureDispel, int level = 0)
+        /// <param name="odds">Chance that the dispel, or its choice of a single effect, happens at all.</param>
+        public void Dispel(bool isPositive, int baseChance = CombatRules.SureDispel, int level = 0, float odds = 1f)
         {
+            float GetChance(int baseChance, int level, int casterLevel) => odds * VirtualStackState.GetChance(baseChance, level, casterLevel);
+
             if (isPositive)
             {
                 WeakenEffect(ref hasteBonus, ref hasteTurns, GetChance(baseChance, level, hasteLevel));
@@ -199,7 +209,7 @@ namespace HommClone.AI
             }
             else
             {
-                DispelCurses(baseChance, level);
+                DispelCurses(baseChance, level, odds);
                 WeakenEffect(ref slowPenalty, ref slowTurns, GetChance(baseChance, level, slowLevel));
                 WeakenEffect(ref armourBurn, ref armourBurnTurns, GetChance(baseChance, level, armourBurnLevel));
                 frostbite = Mathf.RoundToInt(frostbite * (1f - GetChance(baseChance, level, frostbiteLevel)));
@@ -211,6 +221,26 @@ namespace HommClone.AI
                 fortuneTurns = 0;
             }
         }
+
+        /// <summary>
+        /// Purge: takes away one blessing with the given chance, each as likely as the others.
+        /// </summary>
+        public void Purge(float chance)
+        {
+            int blessings = CountBlessings();
+            if (blessings > 0) Dispel(true, odds: chance / blessings);
+        }
+
+        /// <summary>
+        /// Magical effects that help it, Wheel of Fortune included.
+        /// </summary>
+        public int CountBlessings()
+        {
+            return Count(hasteTurns) + Count(strength.turns) + Count(deflection.turns) + Count(regeneration.turns) + Count(immunity.turns) + Count(endurance.turns) +
+                   Count(might.turns) + Count(shield.turns) + Count(vampirism.turns) + (fortuneLuck > 0 ? 1 : 0);
+        }
+
+        private static int Count(int turns) => turns > 0 ? 1 : 0;
 
         public static float GetChance(int baseChance, int level, int casterLevel) => CombatRules.GetDispelChance(baseChance, level, casterLevel) / 100f;
 
@@ -304,38 +334,52 @@ namespace HommClone.AI
 
         private static bool IsDark(SpellEffectKind kind) => kind == SpellEffectKind.Vampirism || kind >= SpellEffectKind.Curse;
 
-        private void CastEffect(VirtualStackState caster, VirtualSpell spell, VirtualStackState target, Vector2Int tile, int spellPower)
+        /// <param name="chance">Chance that this spell is the one that is cast.</param>
+        private void CastEffect(VirtualStackState caster, VirtualSpell spell, VirtualStackState target, Vector2Int tile, int spellPower, float chance = 1f)
         {
-            if (!spell.IsArea)
+            if (IsDark(spell.kind) && !spell.IsArea)
             {
-                ApplyEffect(caster, spell, target, tile, spellPower);
+                ApplyDarkMagic(caster, spell, target, spellPower, chance);
                 return;
             }
+            bool helpsChildren = HelpsChildren(spell);
             foreach (var stack in stacks)
             {
-                if (stack.IsOffBoard || !IsRightSide(caster, spell, stack) || !CanAffect(spell, stack)) continue;
-                if (CombatRules.IsInSpellArea(spell.shape, false, tile, stack.gridPosition, stack.isLarge)) ApplyEffect(caster, spell, stack, tile, spellPower);
+                if (stack.IsOffBoard) continue;
+                bool isReached = spell.IsArea ? IsRightSide(caster, spell, stack) && CombatRules.IsInSpellArea(spell.shape, false, tile, stack.gridPosition, stack.isLarge)
+                    : stack == target;
+                if (!isReached && !(helpsChildren && stack.traits.Has(CreatureTrait.ChildOfTheLight))) continue;
+                if (!CanAffect(spell, stack)) continue;
+                if (IsDark(spell.kind)) ApplyDarkMagic(caster, spell, stack, spellPower);
+                else ApplyEffect(caster, spell, stack, tile, spellPower, GetMasteryOn(caster, spell, stack, isReached), !isReached || stack.homePlayer == caster.playerIndex, chance);
             }
         }
 
-        private void ApplyEffect(VirtualStackState caster, VirtualSpell spell, VirtualStackState target, Vector2Int tile, int spellPower)
+        private bool HelpsChildren(VirtualSpell spell) => Scratch.traitsInBattle.Has(CreatureTrait.ChildOfTheLight) && CombatRules.ReachesChildren(spell.id);
+
+        /// <summary>
+        /// Mirrors LightSpell.GetMasteryOn, also for a Child of the Light that the spell only reaches because it is one.
+        /// </summary>
+        private static SpellMastery GetMasteryOn(VirtualStackState caster, VirtualSpell spell, VirtualStackState target, bool isReached = true)
         {
-            if (IsDark(spell.kind))
-            {
-                ApplyDarkMagic(caster, spell, target, spellPower);
-                return;
-            }
+            if (!target.traits.Has(CreatureTrait.ChildOfTheLight) || !CombatRules.IsLightSpell(spell.id)) return spell.mastery;
+            return !isReached || target.playerIndex == caster.playerIndex ? CombatRules.ChildOfTheLightMastery : spell.mastery;
+        }
+
+        /// <param name="isHelp">Whether Cleansing removes harmful magic instead of helpful magic.</param>
+        private void ApplyEffect(VirtualStackState caster, VirtualSpell spell, VirtualStackState target, Vector2Int tile, int spellPower, SpellMastery mastery, bool isHelp, float chance)
+        {
             switch (spell.kind)
             {
                 case SpellEffectKind.Cleansing:
-                    Dispel(target, target.homePlayer != caster.playerIndex, CombatRules.GetBlessingAmount(spell.id, spell.mastery, spellPower), caster.casterLevel);
+                    Dispel(target, !isHelp, CombatRules.GetBlessingAmount(spell.id, mastery, spellPower), caster.casterLevel, chance);
                     return;
                 case SpellEffectKind.Teleportation:
                     PutAt(target, tile);
                     target.entanglers = GetHolders(target);
                     return;
                 case SpellEffectKind.Resurrection:
-                    target.Heal(CombatRules.GetResurrectedHealth(spell.id, spell.mastery, spellPower));
+                    target.Heal(CombatRules.GetResurrectedHealth(spell.id, mastery, spellPower));
                     target.WeakenHealth(CombatRules.GetHealthLoss(spell.id));
                     return;
                 case SpellEffectKind.Immunity:
@@ -351,8 +395,8 @@ namespace HommClone.AI
                 target.Shield(CombatRules.GetSummoningAmount(spell.id, spell.mastery, spellPower), CombatRules.GetArmourShare(spell.mastery), caster.casterLevel);
                 return;
             }
-            target.Bless(spell.id, CombatRules.GetBlessingAmount(spell.id, spell.mastery, spellPower),
-                CombatRules.GetBlessingTurns(spell.id, spell.mastery, spellPower), caster.casterLevel);
+            target.Bless(spell.id, CombatRules.GetBlessingAmount(spell.id, mastery, spellPower),
+                CombatRules.GetBlessingTurns(spell.id, mastery, spellPower), caster.casterLevel, chance);
         }
 
         // --- Worth ---
@@ -432,19 +476,48 @@ namespace HommClone.AI
         /// <param name="weight">Worth of an effect in the evaluation, from MinimaxSettings.weightTempo.</param>
         public float GetEffectValue(VirtualStackState caster, VirtualSpell spell, VirtualStackState target, float weight)
         {
+            float value = GetOwnEffectValue(caster, spell, target, weight);
+            return value > 0f && !spell.IsArea && HelpsChildren(spell) ? value + GetValueForChildren(caster, spell, target, weight) : value;
+        }
+
+        /// <summary>
+        /// What a Light Magic spell is worth on every Child of the Light that it does not reach anyway. Those of the enemy
+        /// make it worth less.
+        /// </summary>
+        /// <param name="target">Null for a spell that is cast at the whole army.</param>
+        private float GetValueForChildren(VirtualStackState caster, VirtualSpell spell, VirtualStackState target, float weight)
+        {
+            float total = 0f;
+            foreach (var child in stacks)
+            {
+                if (child == target || (spell.IsArea && child.playerIndex == caster.playerIndex) || child.IsHiddenFrom(caster.playerIndex) || !child.traits.Has(CreatureTrait.ChildOfTheLight) || !CanAffect(spell, child)) continue;
+                float value = GetLightValue(caster, spell, child, GetSpellPower(caster) + spell.powerBonus, weight, CombatRules.ChildOfTheLightMastery, true);
+                total += child.homePlayer == caster.playerIndex ? value : -value;
+            }
+            return total;
+        }
+
+        private float GetOwnEffectValue(VirtualStackState caster, VirtualSpell spell, VirtualStackState target, float weight)
+        {
             if (target.IsHiddenFrom(caster.playerIndex) || !IsRightSide(caster, spell, target) || !CanAffect(spell, target)) return 0f;
             int spellPower = GetSpellPower(caster) + spell.powerBonus;
             if (IsDark(spell.kind)) return GetDarkValue(spell, target, spellPower, weight);
+            bool isOwn = target.homePlayer == caster.playerIndex;
+            if (!isOwn && spell.kind != SpellEffectKind.Cleansing && spell.kind != SpellEffectKind.Resurrection) return 0f; // A puppet soon turns against its master again
+            return GetLightValue(caster, spell, target, spellPower, weight, GetMasteryOn(caster, spell, target), isOwn);
+        }
+
+        /// <param name="isHelp">Whether Cleansing removes harmful magic instead of helpful magic.</param>
+        private float GetLightValue(VirtualStackState caster, VirtualSpell spell, VirtualStackState target, int spellPower, float weight, SpellMastery mastery, bool isHelp)
+        {
             switch (spell.kind)
             {
                 case SpellEffectKind.Cleansing:
-                    return GetMagicValue(target, target.homePlayer != caster.playerIndex, weight, CombatRules.GetBlessingAmount(spell.id, spell.mastery, spellPower), caster.casterLevel);
+                    return GetMagicValue(target, !isHelp, weight, CombatRules.GetBlessingAmount(spell.id, mastery, spellPower), caster.casterLevel);
                 case SpellEffectKind.Resurrection:
-                    float restored = (float)Mathf.Min(target.MissingHealth, CombatRules.GetResurrectedHealth(spell.id, spell.mastery, spellPower)) / target.maxHealth * target.aiValuePerUnit;
+                    float restored = (float)Mathf.Min(target.MissingHealth, CombatRules.GetResurrectedHealth(spell.id, mastery, spellPower)) / target.maxHealth * target.aiValuePerUnit;
                     return restored - 0.1f * CombatRules.GetHealthLoss(spell.id) * HealthWeight * (target.Power + restored);
             }
-
-            if (target.homePlayer != caster.playerIndex) return 0f; // A puppet soon turns against its master again
 
             if (spell.kind == SpellEffectKind.Duplication) return GetPhantomWorth(target.aiValuePerUnit) * target.count;
             if (spell.id == SpellId.ArcaneArmor)
@@ -454,8 +527,8 @@ namespace HommClone.AI
             }
 
             // Renewing a blessing that still has turns left, or would last no longer, wastes the cast
-            int amount = CombatRules.GetBlessingAmount(spell.id, spell.mastery, spellPower);
-            int turns = CombatRules.GetBlessingTurns(spell.id, spell.mastery, spellPower);
+            int amount = CombatRules.GetBlessingAmount(spell.id, mastery, spellPower);
+            int turns = CombatRules.GetBlessingTurns(spell.id, mastery, spellPower);
             if (target.GetTurnsLeft(spell.id) >= Mathf.Min(2, turns)) return 0f;
             float fade = VirtualStackState.GetFade(turns);
             switch (spell.kind)
@@ -487,6 +560,8 @@ namespace HommClone.AI
                 if (!isEverywhere) AddToBlasts(i, spell.shape, value);
             }
             if (total <= 0f) return 0;
+            if (isEverywhere && HelpsChildren(spell)) total += GetValueForChildren(caster, spell, null, weight);
+            if (total <= 0f) return 0;
             if (!isEverywhere) return PickBlasts(centres, turned, values, limit);
 
             centres[0] = new Vector2Int(gridWidth / 2, gridHeight / 2);
@@ -501,7 +576,7 @@ namespace HommClone.AI
         /// Finds the few teleportations worth a look: melee stacks to enemies they cannot reach or shooters they can pin,
         /// and pinned shooters to safety. Returns how many entries were filled, best first.
         /// </summary>
-        public int FindBestTeleports(VirtualStackState caster, VirtualSpell spell, float shooterWeight, int[] targetIds, Vector2Int[] tiles, float[] values, int limit)
+        public int FindBestTeleports(VirtualStackState caster, VirtualSpell spell, float shotWeight, int[] targetIds, Vector2Int[] tiles, float[] values, int limit)
         {
             int count = 0;
             RefreshOccupants();
@@ -511,14 +586,14 @@ namespace HommClone.AI
                 if (stack.CanShoot)
                 {
                     if (!IsShooterBlocked(stack) || !FindSafeTile(stack, out Vector2Int refuge)) continue;
-                    AddTeleport(stack.id, refuge, 2f * stack.Power * shooterWeight, targetIds, tiles, values, limit, ref count);
+                    AddTeleport(stack.id, refuge, 2f * GetShotValue(stack) * shotWeight, targetIds, tiles, values, limit, ref count);
                     continue;
                 }
                 foreach (var enemy in stacks)
                 {
                     if (enemy.IsDead || enemy.IsObject || enemy.playerIndex == stack.playerIndex || enemy.IsHiddenFrom(stack.playerIndex)) continue;
                     if (GetDistanceMap(stack, enemy)[ToCell(stack.gridPosition)] <= stack.speed && !IsHeldByRoots(stack)) continue;
-                    if (!FindTileAt(stack, enemy, shooterWeight, out Vector2Int tile, out float value)) continue;
+                    if (!FindTileAt(stack, enemy, shotWeight, out Vector2Int tile, out float value)) continue;
                     AddTeleport(stack.id, tile, value + TeleportedStrikeShare * GetDamageValue(enemy, CalculateMeleeAttackDamage(stack, enemy, 0)),
                         targetIds, tiles, values, limit, ref count);
                 }
@@ -546,7 +621,7 @@ namespace HommClone.AI
         /// <summary>
         /// Best tile to strike an enemy from: beside other shooters too, but away from other melee stacks and from fire.
         /// </summary>
-        private bool FindTileAt(VirtualStackState stack, VirtualStackState enemy, float shooterWeight, out Vector2Int best, out float bestValue)
+        private bool FindTileAt(VirtualStackState stack, VirtualStackState enemy, float shotWeight, out Vector2Int best, out float bestValue)
         {
             best = default;
             bestValue = float.NegativeInfinity;
@@ -564,7 +639,7 @@ namespace HommClone.AI
                     {
                         if (other.IsDead || other.IsObject || other.playerIndex == stack.playerIndex || other.IsHiddenFrom(stack.playerIndex)) continue;
                         if (!AreAdjacent(tile, stack.isLarge, other.gridPosition, other.isLarge)) continue;
-                        if (other.CanShoot) value += other.Power * shooterWeight;
+                        if (other.CanShoot) value += GetShotValue(other) * shotWeight;
                         else if (other != enemy) value -= 0.05f * stack.Power;
                     }
                     if (value <= bestValue) continue;

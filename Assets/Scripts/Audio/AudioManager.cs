@@ -5,6 +5,17 @@ using UnityEngine;
 namespace HommClone.Audio
 {
     /// <summary>
+    /// The sounds that troops make in battle.
+    /// </summary>
+    public enum CombatSound
+    {
+        Sword, Axe, Hammer, Scythe, Spear, SpearThrow, Punch, Claw, Slam, Bite, Daggers, Whirl, Gore, Staff, Whip, CrossbowShot, TubeShot, MagicShot, MagicHit, BowDraw, BowShot, ArrowHit, FireBreath, AcidBreath, PrismaticBreath,
+        HitFlesh, HitArmor, HitBone, HitStone, HitWood, HitSpirit, // In the order of BodyKind
+        FallFlesh, FallArmor, FallBone, FallStone, FallWood, FallSpirit,
+        StepSoft, StepArmor, StepBone, StepHeavy, StepWood, StepRobe, Hooves, Paws, WingFlap, Glide
+    }
+
+    /// <summary>
     /// Centralized Audio Manager controlling combat SFX (Melee, Ranged, Retaliation, Hits, UI)
     /// and Background Music (BGM) playlist auto-cycling.
     /// </summary>
@@ -55,6 +66,9 @@ namespace HommClone.Audio
         private Coroutine _playlistCoroutine;
         private Coroutine _fadeCoroutine;
         private Coroutine _moveDelayCoroutine;
+        private Dictionary<string, List<AudioClip>> _combatClips;
+        private AudioSource[] _combatSources;
+        private int _nextCombatSource;
 
         private void Awake()
         {
@@ -149,6 +163,67 @@ namespace HommClone.Audio
             PlaySFXWithDelay(retaliationSound, retaliationSoundDelay);
         }
 
+        /// <summary>
+        /// Plays a sound of a troop's attack at a pitch, picking one at random if there are several. The files are in
+        /// Resources/Audio/Combat, named after the sound, such as FireBreath.wav or BowShot_2.wav.
+        /// </summary>
+        public void PlayCombatSound(CombatSound sound, float pitch)
+        {
+            if (_combatSoundTimes.TryGetValue(sound, out float last) && Time.unscaledTime - last < 0.05f) return; // Several targets hit at once are one sound
+            AudioClip clip = GetCombatClip(sound);
+            if (clip == null) return;
+            _combatSoundTimes[sound] = Time.unscaledTime;
+            EnsureAudioSources();
+            if (_combatSources == null)
+            {
+                // Pitch belongs to the source, so sounds that overlap need one each
+                _combatSources = new AudioSource[8];
+                for (int i = 0; i < _combatSources.Length; i++)
+                {
+                    var sourceObj = new GameObject("Combat_Source" + i);
+                    sourceObj.transform.SetParent(transform, false);
+                    _combatSources[i] = sourceObj.AddComponent<AudioSource>();
+                    _combatSources[i].playOnAwake = false;
+                }
+            }
+            AudioSource source = _combatSources[_nextCombatSource];
+            _nextCombatSource = (_nextCombatSource + 1) % _combatSources.Length;
+            source.clip = clip;
+            source.pitch = pitch;
+            source.volume = sfxVolume;
+            source.Play();
+        }
+
+        private readonly Dictionary<CombatSound, float> _combatSoundTimes = new Dictionary<CombatSound, float>();
+
+        private AudioClip GetCombatClip(CombatSound sound)
+        {
+            if (_combatClips == null)
+            {
+                _combatClips = new Dictionary<string, List<AudioClip>>();
+                foreach (AudioClip clip in Resources.LoadAll<AudioClip>("Audio/Combat"))
+                {
+                    string key = clip.name.Split('_')[0];
+                    if (!_combatClips.TryGetValue(key, out List<AudioClip> clips)) _combatClips[key] = clips = new List<AudioClip>();
+                    clips.Add(clip);
+                }
+            }
+            if (_combatClips.TryGetValue(sound.ToString(), out List<AudioClip> choices)) return choices[Random.Range(0, choices.Count)];
+            if (sound >= CombatSound.HitFlesh) return null;
+            return sound switch
+            {
+                CombatSound.BowShot => rangedSound,
+                CombatSound.SpearThrow => rangedSound,
+                CombatSound.CrossbowShot => rangedSound,
+                CombatSound.TubeShot => rangedSound,
+                CombatSound.MagicShot => rangedSound,
+                CombatSound.MagicHit => null,
+                CombatSound.BowDraw => null,
+                CombatSound.ArrowHit => null,
+                _ => meleeSound
+            };
+        }
+
         public void PlayMoveSound()
         {
             if (moveSound == null) return;
@@ -231,6 +306,7 @@ namespace HommClone.Audio
         public void StopSFX()
         {
             if (sfxSource != null) sfxSource.Stop();
+            if (_combatSources != null) System.Array.ForEach(_combatSources, source => source.Stop());
             StopMoveSound();
         }
 

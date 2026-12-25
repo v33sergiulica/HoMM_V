@@ -432,8 +432,8 @@ namespace HommClone.Creatures
             AddPart(p, "MoltenBelly", GetBox(), new Vector3(0f, 0.98f, 0.34f), new Vector3(16f, 0f, 0f), new Vector3(0.42f, 0.60f, 0.18f), bellyMat);
 
             // Hunched muscular clawed forelimbs
-            AddPart(p, "ForeArmL", GetCyl6(), new Vector3(-0.44f, 1.02f, 0.32f), new Vector3(54f, 0f, 16f), new Vector3(0.18f, 0.46f, 0.18f), bodyMat);
-            AddPart(p, "ForeArmR", GetCyl6(), new Vector3(0.44f, 1.02f, 0.32f), new Vector3(54f, 0f, -16f), new Vector3(0.18f, 0.46f, 0.18f), bodyMat);
+            AddPart(p, "ForeArmL", GetCyl6(), new Vector3(-0.44f, 1.02f, 0.32f), new Vector3(-54f, 0f, -5f), new Vector3(0.18f, 0.46f, 0.18f), bodyMat);
+            AddPart(p, "ForeArmR", GetCyl6(), new Vector3(0.44f, 1.02f, 0.32f), new Vector3(-54f, 0f, 5f), new Vector3(0.18f, 0.46f, 0.18f), bodyMat);
             AddPart(p, "ForeClawL", GetCone6(), new Vector3(-0.46f, 0.86f, 0.54f), new Vector3(88f, 0f, 8f), new Vector3(0.12f, 0.22f, 0.12f), spineMat);
             AddPart(p, "ForeClawR", GetCone6(), new Vector3(0.46f, 0.86f, 0.54f), new Vector3(88f, 0f, -8f), new Vector3(0.12f, 0.22f, 0.12f), spineMat);
 

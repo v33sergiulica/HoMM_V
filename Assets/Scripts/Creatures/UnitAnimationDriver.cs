@@ -30,6 +30,7 @@ namespace HommClone.Creatures
         private readonly Dictionary<int, AnimatorControllerParameterType> _validParams =
             new Dictionary<int, AnimatorControllerParameterType>();
         private bool _paramsCached;
+        private TroopAnimator _troopAnimator; // For troops built in code
 
         public Animator Animator => _animator;
         public float LastAttackHitDelay { get; private set; } = 0.35f;
@@ -70,6 +71,7 @@ namespace HommClone.Creatures
 
             Transform root = _searchRoot != null ? _searchRoot : transform;
             _animator = FindBestAnimator(root);
+            _troopAnimator = root.GetComponentInChildren<TroopAnimator>(true);
             _cachedController = null;
             _validParams.Clear();
             _paramsCached = false;
@@ -170,27 +172,103 @@ namespace HommClone.Creatures
         }
 
         /// <summary>
-        /// Updates the "IsMoving" bool when the unit uses an AnimatorController with that parameter.
+        /// Updates the "IsMoving" bool when the unit uses an AnimatorController with that parameter, or else lets a troop built in code move.
+        /// Returns true if that brings its own sounds.
         /// </summary>
-        public void SetMoving(bool isMoving)
+        public bool SetMoving(bool isMoving)
         {
-            if (!HasParameter(HashIsMoving, AnimatorControllerParameterType.Bool)) return;
+            if (_troopAnimator != null && _troopAnimator.TryMove(isMoving)) return true;
+            if (!HasParameter(HashIsMoving, AnimatorControllerParameterType.Bool)) return false;
             _animator.SetBool(HashIsMoving, isMoving);
+            return false;
         }
 
         /// <summary>
-        /// Triggers "Attack" when supported by the Animator and records the impact delay so callers
-        /// can sync damage/VFX with the strike. Returns false if no Animator/Attack trigger exists
-        /// so CreatureStack falls back to its classic directional lunge.
+        /// Whether the troop is dying and still falls.
         /// </summary>
-        public bool PlayAttack(float hitDelayFallback = 0.35f)
-        {
-            if (!HasParameter(HashAttack, AnimatorControllerParameterType.Trigger)) return false;
+        public bool IsFalling => _troopAnimator != null && _troopAnimator.IsFalling;
 
-            LastAttackHitDelay = Mathf.Max(0f, hitDelayFallback);
-            _animator.ResetTrigger(HashAttack);
-            _animator.SetTrigger(HashAttack);
+        /// <summary>
+        /// Whether an attack, a cast or a reaction to a hit is still playing.
+        /// </summary>
+        public bool IsBusy
+        {
+            get
+            {
+                if (_troopAnimator != null && _troopAnimator.IsPlaying) return true;
+                if (_triggeredAt < 0f) return false;
+                if (HasValidAnimator && _animator.isActiveAndEnabled)
+                {
+                    if (Time.time - _triggeredAt < 0.15f || _animator.IsInTransition(0)) return true; // The clip is about to start or to end
+                    AnimatorStateInfo state = _animator.GetCurrentAnimatorStateInfo(0);
+                    if (!state.loop && state.normalizedTime < 1f) return true;
+                }
+                _triggeredAt = -1f;
+                return false;
+            }
+        }
+
+        private const float ClipHitShare = 0.39f; // Measured on the Strigoi, whose claw is furthest forward at this point of its attack
+
+        /// <summary>
+        /// When the blow of the attack that the Animator was just told to play lands.
+        /// </summary>
+        private float GetClipHitDelay(float fallback)
+        {
+            _animator.Update(0f); // Starts the transition now, so that the next state is known
+            AnimatorStateInfo attack = _animator.GetNextAnimatorStateInfo(0);
+            return _animator.IsInTransition(0) && !attack.loop && attack.length > 0f ? attack.length * ClipHitShare : Mathf.Max(0f, fallback);
+        }
+
+        private float _triggeredAt = -1f; // When the Animator was last told to play something, negative once it has finished
+
+        private void Trigger(int hash)
+        {
+            _animator.ResetTrigger(hash);
+            _animator.SetTrigger(hash);
+            _triggeredAt = Time.time;
+        }
+
+        public float LastDeathDuration { get; private set; }
+
+        /// <summary>
+        /// Whether the last hit or death brought its own sounds.
+        /// </summary>
+        public bool HasBodySound { get; private set; }
+
+        /// <summary>
+        /// Whether the attack that is playing brings its own sounds.
+        /// </summary>
+        public bool HasAttackSound { get; private set; }
+
+        /// <summary>
+        /// Triggers "Attack" when supported by the Animator, or else the attack of a troop built in code, and records the impact
+        /// delay so callers can sync damage/VFX with the strike. Returns false if the unit has neither, so CreatureStack falls
+        /// back to its classic directional lunge.
+        /// </summary>
+        /// <param name="shotAim">Where a shot is aimed at in the world, null for a melee attack.</param>
+        public bool PlayAttack(float hitDelayFallback = 0.35f, Vector3? shotAim = null)
+        {
+            HasAttackSound = false;
+            if (HasParameter(HashAttack, AnimatorControllerParameterType.Trigger))
+            {
+                Trigger(HashAttack);
+                LastAttackHitDelay = GetClipHitDelay(hitDelayFallback);
+                return true;
+            }
+
+            if (_troopAnimator == null || !_troopAnimator.TryAttack(shotAim.HasValue, shotAim ?? Vector3.zero, out float hitDelay)) return false;
+            LastAttackHitDelay = hitDelay;
+            HasAttackSound = true;
             return true;
+        }
+
+        /// <summary>
+        /// Ties a rope to the next spear that this troop throws, which gets stuck in `target`.
+        /// </summary>
+        public void TieRope(Transform target)
+        {
+            if (_troopAnimator != null) _troopAnimator.RopeTarget = target;
         }
 
         /// <summary>
@@ -213,37 +291,50 @@ namespace HommClone.Creatures
         }
 
         /// <summary>
-        /// Triggers "Cast" when supported by the Animator and records the cast timing.
+        /// Triggers "Cast" when supported by the Animator, or else the gesture of a caster built in code, and records the cast timing.
         /// Returns false when unsupported so CreatureStack uses its existing cast behavior.
         /// </summary>
         public bool PlayCast(float castDelayFallback = 0.4f)
         {
-            if (!HasParameter(HashCast, AnimatorControllerParameterType.Trigger)) return false;
+            if (!HasParameter(HashCast, AnimatorControllerParameterType.Trigger))
+            {
+                if (_troopAnimator == null || !_troopAnimator.TryCast(out float delay)) return false;
+                LastCastDelay = delay;
+                return true;
+            }
 
             LastCastDelay = Mathf.Max(0f, castDelayFallback);
-            _animator.ResetTrigger(HashCast);
-            _animator.SetTrigger(HashCast);
+            Trigger(HashCast);
             return true;
         }
 
         /// <summary>
-        /// Triggers "Hit" when supported by the Animator. Returns true if triggered, false otherwise.
+        /// Triggers "Hit" when supported by the Animator, or else lets a troop built in code flinch. Returns true if triggered, false otherwise.
         /// </summary>
         public bool PlayHit()
         {
+            HasBodySound = _troopAnimator != null && _troopAnimator.TryFlinch();
+            if (HasBodySound) return true;
             if (!HasParameter(HashHit, AnimatorControllerParameterType.Trigger)) return false;
 
-            _animator.ResetTrigger(HashHit);
-            _animator.SetTrigger(HashHit);
+            Trigger(HashHit);
             return true;
         }
 
         /// <summary>
-        /// Triggers "Die" (and clears "IsMoving") when supported by the Animator.
-        /// Returns true if an animated death was started, false to keep classic instant hide behavior.
+        /// Triggers "Die" (and clears "IsMoving") when supported by the Animator, or else lets a troop built in code die.
+        /// Returns true if an animated death was started, which takes LastDeathDuration.
         /// </summary>
-        public bool PlayDeath()
+        public bool PlayDeath(bool isPhantom)
         {
+            LastDeathDuration = 1.45f;
+            float duration = 0f;
+            HasBodySound = _troopAnimator != null && _troopAnimator.TryDie(isPhantom, out duration);
+            if (HasBodySound)
+            {
+                LastDeathDuration = duration;
+                return true;
+            }
             if (!HasParameter(HashDie, AnimatorControllerParameterType.Trigger)) return false;
 
             if (HasParameter(HashIsMoving, AnimatorControllerParameterType.Bool))

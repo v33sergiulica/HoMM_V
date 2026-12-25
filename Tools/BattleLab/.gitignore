@@ -1,0 +1,8 @@
+# The project's .gitignore skips these because Unity generates its own
+!*.csproj
+bin/
+obj/
+Results/report.html
+Results/army-battles-*.csv
+Net/Data/
+Net/__pycache__/

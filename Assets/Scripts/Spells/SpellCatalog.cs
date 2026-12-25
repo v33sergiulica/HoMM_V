@@ -194,6 +194,15 @@ namespace HommClone.Spells
             return spell != null && !spell.IsMass && _massVersions.TryGetValue(spell.Id, out Spell mass) ? mass : null;
         }
 
+        /// <summary>
+        /// The spell with rules in CombatRules that has this id.
+        /// </summary>
+        public static Spell Get(SpellId id)
+        {
+            EnsureLoaded();
+            return _canonicalSpells.Find(spell => spell != null && spell.Id == id);
+        }
+
         public static Spell ResolveByName(string spellName)
         {
             if (string.IsNullOrWhiteSpace(spellName)) return null;
@@ -358,159 +367,17 @@ namespace HommClone.Spells
         }
 
         /// <summary>
-        /// Thematic fallback spells for caster creatures when CreatureData.InnateSpells is empty.
+        /// The official spells of a caster, for when CreatureData.InnateSpells is empty.
         /// </summary>
         public static List<CreatureSpellEntry> GetFallbackCreatureCasterSpells(CreatureData data)
         {
             var result = new List<CreatureSpellEntry>();
             if (data == null) return result;
-
-            EnsureLoaded();
-            if (_canonicalSpells.Count == 0) return result;
-
-            Spell haste = ResolveByName("Haste");
-            Spell slow = ResolveByName("Slow");
-            Spell iceBolt = ResolveByName("Ice Bolt");
-            Spell fireball = ResolveByName("FireBall");
-
-            string cleanName = NormalizeKey(data.CreatureName);
-
-            // Haven casters: Light Magic support (Inquisitor / Zealot / Seraph)
-            if (cleanName == "inquisitor")
+            foreach (CreatureSpell known in CombatRules.GetSpellbook(NormalizeKey(data.CreatureName)))
             {
-                AddEntryIfValid(result, haste, SpellMastery.Advanced);
-                return result;
+                Spell spell = Get(known.id);
+                if (spell != null) result.Add(new CreatureSpellEntry(spell, known.mastery));
             }
-            if (cleanName == "zealot")
-            {
-                AddEntryIfValid(result, haste, SpellMastery.Advanced);
-                AddEntryIfValid(result, iceBolt, SpellMastery.Basic);
-                return result;
-            }
-            if (cleanName == "seraph")
-            {
-                AddEntryIfValid(result, haste, SpellMastery.Expert);
-                return result;
-            }
-
-            // Necropolis casters: Dark Magic debuffs (Archlich / Lich Master)
-            if (cleanName == "archlich")
-            {
-                AddEntryIfValid(result, slow, SpellMastery.Advanced);
-                return result;
-            }
-            if (cleanName == "lichmaster")
-            {
-                AddEntryIfValid(result, slow, SpellMastery.Expert);
-                AddEntryIfValid(result, iceBolt, SpellMastery.Basic);
-                return result;
-            }
-
-            // Sylvan casters: Light / Nature Destructive (Sprite / Druid line)
-            if (cleanName == "sprite")
-            {
-                AddEntryIfValid(result, haste, SpellMastery.Basic);
-                return result;
-            }
-            if (cleanName == "druid")
-            {
-                AddEntryIfValid(result, iceBolt, SpellMastery.Basic);
-                return result;
-            }
-            if (cleanName == "druidelder" || cleanName == "highdruid")
-            {
-                AddEntryIfValid(result, iceBolt, SpellMastery.Advanced);
-                AddEntryIfValid(result, haste, SpellMastery.Basic);
-                return result;
-            }
-
-            // Academy casters: Destructive scholars (Mage / Battle Mage / Archmage)
-            if (cleanName == "mage" || cleanName == "battlemage")
-            {
-                AddEntryIfValid(result, iceBolt, SpellMastery.Basic);
-                AddEntryIfValid(result, fireball, SpellMastery.Basic);
-                return result;
-            }
-            if (cleanName == "archmage")
-            {
-                AddEntryIfValid(result, iceBolt, SpellMastery.Advanced);
-                AddEntryIfValid(result, fireball, SpellMastery.Advanced);
-                AddEntryIfValid(result, haste, SpellMastery.Basic);
-                return result;
-            }
-
-            // Inferno casters: Fiery Destructive & Dark (Pit Fiend / Pit Lord)
-            if (cleanName == "pitfiend")
-            {
-                AddEntryIfValid(result, fireball, SpellMastery.Basic);
-                return result;
-            }
-            if (cleanName == "pitlord")
-            {
-                AddEntryIfValid(result, fireball, SpellMastery.Expert);
-                AddEntryIfValid(result, slow, SpellMastery.Advanced);
-                return result;
-            }
-
-            // Dungeon casters: Dark & Destructive (Shadow Witch line)
-            if (cleanName == "shadowwitch")
-            {
-                AddEntryIfValid(result, slow, SpellMastery.Basic);
-                return result;
-            }
-            if (cleanName == "shadowmatriarch" || cleanName == "shadowmistress")
-            {
-                AddEntryIfValid(result, slow, SpellMastery.Advanced);
-                AddEntryIfValid(result, iceBolt, SpellMastery.Basic);
-                return result;
-            }
-
-            // Fortress casters: Fire & Light (Rune Priest line)
-            if (cleanName == "runepriest")
-            {
-                AddEntryIfValid(result, fireball, SpellMastery.Basic);
-                return result;
-            }
-            if (cleanName == "runepatriarch" || cleanName == "runekeeper")
-            {
-                AddEntryIfValid(result, fireball, SpellMastery.Advanced);
-                AddEntryIfValid(result, haste, SpellMastery.Basic);
-                return result;
-            }
-
-            // Neutral casters (Water Elemental / Mummy)
-            if (cleanName == "waterelemental")
-            {
-                AddEntryIfValid(result, iceBolt, SpellMastery.Advanced);
-                return result;
-            }
-            if (cleanName == "mummy")
-            {
-                AddEntryIfValid(result, slow, SpellMastery.Advanced);
-                AddEntryIfValid(result, iceBolt, SpellMastery.Basic);
-                return result;
-            }
-
-            // Generic faction fallback for any other caster creature
-            switch (data.FactionType)
-            {
-                case Faction.Haven:
-                case Faction.Sylvan:
-                    AddEntryIfValid(result, haste, DefaultCreatureMastery);
-                    break;
-                case Faction.Necropolis:
-                case Faction.Dungeon:
-                    AddEntryIfValid(result, slow, DefaultCreatureMastery);
-                    break;
-                case Faction.Inferno:
-                case Faction.Fortress:
-                    AddEntryIfValid(result, fireball, DefaultCreatureMastery);
-                    break;
-                default:
-                    AddEntryIfValid(result, iceBolt, DefaultCreatureMastery);
-                    break;
-            }
-
             return result;
         }
 
@@ -522,16 +389,6 @@ namespace HommClone.Spells
                 if (SameSpell(list[i], target)) return true;
             }
             return false;
-        }
-
-        private static void AddEntryIfValid(List<CreatureSpellEntry> list, Spell spell, SpellMastery mastery)
-        {
-            if (spell == null) return;
-            for (int i = 0; i < list.Count; i++)
-            {
-                if (SameSpell(list[i].spell, spell)) return;
-            }
-            list.Add(new CreatureSpellEntry(spell, mastery));
         }
 
         private static MagicSchool[] GetFactionSchoolPriority(Faction faction)

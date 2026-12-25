@@ -19,6 +19,7 @@ namespace HommClone.Creatures
 
         // Shared URP Lit & Emissive Palette Keys
         private static Material MatHavenLinen => GetLit("Haven_Linen", new Color(0.84f, 0.80f, 0.72f), 0.14f, 0.0f);
+        private static Material MatStraw => GetLit("Straw", new Color(0.86f, 0.70f, 0.34f), 0.10f, 0.0f);
         private static Material MatHavenBlue => GetLit("Haven_Blue", new Color(0.16f, 0.34f, 0.68f), 0.22f, 0.05f);
         private static Material MatHavenNavy => GetLit("Haven_Navy", new Color(0.11f, 0.19f, 0.38f), 0.24f, 0.08f);
         private static Material MatHavenCrimson => GetLit("Haven_Crimson", new Color(0.66f, 0.14f, 0.16f), 0.24f, 0.06f);
@@ -74,6 +75,13 @@ namespace HommClone.Creatures
         /// Returns false for unsupported factions so caller can use its generic fallback.
         /// </summary>
         public static bool TryBuildVisual(CreatureData data, Transform parent, out float visualHeight)
+        {
+            if (!TryBuildParts(data, parent, out visualHeight)) return false;
+            if (!data.Traits.IsObject()) AddDetails(parent);
+            return true;
+        }
+
+        private static bool TryBuildParts(CreatureData data, Transform parent, out float visualHeight)
         {
             visualHeight = 1.15f;
             if (data == null || parent == null) return false;
@@ -240,7 +248,7 @@ namespace HommClone.Creatures
 
         private static float BuildHavenTier1(Transform p, int rank)
         {
-            // R0 Peasant fallback (if Prefab ever unassigned), R1 Conscript (white/gold spear+buckler), R2 Brute (crimson/iron 2H maul)
+            // R0 Peasant (straw hat, patched vest, pitchfork), R1 Conscript (white/gold spear+buckler), R2 Brute (crimson/iron 2H maul)
             if (rank == 2) // Brute (Upgrade C): crimson war-tunic, dark-iron armor accents, heavy two-handed maul
             {
                 AddHumanoidBase(p, 0.34f, 0.44f, 0.25f, 0.36f, MatObsidian, MatHavenCrimson, MatSkin, 0.08f);
@@ -283,12 +291,27 @@ namespace HommClone.Creatures
                 AddPart(p, "SpearTip", GetCone6(), new Vector3(0.27f, 1.18f, 0.39f), new Vector3(26f, 0f, -4f), new Vector3(0.095f, 0.25f, 0.095f), MatSilver);
                 return 1.24f;
             }
-            // R0 Peasant fallback (never called while Peasant.asset has PeasantMesh.prefab)
+            // Peasant: linen shirt, leather vest and apron, wide straw hat, three-pronged pitchfork
             AddHumanoidBase(p, 0.28f, 0.40f, 0.20f, 0.27f, MatHavenLeather, MatHavenLinen, MatSkin, 0.0f);
-            AddPart(p, "StrawHat", GetCone6(), new Vector3(0f, 0.94f, 0f), Vector3.zero, new Vector3(0.38f, 0.14f, 0.38f), MatTawnyFur);
-            AddPart(p, "ForkShaft", GetCyl6(), new Vector3(0.22f, 0.64f, 0.10f), new Vector3(16f, 0f, 0f), new Vector3(0.04f, 0.96f, 0.04f), MatWood);
-            AddPart(p, "ForkHead", GetBox(), new Vector3(0.22f, 1.10f, 0.23f), new Vector3(16f, 0f, 0f), new Vector3(0.16f, 0.04f, 0.04f), MatRustIron);
-            return 1.14f;
+            AddPart(p, "VestL", GetBox(), new Vector3(-0.10f, 0.62f, 0.01f), Vector3.zero, new Vector3(0.10f, 0.26f, 0.23f), MatHavenLeather);
+            AddPart(p, "VestR", GetBox(), new Vector3(0.10f, 0.62f, 0.01f), Vector3.zero, new Vector3(0.10f, 0.26f, 0.23f), MatHavenLeather);
+            AddPart(p, "Apron", GetBox(), new Vector3(0f, 0.36f, 0.09f), Vector3.zero, new Vector3(0.20f, 0.20f, 0.05f), MatHavenLinen);
+            AddPart(p, "RopeBelt", GetBox(), new Vector3(0f, 0.46f, 0.01f), Vector3.zero, new Vector3(0.30f, 0.05f, 0.23f), RopeMaterial);
+            AddPart(p, "NeckScarf", GetCyl8(), new Vector3(0f, 0.79f, 0.01f), Vector3.zero, new Vector3(0.20f, 0.07f, 0.19f), MatHavenCrimson);
+            AddPart(p, "HatBrim", GetCyl8(), new Vector3(0f, 0.95f, 0f), new Vector3(-4f, 0f, 0f), new Vector3(0.44f, 0.03f, 0.44f), MatStraw);
+            AddPart(p, "HatBand", GetCyl8(), new Vector3(0f, 0.98f, 0f), new Vector3(-4f, 0f, 0f), new Vector3(0.245f, 0.05f, 0.245f), MatHavenCrimson);
+            AddPart(p, "HatCrown", GetFrustum6(), new Vector3(0f, 0.97f, 0f), new Vector3(-4f, 0f, 0f), new Vector3(0.23f, 0.15f, 0.23f), MatStraw);
+            // Forward-tilted pitchfork (+X/+Z), held as the Conscript holds the spear
+            var tilt = new Vector3(26f, 0f, -4f);
+            Vector3 shaft = Quaternion.Euler(tilt) * Vector3.up;
+            Vector3 fork = new Vector3(0.24f, 0.70f, 0.16f) + shaft * 0.48f;
+            AddPart(p, "ForkShaft", GetCyl6(), new Vector3(0.24f, 0.70f, 0.16f), tilt, new Vector3(0.042f, 0.96f, 0.042f), MatWood);
+            AddPart(p, "ForkHead", GetBox(), fork, tilt, new Vector3(0.20f, 0.04f, 0.04f), MatRustIron);
+            for (int side = -1; side <= 1; side++)
+            {
+                AddPart(p, $"ForkProng{side + 1}", GetCone6(), fork + Quaternion.Euler(tilt) * Vector3.right * (0.085f * side), tilt, new Vector3(0.036f, 0.24f, 0.036f), MatSteel);
+            }
+            return 1.16f;
         }
 
         private static float BuildHavenTier2(Transform p, int rank)
@@ -421,7 +444,7 @@ namespace HommClone.Creatures
             // Proud eagle neck, head, hooked golden beak (+Z)
             AddPart(p, "Neck", GetFrustum6(), new Vector3(0f, 0.88f + hoverY, 0.32f), new Vector3(18f, 0f, 0f), new Vector3(0.32f, 0.34f, 0.32f), eagleMat);
             AddPart(p, "Head", GetLowSphere(), new Vector3(0f, 1.24f + hoverY, 0.44f), Vector3.zero, new Vector3(0.30f, 0.28f, 0.34f), eagleMat);
-            AddPart(p, "Beak", GetCone6(), new Vector3(0f, 1.20f + hoverY, 0.64f), new Vector3(102f, 0f, 0f), new Vector3(0.14f, 0.24f, 0.16f), MatGold);
+            AddPart(p, "Beak", GetCone6(), new Vector3(0f, 1.20f + hoverY, 0.60f), new Vector3(102f, 0f, 0f), new Vector3(0.14f, 0.24f, 0.16f), MatGold);
             // Ear tufts / crest
             AddPart(p, "EarL", GetCone6(), new Vector3(-0.11f, 1.34f + hoverY, 0.38f), new Vector3(-28f, 0f, 20f), new Vector3(0.08f, 0.20f, 0.08f), wingTipMat);
             AddPart(p, "EarR", GetCone6(), new Vector3(0.11f, 1.34f + hoverY, 0.38f), new Vector3(-28f, 0f, -20f), new Vector3(0.08f, 0.20f, 0.08f), wingTipMat);
@@ -814,6 +837,8 @@ namespace HommClone.Creatures
             }
 
             // R0 Vampire: slender dueling rapier (+X/+Z)
+            AddPart(p, "ArmL", GetCyl6(), new Vector3(-0.20f, 0.64f, 0.04f), new Vector3(22f, 0f, 10f), new Vector3(0.09f, 0.34f, 0.09f), armorMat);
+            AddPart(p, "ArmR", GetCyl6(), new Vector3(0.20f, 0.64f, 0.04f), new Vector3(22f, 0f, -10f), new Vector3(0.09f, 0.34f, 0.09f), armorMat);
             AddSwordAssembly(p, new Vector3(0.22f, 0.60f, 0.16f), new Vector3(54f, 0f, -6f), 0.58f, 0.045f, MatSilver, MatGold);
             return 1.20f;
         }
@@ -933,8 +958,8 @@ namespace HommClone.Creatures
             // Skeletal hind legs & claws
             AddPart(p, "HindLegL", GetCyl6(), new Vector3(-0.28f, 0.30f + hoverY * 0.5f, -0.32f), new Vector3(-18f, 0f, 0f), new Vector3(0.14f, 0.58f, 0.14f), boneMat);
             AddPart(p, "HindLegR", GetCyl6(), new Vector3(0.28f, 0.30f + hoverY * 0.5f, -0.32f), new Vector3(-18f, 0f, 0f), new Vector3(0.14f, 0.58f, 0.14f), boneMat);
-            AddPart(p, "ForeClawL", GetCyl6(), new Vector3(-0.26f, 0.42f + hoverY, 0.26f), new Vector3(32f, 0f, 10f), new Vector3(0.11f, 0.44f, 0.11f), boneMat);
-            AddPart(p, "ForeClawR", GetCyl6(), new Vector3(0.26f, 0.42f + hoverY, 0.26f), new Vector3(32f, 0f, -10f), new Vector3(0.11f, 0.44f, 0.11f), boneMat);
+            AddPart(p, "ForeClawL", GetCyl6(), new Vector3(-0.17f, 0.64f + hoverY, 0.30f), new Vector3(-30f, 0f, -17f), new Vector3(0.11f, 0.44f, 0.11f), boneMat);
+            AddPart(p, "ForeClawR", GetCyl6(), new Vector3(0.17f, 0.64f + hoverY, 0.30f), new Vector3(-30f, 0f, 17f), new Vector3(0.11f, 0.44f, 0.11f), boneMat);
 
             // Segmented dorsal spine + skeletal ribcage (rearing upward from -Z to +Z)
             AddPart(p, "Pelvis", GetBox(), new Vector3(0f, 0.58f + hoverY, -0.34f), new Vector3(-12f, 0f, 0f), new Vector3(0.46f, 0.22f, 0.34f), boneMat);
@@ -1001,12 +1026,22 @@ namespace HommClone.Creatures
             AddPart(p, "Head", GetLowSphere(), new Vector3(0f, legH + 0.52f, 0.01f), Vector3.zero, new Vector3(0.21f, 0.23f, 0.21f), headMat);
         }
 
+        private static Material MatBowString => GetLit("Shared_BowString", new Color(0.86f, 0.82f, 0.72f), 0.15f, 0.0f);
+
         private static void AddBowAssembly(Transform p, float x, float y, float z, float bowHeight, Material limbMat, Material tipMat)
         {
             float limbLen = bowHeight * 0.54f;
             AddPart(p, "BowUpper", GetBox(), new Vector3(x, y + limbLen * 0.44f, z - 0.03f), new Vector3(-28f, 0f, 0f), new Vector3(0.045f, limbLen, 0.045f), limbMat);
             AddPart(p, "BowLower", GetBox(), new Vector3(x, y - limbLen * 0.44f, z - 0.03f), new Vector3(28f, 0f, 0f), new Vector3(0.045f, limbLen, 0.045f), limbMat);
             AddPart(p, "Arrow", GetCyl6(), new Vector3(x, y, z + 0.04f), new Vector3(90f, 0f, 0f), new Vector3(0.025f, 0.44f, 0.025f), tipMat);
+
+            // The string, in two halves that meet where the arrow is drawn
+            Quaternion tilt = Quaternion.Euler(-28f, 0f, 0f);
+            Vector3 tip = new Vector3(0f, limbLen * 0.44f, -0.03f) + tilt * new Vector3(0f, limbLen * 0.5f, 0f);
+            for (int side = -1; side <= 1; side += 2)
+            {
+                AddPart(p, side > 0 ? "BowStringTop" : "BowStringBottom", GetCyl6(), new Vector3(x, y + side * tip.y * 0.5f, z + tip.z), Vector3.zero, new Vector3(0.01f, tip.y, 0.01f), MatBowString);
+            }
         }
 
         private static void AddSwordAssembly(Transform p, Vector3 hiltPos, Vector3 eulerRot, float bladeLen, float bladeWidth, Material bladeMat, Material hiltMat)
@@ -1355,10 +1390,10 @@ namespace HommClone.Creatures
             go.transform.localScale = localScale;
 
             MeshFilter mf = go.AddComponent<MeshFilter>();
-            mf.sharedMesh = mesh;
+            mf.sharedMesh = Refine(partName, mesh, localScale);
 
             MeshRenderer mr = go.AddComponent<MeshRenderer>();
-            mr.sharedMaterial = mat;
+            mr.sharedMaterial = partName.StartsWith("Hair") ? GetHairMaterial(mat) : mat;
             mr.shadowCastingMode = ShadowCastingMode.On;
             mr.receiveShadows = true;
         }
@@ -1373,10 +1408,15 @@ namespace HommClone.Creatures
             {
                 return cached;
             }
-            Material mat = MaterialUtils.CreateURPLitMaterial("Mat_ProcUnit_" + key, color, null, smoothness, metallic);
+            Material mat = MaterialUtils.CreateURPLitMaterial("Mat_ProcUnit_" + key, color, GetShadeTexture(), smoothness, metallic);
             _matCache[key] = mat;
             return mat;
         }
+
+        /// <summary>
+        /// The same color without the shine of metal.
+        /// </summary>
+        private static Material GetHairMaterial(Material mat) => GetLit("Hair_" + mat.name, mat.GetColor("_BaseColor"), 0.22f, 0f);
 
         private static Material GetEmissive(string key, Color baseColor, Color emissionColor, float smoothness, float metallic)
         {
@@ -1384,7 +1424,7 @@ namespace HommClone.Creatures
             {
                 return cached;
             }
-            Material mat = MaterialUtils.CreateURPLitMaterial("Mat_ProcUnit_" + key, baseColor, null, smoothness, metallic);
+            Material mat = MaterialUtils.CreateURPLitMaterial("Mat_ProcUnit_" + key, baseColor, GetShadeTexture(), smoothness, metallic);
             if (mat.HasProperty("_EmissionColor"))
             {
                 mat.EnableKeyword("_EMISSION");
@@ -1563,6 +1603,7 @@ namespace HommClone.Creatures
                 }
             }
 
+            if (sides > 8) return Store(key, v, t, 50f);
             Mesh m = WorldTerrainVisuals.FinalizeFlatMesh("Mesh_ProcUnit_" + key, v, t);
             _meshCache[key] = m;
             return m;

@@ -213,9 +213,9 @@ namespace HommClone.Creatures
             }
             if (rank == 2) // Firehound: obsidian black hide, dorsal steel spines, dark smoke fumes
             {
-                AddPart(p, "SpineSpike1", GetCone6(), new Vector3(0f, 0.66f, 0.06f), new Vector3(-24f, 0f, 0f), new Vector3(0.07f, 0.18f, 0.07f), MatInfPaleSteel);
-                AddPart(p, "SpineSpike2", GetCone6(), new Vector3(0f, 0.65f, -0.14f), new Vector3(-30f, 0f, 0f), new Vector3(0.07f, 0.16f, 0.07f), MatInfPaleSteel);
-                AddFlameOrFumePlume(p, "FirehoundFume", neckTop + new Vector3(0f, 0.12f, -0.12f), 0.90f, 4, MatInfBlackFume, MatInfSmolderAsh, isSmokeFume: true);
+                AddPart(p, "SpineSpike1", GetCone6(), new Vector3(0f, 0.59f, 0.06f), new Vector3(-24f, 0f, 0f), new Vector3(0.07f, 0.18f, 0.07f), MatInfPaleSteel);
+                AddPart(p, "SpineSpike2", GetCone6(), new Vector3(0f, 0.58f, -0.14f), new Vector3(-30f, 0f, 0f), new Vector3(0.07f, 0.16f, 0.07f), MatInfPaleSteel);
+                AddFlameOrFumePlume(p, "FirehoundFume", neckTop + new Vector3(0f, 0.04f, -0.14f), 0.90f, 4, MatInfBlackFume, MatInfSmolderAsh, isSmokeFume: true);
                 return 1.02f;
             }
 

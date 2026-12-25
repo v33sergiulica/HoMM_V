@@ -118,8 +118,8 @@ namespace HommClone.Creatures
                 AddPart(p, "BracerR", GetCyl6(), new Vector3(0.24f, 0.62f, 0.18f), new Vector3(54f, 0f, -12f), new Vector3(0.105f, 0.14f, 0.105f), MatDngHeavySteel);
 
                 // Dual curved melee daggers
-                AddPart(p, "DaggerL", GetScytheBlade(), new Vector3(-0.26f, 0.58f, 0.24f), new Vector3(12f, -18f, 16f), new Vector3(0.56f, 0.48f, 0.56f), MatSilver);
-                AddPart(p, "DaggerR", GetScytheBlade(), new Vector3(0.26f, 0.60f, 0.26f), new Vector3(10f, 18f, -16f), new Vector3(0.56f, 0.48f, 0.56f), MatSilver);
+                AddPart(p, "DaggerL", GetScytheBlade(), new Vector3(-0.245f, 0.61f, 0.18f), new Vector3(12f, -18f, 16f), new Vector3(0.56f, 0.48f, 0.56f), MatSilver);
+                AddPart(p, "DaggerR", GetScytheBlade(), new Vector3(0.245f, 0.61f, 0.20f), new Vector3(10f, 18f, -16f), new Vector3(0.56f, 0.48f, 0.56f), MatSilver);
                 return 1.20f;
             }
 
@@ -427,8 +427,8 @@ namespace HommClone.Creatures
 
             // Tall ornate fan-like dark-elf collar behind head
             AddPart(p, "HighCollarC", GetWedge(), new Vector3(0f, 1.12f, -0.13f), new Vector3(-16f, 0f, 0f), new Vector3(0.48f, 0.42f, 0.08f), collarMat);
-            AddPart(p, "HighCollarL", GetCone6(), new Vector3(-0.20f, 1.24f, -0.14f), new Vector3(-14f, 0f, 22f), new Vector3(0.09f, 0.32f, 0.07f), trimMat);
-            AddPart(p, "HighCollarR", GetCone6(), new Vector3(0.20f, 1.24f, -0.14f), new Vector3(-14f, 0f, -22f), new Vector3(0.09f, 0.32f, 0.07f), trimMat);
+            AddPart(p, "HighCollarL", GetCone6(), new Vector3(-0.19f, 1.12f, -0.13f), new Vector3(-14f, 0f, 22f), new Vector3(0.09f, 0.32f, 0.07f), trimMat);
+            AddPart(p, "HighCollarR", GetCone6(), new Vector3(0.19f, 1.12f, -0.13f), new Vector3(-14f, 0f, -22f), new Vector3(0.09f, 0.32f, 0.07f), trimMat);
 
             // Head, pointed ears, dark crown & glowing eyes
             Vector3 headPos = new Vector3(0f, 1.10f, 0.02f);

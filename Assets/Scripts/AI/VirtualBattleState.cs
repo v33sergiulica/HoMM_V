@@ -540,7 +540,7 @@ namespace HommClone.AI
             if (damageDealt <= 0 || count <= 0) return;
             if (isHit)
             {
-                if (sleepChance > 0f) WakeUp();
+                if (sleepDelay > 0f) WakeUp();
                 blindTurns = 0f;
             }
             if (shield.turns > 0 && !IsPhantom) damageDealt -= DamageArcaneArmor(damageDealt);
@@ -1001,8 +1001,8 @@ namespace HommClone.AI
                 foreach (var ally in stacks)
                 {
                     if (ally.IsDead || ally.playerIndex != stack.playerIndex || !ally.abilities.Has(CombatAbility.Enraged)) continue;
-                    float ownPower = (float)ally.startingCount * (ally.IsPhantom ? ally.creatureType.AIValue : ally.aiValuePerUnit);
-                    ally.attack += CombatRules.GetEnragedBonus((float)stack.startingCount * stack.aiValuePerUnit, ownPower);
+                    // By real Power, not by what the AI thinks they are worth
+                    ally.attack += CombatRules.GetEnragedBonus((float)stack.startingCount * stack.creatureType.AIValue, (float)ally.startingCount * ally.creatureType.AIValue);
                 }
             }
             return healthBefore;
@@ -1196,7 +1196,7 @@ namespace HommClone.AI
             float lostAiPower = 0f;
 
             float killShotWeight = settings != null ? settings.weightKillShot : 25f; // % bonus of killed stack power
-            float blockShootersWeight = settings != null ? settings.weightBlockShooters : 15f;
+            float shotWeight = settings != null ? settings.weightShots : 0f;
             float tempoWeight = settings != null ? settings.weightTempo : 0f;
             float aiMana = 0f;
             float enemyMana = 0f;
@@ -1224,7 +1224,7 @@ namespace HommClone.AI
 
                 float power = s.Power;
                 if ((s.hasteTurns | s.slowTurns | s.woundTurns | s.dashTurns) != 0) power *= 1f + tempoWeight * GetTempoGain(s);
-                power = AdjustPower(s, power, tempoWeight, blockShootersWeight * 0.01f);
+                power = AdjustPower(s, power, tempoWeight);
                 if (s.isDiving) aiPower += s.playerIndex == aiPlayerIndex ? GetPendingDiveValue(s) : -GetPendingDiveValue(s);
                 if (s.sleepDelay > 0f) power *= 1f - tempoWeight * Mathf.Min(1f, s.sleepDelay / 200f);
                 if (s.poisonTurns > 0)
@@ -1236,11 +1236,11 @@ namespace HommClone.AI
                 if (s.homePlayer == aiPlayerIndex) aiMana += s.currentMana * s.powerPerMana;
                 else enemyMana += s.currentMana * s.powerPerMana;
 
-                if (s.CanShoot)
+                if (s.CanShoot && !IsShooterBlocked(s))
                 {
-                    float pressure = EvaluateShooterPressure(s, blockShootersWeight * 0.01f);
-                    if (s.playerIndex == aiPlayerIndex) aiPower += pressure;
-                    else aiPower -= pressure;
+                    float shots = shotWeight * GetShotValue(s);
+                    if (s.playerIndex == aiPlayerIndex) aiPower += shots;
+                    else enemyPower += shots;
                 }
 
                 if (s.IsObject)
@@ -1317,23 +1317,25 @@ namespace HommClone.AI
         }
 
         /// <summary>
-        /// Value of a shooter's position to its own side: negative while pinned in melee, otherwise a small gain
-        /// for every enemy melee stack standing inside its full-damage range.
+        /// Power that a shooter's best shot takes from the enemy per round of 10 initiative, as if nobody blocked it. This is what
+        /// blocking it saves. The last few shots of a quiver count for less.
         /// </summary>
-        private float EvaluateShooterPressure(VirtualStackState shooter, float blockedWeight)
+        public float GetShotValue(VirtualStackState shooter)
         {
-            if (IsShooterBlocked(shooter)) return -shooter.Power * blockedWeight;
+            const float fullValueShots = 3f;
+            if (!shooter.CanShoot || shooter.IsOffBoard) return 0f;
+            return GetBestShot(shooter) * shooter.initiative * 0.1f * Mathf.Min(1f, shooter.currentAmmo / fullValueShots);
+        }
 
-            float pressure = 0f;
-            foreach (var other in stacks)
+        private float GetBestShot(VirtualStackState shooter)
+        {
+            float best = 0f;
+            foreach (var target in stacks)
             {
-                if (other == null || other.IsDead || other.isRanged || other.IsObject || other.playerIndex == shooter.playerIndex) continue;
-                if (!CombatRules.HasRangePenalty(shooter.traits, GetRangedDistance(shooter.gridPosition, other.gridPosition)))
-                {
-                    pressure += other.Power * 0.05f;
-                }
+                if (target.IsDead || target.IsObject || target.playerIndex == shooter.playerIndex || target.IsHiddenFrom(shooter.playerIndex)) continue;
+                best = Mathf.Max(best, GetDamageValue(target, CalculateRangedDamage(shooter, target)));
             }
-            return pressure;
+            return best;
         }
 
         /// <summary>
@@ -1346,14 +1348,7 @@ namespace HommClone.AI
             {
                 if (shooter.IsDead || shooter.IsOffBoard || shooter.playerIndex != playerIndex) continue;
                 if (!shooter.CanShoot || IsShooterBlocked(shooter)) continue;
-
-                float best = 0f;
-                foreach (var target in stacks)
-                {
-                    if (target.IsDead || target.IsObject || target.playerIndex == playerIndex || target.IsHiddenFrom(playerIndex)) continue;
-                    best = Mathf.Max(best, GetDamageValue(target, CalculateRangedDamage(shooter, target)));
-                }
-                total += best * shooter.initiative * 0.1f;
+                total += GetBestShot(shooter) * shooter.initiative * 0.1f;
             }
             foreach (var hero in heroes)
             {
@@ -1784,7 +1779,7 @@ namespace HommClone.AI
                     ApplyLastingEffects(attacker, target, dealt, hitChance, trigger);
                     if (attacker.abilities.Has(CombatAbility.ManaDrain)) DrainMana(attacker, target, hitChance);
                     if (attacker.abilities.Has(CombatAbility.EntanglingRoots)) Entangle(attacker, target, hitChance);
-                    if (!target.IsDead && !target.IsObject) calmChance = ApplyMeleeControl(attacker, target, hitChance, trigger, tilesWalked);
+                    if (!target.IsDead && !target.IsObject) calmChance = ApplyMeleeControl(attacker, target, hitChance, trigger, tilesWalked) * CastAttackSpells(attacker, target, hitChance, trigger, isMelee: true);
                 }
                 SufferFireShield(attacker, target, dealt);
                 SufferBlades(attacker, target, dealt);
@@ -2099,6 +2094,7 @@ namespace HommClone.AI
             {
                 target.SufferFireMark(hitChance * trigger);
             }
+            CastHitSpells(attacker, target, hitChance, trigger, onEveryHit: true, isMelee: false);
         }
 
         private static void DrainMana(VirtualStackState attacker, VirtualStackState target, float hitChance)
@@ -2241,8 +2237,8 @@ namespace HommClone.AI
         /// Lands one shot that happens with the given likelihood. Returns the chance that the target can still shoot back.
         /// A target that may be pushed by a Force Arrow stays where it is.
         /// </summary>
-        /// <param name="canSpread">Whether the shot may hit others too; answers to a shot never do.</param>
-        private float Shoot(VirtualStackState shooter, VirtualStackState target, float likelihood, bool canSpread)
+        /// <param name="isOwnAttack">Whether it may hit others too, and carry magic; answers to a shot never do.</param>
+        private float Shoot(VirtualStackState shooter, VirtualStackState target, float likelihood, bool isOwnAttack)
         {
             float hitChance = likelihood * GetHitChance(shooter, target);
             float trigger = GetHitEffectChance(shooter, target);
@@ -2251,7 +2247,7 @@ namespace HommClone.AI
                 CombatRules.GetFootprintDistance(shooter.gridPosition, shooter.isLarge, target.gridPosition, target.isLarge));
             if (likelihood < 1f) damage = Mathf.RoundToInt(damage * likelihood);
 
-            canSpread = canSpread && CombatRules.HasArea(shooter.abilities, shooter.traits, false);
+            bool canSpread = isOwnAttack && CombatRules.HasArea(shooter.abilities, shooter.traits, false);
             if (canSpread)
             {
                 FindSideHits(shooter, target, false, 0);
@@ -2264,6 +2260,7 @@ namespace HommClone.AI
             {
                 ApplyLastingEffects(shooter, target, dealt, hitChance, trigger);
                 if (!target.IsDead) calmChance = ApplyShotControl(shooter, target, hitChance * trigger);
+                if (isOwnAttack && !target.IsObject) calmChance *= CastAttackSpells(shooter, target, hitChance, trigger, isMelee: false);
             }
             if (canSpread) LandSideHits(shooter, false, likelihood);
             return calmChance;

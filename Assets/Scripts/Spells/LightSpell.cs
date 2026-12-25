@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 using HommClone.Creatures;
 using HommClone.Turns;
@@ -50,6 +51,7 @@ namespace HommClone.Spells
 
         public override string DescribeEffect(ITimelineParticipant caster, CreatureStack target, SpellMastery mastery)
         {
+            mastery = GetMasteryOn(caster, target, mastery);
             int amount = CombatRules.GetBlessingAmount(Id, mastery, caster.SpellPower);
             string duration = $"\nDuration: <b>{CombatRules.GetBlessingTurns(Id, mastery, caster.SpellPower)}</b> turns";
             switch (Id)
@@ -88,14 +90,48 @@ namespace HommClone.Spells
 
         // --- Casting ---
 
+        /// <summary>
+        /// A Child of the Light receives everything that is meant to help it as if an Expert had cast it.
+        /// </summary>
+        private static SpellMastery GetMasteryOn(ITimelineParticipant caster, CreatureStack target, SpellMastery mastery)
+        {
+            return target.IsChildOfTheLight && target.PlayerIndex == caster.PlayerIndex ? CombatRules.ChildOfTheLightMastery : mastery;
+        }
+
+        /// <summary>
+        /// Also helps every Child of the Light that the spell does not reach anyway, on either side.
+        /// </summary>
+        protected override void ApplyAt(ITimelineParticipant caster, in SpellAim aim, SpellMastery mastery)
+        {
+            List<CreatureStack> children = CreatureStack.FindLiving(stack => stack.IsChildOfTheLight && !stack.IsDiving && CombatRules.ReachesChildren(Id));
+            if (children.Count > 0)
+            {
+                List<CreatureStack> targets = FindTargets(caster, aim, DamageSpell.Everybody);
+                children.RemoveAll(targets.Contains);
+            }
+            base.ApplyAt(caster, aim, mastery);
+            foreach (CreatureStack child in children)
+            {
+                if (!CanAffect(caster, child)) continue;
+                SpellBurstVfx.Play(child, School);
+                ApplyEffect(caster, child, child.GridPosition, CombatRules.ChildOfTheLightMastery, isHelp: true);
+            }
+        }
+
         protected override void ApplyTo(ITimelineParticipant caster, CreatureStack target, Vector2Int tile, SpellMastery mastery)
+        {
+            ApplyEffect(caster, target, tile, GetMasteryOn(caster, target, mastery), target.HomePlayer == caster.PlayerIndex);
+        }
+
+        /// <param name="isHelp">Whether Cleansing removes harmful magic instead of helpful magic.</param>
+        private void ApplyEffect(ITimelineParticipant caster, CreatureStack target, Vector2Int tile, SpellMastery mastery, bool isHelp)
         {
             int amount = CombatRules.GetBlessingAmount(Id, mastery, caster.SpellPower);
             int turns = CombatRules.GetBlessingTurns(Id, mastery, caster.SpellPower); // Before a dispel frees a puppet that channels its power
             switch (EffectKind)
             {
                 case SpellEffectKind.Cleansing:
-                    target.Cleanse(target.HomePlayer != caster.PlayerIndex, amount, caster.CasterLevel);
+                    target.Cleanse(!isHelp, amount, caster.CasterLevel);
                     break;
                 case SpellEffectKind.Immunity:
                     target.DispelAll();

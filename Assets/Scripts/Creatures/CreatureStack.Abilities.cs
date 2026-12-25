@@ -221,6 +221,8 @@ namespace HommClone.Creatures
                 isInReach = Ability == ActivatedAbility.Leap ? FindLeapTiles(target).Count > 0 : FindPathBeside(target, reachable) != null,
                 hasRoom = Ability != ActivatedAbility.TeleportOther || FindTeleportTile(target).HasValue,
                 ammo = target.creatureData.IsRanged ? target.currentAmmo : 0,
+                spellImmunity = target.SpellImmunity,
+                canBeCleansed = CouldCleanse(target),
                 traits = target.Traits
             });
         }
@@ -645,7 +647,9 @@ namespace HommClone.Creatures
             {
                 case ActivatedAbility.CallLightning:
                 case ActivatedAbility.WheelOfFortune:
-                    return "Immune";
+                case ActivatedAbility.RandomCurse:
+                case ActivatedAbility.RandomBlessing:
+                    return target == this ? "Choose another stack" : "Immune";
                 case ActivatedAbility.Repair:
                     return target.Traits.Has(CreatureTrait.Mechanical) ? "Not damaged" : "Only repairs machines";
                 case ActivatedAbility.ResurrectAllies:
@@ -670,7 +674,10 @@ namespace HommClone.Creatures
             switch (Ability)
             {
                 case ActivatedAbility.CallLightning:
-                    return target.CanResistMagic() ? $"\nChance to resist: {CombatRules.SpellResistChance:P0}" : "";
+                    return target.DescribeResistance();
+                case ActivatedAbility.RandomCurse:
+                case ActivatedAbility.RandomBlessing:
+                    return DescribeRandomSpells(target);
                 case ActivatedAbility.LayHands:
                     return $"\nHeals {target.MaxHealth - target.currentHealth} health" +
                            (target.HasMagicalEffect(isPositive: false) ? "\nDispels harmful magic" : "");
@@ -776,7 +783,8 @@ namespace HommClone.Creatures
             if (CombatRules.IsAimedShot(Ability))
             {
                 yield return new WaitForSeconds(0.3f);
-                yield return PlayShotCoroutine(this);
+                if (Ability == ActivatedAbility.HarpoonStrike && _animationDriver != null) _animationDriver.TieRope(target.transform);
+                yield return PlayShotCoroutine(this, target);
             }
             else if (_animationDriver != null && _animationDriver.PlayCast(0.4f))
             {
@@ -789,7 +797,7 @@ namespace HommClone.Creatures
 
             if (IsDead) yield break;
             ApplyAbility(target, tile);
-            yield return new WaitForSeconds(1.3f);
+            yield return WaitForAnimationsCoroutine(1.3f, this, target);
         }
 
         private void FaceAbilityTarget(CreatureStack target, Vector2Int tile)
@@ -811,6 +819,7 @@ namespace HommClone.Creatures
             switch (Ability)
             {
                 case ActivatedAbility.CallLightning:
+                    SpellBurstVfx.StrikeLightning(target);
                     LandStrike(GetStrike(tile, 0), new List<CreatureStack> { target }, "strikes lightning into");
                     break;
                 case ActivatedAbility.DeathWail:
@@ -878,6 +887,10 @@ namespace HommClone.Creatures
                     amount = BattleRng.Shared.NextInt(1, CombatRules.MaxFortune + 1);
                     target.ChangeFortune(target.playerIndex == playerIndex ? amount : -amount, SpellPower, CasterLevel);
                     break;
+                case ActivatedAbility.RandomCurse:
+                case ActivatedAbility.RandomBlessing:
+                    CastRandomSpell(target);
+                    break;
                 case ActivatedAbility.StealAmmunition:
                     amount = Mathf.Min(target.currentAmmo, GetAbilityAmount());
                     target.currentAmmo -= amount;
@@ -909,6 +922,7 @@ namespace HommClone.Creatures
             int rawDamage = CalculateRawDamage();
             List<SideHit> sideHits = MeasureSideHits(target, true, 0, rawDamage);
             LandStrike(GetStrike(target.gridPosition, rawDamage), new List<CreatureStack> { target }, "hurls a storm bolt at");
+            ShowStorm(target, sideHits);
             LandSideHits(sideHits, false, "also strikes");
         }
 
@@ -1039,7 +1053,7 @@ namespace HommClone.Creatures
             FaceTarget(end);
             gridPosition = tile;
             _hasMoved = true;
-            yield return FlyCoroutine(end, 0.55f, 1.6f);
+            yield return FlyCoroutine(end, 0.75f, 1.6f);
             SnapToGridPosition();
             TriggerMines();
 
@@ -1062,6 +1076,8 @@ namespace HommClone.Creatures
         private IEnumerator FlyCoroutine(Vector3 end, float duration, float arcHeight)
         {
             Vector3 start = transform.position;
+            bool hasWings = creatureData.IsFlying && _animationDriver != null; // Others leap
+            if (hasWings) _animationDriver.SetMoving(true);
             for (float elapsed = 0f; elapsed < duration; elapsed += Time.deltaTime)
             {
                 float progress = elapsed / duration;
@@ -1069,6 +1085,7 @@ namespace HommClone.Creatures
                 yield return null;
             }
             transform.position = end;
+            if (hasWings) _animationDriver.SetMoving(false);
         }
 
         // --- Dives ---
@@ -1084,7 +1101,7 @@ namespace HommClone.Creatures
         {
             _diveTile = tile;
             TakeOffFrom(gridPosition);
-            yield return FlyCoroutine(transform.position + Vector3.up * 6f, 0.7f, 0f);
+            yield return FlyCoroutine(transform.position + Vector3.up * 6f, 0.95f, 0f);
             RefreshVisibility();
         }
 
@@ -1102,18 +1119,18 @@ namespace HommClone.Creatures
                 Vector3 impact = targetTile != null ? targetTile.transform.position + Vector3.up * heightOffset : transform.position;
                 transform.position = impact + Vector3.up * 6f;
                 SetVisible(true);
-                yield return FlyCoroutine(impact, 0.45f, 0f);
+                yield return FlyCoroutine(impact, 0.6f, 0f);
 
                 _lastAction = StackLastActionType.Attack;
+                yield return PlaySwingCoroutine();
                 AbilityStrike strike = GetStrike(_diveTile, CalculateRawDamage());
                 LandStrike(strike, FindStrikeVictims(strike), "dives at");
-                yield return PlaySwingCoroutine();
-                yield return new WaitForSeconds(0.9f);
+                yield return WaitForAnimationsCoroutine(0.9f, this);
 
                 gridPosition = ChooseLandingTile();
                 _isDiving = false;
                 _hasMoved = true;
-                yield return FlyCoroutine(GetWorldPositionForGrid(gridPosition), 0.5f, 1.2f);
+                yield return FlyCoroutine(GetWorldPositionForGrid(gridPosition), 0.8f, 1.2f);
                 SnapToGridPosition();
                 RefreshVisibility();
                 FaceDefaultDirection();
@@ -1158,17 +1175,17 @@ namespace HommClone.Creatures
         {
             if (IsAnchored || IsAdjacentTo(harpooner)) return;
             Vector2Int destination = gridPosition - CombatRules.GetPushStep(harpooner.gridPosition, harpooner.IsLarge, gridPosition, IsLarge);
-            if (IsFree(destination)) PutAt(destination);
+            if (IsFree(destination)) PutAt(destination, 0.7f);
         }
 
         /// <summary>
         /// Moves the stack to a free tile without walking there.
         /// </summary>
-        private void PutAt(Vector2Int destination)
+        private void PutAt(Vector2Int destination, float duration = 0.25f)
         {
             gridPosition = destination;
             _hasMoved = true;
-            if (isActiveAndEnabled) StartCoroutine(SlideToGridPositionCoroutine());
+            if (isActiveAndEnabled) StartCoroutine(SlideToGridPositionCoroutine(duration));
             else SnapToGridPosition();
             TriggerMines();
             RevealBesideEnemy();

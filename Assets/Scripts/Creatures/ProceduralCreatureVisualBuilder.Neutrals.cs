@@ -261,8 +261,8 @@ namespace HommClone.Creatures
             AddPart(p, "BoulderShoulderR", GetOcta(), new Vector3(0.42f, 0.76f, 0.02f), new Vector3(-12f, -18f, -14f), new Vector3(0.34f, 0.32f, 0.34f), MatNeuSlateRock);
 
             // Heavy rocky boulder arms & massive fists
-            AddPart(p, "RockArmL", GetBox(), new Vector3(-0.48f, 0.50f, 0.12f), new Vector3(18f, 10f, 12f), new Vector3(0.22f, 0.38f, 0.24f), MatNeuGranite);
-            AddPart(p, "RockArmR", GetBox(), new Vector3(0.48f, 0.46f, 0.14f), new Vector3(24f, -8f, -12f), new Vector3(0.22f, 0.38f, 0.24f), MatNeuGranite);
+            AddPart(p, "RockArmL", GetBox(), new Vector3(-0.48f, 0.50f, 0.12f), new Vector3(-18f, 10f, -12f), new Vector3(0.22f, 0.38f, 0.24f), MatNeuGranite);
+            AddPart(p, "RockArmR", GetBox(), new Vector3(0.48f, 0.46f, 0.14f), new Vector3(-24f, -8f, 12f), new Vector3(0.22f, 0.38f, 0.24f), MatNeuGranite);
             AddPart(p, "RockFistL", GetOcta(), new Vector3(-0.52f, 0.26f, 0.22f), new Vector3(12f, 20f, 0f), new Vector3(0.28f, 0.26f, 0.28f), MatNeuSlateRock);
             AddPart(p, "RockFistR", GetOcta(), new Vector3(0.52f, 0.24f, 0.24f), new Vector3(-10f, -16f, 0f), new Vector3(0.28f, 0.26f, 0.28f), MatNeuSlateRock);
 

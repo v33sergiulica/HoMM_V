@@ -110,9 +110,9 @@ namespace HommClone.Creatures
 
             // Long brass/iron shooting tube angled forward (+Z)
             Material tubeMat = (rank == 0) ? MatBronze : (rank == 1 ? MatGold : MatAcadBrassOchre);
-            AddPart(p, "TubeStock", GetBox(), new Vector3(0.12f, 0.48f, 0.12f), new Vector3(4f, 0f, 0f), new Vector3(0.07f, 0.08f, 0.24f), MatWood);
-            AddPart(p, "TubeBarrel", GetCyl6(), new Vector3(0.10f, 0.50f, 0.42f), new Vector3(86f, 0f, 0f), new Vector3(0.075f, 0.62f, 0.075f), tubeMat);
-            AddPart(p, "TubeMuzzle", GetFrustum6(), new Vector3(0.10f, 0.52f, 0.68f), new Vector3(-94f, 0f, 0f), new Vector3(rank == 2 ? 0.16f : 0.12f, 0.12f, rank == 2 ? 0.16f : 0.12f), metalMat);
+            AddPart(p, "TubeStock", GetBox(), new Vector3(0.06f, 0.48f, 0.12f), new Vector3(4f, 0f, 0f), new Vector3(0.07f, 0.08f, 0.24f), MatWood);
+            AddPart(p, "TubeBarrel", GetCyl6(), new Vector3(0.04f, 0.50f, 0.42f), new Vector3(86f, 0f, 0f), new Vector3(0.075f, 0.62f, 0.075f), tubeMat);
+            AddPart(p, "TubeMuzzle", GetFrustum6(), new Vector3(0.04f, 0.52f, 0.68f), new Vector3(-94f, 0f, 0f), new Vector3(rank == 2 ? 0.16f : 0.12f, 0.12f, rank == 2 ? 0.16f : 0.12f), metalMat);
 
             if (rank == 0) // Gremlin: desert cap
             {
@@ -415,24 +415,24 @@ namespace HommClone.Creatures
             AddPart(p, "EyeR", GetOcta(), headPos + new Vector3(0.08f, 0.04f, 0.15f), Vector3.zero, new Vector3(0.052f, 0.042f, 0.042f), eyeMat);
 
             // Primary upper arms wielding curved scimitars
-            AddPart(p, "ArmUpperL", GetCyl6(), new Vector3(-0.42f, 1.06f, 0.12f), new Vector3(38f, 0f, 26f), new Vector3(0.14f, 0.46f, 0.14f), furMat);
-            AddPart(p, "ArmUpperR", GetCyl6(), new Vector3(0.42f, 1.06f, 0.12f), new Vector3(38f, 0f, -26f), new Vector3(0.14f, 0.46f, 0.14f), furMat);
-            AddPart(p, "ScimitarUpperL", GetScytheBlade(), new Vector3(-0.54f, 0.96f, 0.28f), new Vector3(-24f, -22f, 20f), new Vector3(0.95f, 0.78f, 0.95f), bladeMat);
-            AddPart(p, "ScimitarUpperR", GetScytheBlade(), new Vector3(0.54f, 0.96f, 0.28f), new Vector3(-24f, 22f, -20f), new Vector3(0.95f, 0.78f, 0.95f), bladeMat);
+            AddPart(p, "ArmL", GetCyl6(), new Vector3(-0.42f, 1.06f, 0.12f), new Vector3(38f, 0f, 26f), new Vector3(0.14f, 0.46f, 0.14f), furMat);
+            AddPart(p, "ArmR", GetCyl6(), new Vector3(0.42f, 1.06f, 0.12f), new Vector3(38f, 0f, -26f), new Vector3(0.14f, 0.46f, 0.14f), furMat);
+            AddPart(p, "ScimitarL", GetScytheBlade(), new Vector3(-0.54f, 0.96f, 0.28f), new Vector3(-24f, -22f, 20f), new Vector3(0.95f, 0.78f, 0.95f), bladeMat);
+            AddPart(p, "ScimitarR", GetScytheBlade(), new Vector3(0.54f, 0.96f, 0.28f), new Vector3(-24f, 22f, -20f), new Vector3(0.95f, 0.78f, 0.95f), bladeMat);
 
             if (rank == 0) // Rakshasa Rani: ornate crossed back blades
             {
-                AddPart(p, "ScimitarBackL", GetScytheBlade(), new Vector3(-0.18f, 1.24f, -0.20f), new Vector3(-16f, -38f, 44f), new Vector3(0.84f, 0.68f, 0.84f), trimMat);
-                AddPart(p, "ScimitarBackR", GetScytheBlade(), new Vector3(0.18f, 1.24f, -0.20f), new Vector3(-16f, 38f, -44f), new Vector3(0.84f, 0.68f, 0.84f), trimMat);
+                AddPart(p, "BackScimitarL", GetScytheBlade(), new Vector3(-0.18f, 1.24f, -0.20f), new Vector3(-16f, -38f, 44f), new Vector3(0.84f, 0.68f, 0.84f), trimMat);
+                AddPart(p, "BackScimitarR", GetScytheBlade(), new Vector3(0.18f, 1.24f, -0.20f), new Vector3(-16f, 38f, -44f), new Vector3(0.84f, 0.68f, 0.84f), trimMat);
                 return 1.72f;
             }
 
             // Rakshasa Raja (B) & Kshatra (C): 4 muscular arms (second lower pair holding curved scimitars!)
             float spread = (rank == 2) ? 0.56f : 0.48f;
-            AddPart(p, "ArmLowerL", GetCyl6(), new Vector3(-0.38f, 0.80f, 0.14f), new Vector3(54f, 0f, 38f), new Vector3(0.125f, 0.44f, 0.125f), furMat);
-            AddPart(p, "ArmLowerR", GetCyl6(), new Vector3(0.38f, 0.80f, 0.14f), new Vector3(54f, 0f, -38f), new Vector3(0.125f, 0.44f, 0.125f), furMat);
-            AddPart(p, "ScimitarLowerL", GetScytheBlade(), new Vector3(-spread, 0.68f, 0.34f), new Vector3(12f, -30f, 28f), new Vector3(0.92f, 0.76f, 0.92f), bladeMat);
-            AddPart(p, "ScimitarLowerR", GetScytheBlade(), new Vector3(spread, 0.68f, 0.34f), new Vector3(12f, 30f, -28f), new Vector3(0.92f, 0.76f, 0.92f), bladeMat);
+            AddPart(p, "SecondArmL", GetCyl6(), new Vector3(-0.38f, 0.80f, 0.14f), new Vector3(54f, 0f, 38f), new Vector3(0.125f, 0.44f, 0.125f), furMat);
+            AddPart(p, "SecondArmR", GetCyl6(), new Vector3(0.38f, 0.80f, 0.14f), new Vector3(54f, 0f, -38f), new Vector3(0.125f, 0.44f, 0.125f), furMat);
+            AddPart(p, "SecondScimitarL", GetScytheBlade(), new Vector3(-spread, 0.68f, 0.34f), new Vector3(12f, -30f, 28f), new Vector3(0.92f, 0.76f, 0.92f), bladeMat);
+            AddPart(p, "SecondScimitarR", GetScytheBlade(), new Vector3(spread, 0.68f, 0.34f), new Vector3(12f, 30f, -28f), new Vector3(0.92f, 0.76f, 0.92f), bladeMat);
 
             if (rank == 2) // Rakshasa Kshatra: fierce spiked brass brow crown & heavy armor plates
             {

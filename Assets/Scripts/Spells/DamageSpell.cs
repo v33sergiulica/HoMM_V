@@ -221,7 +221,6 @@ namespace HommClone.Spells
                 bool isFriendly = victim.PlayerIndex == caster.PlayerIndex;
                 int countBefore = victim.Count;
                 victim.TakeDamage(hit.TotalDamage);
-                ShowText(victim, $"-{hit.TotalDamage}\n<size=75%>{SpellName}{(isFriendly ? " (Ally)" : "")}</size>", SpellBurstVfx.GetColor(Element));
 
                 victims++;
                 lastVictim = victim;

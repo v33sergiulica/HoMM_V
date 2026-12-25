@@ -35,7 +35,9 @@ namespace HommClone.Creatures
         Channeling,
         StealAmmunition,
         WheelOfFortune,
-        ResurrectAllies
+        ResurrectAllies,
+        RandomCurse,
+        RandomBlessing
     }
 
     /// <summary>
@@ -81,6 +83,8 @@ namespace HommClone.Creatures
         public bool isInReach;  // The user could walk or fly next to it this turn, or for Leap, land there
         public bool hasRoom;    // There is a free place for it next to the user
         public int ammo;
+        public int spellImmunity;  // Highest spell level that Magical Immunity keeps off
+        public bool canBeCleansed; // Has magic that a Cleansing by the user could remove
         public CreatureTrait traits;
     }
 
@@ -251,7 +255,9 @@ namespace HommClone.Creatures
             { "channeling", ActivatedAbility.Channeling },
             { "stealammunition", ActivatedAbility.StealAmmunition },
             { "wheeloffortune", ActivatedAbility.WheelOfFortune },
-            { "resurrectallies", ActivatedAbility.ResurrectAllies }
+            { "resurrectallies", ActivatedAbility.ResurrectAllies },
+            { "randomcurse", ActivatedAbility.RandomCurse },
+            { "randomblessing", ActivatedAbility.RandomBlessing }
         };
 
         /// <summary>
@@ -282,6 +288,8 @@ namespace HommClone.Creatures
                 case ActivatedAbility.ResurrectAllies:
                     return 1;
                 case ActivatedAbility.WheelOfFortune:
+                case ActivatedAbility.RandomCurse:
+                case ActivatedAbility.RandomBlessing:
                     return 3;
                 default:
                     return UnlimitedUses;
@@ -299,6 +307,7 @@ namespace HommClone.Creatures
                 case ActivatedAbility.StormBolt:
                 case ActivatedAbility.Flamestrike:
                 case ActivatedAbility.StealAmmunition:
+                case ActivatedAbility.RandomCurse:
                     return AbilityTarget.Enemy;
                 case ActivatedAbility.LayHands:
                 case ActivatedAbility.Repair:
@@ -306,6 +315,7 @@ namespace HommClone.Creatures
                     return AbilityTarget.Friend;
                 case ActivatedAbility.TeleportOther:
                 case ActivatedAbility.WheelOfFortune:
+                case ActivatedAbility.RandomBlessing:
                     return AbilityTarget.Anybody;
                 case ActivatedAbility.ScatterShot:
                 case ActivatedAbility.BattleDive:
@@ -404,6 +414,9 @@ namespace HommClone.Creatures
                 case ActivatedAbility.ResurrectAllies: return victim.hasLosses && !IsImmuneToSpell(victim.traits, SpellEffectKind.Resurrection, SpellElement.None);
                 case ActivatedAbility.StealAmmunition: return victim.isInReach && victim.ammo > 0;
                 case ActivatedAbility.WheelOfFortune: return !victim.traits.Has(CreatureTrait.ImmuneToMagic);
+                case ActivatedAbility.RandomCurse:
+                case ActivatedAbility.RandomBlessing:
+                    return CountWorking(GetRandomSpells(ability, victim.isFriendly), victim.traits, victim.spellImmunity, victim.canBeCleansed) > 0;
                 default: return true;
             }
         }

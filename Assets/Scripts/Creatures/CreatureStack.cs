@@ -56,6 +56,7 @@ namespace HommClone.Creatures
         private MaterialPropertyBlock _hitFlashBlock;
         private Coroutine _hitFeedbackCoroutine;
         private Coroutine _deathHideCoroutine;
+        private float _bodyGoneAt;
         private int _activeAnimationCount = 0;
 
         public bool IsAnimating { get; private set; }
@@ -421,6 +422,7 @@ namespace HommClone.Creatures
 
                 if (ProceduralCreatureVisualBuilder.TryBuildVisual(creatureData, visualModelRoot.transform, out float proceduralHeight))
                 {
+                    ProceduralCreatureVisualBuilder.MergeParts(creatureData, visualModelRoot.transform);
                     visualObj = visualModelRoot;
                     _visualBaseLocalPos = new Vector3(0f, localGroundY, 0f);
                     visualHeight = proceduralHeight;
@@ -847,6 +849,7 @@ namespace HommClone.Creatures
         {
             if (!Application.isPlaying || !isActiveAndEnabled || IsDead) return;
             bool animatedHit = _animationDriver != null && _animationDriver.PlayHit();
+            PlayBodySound(HommClone.Audio.CombatSound.HitFlesh, HommClone.Audio.CombatSound.HitStone);
             if (_hitFeedbackCoroutine != null)
             {
                 StopCoroutine(_hitFeedbackCoroutine);
@@ -857,6 +860,15 @@ namespace HommClone.Creatures
                 }
             }
             _hitFeedbackCoroutine = StartCoroutine(PlayHitFeedbackCoroutine(skipPositionRecoil: animatedHit));
+        }
+
+        /// <summary>
+        /// Plays the sound of a hit or a fall for troops with a model of their own and for objects, which have no body kind.
+        /// </summary>
+        private void PlayBodySound(HommClone.Audio.CombatSound ofTroop, HommClone.Audio.CombatSound ofObject)
+        {
+            if (HommClone.Audio.AudioManager.Instance == null || _animationDriver != null && _animationDriver.HasBodySound) return;
+            HommClone.Audio.AudioManager.Instance.PlayCombatSound(IsObject ? ofObject : ofTroop, Random.Range(0.95f, 1.05f));
         }
 
         private System.Collections.IEnumerator PlayHitFeedbackCoroutine(bool skipPositionRecoil = false)
@@ -1706,13 +1718,14 @@ namespace HommClone.Creatures
                 if (_animationDriver != null && _animationDriver.PlayCast(0.4f))
                 {
                     yield return new WaitForSeconds(_animationDriver.LastCastDelay);
-                    if (this == null || IsDead || !spell.CanCastAt(this, aim))
-                    {
-                        EndAnimation();
-                        animEnded = true;
-                        onComplete?.Invoke();
-                        yield break;
-                    }
+                }
+                yield return new WaitForSeconds(SpellBurstVfx.Announce(spell, GetChestPosition() + transform.forward * 0.4f + Vector3.up * 0.3f, aim));
+                if (this == null || IsDead || !spell.CanCastAt(this, aim))
+                {
+                    EndAnimation();
+                    animEnded = true;
+                    onComplete?.Invoke();
+                    yield break;
                 }
 
                 // 3. Apply the spell effect (hostile target faces caster for hit/death reaction)
@@ -1720,7 +1733,7 @@ namespace HommClone.Creatures
                 spell.Apply(this, aim, mastery);
 
                 // 4. Wait briefly for floating numbers to rise
-                yield return new WaitForSeconds(1.5f);
+                yield return WaitForAnimationsCoroutine(1.5f, this, target);
 
                 // 5. Restore default facing directions if they still exist
                 if (this != null) FaceDefaultDirection();
@@ -2118,7 +2131,7 @@ namespace HommClone.Creatures
             {
                 yield return PlaySwingCoroutine();
                 StrikeInPassing(passed, tilesWalked);
-                yield return new WaitForSeconds(0.9f);
+                yield return WaitForAnimationsCoroutine(0.9f, this);
                 if (IsDead) yield break;
             }
 
@@ -2131,7 +2144,7 @@ namespace HommClone.Creatures
 
             if (kills > 0 && !IsDead && !target.IsDead && CombatAbilities.Has(CombatAbility.Cleave))
             {
-                yield return new WaitForSeconds(0.9f);
+                yield return WaitForAnimationsCoroutine(0.9f, this);
                 yield return PlaySwingCoroutine();
                 StrikeInMelee(target, tilesWalked, out _);
             }
@@ -2152,13 +2165,13 @@ namespace HommClone.Creatures
 
             if (canRetaliate && !IsDead && target.CanRetaliateAgainst(this, tilesWalked) && IsAdjacentTo(target))
             {
-                yield return new WaitForSeconds(1.5f);
-                target.Retaliate(this);
-                yield return new WaitForSeconds(1.3f);
+                yield return WaitForAnimationsCoroutine(1.2f, this, target);
+                yield return target.RetaliateCoroutine(this);
+                yield return WaitForAnimationsCoroutine(1.3f, this, target);
             }
             else
             {
-                yield return new WaitForSeconds(1.2f);
+                yield return WaitForAnimationsCoroutine(1.2f, this, target);
             }
 
             if (StrikesAgain(target))
@@ -2166,7 +2179,20 @@ namespace HommClone.Creatures
                 FaceTarget(target.transform.position);
                 yield return PlaySwingCoroutine();
                 StrikeInMelee(target, tilesWalked, out _);
-                yield return new WaitForSeconds(1.2f);
+                yield return WaitForAnimationsCoroutine(1.2f, this, target);
+            }
+        }
+
+        /// <summary>
+        /// Waits at least this long, and until these stacks have finished what they are doing, so that nothing cuts off an animation.
+        /// </summary>
+        private static System.Collections.IEnumerator WaitForAnimationsCoroutine(float seconds, params CreatureStack[] stacks)
+        {
+            if (seconds > 0f) yield return new WaitForSeconds(seconds);
+            float latest = Time.time + 4f; // An Animator that got stuck must not stop the battle
+            while (Time.time < latest && System.Array.Exists(stacks, stack => stack != null && stack._animationDriver != null && (stack.IsDead ? stack._animationDriver.IsFalling : stack._animationDriver.IsBusy)))
+            {
+                yield return null;
             }
         }
 
@@ -2175,6 +2201,7 @@ namespace HommClone.Creatures
         /// </summary>
         private System.Collections.IEnumerator PlaySwingCoroutine()
         {
+            yield return WaitForAnimationsCoroutine(0f, this);
             if (_animationDriver != null && _animationDriver.PlayAttack(0.35f))
             {
                 yield return new WaitForSeconds(_animationDriver.LastAttackHitDelay);
@@ -2184,7 +2211,7 @@ namespace HommClone.Creatures
                 StartCoroutine(PlayVisualLungeCoroutine(0.28f, 0.24f));
             }
 
-            if (HommClone.Audio.AudioManager.Instance != null)
+            if (HommClone.Audio.AudioManager.Instance != null && !HasOwnAttackSound)
             {
                 HommClone.Audio.AudioManager.Instance.PlayMeleeSound();
             }
@@ -2214,10 +2241,11 @@ namespace HommClone.Creatures
                 ApplyLastingEffects(target, dealt, chance);
                 DrainMana(target);
                 Entangle(target);
-                isStunned = ApplyMeleeControl(target, chance, tilesWalked);
+                isStunned = ApplyMeleeControl(target, chance, tilesWalked) | CastAttackSpells(target, chance, isMelee: true);
                 SufferFireShield(target, dealt);
                 SufferBlades(target, dealt);
             }
+            if (CombatAbilities.Has(CombatAbility.StormStrike)) ShowStorm(target, sideHits);
             LandSideHits(sideHits, true, "also hits");
             return isStunned;
         }
@@ -2336,6 +2364,15 @@ namespace HommClone.Creatures
             return isMelee
                 ? CombatRules.GetMeleeDamage(raw, ToCombatant(), hit.stack.ToCombatant(), tilesWalked)
                 : GetShotDamage(raw, hit.stack, distance);
+        }
+
+        /// <summary>
+        /// Shows how the lightning of a Storm Strike jumps from the target to everybody else it hits.
+        /// </summary>
+        private void ShowStorm(CreatureStack target, List<SideHit> hits)
+        {
+            SpellBurstVfx.StrikeLightning(target);
+            if (hits != null) SpellBurstVfx.Spread(target, hits.ConvertAll(hit => hit.stack), 0.14f);
         }
 
         private void LandSideHits(List<SideHit> hits, bool isMelee, string verb)
@@ -2463,7 +2500,7 @@ namespace HommClone.Creatures
                 yield return new WaitForSeconds(0.5f);
                 yield return helper.PlaySwingCoroutine();
                 helper.JoinAttack(target, GetAssistShare(helper));
-                yield return new WaitForSeconds(0.6f);
+                yield return WaitForAnimationsCoroutine(0.6f, helper);
                 helper.FaceDefaultDirection();
             }
         }
@@ -2577,7 +2614,7 @@ namespace HommClone.Creatures
             if (target.IsBlind) notes.Append("\nEnds its Blindness");
             if (abilities.Has(CombatAbility.CripplingWound)) notes.Append($"\nCrippling Wound: {chance:P0}");
             if (abilities.Has(CombatAbility.MarkOfFire)) notes.Append($"\nMark of Fire: {chance:P0}");
-
+            notes.Append(DescribeHitSpells(target, chance, isMelee));
             if (abilities.Has(CombatAbility.Flamewave)) notes.Append($"\nFlamewave: {chance:P0}");
             if (target.CombatAbilities.Has(CombatAbility.AcidBlood)) notes.Append("\nSplashes Acid Blood when attacked");
             foreach (CreatureStack helper in FindHelpers(target)) notes.Append($"\nJoined by: {helper.Name}");
@@ -2667,6 +2704,7 @@ namespace HommClone.Creatures
             }
             if (RollsEffect(CombatAbility.CripplingWound, target, chance)) target.SufferCripplingWound();
             if (RollsEffect(CombatAbility.MarkOfFire, target, chance)) target.SufferFireMark();
+            CastHitSpells(target, chance, onEveryHit: true, isMelee: false);
         }
 
         private void SufferFireMark()
@@ -2908,13 +2946,13 @@ namespace HommClone.Creatures
             if (destination != gridPosition && IsFree(destination)) PutAt(destination);
         }
 
-        private System.Collections.IEnumerator SlideToGridPositionCoroutine()
+        private System.Collections.IEnumerator SlideToGridPositionCoroutine(float duration)
         {
             Vector3 start = transform.position;
             Vector3 end = GetWorldPositionForGrid(gridPosition);
-            for (float elapsed = 0f; elapsed < 0.25f; elapsed += Time.deltaTime)
+            for (float elapsed = 0f; elapsed < duration; elapsed += Time.deltaTime)
             {
-                transform.position = Vector3.Lerp(start, end, elapsed / 0.25f);
+                transform.position = Vector3.Lerp(start, end, Mathf.SmoothStep(0f, 1f, elapsed / duration));
                 yield return null;
             }
             SnapToGridPosition();
@@ -2968,10 +3006,10 @@ namespace HommClone.Creatures
                 for (int shots = CombatAbilities.Has(CombatAbility.DoubleShot) ? 2 : 1; shots > 0 && !target.IsDead; shots--)
                 {
                     FaceTarget(target.transform.position);
-                    yield return PlayShotCoroutine(this);
+                    yield return PlayShotCoroutine(this, target);
                     if (target == null || target.IsDead) break;
                     if (Shoot(target, "shoots")) canRetaliate = false;
-                    yield return new WaitForSeconds(shots > 1 ? 0.7f : 1.8f);
+                    yield return WaitForAnimationsCoroutine(shots > 1 ? 0.7f : 1.8f, this, target);
                 }
 
                 yield return CallHelpersCoroutine(target);
@@ -2980,9 +3018,9 @@ namespace HommClone.Creatures
                 if (canRetaliate && target != null && target.CanShootBackAt(this))
                 {
                     target.FaceTarget(transform.position);
-                    yield return PlayShotCoroutine(target);
+                    yield return PlayShotCoroutine(target, this);
                     target.ShootBack(this);
-                    yield return new WaitForSeconds(1.8f);
+                    yield return WaitForAnimationsCoroutine(1.8f, this, target);
                 }
 
                 // 5. Restore default facing directions if they still exist
@@ -3013,15 +3051,18 @@ namespace HommClone.Creatures
         }
 
         /// <summary>
-        /// Plays the shooting animation up to the moment the shot lands.
+        /// Plays the shooting animation up to the moment the shot lands. Without a target it flies straight ahead.
         /// </summary>
-        private static System.Collections.IEnumerator PlayShotCoroutine(CreatureStack shooter)
+        private static System.Collections.IEnumerator PlayShotCoroutine(CreatureStack shooter, CreatureStack target)
         {
-            if (HommClone.Audio.AudioManager.Instance != null)
+            yield return WaitForAnimationsCoroutine(0f, shooter);
+            Vector3 aim = target != null ? target.GetChestPosition() : shooter.GetChestPosition() + shooter.transform.forward * 6f;
+            bool isAnimated = shooter._animationDriver != null && shooter._animationDriver.PlayAttack(0.30f, aim);
+            if (HommClone.Audio.AudioManager.Instance != null && !shooter.HasOwnAttackSound)
             {
                 HommClone.Audio.AudioManager.Instance.PlayRangedSound();
             }
-            if (shooter._animationDriver != null && shooter._animationDriver.PlayAttack(0.30f))
+            if (isAnimated)
             {
                 yield return new WaitForSeconds(shooter._animationDriver.LastAttackHitDelay);
             }
@@ -3029,6 +3070,15 @@ namespace HommClone.Creatures
             {
                 shooter.StartCoroutine(shooter.PlayVisualLungeCoroutine(-0.10f, 0.20f));
             }
+        }
+
+        private bool HasOwnAttackSound => _animationDriver != null && _animationDriver.HasAttackSound;
+
+        public Vector3 FeetPosition => _visualModelTransform != null ? _visualModelTransform.position : transform.position;
+
+        public Vector3 GetChestPosition()
+        {
+            return FeetPosition + Vector3.up * (IsLarge ? 0.95f : 0.65f);
         }
 
         /// <summary>
@@ -3047,7 +3097,7 @@ namespace HommClone.Creatures
             if (dealt > 0)
             {
                 ApplyLastingEffects(target, dealt, chance);
-                isStunned = ApplyShotControl(target, chance);
+                isStunned = ApplyShotControl(target, chance) | (!isAnswer && CastAttackSpells(target, chance, isMelee: false));
             }
             LandSideHits(sideHits, false, "also hits");
             return isStunned;
@@ -3132,15 +3182,16 @@ namespace HommClone.Creatures
         /// <summary>
         /// Performs a retaliation strike back against an attacker.
         /// </summary>
-        public void Retaliate(CreatureStack attacker)
+        private System.Collections.IEnumerator RetaliateCoroutine(CreatureStack attacker)
         {
-            if (attacker == null || attacker.IsDead || this.IsDead) return;
+            if (attacker == null || attacker.IsDead || this.IsDead) yield break;
 
             int earlierRetaliations = _retaliationsSinceTurn;
             SpendRetaliation();
 
             // Face attacker BEFORE starting the retaliation swing animation
             FaceTarget(attacker.transform.position);
+            yield return WaitForAnimationsCoroutine(0f, this);
 
             bool animatedRetaliate = _animationDriver != null && _animationDriver.PlayAttack(0.35f);
             if (!animatedRetaliate && isActiveAndEnabled)
@@ -3148,9 +3199,15 @@ namespace HommClone.Creatures
                 StartCoroutine(PlayRetaliateLungeCoroutine());
             }
 
-            if (HommClone.Audio.AudioManager.Instance != null)
+            if (HommClone.Audio.AudioManager.Instance != null && !HasOwnAttackSound)
             {
                 HommClone.Audio.AudioManager.Instance.PlayRetaliationSound();
+            }
+
+            if (animatedRetaliate)
+            {
+                yield return new WaitForSeconds(_animationDriver.LastAttackHitDelay);
+                if (attacker == null || attacker.IsDead || IsDead) yield break;
             }
 
             float chance = GetTriggerChance(attacker);
@@ -3231,6 +3288,9 @@ namespace HommClone.Creatures
             return transform.position;
         }
 
+        public const float WalkingSpeed = 3.7f; // Tiles per second
+        private const float FlyingSpeed = 4.6f;
+
         /// <summary>
         /// Moves the stack smoothly along a 2D tile grid path.
         /// Optional attackTarget triggers the cinematic camera on the final step.
@@ -3270,8 +3330,8 @@ namespace HommClone.Creatures
 
                 if (startIndex < path.Count)
                 {
-                    if (_animationDriver != null) _animationDriver.SetMoving(true);
-                    if (HommClone.Audio.AudioManager.Instance != null)
+                    bool hasOwnSounds = _animationDriver != null && _animationDriver.SetMoving(true);
+                    if (!hasOwnSounds && HommClone.Audio.AudioManager.Instance != null)
                     {
                         HommClone.Audio.AudioManager.Instance.PlayMoveSound();
                     }
@@ -3295,7 +3355,10 @@ namespace HommClone.Creatures
                         Vector3 targetPos = GetWorldPositionForGrid(node);
                         Vector3 startPos = transform.position;
                         float elapsed = 0f;
-                        float duration = 0.2f; // Time to travel between adjacent tiles
+                        // A flight is a single step however far it goes
+                        float distance = Vector3.Distance(startPos, targetPos);
+                        float duration = creatureData.IsFlying ? Mathf.Clamp(distance / FlyingSpeed, 0.6f, 2f) : distance / WalkingSpeed;
+                        float height = creatureData.IsFlying ? Mathf.Min(0.7f, 0.12f * distance) : 0f;
 
                         // Rotate to face travel direction
                         Vector3 dir = targetPos - startPos;
@@ -3317,7 +3380,9 @@ namespace HommClone.Creatures
 
                         while (elapsed < duration)
                         {
-                            transform.position = Vector3.Lerp(startPos, targetPos, elapsed / duration);
+                            float share = elapsed / duration;
+                            if (creatureData.IsFlying) share = Mathf.SmoothStep(0f, 1f, share);
+                            transform.position = Vector3.Lerp(startPos, targetPos, share) + Vector3.up * (4f * height * share * (1f - share));
                             elapsed += Time.deltaTime;
                             yield return null;
                         }
@@ -3390,18 +3455,42 @@ namespace HommClone.Creatures
             // Hide the text label
             if (stackSizeText != null) stackSizeText.gameObject.SetActive(false);
 
-            // Play animated death clip if available; otherwise immediately hide VisualModel (classic behavior)
+            // Play the death animation if there is one, let other troops fall over and hide objects at once
             Transform visual = transform.Find("VisualModel");
-            bool playedAnimatedDeath = Application.isPlaying && isActiveAndEnabled && _animationDriver != null && _animationDriver.PlayDeath();
+            bool playedAnimatedDeath = Application.isPlaying && isActiveAndEnabled && _animationDriver != null && _animationDriver.PlayDeath(IsPhantom);
+            if (Application.isPlaying) PlayBodySound(HommClone.Audio.CombatSound.FallFlesh, HommClone.Audio.CombatSound.FallStone);
             if (playedAnimatedDeath)
             {
-                if (_deathHideCoroutine != null) StopCoroutine(_deathHideCoroutine);
-                _deathHideCoroutine = StartCoroutine(HideVisualAfterDeathCoroutine(visual, 1.45f));
+                HideBodyAfter(_animationDriver.LastDeathDuration);
+            }
+            else if (visual != null && Application.isPlaying && isActiveAndEnabled && !IsObject)
+            {
+                visual.gameObject.AddComponent<FallingBody>();
+                HideBodyAfter(FallingBody.Duration);
             }
             else if (visual != null)
             {
                 visual.gameObject.SetActive(false);
             }
+        }
+
+        /// <summary>
+        /// Lets the body finish its death on the battlefield after the stack itself is gone.
+        /// </summary>
+        public void LeaveBody()
+        {
+            Transform visual = transform.Find("VisualModel");
+            float timeLeft = _bodyGoneAt - Time.time;
+            if (visual == null || !visual.gameObject.activeSelf || timeLeft <= 0f) return;
+            visual.SetParent(null, true);
+            Destroy(visual.gameObject, timeLeft);
+        }
+
+        private void HideBodyAfter(float seconds)
+        {
+            _bodyGoneAt = Time.time + seconds;
+            if (_deathHideCoroutine != null) StopCoroutine(_deathHideCoroutine);
+            _deathHideCoroutine = StartCoroutine(HideVisualAfterDeathCoroutine(transform.Find("VisualModel"), seconds));
         }
 
         private System.Collections.IEnumerator HideVisualAfterDeathCoroutine(Transform visual, float delaySeconds)

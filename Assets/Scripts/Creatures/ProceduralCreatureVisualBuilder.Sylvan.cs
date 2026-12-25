@@ -341,7 +341,7 @@ namespace HommClone.Creatures
             AddPart(p, "EyeR", GetOcta(), headPos + new Vector3(0.10f, 0.04f, 0.04f), Vector3.zero, new Vector3(0.045f, 0.042f, 0.042f), eyeMat);
 
             // Long spiraled unicorn horn projecting forward/up from brow
-            Vector3 hornBase = headPos + new Vector3(0f, 0.08f, 0.12f);
+            Vector3 hornBase = headPos + new Vector3(0f, 0.05f, 0.075f);
             AddPart(p, "UnicornHorn", GetCone6(), hornBase, new Vector3(44f, 0f, 0f), new Vector3(0.075f, 0.48f, 0.075f), hornMat);
             AddPart(p, "HornRing1", GetRing(), hornBase + new Vector3(0f, 0.06f, 0.06f), new Vector3(44f, 0f, 0f), new Vector3(0.08f, 0.08f, 0.08f), trimMat);
             AddPart(p, "HornRing2", GetRing(), hornBase + new Vector3(0f, 0.14f, 0.14f), new Vector3(44f, 0f, 0f), new Vector3(0.06f, 0.06f, 0.06f), trimMat);
@@ -381,8 +381,8 @@ namespace HommClone.Creatures
             AddPart(p, "MossPatch", GetBox(), new Vector3(-0.14f, 0.94f, 0.26f), new Vector3(10f, 0f, -8f), new Vector3(0.30f, 0.36f, 0.14f), accentMat);
 
             // Heavy clawed wooden branch-arms reaching forward
-            AddPart(p, "BranchArmL", GetCyl6(), new Vector3(-0.56f, 0.98f, 0.14f), new Vector3(34f, 0f, 26f), new Vector3(0.21f, 0.78f, 0.21f), barkMat);
-            AddPart(p, "BranchArmR", GetCyl6(), new Vector3(0.56f, 0.98f, 0.14f), new Vector3(28f, 0f, -24f), new Vector3(0.21f, 0.78f, 0.21f), barkMat);
+            AddPart(p, "BranchArmL", GetCyl6(), new Vector3(-0.56f, 0.98f, 0.14f), new Vector3(-34f, 0f, -17f), new Vector3(0.21f, 0.78f, 0.21f), barkMat);
+            AddPart(p, "BranchArmR", GetCyl6(), new Vector3(0.56f, 0.98f, 0.14f), new Vector3(-32f, 0f, 17f), new Vector3(0.21f, 0.78f, 0.21f), barkMat);
             AddPart(p, "WoodClawL1", GetCone6(), new Vector3(-0.68f, 0.64f, 0.36f), new Vector3(72f, 0f, 18f), new Vector3(0.08f, 0.24f, 0.08f), barkMat);
             AddPart(p, "WoodClawL2", GetCone6(), new Vector3(-0.56f, 0.62f, 0.40f), new Vector3(78f, 0f, 8f), new Vector3(0.08f, 0.24f, 0.08f), barkMat);
             AddPart(p, "WoodClawR1", GetCone6(), new Vector3(0.68f, 0.66f, 0.36f), new Vector3(72f, 0f, -18f), new Vector3(0.08f, 0.24f, 0.08f), barkMat);

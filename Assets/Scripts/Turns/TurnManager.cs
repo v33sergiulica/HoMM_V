@@ -1003,6 +1003,7 @@ namespace HommClone.Turns
                     if (participant is CreatureStack stack && stack != null)
                     {
                         Debug.Log($"[TurnManager] CleanActiveParticipants: Destroying dead stack GameObject: {stack.gameObject.name}");
+                        stack.LeaveBody();
                         Destroy(stack.gameObject);
                     }
                     activeParticipants.RemoveAt(i);
