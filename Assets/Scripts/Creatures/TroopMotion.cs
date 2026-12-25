@@ -8,7 +8,8 @@ namespace HommClone.Creatures
     /// </summary>
     public enum TroopBone
     {
-        Root, Upper, Neck, Head, Jaw, ArmL, ArmR, ForearmL, ForearmR, WingL, WingR, Bow, StringTop, StringBottom, Arrow, Weapon
+        Root, Upper, Neck, Head, Jaw, ArmL, ArmR, ForearmL, ForearmR, WingL, WingR, Bow, StringTop, StringBottom, Arrow, Weapon, Tail,
+        Extra // The first bone of the other heads of a beast, see TroopRig.ExtraBone
     }
 
     /// <summary>
@@ -16,7 +17,7 @@ namespace HommClone.Creatures
     /// </summary>
     public enum AttackStyle
     {
-        None, Sword, TwinSwords, Axe, Hammer, Scythe, Spear, Bow, Breath
+        None, Sword, TwinSwords, Axe, Hammer, Scythe, Spear, Punch, Claw, Slam, Bite, Bow, Breath
     }
 
     /// <summary>
@@ -29,6 +30,7 @@ namespace HommClone.Creatures
         {
             public TroopBone bone;
             public bool isShift;  // Moves the bone instead of turning it
+            public bool isReach;  // Brings the hand of this arm to a place
             public float[] keys;  // Time, x, y, z of each key
         }
 
@@ -68,6 +70,25 @@ namespace HommClone.Creatures
                 mirrored[i + 3] = -keys[i + 3];
             }
             return Turn(right, keys).Turn(left, mirrored);
+        }
+
+        /// <summary>
+        /// Brings the right hand to these places, counted from the shoulder in lengths of the arm.
+        /// </summary>
+        private TroopMotion ReachRight(params float[] keys)
+        {
+            _tracks.Add(new Track { bone = TroopBone.ArmR, isReach = true, keys = keys });
+            return this;
+        }
+
+        /// <summary>
+        /// Like ReachRight for the left hand, in a mirror.
+        /// </summary>
+        private TroopMotion ReachLeft(params float[] keys)
+        {
+            for (int i = 0; i < keys.Length; i += 4) keys[i + 1] = -keys[i + 1];
+            _tracks.Add(new Track { bone = TroopBone.ArmL, isReach = true, keys = keys });
+            return this;
         }
 
         // Turns are in degrees: +x leans forward or down, +y to the right, +z to the left
@@ -135,6 +156,50 @@ namespace HommClone.Creatures
             .Turn(TroopBone.Root, 0.6f, -10f, 0f, 0f, 1f, 3f, 0f, 0f, 1.4f, 2f, 0f, 0f);
 
         /// <summary>
+        /// Jabs with the left fist while the right one draws back, then puts the whole body behind the right.
+        /// </summary>
+        private static readonly TroopMotion Punch = new TroopMotion(1.0f, 0.44f, 0.32f)
+            .Shift(TroopBone.Root, 0.20f, 0f, 0f, 0.05f, 0.30f, 0f, 0f, 0.02f, 0.44f, 0f, 0f, 0.26f, 0.58f, 0f, 0f, 0.24f)
+            .Turn(TroopBone.Upper, 0.20f, 2f, 30f, 0f, 0.30f, -3f, 34f, 0f, 0.44f, 12f, -30f, 0f, 0.58f, 13f, -34f, 0f)
+            .Turn(TroopBone.Head, 0.20f, 0f, -24f, 0f, 0.30f, 2f, -28f, 0f, 0.44f, -8f, 24f, 0f, 0.58f, -8f, 28f, 0f)
+            .ReachLeft(0.20f, -0.10f, 0f, 0.95f, 0.44f, 0.05f, -0.40f, 0.30f, 0.58f, 0.05f, -0.40f, 0.30f)
+            .ReachRight(0.28f, 0.30f, -0.35f, -0.25f, 0.44f, -0.22f, 0f, 1f, 0.58f, -0.26f, -0.04f, 0.98f)
+            .TurnBoth(TroopBone.WingL, TroopBone.WingR, 0.28f, 0f, -10f, 26f, 0.46f, 0f, 14f, -18f, 0.7f, 0f, 8f, -8f);
+
+        /// <summary>
+        /// Rakes across the target with the right claw and then with the left one.
+        /// </summary>
+        private static readonly TroopMotion Claw = new TroopMotion(1.05f, 0.36f, 0.24f)
+            .Shift(TroopBone.Root, 0.20f, 0f, 0f, -0.06f, 0.36f, 0f, 0f, 0.22f, 0.62f, 0f, 0f, 0.28f)
+            .Turn(TroopBone.Upper, 0.20f, -10f, 26f, 0f, 0.36f, 12f, -12f, 0f, 0.44f, 14f, -26f, 0f, 0.54f, 14f, 12f, 0f, 0.64f, 16f, 26f, 0f)
+            .Turn(TroopBone.Head, 0.20f, 6f, -20f, 0f, 0.36f, -8f, 8f, 0f, 0.44f, -8f, 20f, 0f, 0.54f, -8f, -8f, 0f, 0.64f, -8f, -20f, 0f)
+            .ReachRight(0.20f, 0.50f, 0.70f, 0.05f, 0.36f, -0.10f, 0.05f, 0.95f, 0.46f, -0.60f, -0.50f, 0.55f, 0.64f, 0.10f, -0.60f, 0.20f)
+            .ReachLeft(0.20f, 0.30f, -0.20f, 0.45f, 0.38f, 0.50f, 0.70f, 0.05f, 0.54f, -0.10f, 0.05f, 0.95f, 0.64f, -0.60f, -0.50f, 0.55f)
+            .TurnBoth(TroopBone.WingL, TroopBone.WingR, 0.20f, 0f, -10f, 26f, 0.38f, 0f, 14f, -18f, 0.62f, 0f, 8f, -8f);
+
+        /// <summary>
+        /// Raises both fists over the head and brings them down together, with a small rebound.
+        /// </summary>
+        private static readonly TroopMotion Slam = new TroopMotion(1.3f, 0.56f, 0.44f)
+            .Shift(TroopBone.Root, 0.38f, 0f, 0f, -0.08f, 0.56f, 0f, 0f, 0.24f, 0.78f, 0f, 0f, 0.23f)
+            .Turn(TroopBone.Upper, 0.38f, -16f, 0f, 0f, 0.56f, 26f, 0f, 0f, 0.64f, 22f, 0f, 0f, 0.78f, 25f, 0f, 0f)
+            .Turn(TroopBone.Head, 0.38f, 10f, 0f, 0f, 0.56f, -14f, 0f, 0f, 0.78f, -14f, 0f, 0f)
+            .ReachRight(0.38f, -0.05f, 0.95f, -0.10f, 0.56f, -0.22f, -0.40f, 0.88f, 0.64f, -0.22f, -0.30f, 0.90f, 0.78f, -0.22f, -0.42f, 0.86f)
+            .ReachLeft(0.38f, -0.05f, 0.95f, -0.10f, 0.56f, -0.22f, -0.40f, 0.88f, 0.64f, -0.22f, -0.30f, 0.90f, 0.78f, -0.22f, -0.42f, 0.86f);
+
+        /// <summary>
+        /// Crouches back with open jaws, lunges and snaps. A sting comes down over the back at the same time.
+        /// </summary>
+        private static readonly TroopMotion Bite = new TroopMotion(1.0f, 0.42f, 0.30f)
+            .Shift(TroopBone.Root, 0.24f, 0f, 0f, -0.12f, 0.42f, 0f, 0f, 0.34f, 0.56f, 0f, 0f, 0.32f)
+            .Turn(TroopBone.Root, 0.24f, -8f, 0f, 0f, 0.42f, 5f, 0f, 0f, 0.56f, 4f, 0f, 0f)
+            .Turn(TroopBone.Neck, 0.24f, -24f, 0f, 0f, 0.42f, 38f, 0f, 0f, 0.50f, 36f, 6f, 0f, 0.58f, 34f, -6f, 0f)
+            .Turn(TroopBone.Head, 0.24f, -4f, 0f, 0f, 0.42f, -26f, 0f, 0f, 0.58f, -22f, 0f, 0f)
+            .Turn(TroopBone.Jaw, 0.24f, 22f, 0f, 0f, 0.38f, 28f, 0f, 0f, 0.43f, -4f, 0f, 0f, 0.60f, -4f, 0f, 0f)
+            .Turn(TroopBone.Tail, 0.24f, -14f, 0f, 0f, 0.42f, 34f, 0f, 0f, 0.56f, 28f, 0f, 0f)
+            .TurnBoth(TroopBone.WingL, TroopBone.WingR, 0.24f, 0f, -12f, 26f, 0.44f, 0f, 12f, -18f, 0.68f, 0f, 6f, -8f);
+
+        /// <summary>
         /// Rears back, then lowers the head with open jaws and sweeps it from side to side.
         /// </summary>
         private static readonly TroopMotion Breath = new TroopMotion(1.6f, 0.72f, BreathStart)
@@ -157,6 +222,10 @@ namespace HommClone.Creatures
             AttackStyle.Axe => Axe,
             AttackStyle.Hammer => Hammer,
             AttackStyle.Scythe => Scythe,
+            AttackStyle.Punch => Punch,
+            AttackStyle.Claw => Claw,
+            AttackStyle.Slam => Slam,
+            AttackStyle.Bite => Bite,
             AttackStyle.Breath => Breath,
             _ => null
         };
@@ -166,17 +235,45 @@ namespace HommClone.Creatures
             foreach (Track track in _tracks)
             {
                 Transform bone = bones[(int)track.bone];
-                if (bone == null) continue;
+                if (bone == null || track.isReach) continue;
                 Vector3 value = Sample(track.keys, time);
                 if (track.isShift) bone.localPosition = restPositions[(int)track.bone] + value;
                 else bone.localRotation = Quaternion.Euler(track.bone == TroopBone.Neck || track.bone == TroopBone.Head ? value * neckBend : value);
             }
         }
 
-        private Vector3 Sample(float[] keys, float time)
+        /// <summary>
+        /// Moves another head of a beast like the first one.
+        /// </summary>
+        public void ApplyHead(float time, Transform neck, Transform head, Transform jaw)
+        {
+            foreach (Track track in _tracks)
+            {
+                Transform bone = track.bone switch { TroopBone.Neck => neck, TroopBone.Head => head, TroopBone.Jaw => jaw, _ => null };
+                if (bone != null) bone.localRotation = Quaternion.Euler(Sample(track.keys, time));
+            }
+        }
+
+        /// <summary>
+        /// Where a hand should be, from its shoulder in lengths of the arm. `rest` is where it is without this motion.
+        /// Returns false if the motion leaves the hand alone.
+        /// </summary>
+        public bool TryGetHand(bool isLeft, float time, Vector3 rest, out Vector3 place)
+        {
+            foreach (Track track in _tracks)
+            {
+                if (!track.isReach || isLeft != (track.bone == TroopBone.ArmL)) continue;
+                place = Sample(track.keys, time, rest);
+                return true;
+            }
+            place = rest;
+            return false;
+        }
+
+        private Vector3 Sample(float[] keys, float time, Vector3 rest = default)
         {
             float fromTime = 0f;
-            Vector3 from = Vector3.zero;
+            Vector3 from = rest;
             for (int i = 0; i < keys.Length; i += 4)
             {
                 var to = new Vector3(keys[i + 1], keys[i + 2], keys[i + 3]);
@@ -184,7 +281,7 @@ namespace HommClone.Creatures
                 fromTime = keys[i];
                 from = to;
             }
-            return Vector3.Lerp(from, Vector3.zero, Mathf.SmoothStep(0f, 1f, (time - fromTime) / (length - fromTime)));
+            return Vector3.Lerp(from, rest, Mathf.SmoothStep(0f, 1f, (time - fromTime) / (length - fromTime)));
         }
     }
 }

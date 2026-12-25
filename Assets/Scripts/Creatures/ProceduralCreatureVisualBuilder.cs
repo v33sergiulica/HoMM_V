@@ -428,7 +428,7 @@ namespace HommClone.Creatures
             // Proud eagle neck, head, hooked golden beak (+Z)
             AddPart(p, "Neck", GetFrustum6(), new Vector3(0f, 0.88f + hoverY, 0.32f), new Vector3(18f, 0f, 0f), new Vector3(0.32f, 0.34f, 0.32f), eagleMat);
             AddPart(p, "Head", GetLowSphere(), new Vector3(0f, 1.24f + hoverY, 0.44f), Vector3.zero, new Vector3(0.30f, 0.28f, 0.34f), eagleMat);
-            AddPart(p, "Beak", GetCone6(), new Vector3(0f, 1.20f + hoverY, 0.64f), new Vector3(102f, 0f, 0f), new Vector3(0.14f, 0.24f, 0.16f), MatGold);
+            AddPart(p, "Beak", GetCone6(), new Vector3(0f, 1.20f + hoverY, 0.60f), new Vector3(102f, 0f, 0f), new Vector3(0.14f, 0.24f, 0.16f), MatGold);
             // Ear tufts / crest
             AddPart(p, "EarL", GetCone6(), new Vector3(-0.11f, 1.34f + hoverY, 0.38f), new Vector3(-28f, 0f, 20f), new Vector3(0.08f, 0.20f, 0.08f), wingTipMat);
             AddPart(p, "EarR", GetCone6(), new Vector3(0.11f, 1.34f + hoverY, 0.38f), new Vector3(-28f, 0f, -20f), new Vector3(0.08f, 0.20f, 0.08f), wingTipMat);
@@ -942,8 +942,8 @@ namespace HommClone.Creatures
             // Skeletal hind legs & claws
             AddPart(p, "HindLegL", GetCyl6(), new Vector3(-0.28f, 0.30f + hoverY * 0.5f, -0.32f), new Vector3(-18f, 0f, 0f), new Vector3(0.14f, 0.58f, 0.14f), boneMat);
             AddPart(p, "HindLegR", GetCyl6(), new Vector3(0.28f, 0.30f + hoverY * 0.5f, -0.32f), new Vector3(-18f, 0f, 0f), new Vector3(0.14f, 0.58f, 0.14f), boneMat);
-            AddPart(p, "ForeClawL", GetCyl6(), new Vector3(-0.26f, 0.42f + hoverY, 0.26f), new Vector3(32f, 0f, 10f), new Vector3(0.11f, 0.44f, 0.11f), boneMat);
-            AddPart(p, "ForeClawR", GetCyl6(), new Vector3(0.26f, 0.42f + hoverY, 0.26f), new Vector3(32f, 0f, -10f), new Vector3(0.11f, 0.44f, 0.11f), boneMat);
+            AddPart(p, "ForeClawL", GetCyl6(), new Vector3(-0.17f, 0.64f + hoverY, 0.30f), new Vector3(-30f, 0f, -17f), new Vector3(0.11f, 0.44f, 0.11f), boneMat);
+            AddPart(p, "ForeClawR", GetCyl6(), new Vector3(0.17f, 0.64f + hoverY, 0.30f), new Vector3(-30f, 0f, 17f), new Vector3(0.11f, 0.44f, 0.11f), boneMat);
 
             // Segmented dorsal spine + skeletal ribcage (rearing upward from -Z to +Z)
             AddPart(p, "Pelvis", GetBox(), new Vector3(0f, 0.58f + hoverY, -0.34f), new Vector3(-12f, 0f, 0f), new Vector3(0.46f, 0.22f, 0.34f), boneMat);

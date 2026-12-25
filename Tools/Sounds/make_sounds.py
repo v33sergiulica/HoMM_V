@@ -111,6 +111,53 @@ def spear_throw(random):
     return 1.7 * swing(random, t, 450, 1900, 0.05, 0.05) + 0.7 * swing(random, t, 900, 3200, 0.16, 0.12) + 0.28 * hum, 0.75
 
 
+def punch(random):
+    """Cloth that snaps and a short, dry blow."""
+    t = times(0.34)
+    s, hit = after(t, IMPACT)
+    thud = np.sin(2 * np.pi * random.uniform(98, 118) * s * (1 + 0.8 * np.exp(-s * 80))) * np.exp(-s * 30)
+    smack = band(random.normal(size=len(t)), 300, 2200) * np.exp(-s * 70)
+    return 0.6 * swing(random, t, 400, 1500, 0.08, 0.04) + (1.6 * thud + 1.9 * smack) * hit, 0.85
+
+
+def slam(random):
+    """Two heavy fists or branches that hit the ground: a boom without metal, then falling earth."""
+    t = times(0.9)
+    s, hit = after(t, IMPACT)
+    boom = np.sin(2 * np.pi * random.uniform(42, 50) * s * (1 + 1.1 * np.exp(-s * 36))) * np.exp(-s * 8)
+    crunch = band(random.normal(size=len(t)), 90, 900) * np.exp(-s * 22)
+    sound = 0.6 * swing(random, t, 120, 500, width=0.08) + (1.8 * boom + 2.6 * crunch) * hit
+    for at in random.uniform(0.16, 0.7, 30):
+        c = times(0.025)
+        add(sound, random.uniform(0.04, 0.2) * (1 - at) * band(random.normal(size=len(c)), 400, 2200) * np.exp(-c * 220), at)
+    return sound, 0.95
+
+
+def claw(random):
+    """Two quick rakes, each a hiss that tears."""
+    t = times(0.5)
+    sound = np.zeros(len(t))
+    for at, strength in ((IMPACT, 1.0), (IMPACT + 0.18, 0.8)):
+        s, hit = after(t, at)
+        tear = band(random.normal(size=len(t)), 900, 6000) * np.exp(-s * 32) * (0.6 + 0.4 * np.sign(np.sin(2 * np.pi * random.uniform(85, 110) * s)))
+        thud = np.sin(2 * np.pi * random.uniform(135, 160) * s) * np.exp(-s * 45)
+        sound += strength * (0.7 * swing(random, t, 900, 3200, at - 0.02, 0.035) + (1.3 * tear + 0.5 * thud) * hit)
+    return sound, 0.75
+
+
+def bite(random):
+    """A short snarl and jaws that snap shut."""
+    t = times(0.42)
+    s, hit = after(t, IMPACT)
+    pitch = curve(t, (0, random.uniform(68, 80)), (IMPACT, 105), (0.42, 60))
+    throat = np.sign(np.sin(2 * np.pi * np.cumsum(pitch) / RATE)) + 0.8 * random.normal(size=len(t))
+    snarl = (band(throat, 220, 620) + 0.6 * band(throat, 900, 1700)) * curve(t, (0, 0), (0.04, 1), (IMPACT, 0.9), (0.2, 0.25), (0.42, 0))
+    clack = (np.sin(2 * np.pi * random.uniform(820, 980) * s) + 0.6 * np.sin(2 * np.pi * random.uniform(1900, 2300) * s)) * np.exp(-s * 110)
+    snap = band(random.normal(size=len(t)), 500, 4500) * np.exp(-s * 90)
+    thud = np.sin(2 * np.pi * 120 * s) * np.exp(-s * 40)
+    return 0.8 * snarl + (0.8 * clack + 2.0 * snap + 0.7 * thud) * hit, 0.8
+
+
 def bow_draw(random):
     """Wood that creaks under tension: ever quicker little cracks."""
     t = times(0.42)
@@ -208,6 +255,10 @@ SOUNDS = {
     "Scythe": (scythe, 2),
     "Spear": (spear, 3),
     "SpearThrow": (spear_throw, 2),
+    "Punch": (punch, 3),
+    "Slam": (slam, 3),
+    "Claw": (claw, 3),
+    "Bite": (bite, 3),
     "BowDraw": (bow_draw, 2),
     "BowShot": (bow_shot, 3),
     "ArrowHit": (arrow_hit, 3),

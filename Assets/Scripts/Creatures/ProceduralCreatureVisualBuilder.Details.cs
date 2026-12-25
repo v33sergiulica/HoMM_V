@@ -44,6 +44,14 @@ namespace HommClone.Creatures
         private static void AddArm(Transform p, Transform torso, float side, Material skin)
         {
             string tag = side < 0f ? "L" : "R";
+            if (p.Find("CannonArm" + tag) != null) return;
+            Transform elbowPart = p.Find("Elbow" + tag);
+            if (elbowPart != null) // Has whole arms already, only the forearm has to meet both ends
+            {
+                Transform lower = p.Find("Forearm" + tag);
+                PlaceLimb(lower, elbowPart.localPosition, p.Find("Fist" + tag).localPosition, lower.localScale.x);
+                return;
+            }
             Transform arm = p.Find("Arm" + tag);
             Vector3 shoulder;
             float length, thickness;
@@ -72,8 +80,9 @@ namespace HommClone.Creatures
                 sleeve = GetMaterial(torso);
             }
 
+            Transform fist = p.Find("Fist" + tag), claw = p.Find("Claw" + tag);
             Transform bracer = FindPart(p, "Bracer" + tag, "Gauntlet" + tag);
-            Vector3 hand = bracer != null && Vector3.Distance(bracer.localPosition, shoulder) < length * 1.8f ? bracer.localPosition : FindGrip(p, shoulder, rest, length * 1.3f);
+            Vector3 hand = fist != null ? fist.localPosition : claw != null ? EndOf(claw, -0.4f) : bracer != null && Vector3.Distance(bracer.localPosition, shoulder) < length * 1.8f ? bracer.localPosition : FindGrip(p, shoulder, rest, length * 1.3f);
             Vector3 reach = hand - shoulder;
             float distance = Mathf.Max(0.02f, reach.magnitude);
             float bend = Mathf.Sqrt(Mathf.Max(0f, length * length - distance * distance)) * 0.5f;
@@ -82,6 +91,12 @@ namespace HommClone.Creatures
 
             if (arm != null) PlaceLimb(arm, shoulder, elbow, thickness);
             else AddLimb(p, "Arm" + tag, shoulder, elbow, thickness, sleeve);
+            if (fist != null)
+            {
+                Transform forearm = p.Find("Forearm" + tag);
+                PlaceLimb(forearm, elbow, hand, forearm.localScale.x);
+                return;
+            }
             AddLimb(p, "ArmLower" + tag, elbow, hand, thickness * 0.88f, sleeve);
             AddPart(p, "Hand" + tag, GetLowSphere(), hand, Vector3.zero, Vector3.one * (thickness * 1.12f), skin != null ? skin : sleeve);
         }
@@ -111,7 +126,7 @@ namespace HommClone.Creatures
             {
                 string name = part.name;
                 bool isGuard = name == "SwordGuard";
-                bool isPoint = name == "Arrow" || name == "LeftHook" || name.StartsWith("HowlBlade");
+                bool isPoint = name == "Arrow" || name == "LeftHook" || name.StartsWith("FireOrb") || name.StartsWith("HowlBlade");
                 if (!isGuard && !isPoint && !name.EndsWith("Shaft") && !name.EndsWith("Handle") && !name.Contains("Hilt") && !name.EndsWith("Grip")) continue;
                 Vector3 up = part.localRotation * Vector3.up;
                 Vector3 from = part.localPosition, to = from;
