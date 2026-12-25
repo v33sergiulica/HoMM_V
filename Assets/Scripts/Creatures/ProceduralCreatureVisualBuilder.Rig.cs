@@ -23,6 +23,7 @@ namespace HommClone.Creatures
         public readonly List<Joint> joints = new List<Joint>();
         public readonly List<Vector3> mouths = new List<Vector3>(); // At rest, like everything else here
         public readonly List<string> extraHeads = new List<string>(); // What the names of their parts have in common
+        public bool hasSecondArms; // Four arms, of which the lower ones follow the upper ones
         public Vector3 handL, handR;
         public Vector3 bowTop, bowBottom;
         public Vector3 weaponAlong;   // From the hand to the tip of a spear
@@ -179,7 +180,7 @@ namespace HommClone.Creatures
             foreach ((string part, AttackStyle style) in _fighters)
             {
                 Transform weapon = p.Find(part);
-                if (weapon != null) return style == AttackStyle.Bite ? BuildBeastRig(p, style) : BuildArmedRig(p, weapon, style);
+                if (weapon != null) return style == AttackStyle.Bite || style == AttackStyle.Gore ? BuildBeastRig(p, style) : BuildArmedRig(p, weapon, style);
             }
             return null;
         }
@@ -189,7 +190,8 @@ namespace HommClone.Creatures
         /// </summary>
         private static readonly (string part, AttackStyle style)[] _fighters =
         {
-            ("BowUpper", AttackStyle.Bow), ("SwordBlade", AttackStyle.Sword), ("HowlBladeL", AttackStyle.TwinSwords),
+            ("BowUpper", AttackStyle.Bow), ("SwordBlade", AttackStyle.Sword), ("HowlBladeL", AttackStyle.TwinSwords), ("ScimitarL", AttackStyle.TwinSwords),
+            ("CurvedBladeL", AttackStyle.Whirl), ("DaggerL", AttackStyle.Daggers),
             ("DefenderAxeShaft", AttackStyle.Axe), ("MinotaurAxeShaft", AttackStyle.Axe), ("DevilAxeShaft", AttackStyle.Axe),
             ("AxeShaft", AttackStyle.Axe), ("ClubShaft", AttackStyle.Axe), ("ScytheShaft", AttackStyle.Scythe),
             ("MaulShaft", AttackStyle.Hammer), ("BearRiderHammerShaft", AttackStyle.Hammer), ("ThaneHammerShaft", AttackStyle.Hammer),
@@ -200,13 +202,14 @@ namespace HommClone.Creatures
             ("ClawL", AttackStyle.Claw), ("SideWispL", AttackStyle.Claw), ("Shard1", AttackStyle.Claw), ("WrapChest1", AttackStyle.Claw),
             ("WindArmL", AttackStyle.Claw), ("PetalSkirt", AttackStyle.Claw), ("FireOrbL", AttackStyle.Claw),
             ("DragonSkull", AttackStyle.Bite), ("Head_Snout", AttackStyle.Bite), ("BushyTail", AttackStyle.Bite), ("Beak", AttackStyle.Bite),
-            ("VenomStinger", AttackStyle.Bite), ("SerpentJaw", AttackStyle.Bite)
+            ("VenomStinger", AttackStyle.Bite), ("SerpentJaw", AttackStyle.Bite),
+            ("SteedHornBaseL", AttackStyle.Gore), ("UnicornHorn", AttackStyle.Gore)
         };
 
         private static readonly string[] _weaponParts =
         {
             "Sword", "BladeCore", "SpawnSwordEdge", "HowlBlade", "DefenderAxe", "MinotaurAxe", "DevilAxe", "Axe", "Club", "Cleaver", "LeftHook",
-            "Scythe", "Maul", "BearRiderHammer", "ThaneHammer", "Spear", "Harpoon", "Lance", "Fork"
+            "Scythe", "Maul", "BearRiderHammer", "ThaneHammer", "Spear", "Harpoon", "Lance", "Fork", "BladeHilt", "CurvedBlade", "Dagger", "Scimitar"
         };
 
         /// <summary>
@@ -224,6 +227,12 @@ namespace HommClone.Creatures
             rig.Add(TroopBone.Upper, TroopBone.Root, torso.localPosition - Vector3.up * (torso.localScale.y * 0.5f));
             rig.Add(TroopBone.Head, TroopBone.Upper, head.localPosition - Vector3.up * (head.localScale.y * 0.5f));
             if (!AddArmBones(rig, p, "L", TroopBone.ArmL, TroopBone.ForearmL, out rig.handL) || !AddArmBones(rig, p, "R", TroopBone.ArmR, TroopBone.ForearmR, out rig.handR)) return null;
+            if (p.Find("SecondArmL") != null)
+            {
+                rig.hasSecondArms = true;
+                AddElbowBones(rig, p.Find("SecondArmL"), TroopRig.ExtraBone(0, 0), TroopRig.ExtraBone(0, 1));
+                AddElbowBones(rig, p.Find("SecondArmR"), TroopRig.ExtraBone(1, 0), TroopRig.ExtraBone(1, 1));
+            }
             if (!rig.Has(TroopBone.ForearmR))
             {
                 if (style == AttackStyle.Scythe) rig.style = AttackStyle.Axe; // Ghosts have no elbows to swing it level
@@ -266,18 +275,18 @@ namespace HommClone.Creatures
         }
 
         /// <summary>
-        /// A beast that bites or breathes fire: its necks, heads, jaws, wings and sting move.
+        /// A beast that bites, gores or breathes fire: its necks, heads, jaws, wings and sting move.
         /// </summary>
         private static TroopRig BuildBeastRig(Transform p, AttackStyle style)
         {
             Transform neck = FindPart(p, "Neck1", "Neck", "Coil3");
-            Transform skull = FindPart(p, "DragonSkull", "Head");
+            Transform skull = FindPart(p, "DragonSkull", "Head", "MountHead");
             Transform jaw = FindPart(p, "DragonJaw", "Head_Jaw", "SerpentJaw");
             if (neck == null || skull == null) return null;
 
             bool isDragon = skull.name == "DragonSkull";
-            var rig = new TroopRig { style = style, neckBend = isDragon ? 1f : style == AttackStyle.Breath ? 0.4f : 0.7f };
-            Transform hindLeg = style == AttackStyle.Bite ? FindPart(p, "LegBL", "HindLegL") : null;
+            var rig = new TroopRig { style = style, neckBend = isDragon || style == AttackStyle.Gore ? 1f : style == AttackStyle.Breath ? 0.4f : 0.7f };
+            Transform hindLeg = style != AttackStyle.Breath ? FindPart(p, "LegBL", "HindLegL") : null;
             rig.Add(TroopBone.Root, TroopBone.Root, hindLeg != null ? new Vector3(0f, 0f, hindLeg.localPosition.z) : Vector3.zero);
             Vector3 end = EndOf(neck, 0.5f), start = EndOf(neck, -0.5f);
             rig.Add(TroopBone.Neck, TroopBone.Root, start.z < end.z || neck.name == "Coil3" ? start : end);
@@ -337,13 +346,17 @@ namespace HommClone.Creatures
                 return true;
             }
             handPlace = hand.localPosition;
+            AddElbowBones(rig, arm, upper, lower);
+            return true;
+        }
 
+        private static void AddElbowBones(TroopRig rig, Transform arm, TroopBone upper, TroopBone lower)
+        {
             // PlaceLimb makes a limb a bit longer than the way between its joints
             float half = (arm.localScale.y - arm.localScale.x * 0.35f) * 0.5f;
             Vector3 along = arm.localRotation * Vector3.up * half;
             rig.Add(upper, TroopBone.Upper, arm.localPosition + along);
             rig.Add(lower, upper, arm.localPosition - along);
-            return true;
         }
 
         private static void AddWingBones(TroopRig rig, Transform p, TroopBone parent, params string[] names)
@@ -372,7 +385,7 @@ namespace HommClone.Creatures
             return rig.Has(TroopBone.Neck) ? FindBeastBone(rig, name, place) : FindArmedBone(rig, name, place);
         }
 
-        private static readonly string[] _beastHeadParts = { "Beak", "Ear", "Crown", "HelmCrest", "WolfSnout", "WolfNose", "Fang", "FierceBrow", "MantiHorn" };
+        private static readonly string[] _beastHeadParts = { "Beak", "Ear", "Crown", "HelmCrest", "WolfSnout", "WolfNose", "Fang", "FierceBrow", "MantiHorn", "MountHead", "SteedHorn", "UnicornHorn", "HornRing" };
 
         private static TroopBone FindBeastBone(TroopRig rig, string name, Vector3 place)
         {
@@ -414,6 +427,7 @@ namespace HommClone.Creatures
                 case "ArmR": return TroopBone.ArmR;
             }
             bool isLeftSide = place.x < 0f;
+            if (rig.hasSecondArms && name.StartsWith("Second")) return TroopRig.ExtraBone(isLeftSide ? 0 : 1, name.StartsWith("SecondArm") && !name.StartsWith("SecondArmLower") ? 0 : 1);
             TroopBone upperArm = isLeftSide ? TroopBone.ArmL : TroopBone.ArmR, forearm = isLeftSide ? TroopBone.ForearmL : TroopBone.ForearmR;
             if (!rig.Has(forearm)) forearm = upperArm;
             if (System.Array.Exists(_armParts, name.StartsWith)) return upperArm;

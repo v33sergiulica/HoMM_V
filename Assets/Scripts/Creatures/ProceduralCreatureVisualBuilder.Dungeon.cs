@@ -118,8 +118,8 @@ namespace HommClone.Creatures
                 AddPart(p, "BracerR", GetCyl6(), new Vector3(0.24f, 0.62f, 0.18f), new Vector3(54f, 0f, -12f), new Vector3(0.105f, 0.14f, 0.105f), MatDngHeavySteel);
 
                 // Dual curved melee daggers
-                AddPart(p, "DaggerL", GetScytheBlade(), new Vector3(-0.26f, 0.58f, 0.24f), new Vector3(12f, -18f, 16f), new Vector3(0.56f, 0.48f, 0.56f), MatSilver);
-                AddPart(p, "DaggerR", GetScytheBlade(), new Vector3(0.26f, 0.60f, 0.26f), new Vector3(10f, 18f, -16f), new Vector3(0.56f, 0.48f, 0.56f), MatSilver);
+                AddPart(p, "DaggerL", GetScytheBlade(), new Vector3(-0.245f, 0.61f, 0.18f), new Vector3(12f, -18f, 16f), new Vector3(0.56f, 0.48f, 0.56f), MatSilver);
+                AddPart(p, "DaggerR", GetScytheBlade(), new Vector3(0.245f, 0.61f, 0.20f), new Vector3(10f, 18f, -16f), new Vector3(0.56f, 0.48f, 0.56f), MatSilver);
                 return 1.20f;
             }
 

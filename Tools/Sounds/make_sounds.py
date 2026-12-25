@@ -158,6 +158,47 @@ def bite(random):
     return 0.8 * snarl + (0.8 * clack + 2.0 * snap + 0.7 * thud) * hit, 0.8
 
 
+def daggers(random):
+    """Two quick stabs with thin blades."""
+    t = times(0.5)
+    sound = np.zeros(len(t))
+    for at, strength in ((IMPACT, 1.0), (IMPACT + 0.16, 0.85)):
+        s, hit = after(t, at)
+        cut = band(random.normal(size=len(t)), 1800, 7500) * np.exp(-s * 75)
+        thud = np.sin(2 * np.pi * random.uniform(150, 180) * s) * np.exp(-s * 55)
+        steel = ring(s, random, (3150, 4720, 6900), 26)
+        sound += strength * (0.7 * swing(random, t, 1500, 5000, at - 0.02, 0.028) + (1.5 * cut + 0.8 * thud + 0.10 * steel) * hit)
+    return sound, 0.75
+
+
+def whirl(random):
+    """Two long blades that sweep past in one spin."""
+    t = times(0.75)
+    sound = np.zeros(len(t))
+    for at, strength in ((IMPACT, 1.0), (IMPACT + 0.13, 0.8)):
+        s, hit = after(t, at)
+        cut = band(random.normal(size=len(t)), 1200, 6000) * np.exp(-s * 50)
+        thud = np.sin(2 * np.pi * random.uniform(125, 145) * s) * np.exp(-s * 40)
+        steel = ring(s, random, (2100, 3380, 5150), 13)
+        sound += strength * (1.0 * swing(random, t, 700, 2600, at - 0.02, 0.05) + (1.4 * cut + 0.9 * thud + 0.16 * steel) * hit)
+    return sound, 0.8
+
+
+def gore(random):
+    """A heavy body that rams its horns in, then hooves that land."""
+    t = times(0.75)
+    s, hit = after(t, IMPACT)
+    snort = band(random.normal(size=len(t)), 350, 1500) * curve(t, (0, 0), (0.03, 0.8), (0.1, 0.3), (0.16, 0), (0.75, 0))
+    thud = np.sin(2 * np.pi * random.uniform(72, 84) * s * (1 + 0.9 * np.exp(-s * 55))) * np.exp(-s * 17)
+    crack = band(random.normal(size=len(t)), 500, 3200) * np.exp(-s * 65)
+    sound = 0.6 * snort + (1.8 * thud + 1.8 * crack) * hit
+    for at in (0.36, 0.43):
+        s, hit = after(t, at + random.uniform(-0.01, 0.01))
+        hoof = np.sin(2 * np.pi * random.uniform(170, 210) * s) * np.exp(-s * 60) + 0.8 * band(random.normal(size=len(t)), 300, 1400) * np.exp(-s * 80)
+        sound += 0.5 * hoof * hit
+    return sound, 0.85
+
+
 def bow_draw(random):
     """Wood that creaks under tension: ever quicker little cracks."""
     t = times(0.42)
@@ -259,6 +300,9 @@ SOUNDS = {
     "Slam": (slam, 3),
     "Claw": (claw, 3),
     "Bite": (bite, 3),
+    "Daggers": (daggers, 3),
+    "Whirl": (whirl, 3),
+    "Gore": (gore, 3),
     "BowDraw": (bow_draw, 2),
     "BowShot": (bow_shot, 3),
     "ArrowHit": (arrow_hit, 3),

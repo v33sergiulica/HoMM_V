@@ -73,7 +73,7 @@ namespace HommClone.Creatures
         {
             AttackStyle.Bow => BowEnd,
             AttackStyle.Spear => _isShot ? ThrowEnd : SpearEnd,
-            _ => TroopMotion.Of(_rig.style).length + _rig.extraHeads.Count * HeadDelay
+            _ => TroopMotion.Of(_rig.style).length + (_rig.extraHeads.Count + (_rig.hasSecondArms ? 1 : 0)) * HeadDelay
         };
 
         private void OnDisable()
@@ -113,7 +113,17 @@ namespace HommClone.Creatures
                 MoveHand(motion, false);
                 for (int i = 0; i < _rig.extraHeads.Count; i++)
                 {
-                    motion.ApplyHead(_time - (i + 1) * HeadDelay, Bone(TroopRig.ExtraBone(i, 0)), Bone(TroopRig.ExtraBone(i, 1)), Bone(TroopRig.ExtraBone(i, 2)));
+                    float time = _time - (i + 1) * HeadDelay;
+                    motion.ApplyTo(Bone(TroopRig.ExtraBone(i, 0)), TroopBone.Neck, time);
+                    motion.ApplyTo(Bone(TroopRig.ExtraBone(i, 1)), TroopBone.Head, time);
+                    motion.ApplyTo(Bone(TroopRig.ExtraBone(i, 2)), TroopBone.Jaw, time);
+                }
+                if (_rig.hasSecondArms)
+                {
+                    motion.ApplyTo(Bone(TroopRig.ExtraBone(0, 0)), TroopBone.ArmL, _time - HeadDelay);
+                    motion.ApplyTo(Bone(TroopRig.ExtraBone(0, 1)), TroopBone.ForearmL, _time - HeadDelay);
+                    motion.ApplyTo(Bone(TroopRig.ExtraBone(1, 0)), TroopBone.ArmR, _time - HeadDelay);
+                    motion.ApplyTo(Bone(TroopRig.ExtraBone(1, 1)), TroopBone.ForearmR, _time - HeadDelay);
                 }
                 if (_rig.isMounted) TroopMotion.Charge.Apply(_time / motion.hit, _bones, _rest, 1f);
                 if (_rig.holdsWithBoth) FollowWithLeftHand(Bone(TroopBone.ForearmR));
@@ -134,7 +144,7 @@ namespace HommClone.Creatures
             }
         }
 
-        private const float HeadDelay = 0.06f; // Several heads bite one after the other
+        private const float HeadDelay = 0.06f; // Several heads or pairs of arms strike one after the other
 
         /// <summary>
         /// Brings a hand to where the motion wants it, for motions that lead the hands to the target.
@@ -178,10 +188,13 @@ namespace HommClone.Creatures
                     AttackStyle.Hammer => CombatSound.Hammer,
                     AttackStyle.Scythe => CombatSound.Scythe,
                     AttackStyle.Spear => CombatSound.Spear,
+                    AttackStyle.Daggers => CombatSound.Daggers,
+                    AttackStyle.Whirl => CombatSound.Whirl,
                     AttackStyle.Punch => CombatSound.Punch,
                     AttackStyle.Claw => CombatSound.Claw,
                     AttackStyle.Slam => CombatSound.Slam,
                     AttackStyle.Bite => CombatSound.Bite,
+                    AttackStyle.Gore => CombatSound.Gore,
                     _ => CombatSound.Sword
                 });
                 return;

@@ -17,7 +17,7 @@ namespace HommClone.Creatures
     /// </summary>
     public enum AttackStyle
     {
-        None, Sword, TwinSwords, Axe, Hammer, Scythe, Spear, Punch, Claw, Slam, Bite, Bow, Breath
+        None, Sword, TwinSwords, Daggers, Whirl, Axe, Hammer, Scythe, Spear, Punch, Claw, Slam, Bite, Gore, Bow, Breath
     }
 
     /// <summary>
@@ -117,6 +117,26 @@ namespace HommClone.Creatures
             .TurnBoth(TroopBone.WingL, TroopBone.WingR, 0.22f, 0f, -10f, 26f, 0.4f, 0f, 14f, -18f, 0.6f, 0f, 8f, -8f);
 
         /// <summary>
+        /// Leaps in with a quick stab of the right dagger and a second one of the left.
+        /// </summary>
+        private static readonly TroopMotion Daggers = new TroopMotion(0.9f, 0.32f, 0.20f)
+            .Shift(TroopBone.Root, 0.18f, 0f, 0f, -0.07f, 0.32f, 0f, 0f, 0.26f, 0.48f, 0f, 0f, 0.31f, 0.58f, 0f, 0f, 0.29f)
+            .Turn(TroopBone.Upper, 0.18f, 6f, 32f, 0f, 0.32f, 16f, -30f, 0f, 0.36f, 16f, -30f, 0f, 0.48f, 18f, 30f, 0f, 0.58f, 18f, 32f, 0f)
+            .Turn(TroopBone.Head, 0.18f, -4f, -26f, 0f, 0.32f, -10f, 24f, 0f, 0.36f, -10f, 24f, 0f, 0.48f, -12f, -24f, 0f, 0.58f, -12f, -26f, 0f)
+            .ReachRight(0.18f, 0.35f, -0.20f, -0.25f, 0.32f, -0.20f, 0.02f, 1f, 0.36f, -0.20f, 0.02f, 0.98f, 0.48f, 0.25f, -0.40f, 0.10f, 0.58f, 0.25f, -0.45f, 0.10f)
+            .ReachLeft(0.18f, 0.05f, -0.05f, 0.60f, 0.34f, 0.35f, -0.20f, -0.25f, 0.48f, -0.20f, 0.02f, 1f, 0.58f, -0.22f, 0f, 0.98f);
+
+        /// <summary>
+        /// Spins once around with both blades stretched out, so that each cuts the target in turn.
+        /// </summary>
+        private static readonly TroopMotion Whirl = new TroopMotion(1.0f, 0.36f, 0.24f)
+            .Shift(TroopBone.Root, 0.18f, 0f, 0f, -0.06f, 0.36f, 0f, 0f, 0.20f, 0.64f, 0f, 0f, 0.24f)
+            .Turn(TroopBone.Root, 0.18f, 0f, 38f, 0f, 0.64f, 0f, -360f, 0f, 0.6401f, 0f, 0f, 0f) // A whole turn, so it ends as it began
+            .Turn(TroopBone.Upper, 0.18f, 6f, 16f, 0f, 0.36f, 8f, -10f, 0f, 0.62f, 6f, -10f, 0f)
+            .TurnBoth(TroopBone.ArmL, TroopBone.ArmR, 0.18f, -10f, 0f, 30f, 0.30f, 0f, 0f, 66f, 0.56f, 0f, 0f, 66f)
+            .TurnBoth(TroopBone.ForearmL, TroopBone.ForearmR, 0.30f, 46f, 0f, 0f, 0.56f, 46f, 0f, 0f);
+
+        /// <summary>
         /// Heaves the axe over the head and chops straight down, with the weight of the body behind it.
         /// </summary>
         private static readonly TroopMotion Axe = new TroopMotion(1.1f, 0.46f, 0.34f)
@@ -200,6 +220,15 @@ namespace HommClone.Creatures
             .TurnBoth(TroopBone.WingL, TroopBone.WingR, 0.24f, 0f, -12f, 26f, 0.44f, 0f, 12f, -18f, 0.68f, 0f, 6f, -8f);
 
         /// <summary>
+        /// Rears up, lowers the horns and rams them in, then tosses the head.
+        /// </summary>
+        private static readonly TroopMotion Gore = new TroopMotion(1.15f, 0.50f, 0.38f)
+            .Shift(TroopBone.Root, 0.28f, 0f, 0f, -0.16f, 0.50f, 0f, 0f, 0.36f, 0.68f, 0f, 0f, 0.30f)
+            .Turn(TroopBone.Root, 0.26f, -14f, 0f, 0f, 0.50f, 6f, 0f, 0f, 0.68f, -4f, 0f, 0f)
+            .Turn(TroopBone.Neck, 0.24f, 4f, 0f, 0f, 0.46f, 34f, 0f, 0f, 0.52f, 34f, 0f, 0f, 0.68f, -14f, 0f, 0f)
+            .Turn(TroopBone.Head, 0.24f, 18f, 0f, 0f, 0.46f, 14f, 0f, 0f, 0.52f, 14f, 0f, 0f, 0.68f, -16f, 0f, 0f);
+
+        /// <summary>
         /// Rears back, then lowers the head with open jaws and sweeps it from side to side.
         /// </summary>
         private static readonly TroopMotion Breath = new TroopMotion(1.6f, 0.72f, BreathStart)
@@ -222,10 +251,13 @@ namespace HommClone.Creatures
             AttackStyle.Axe => Axe,
             AttackStyle.Hammer => Hammer,
             AttackStyle.Scythe => Scythe,
+            AttackStyle.Daggers => Daggers,
+            AttackStyle.Whirl => Whirl,
             AttackStyle.Punch => Punch,
             AttackStyle.Claw => Claw,
             AttackStyle.Slam => Slam,
             AttackStyle.Bite => Bite,
+            AttackStyle.Gore => Gore,
             AttackStyle.Breath => Breath,
             _ => null
         };
@@ -243,14 +275,13 @@ namespace HommClone.Creatures
         }
 
         /// <summary>
-        /// Moves another head of a beast like the first one.
+        /// Turns another head or arm like the one that this motion is for.
         /// </summary>
-        public void ApplyHead(float time, Transform neck, Transform head, Transform jaw)
+        public void ApplyTo(Transform bone, TroopBone like, float time)
         {
             foreach (Track track in _tracks)
             {
-                Transform bone = track.bone switch { TroopBone.Neck => neck, TroopBone.Head => head, TroopBone.Jaw => jaw, _ => null };
-                if (bone != null) bone.localRotation = Quaternion.Euler(Sample(track.keys, time));
+                if (track.bone == like && !track.isShift && !track.isReach) bone.localRotation = Quaternion.Euler(Sample(track.keys, time));
             }
         }
 

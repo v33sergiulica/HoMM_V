@@ -341,7 +341,7 @@ namespace HommClone.Creatures
             AddPart(p, "EyeR", GetOcta(), headPos + new Vector3(0.10f, 0.04f, 0.04f), Vector3.zero, new Vector3(0.045f, 0.042f, 0.042f), eyeMat);
 
             // Long spiraled unicorn horn projecting forward/up from brow
-            Vector3 hornBase = headPos + new Vector3(0f, 0.08f, 0.12f);
+            Vector3 hornBase = headPos + new Vector3(0f, 0.05f, 0.075f);
             AddPart(p, "UnicornHorn", GetCone6(), hornBase, new Vector3(44f, 0f, 0f), new Vector3(0.075f, 0.48f, 0.075f), hornMat);
             AddPart(p, "HornRing1", GetRing(), hornBase + new Vector3(0f, 0.06f, 0.06f), new Vector3(44f, 0f, 0f), new Vector3(0.08f, 0.08f, 0.08f), trimMat);
             AddPart(p, "HornRing2", GetRing(), hornBase + new Vector3(0f, 0.14f, 0.14f), new Vector3(44f, 0f, 0f), new Vector3(0.06f, 0.06f, 0.06f), trimMat);
