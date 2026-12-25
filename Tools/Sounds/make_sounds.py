@@ -325,6 +325,93 @@ def fall_spirit(random):
     return (1.0 * breath + 0.3 * tone) * fade, 0.55
 
 
+def step(random, t, pitch, decay, low, high, crunch):
+    """A foot on the ground: a short thump and the grit under it."""
+    thump = np.sin(2 * np.pi * pitch * random.uniform(0.92, 1.08) * t * (1 + 0.6 * np.exp(-t * 70))) * np.exp(-t * decay)
+    grit = band(random.normal(size=len(t)), low, high) * curve(t, (0, 0), (0.004, 1), (t[-1], 0)) * np.exp(-t * decay * 1.3)
+    return 1.2 * thump + crunch * grit
+
+
+def step_soft(random):
+    """A boot of leather on earth."""
+    return step(random, times(0.16), 115, 42, 300, 1900, 1.3), 0.26
+
+
+def step_armor(random):
+    """A boot of iron, with plates that clink."""
+    t = times(0.22)
+    clink = ring(t, random, (1870, 2760, 4130), 45)
+    return step(random, t, 125, 40, 500, 3200, 1.3) + 0.22 * clink, 0.28
+
+
+def step_bone(random):
+    """A dry tap of bare bones."""
+    t = times(0.18)
+    sound = 0.8 * band(random.normal(size=len(t)), 1200, 4500) * np.exp(-t * 110)
+    grains(random, sound, 0.0, 0.07, 3, 800, 1600, 100, 0.9)
+    return sound, 0.24
+
+
+def step_heavy(random):
+    """Something huge that makes the ground shake."""
+    return step(random, times(0.42), 56, 15, 90, 900, 1.8), 0.42
+
+
+def step_wood(random):
+    """Roots that tear loose and are set down again."""
+    t = times(0.42)
+    sound = step(random, t, 72, 20, 150, 1200, 1.5)
+    grains(random, sound, 0.0, 0.3, 9, 260, 620, 75, 0.6)
+    return sound, 0.36
+
+
+def step_robe(random):
+    """A soft foot under cloth that brushes over the ground."""
+    t = times(0.26)
+    cloth = band(random.normal(size=len(t)), 1800, 6000) * curve(t, (0, 0), (0.08, 1), (0.26, 0)) ** 1.5
+    return 0.6 * step(random, t, 105, 50, 300, 1400, 0.8) + 0.8 * cloth, 0.2
+
+
+def hooves(random):
+    """The three beats of a gallop."""
+    t = times(0.42)
+    sound = np.zeros(len(t))
+    for at, strength in ((0.0, 0.8), (0.09, 0.75), (0.2, 1.0)):
+        s, hit = after(t, at + random.uniform(0, 0.012))
+        clop = np.sin(2 * np.pi * random.uniform(175, 215) * s * (1 + 0.5 * np.exp(-s * 90))) * np.exp(-s * 48)
+        knock = band(random.normal(size=len(t)), 700, 2600) * np.exp(-s * 95)
+        sound += strength * (1.2 * clop + 1.3 * knock) * hit
+    return sound, 0.34
+
+
+def paws(random):
+    """The soft beats of a beast that runs."""
+    t = times(0.4)
+    sound = np.zeros(len(t))
+    for at, strength in ((0.0, 0.8), (0.07, 0.7), (0.2, 1.0), (0.26, 0.8)):
+        s, hit = after(t, at + random.uniform(0, 0.012))
+        pad = np.sin(2 * np.pi * random.uniform(95, 125) * s) * np.exp(-s * 45) + 1.1 * band(random.normal(size=len(t)), 250, 1500) * np.exp(-s * 60)
+        sound += strength * pad * hit
+    return sound, 0.28
+
+
+def wing_flap(random):
+    """One beat of large wings."""
+    t = times(0.34)
+    push = band(random.normal(size=len(t)), 130, 750) * np.exp(-(((t - 0.09) / 0.05) ** 2))
+    feathers = band(random.normal(size=len(t)), 1200, 3800) * np.exp(-(((t - 0.12) / 0.06) ** 2)) * wobble(random, len(t), 60, 0.6)
+    return 1.6 * push + 0.5 * feathers, 0.32
+
+
+def glide(random):
+    """Cold air around something that floats by."""
+    t = times(1.0)
+    swell = curve(t, (0, 0), (0.25, 1), (0.6, 0.7), (1.0, 0)) ** 1.3
+    air = band(random.normal(size=len(t)), 260, 1100) * wobble(random, len(t), 9, 0.35)
+    tone = sum(np.sin(2 * np.pi * p * t + 1.8 * np.sin(2 * np.pi * 3.5 * t)) for p in (212, 318))
+    return (1.0 * air + 0.12 * tone) * swell, 0.22
+
+
 def bow_draw(random):
     """Wood that creaks under tension: ever quicker little cracks."""
     t = times(0.42)
@@ -512,6 +599,16 @@ SOUNDS = {
     "FallStone": (fall_stone, 2),
     "FallWood": (fall_wood, 2),
     "FallSpirit": (fall_spirit, 2),
+    "StepSoft": (step_soft, 4),
+    "StepArmor": (step_armor, 4),
+    "StepBone": (step_bone, 4),
+    "StepHeavy": (step_heavy, 3),
+    "StepWood": (step_wood, 3),
+    "StepRobe": (step_robe, 3),
+    "Hooves": (hooves, 3),
+    "Paws": (paws, 3),
+    "WingFlap": (wing_flap, 3),
+    "Glide": (glide, 2),
     "BowDraw": (bow_draw, 2),
     "BowShot": (bow_shot, 3),
     "ArrowHit": (arrow_hit, 3),

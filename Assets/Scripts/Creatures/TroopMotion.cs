@@ -8,8 +8,16 @@ namespace HommClone.Creatures
     /// </summary>
     public enum TroopBone
     {
-        Root, Upper, Neck, Head, Jaw, ArmL, ArmR, ForearmL, ForearmR, WingL, WingR, Bow, StringTop, StringBottom, Arrow, Weapon, Tail, Glow, Glow2,
+        Root, Upper, Neck, Head, Jaw, ArmL, ArmR, ForearmL, ForearmR, WingL, WingR, Bow, StringTop, StringBottom, Arrow, Weapon, Tail, TailBase, LegL, LegR, ShinL, ShinR, HindLegL, HindLegR, HindShinL, HindShinR, Glow, Glow2,
         Extra // The first bone of the other heads of a beast, see TroopRig.ExtraBone
+    }
+
+    /// <summary>
+    /// How a troop gets across the battlefield.
+    /// </summary>
+    public enum Gait
+    {
+        Walk, Shuffle, Gallop, Crawl, Fly, Glide
     }
 
     /// <summary>

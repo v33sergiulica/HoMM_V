@@ -126,7 +126,7 @@ namespace HommClone.Creatures
             return Store(key, new List<Vector3>(plain.vertices), new List<int>(plain.triangles), 25f);
         }
 
-        private static bool IsLimb(string partName) => partName.StartsWith("Leg") || partName.StartsWith("Arm") || partName.StartsWith("HindLeg") || partName.StartsWith("ForeClaw");
+        private static bool IsLimb(string partName) => partName.StartsWith("Leg") || partName.StartsWith("BoneLeg") || partName.StartsWith("Arm") || partName.StartsWith("HindLeg") || partName.StartsWith("ForeClaw");
 
         /// <summary>
         /// A body with these slices. `along` lays it down, so that the slices run from back to front.

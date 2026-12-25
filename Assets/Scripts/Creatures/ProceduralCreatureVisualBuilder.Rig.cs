@@ -20,6 +20,9 @@ namespace HommClone.Creatures
         public AttackStyle shotStyle; // At a distance, None if it has no animation for that
         public BreathKind breath;
         public BodyKind body;
+        public Gait gait;
+        public bool isHovering;       // Its feet are off the ground even at rest
+        public HommClone.Audio.CombatSound step;
         public bool fallsApart;       // Its parts come loose when it dies
         public bool fallsSideways;    // Beasts and riders, others fall on their back
         public Vector3 fallShift;     // Puts the fallen body on the ground of its tile
@@ -94,6 +97,9 @@ namespace HommClone.Creatures
                 if (rig != null)
                 {
                     rig.body = GetBody(data, model);
+                    AddLegBones(rig, model);
+                    AddTailBone(rig, model);
+                    rig.gait = GetGait(data, rig, model);
                     rig.fallsApart = rig.body == BodyKind.Bone || rig.body == BodyKind.Stone || data.Traits.Has(CreatureTrait.Mechanical);
                     rig.fallsSideways = rig.isMounted || rig.Has(TroopBone.Neck);
                 }
@@ -171,8 +177,12 @@ namespace HommClone.Creatures
                 shades.AddRange(mesh.uv);
                 foreach (int index in mesh.triangles) triangles[group].Add(first + index);
                 if (rig == null) continue;
-                var weight = new BoneWeight { boneIndex0 = Mathf.Max(0, rig.IndexOf(FindBone(rig, part.transform))), weight0 = 1f };
-                for (int i = first; i < vertices.Count; i++) weights.Add(weight);
+                TroopBone bone = FindBone(rig, part.transform);
+                var weight = new BoneWeight { boneIndex0 = Mathf.Max(0, rig.IndexOf(bone)), weight0 = 1f };
+                TroopBone shin = ShinOf(bone);
+                bool bends = shin != bone && rig.Has(shin) && IsLimb(part.name); // Legs in one piece have their knee in the middle
+                var lowerWeight = new BoneWeight { boneIndex0 = bends ? rig.IndexOf(shin) : 0, weight0 = 1f };
+                foreach (Vector3 vertex in mesh.vertices) weights.Add(bends && vertex.y < KneeShare ? lowerWeight : weight);
             }
             var result = new Mesh { name = "Mesh_ProcUnit_Merged_" + key, indexFormat = vertices.Count > 65000 ? IndexFormat.UInt32 : IndexFormat.UInt16 };
             result.SetVertices(vertices);
@@ -190,6 +200,8 @@ namespace HommClone.Creatures
             if (rig != null)
             {
                 rig.height = result.bounds.max.y;
+                rig.isHovering = rig.gait == Gait.Glide || rig.gait == Gait.Fly && (rig.body == BodyKind.Spirit || result.bounds.min.y > 0.04f);
+                rig.step = GetStepSound(rig, model);
                 rig.fallShift = GetFallShift(rig, vertices);
             }
             return new BattleModel { mesh = result, materials = materials.ToArray(), rig = rig };
@@ -483,8 +495,97 @@ namespace HommClone.Creatures
             string name = part.name;
             Vector3 place = part.localPosition;
             if (rig.glows.Contains(name)) return TroopBone.Glow + rig.glows.IndexOf(name);
+            if (rig.Has(TroopBone.TailBase) && System.Array.Exists(_tailParts, name.StartsWith)) return TroopBone.TailBase;
+            if (rig.Has(TroopBone.LegL) && TryFindLegBone(rig, name, place, out TroopBone leg)) return leg;
             if (rig.Has(TroopBone.WingL) && (name.Contains("Wing") || name.StartsWith("BatCloak"))) return name.EndsWith("L") ? TroopBone.WingL : TroopBone.WingR;
             return rig.Has(TroopBone.Neck) ? FindBeastBone(rig, name, place) : FindArmedBone(rig, name, place);
+        }
+
+        // --- Legs and tails ---
+
+        private const float KneeShare = -0.035f; // Between two rings of the shape of a limb
+
+        private static readonly string[] _tailParts = { "Tail", "HorseTail", "LizardTail", "BushyTail", "HydraTail", "DrakeTail", "CrystalTail", "BlackTail" };
+        private static readonly string[] _legParts = { "BoneLeg", "LegRock", "Leg", "Thigh", "HindLeg", "HindThigh", "ForeLeg", "RootF", "RootB" };
+        private static readonly string[] _shinParts = { "Foot", "Boot", "Hoof", "Knee", "Calf", "HindShin", "Greave", "WrapLeg" };
+
+        private static void AddLegBones(TroopRig rig, Transform p)
+        {
+            bool hasHindLegs = FindPart(p, "LegBL", "HindLegL", "RootBL") != null;
+            foreach (string tag in new[] { "L", "R" })
+            {
+                int side = tag == "L" ? 0 : 1;
+                Transform leg = FindPart(p, "LegF" + tag, "ForeLeg" + tag, "RootF" + tag, "Leg" + tag, "BoneLeg" + tag, "LegRock" + tag, "Thigh" + tag, "HindThigh" + tag, "Greave" + tag);
+                if (leg == null && hasHindLegs) leg = p.Find("ForeClaw" + tag); // Of dragons
+                AddLeg(rig, leg, FindPart(p, "Calf" + tag, "HindShin" + tag), TroopBone.LegL + side);
+                if (hasHindLegs) AddLeg(rig, FindPart(p, "LegB" + tag, "HindLeg" + tag, "RootB" + tag), null, TroopBone.HindLegL + side);
+            }
+        }
+
+        private static void AddLeg(TroopRig rig, Transform leg, Transform shin, TroopBone bone)
+        {
+            if (leg == null) return;
+            rig.Add(bone, TroopBone.Root, HigherEndOf(leg, 0.4f));
+            if (shin != null) rig.Add(ShinOf(bone), bone, HigherEndOf(shin, 0.45f));
+            else if (IsLimb(leg.name)) rig.Add(ShinOf(bone), bone, EndOf(leg, KneeShare));
+        }
+
+        private static void AddTailBone(TroopRig rig, Transform p)
+        {
+            Transform tail = rig.Has(TroopBone.Tail) ? null : FindPart(p, "Tail1", "Tail", "HorseTail", "HydraTail1", "DrakeTail1", "TailPlumeC");
+            if (tail == null) return;
+            Vector3 one = EndOf(tail, 0.5f), other = EndOf(tail, tail.name == "HorseTail" ? 0f : -0.5f);
+            rig.Add(TroopBone.TailBase, TroopBone.Root, one.z > other.z ? one : other);
+        }
+
+        private static Vector3 HigherEndOf(Transform part, float share)
+        {
+            Vector3 one = EndOf(part, share), other = EndOf(part, -share);
+            return one.y > other.y ? one : other;
+        }
+
+        private static TroopBone ShinOf(TroopBone leg) => leg switch
+        {
+            TroopBone.LegL => TroopBone.ShinL,
+            TroopBone.LegR => TroopBone.ShinR,
+            TroopBone.HindLegL => TroopBone.HindShinL,
+            TroopBone.HindLegR => TroopBone.HindShinR,
+            _ => leg
+        };
+
+        private static bool TryFindLegBone(TroopRig rig, string name, Vector3 place, out TroopBone bone)
+        {
+            bone = TroopBone.Root;
+            bool isDragonClaw = rig.Has(TroopBone.HindLegL) && name.StartsWith("ForeClaw");
+            bool isLeg = isDragonClaw || System.Array.Exists(_legParts, name.StartsWith) && !name.StartsWith("LegRider");
+            bool isShin = !isLeg && System.Array.Exists(_shinParts, name.StartsWith);
+            if (!isLeg && !isShin) return false;
+            bool isHind = rig.Has(TroopBone.HindLegL) && place.z < (rig.PivotOf(TroopBone.LegL).z + rig.PivotOf(TroopBone.HindLegL).z) * 0.5f;
+            bone = (isHind ? TroopBone.HindLegL : TroopBone.LegL) + (place.x < 0f ? 0 : 1);
+            if (isShin && rig.Has(ShinOf(bone))) bone = ShinOf(bone);
+            return true;
+        }
+
+        private static Gait GetGait(CreatureData data, TroopRig rig, Transform p)
+        {
+            if (data.IsFlying) return rig.Has(TroopBone.WingL) ? Gait.Fly : Gait.Glide;
+            if (!rig.Has(TroopBone.LegL)) return rig.body == BodyKind.Spirit || p.Find("DaisBase") != null ? Gait.Glide : Gait.Shuffle;
+            if (!rig.Has(TroopBone.HindLegL)) return Gait.Walk;
+            return p.Find("RootFL") != null || p.Find("HydraTail1") != null ? Gait.Crawl : Gait.Gallop;
+        }
+
+        private static HommClone.Audio.CombatSound GetStepSound(TroopRig rig, Transform p)
+        {
+            switch (rig.gait)
+            {
+                case Gait.Fly: return HommClone.Audio.CombatSound.WingFlap;
+                case Gait.Glide: return HommClone.Audio.CombatSound.Glide;
+                case Gait.Shuffle: return HommClone.Audio.CombatSound.StepRobe;
+                case Gait.Gallop: return FindPart(p, "HorseHead", "SteedHornBaseL", "UnicornHorn", "HorseChestArmor") != null ? HommClone.Audio.CombatSound.Hooves : HommClone.Audio.CombatSound.Paws;
+            }
+            if (rig.body == BodyKind.Wood) return HommClone.Audio.CombatSound.StepWood;
+            if (rig.gait == Gait.Crawl || rig.body == BodyKind.Stone || rig.fallsApart && rig.body == BodyKind.Armor || rig.height > 1.6f) return HommClone.Audio.CombatSound.StepHeavy;
+            return rig.body == BodyKind.Bone ? HommClone.Audio.CombatSound.StepBone : rig.body == BodyKind.Armor ? HommClone.Audio.CombatSound.StepArmor : HommClone.Audio.CombatSound.StepSoft;
         }
 
         private static readonly string[] _beastHeadParts = { "Beak", "Ear", "Crown", "HelmCrest", "WolfSnout", "WolfNose", "Fang", "FierceBrow", "MantiHorn", "MountHead", "SteedHorn", "UnicornHorn", "HornRing" };

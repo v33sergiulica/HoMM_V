@@ -11,7 +11,8 @@ namespace HommClone.Audio
     {
         Sword, Axe, Hammer, Scythe, Spear, SpearThrow, Punch, Claw, Slam, Bite, Daggers, Whirl, Gore, Staff, Whip, CrossbowShot, TubeShot, MagicShot, MagicHit, BowDraw, BowShot, ArrowHit, FireBreath, AcidBreath, PrismaticBreath,
         HitFlesh, HitArmor, HitBone, HitStone, HitWood, HitSpirit, // In the order of BodyKind
-        FallFlesh, FallArmor, FallBone, FallStone, FallWood, FallSpirit
+        FallFlesh, FallArmor, FallBone, FallStone, FallWood, FallSpirit,
+        StepSoft, StepArmor, StepBone, StepHeavy, StepWood, StepRobe, Hooves, Paws, WingFlap, Glide
     }
 
     /// <summary>

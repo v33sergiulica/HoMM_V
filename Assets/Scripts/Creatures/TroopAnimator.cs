@@ -43,6 +43,7 @@ namespace HommClone.Creatures
             float size = Mathf.InverseLerp(1.1f, 2.1f, rig.height);
             _speed = Mathf.Lerp(1.05f, 0.85f, size); // Big troops are slower and sound deeper
             _pitch = Mathf.Lerp(1.08f, 0.8f, size);
+            _idleTime = Random.Range(0f, 20f); // So that troops don't breathe in step
         }
 
         /// <summary>
@@ -88,12 +89,21 @@ namespace HommClone.Creatures
 
         private void OnDisable()
         {
-            if (IsPlaying) ResetPose();
+            _isMoving = false;
+            ResetPose();
         }
 
         private void Update()
         {
-            if (!IsPlaying) return;
+            if (_rig == null) return;
+            ClearPose();
+            if (!IsPlaying)
+            {
+                if (_isMoving) PoseMoving();
+                else PoseIdle();
+                Blend();
+                return;
+            }
             _time += Time.deltaTime * _speed;
             if (_act == Act.Death)
             {
@@ -101,7 +111,8 @@ namespace HommClone.Creatures
             }
             else if (_time >= Length)
             {
-                ResetPose();
+                _time = -1f;
+                PoseIdle();
             }
             else if (_act == Act.Flinch)
             {
@@ -140,6 +151,7 @@ namespace HommClone.Creatures
                 if (Style == AttackStyle.Hurl) Conjure();
                 else if (!_hasSounded && _time >= motion.sound) Strike();
             }
+            Blend();
         }
 
         /// <summary>
@@ -165,6 +177,14 @@ namespace HommClone.Creatures
                 motion.ApplyTo(Bone(TroopRig.ExtraBone(1, 1)), TroopBone.ForearmR, _time - HeadDelay);
             }
             if (_rig.isMounted && _act == Act.Attack) TroopMotion.Charge.Apply(_time / motion.hit, _bones, _rest, 1f);
+            HoldWeapons();
+        }
+
+        /// <summary>
+        /// Keeps everything that has a bone of its own in the hands, once the arms are where they should be.
+        /// </summary>
+        private void HoldWeapons()
+        {
             if (_rig.holdsWithBoth) FollowWithLeftHand(Bone(TroopBone.ForearmR));
             FollowHand(TroopBone.Weapon, TroopBone.ForearmR);
             FollowHand(TroopBone.Bow, TroopBone.ForearmL);
@@ -178,14 +198,8 @@ namespace HommClone.Creatures
         private void ResetPose()
         {
             _time = -1f;
-            if (_rig == null) return;
-            for (int i = 0; i < _bones.Length; i++)
-            {
-                if (_bones[i] == null) continue;
-                _bones[i].localPosition = _rest[i];
-                _bones[i].localRotation = Quaternion.identity;
-                _bones[i].localScale = Vector3.one;
-            }
+            _blendTime = 1f;
+            if (_rig != null) ClearPose();
         }
 
         private const float HeadDelay = 0.06f; // Several heads or pairs of arms strike one after the other

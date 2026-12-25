@@ -3315,8 +3315,8 @@ namespace HommClone.Creatures
 
                 if (startIndex < path.Count)
                 {
-                    if (_animationDriver != null) _animationDriver.SetMoving(true);
-                    if (HommClone.Audio.AudioManager.Instance != null)
+                    bool hasOwnSounds = _animationDriver != null && _animationDriver.SetMoving(true);
+                    if (!hasOwnSounds && HommClone.Audio.AudioManager.Instance != null)
                     {
                         HommClone.Audio.AudioManager.Instance.PlayMoveSound();
                     }

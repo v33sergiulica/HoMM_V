@@ -1073,6 +1073,8 @@ namespace HommClone.Creatures
         private IEnumerator FlyCoroutine(Vector3 end, float duration, float arcHeight)
         {
             Vector3 start = transform.position;
+            bool hasWings = creatureData.IsFlying && _animationDriver != null; // Others leap
+            if (hasWings) _animationDriver.SetMoving(true);
             for (float elapsed = 0f; elapsed < duration; elapsed += Time.deltaTime)
             {
                 float progress = elapsed / duration;
@@ -1080,6 +1082,7 @@ namespace HommClone.Creatures
                 yield return null;
             }
             transform.position = end;
+            if (hasWings) _animationDriver.SetMoving(false);
         }
 
         // --- Dives ---

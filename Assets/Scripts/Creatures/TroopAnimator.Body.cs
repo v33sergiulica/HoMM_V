@@ -33,9 +33,10 @@ namespace HommClone.Creatures
 
         private void Begin(Act act)
         {
-            ResetPose();
+            StartBlend(0.1f);
             _act = act;
             _time = 0f;
+            _isMoving = false;
         }
 
         /// <summary>
@@ -45,7 +46,7 @@ namespace HommClone.Creatures
         {
             if (_rig == null || !isActiveAndEnabled) return false;
             Play(CombatSound.HitFlesh + (int)_rig.body);
-            if (!IsPlaying || _act == Act.Flinch) Begin(Act.Flinch);
+            if (!_isMoving && (!IsPlaying || _act == Act.Flinch)) Begin(Act.Flinch);
             return true;
         }
 
@@ -60,11 +61,11 @@ namespace HommClone.Creatures
             duration = (_fades ? FadeEnd : DeathEnd) / _speed;
             if (!isPhantom) Play(CombatSound.HitFlesh + (int)_rig.body);
             bool fallsApart = _rig.fallsApart && !_fades;
-            if (fallsApart) RememberParts(); // Before the pose is reset, so that they fall from where they are
+            if (fallsApart) RememberParts(); // Before the pose changes, so that they fall from where they are
             Begin(Act.Death);
+            if (fallsApart || _fades) _blendTime = 1f;
             _hasSounded = false;
             _wisps = 0;
-            if (fallsApart) PoseLoose();
             return true;
         }
 
@@ -117,6 +118,7 @@ namespace HommClone.Creatures
             foreach (TroopRig.Joint joint in _rig.joints)
             {
                 int i = (int)joint.bone;
+                if (joint.bone >= TroopBone.LegL && joint.bone <= TroopBone.HindShinR) continue; // Legs stay on the body
                 if (joint.bone == TroopBone.Root)
                 {
                     _bones[i].localRotation = Quaternion.Slerp(_looseTurn[i], _rig.Lying, fall);

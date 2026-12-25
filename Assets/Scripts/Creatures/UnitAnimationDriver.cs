@@ -172,12 +172,15 @@ namespace HommClone.Creatures
         }
 
         /// <summary>
-        /// Updates the "IsMoving" bool when the unit uses an AnimatorController with that parameter.
+        /// Updates the "IsMoving" bool when the unit uses an AnimatorController with that parameter, or else lets a troop built in code move.
+        /// Returns true if that brings its own sounds.
         /// </summary>
-        public void SetMoving(bool isMoving)
+        public bool SetMoving(bool isMoving)
         {
-            if (!HasParameter(HashIsMoving, AnimatorControllerParameterType.Bool)) return;
+            if (_troopAnimator != null && _troopAnimator.TryMove(isMoving)) return true;
+            if (!HasParameter(HashIsMoving, AnimatorControllerParameterType.Bool)) return false;
             _animator.SetBool(HashIsMoving, isMoving);
+            return false;
         }
 
         /// <summary>
