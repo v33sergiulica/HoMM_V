@@ -175,6 +175,7 @@ namespace HommClone.AI
         public int playoutDepth = 3;            // Depth at which both sides choose in a playout, if there is time. At most maxDepth
         public float playoutRounds = 2f;        // Turns played out, per living stack
         public float playoutWeight = 1.5f;      // Weight of a playout next to the search
+        public float skippedShotMargin = 0.05f; // Share of all power that a step away or a defend has to save before it replaces a shot or damaging spell. Keep it below playoutMargin; under 0 turns it off
         public float playoutMargin = 0.06f;     // Only moves that keep a share of all power this close to that of the best move
         public float netWeight = 0.5f;           // How much of a playout's value comes from the neural net instead of the score
         public float searchTimeShare = 0.4f;    // Share of the thinking time after which the playouts have to start

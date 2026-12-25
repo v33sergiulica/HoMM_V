@@ -36,6 +36,10 @@ namespace HommClone.AI
             float threshold = GetPlayoutThreshold(bestAction.score, settings);
             int moves = 1;
             while (moves < Mathf.Min(settings.playoutMoves, candidates.Count) && candidates[moves].score > threshold) moves++;
+
+            MinimaxAction shot = FindBestShot(candidates, context.nodes[0].state);
+            bool mustAct = shot != null && ToShare(bestAction.score) - ToShare(shot.score) <= settings.skippedShotMargin;
+            if (mustAct && LosesTurn(bestAction)) bestAction = shot;
             if (moves < 2) return bestAction;
 
             context.timeShare = 1f;
@@ -46,6 +50,7 @@ namespace HommClone.AI
                 float bestValue = float.NegativeInfinity;
                 for (int i = 0; i < moves; i++)
                 {
+                    if (mustAct && LosesTurn(candidates[i])) continue;
                     float value = ToShare(candidates[i].score) + settings.playoutWeight * PlayOut(candidates[i], depth, context);
                     if (context.IsOutOfTime) return bestAction; // Not all moves were played out equally well
                     if (value <= bestValue) continue;
@@ -56,6 +61,27 @@ namespace HommClone.AI
             }
             return bestAction;
         }
+
+        /// <summary>
+        /// The best shot or damaging spell at an enemy, from the tile the stack is on. Null without one.
+        /// </summary>
+        private static MinimaxAction FindBestShot(ActionBuffer candidates, VirtualBattleState state)
+        {
+            MinimaxAction best = null;
+            for (int i = 0; i < candidates.Count; i++)
+            {
+                MinimaxAction action = candidates[i];
+                bool isShot = action.actionType == MinimaxActionType.RangedAttack && !state.GetStackById(action.targetStackId).IsObject;
+                bool isDamagingSpell = action.actionType == MinimaxActionType.CastSpell && action.dealsDamage;
+                if ((isShot || isDamagingSpell) && (best == null || action.score > best.score)) best = action;
+            }
+            return best;
+        }
+
+        /// <summary>
+        /// Neither acts nor comes back this round, unlike a wait.
+        /// </summary>
+        private static bool LosesTurn(MinimaxAction action) => action.actionType == MinimaxActionType.MoveOnly || action.actionType == MinimaxActionType.Defend;
 
         /// <summary>
         /// Share of all power that the AI's side has some turns after an action, on average over these turns.
