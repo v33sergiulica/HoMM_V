@@ -1,0 +1,17 @@
+{
+  "weightKillShot": 7.6,
+  "weightBlockShooters": 6.5,
+  "weightTempo": 0.21,
+  "manaReserveValue": 0.16,
+  "attackTieBreaker": 0.036,
+  "defendPenalty": 0.02,
+  "waitPenalty": 0.0063,
+  "waitBeforeAdvancePenalty": 0.19,
+  "repositionPenalty": 0.051,
+  "sacrificePenalty": 0.22,
+  "advancePerTile": 0.011,
+  "threatenedTilePenalty": 0.25,
+  "refuseToAdvancePenalty": 0.38,
+  "delayCost": 4,
+  "impatiencePerPassiveTurn": 0.026
+}

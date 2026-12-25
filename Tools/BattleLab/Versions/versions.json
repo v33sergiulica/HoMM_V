@@ -1,0 +1,80 @@
+[
+  {
+    "Name": "rework",
+    "Date": "2026-12-22T23:04:49+02:00",
+    "Source": "4f97ac6",
+    "Note": "First new AI: simulates real combat, morale, waiting"
+  },
+  {
+    "Name": "hero-magic",
+    "Date": "2026-12-22T23:43:20+02:00",
+    "Source": "d2d5212",
+    "Note": "Hero turns and spells, morale, waiting, faster search"
+  },
+  {
+    "Name": "creature-abilities",
+    "Date": "2026-12-23T12:50:31+02:00",
+    "Source": "638fa44",
+    "Note": "Passive and activated creature abilities"
+  },
+  {
+    "Name": "no-pointless-waits",
+    "Date": "2026-12-23T23:01:46+02:00",
+    "Source": "e4afcc1",
+    "Note": "Stops waiting in front of shooters"
+  },
+  {
+    "Name": "light-magic",
+    "Date": "2026-12-23T23:01:47+02:00",
+    "Source": "192424b",
+    "Note": "Destructive and Light Magic"
+  },
+  {
+    "Name": "dark-magic",
+    "Date": "2026-12-23T23:01:47+02:00",
+    "Source": "42f3c81",
+    "Note": "Dark Magic, and Archangels that resurrect"
+  },
+  {
+    "Name": "summoning-magic",
+    "Date": "2026-12-24T22:01:17+02:00",
+    "Source": "1a7766a",
+    "Note": "Summoning Magic"
+  },
+  {
+    "Name": "caster-creatures",
+    "Date": "2026-12-24T23:28:49.5774916+02:00",
+    "Source": "working copy",
+    "Note": "Spellbooks of 22 casters and abilities that cast spells"
+  },
+  {
+    "Name": "measured-worth",
+    "Date": "2026-12-25T00:11:59.8763156+02:00",
+    "Source": "working copy",
+    "Note": "Judges creatures by their worth measured in the Lab"
+  },
+  {
+    "Name": "tuned-weights",
+    "Date": "2026-12-25T00:47:05.663254+02:00",
+    "Source": "working copy",
+    "Note": "Weights tuned by 64,000 battles"
+  },
+  {
+    "Name": "shot-values",
+    "Date": "2026-12-25T01:33:02.3783519+02:00",
+    "Source": "working copy",
+    "Note": "Shooters judged by the damage of their shots"
+  },
+  {
+    "Name": "playouts",
+    "Date": "2026-12-25T03:29:19.8724474+02:00",
+    "Source": "working copy",
+    "Note": "Plays its best moves out before it chooses"
+  },
+  {
+    "Name": "neural-net",
+    "Date": "2026-12-25T04:29:11.1491792+02:00",
+    "Source": "working copy",
+    "Note": "A neural net has a say in the playouts"
+  }
+]

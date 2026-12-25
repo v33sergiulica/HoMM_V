@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The game's own battle rules and AI, straight from Assets/Scripts. "freeze" passes another ScriptsDir to build an older version. -->
+  <PropertyGroup>
+    <ScriptsDir Condition="'$(ScriptsDir)' == ''">$(MSBuildThisFileDirectory)../../../Assets/Scripts/</ScriptsDir>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <NoWarn>$(NoWarn);CS0162;CS0649;CS0169;CS0414</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$(ScriptsDir)AI/VirtualBattleState*.cs" />
+    <Compile Include="$(ScriptsDir)AI/MinimaxSearchEngine*.cs" />
+    <Compile Include="$(ScriptsDir)AI/CreatureWorth*.cs" />
+    <Compile Include="$(ScriptsDir)AI/BattleNet*.cs" />
+    <Compile Include="$(ScriptsDir)Creatures/CombatRules*.cs" />
+    <Compile Include="LabAccess.cs" Condition="'$(IsFrozen)' != 'true'" />
+    <ProjectReference Include="../Unity/BattleLab.Unity.csproj" />
+  </ItemGroup>
+
+  <!-- Spell.cs starts with the enums that the rules need, but its Spell class needs Unity: compile only what comes before it -->
+  <Target Name="ExtractSpellTypes" BeforeTargets="CoreCompile">
+    <PropertyGroup>
+      <SpellSource>$([System.IO.File]::ReadAllText('$(ScriptsDir)Spells/Spell.cs').Replace('&#13;', ''))</SpellSource>
+      <SpellCut>$(SpellSource.IndexOf('    /// &lt;summary&gt;&#10;    /// Base class for castable'))</SpellCut>
+      <SpellTypes>$(SpellSource.Substring(0, $(SpellCut)))}</SpellTypes>
+      <SpellTypesFile>$(IntermediateOutputPath)SpellTypes.cs</SpellTypesFile>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(SpellTypesFile)" Lines="$([MSBuild]::Escape($(SpellTypes)))" Overwrite="true" />
+    <ItemGroup>
+      <Compile Include="$(SpellTypesFile)" />
+    </ItemGroup>
+  </Target>
+</Project>
