@@ -2214,7 +2214,7 @@ namespace HommClone.Creatures
                 ApplyLastingEffects(target, dealt, chance);
                 DrainMana(target);
                 Entangle(target);
-                isStunned = ApplyMeleeControl(target, chance, tilesWalked);
+                isStunned = ApplyMeleeControl(target, chance, tilesWalked) | CastAttackSpells(target, chance, isMelee: true);
                 SufferFireShield(target, dealt);
                 SufferBlades(target, dealt);
             }
@@ -2577,7 +2577,7 @@ namespace HommClone.Creatures
             if (target.IsBlind) notes.Append("\nEnds its Blindness");
             if (abilities.Has(CombatAbility.CripplingWound)) notes.Append($"\nCrippling Wound: {chance:P0}");
             if (abilities.Has(CombatAbility.MarkOfFire)) notes.Append($"\nMark of Fire: {chance:P0}");
-
+            notes.Append(DescribeHitSpells(target, chance, isMelee));
             if (abilities.Has(CombatAbility.Flamewave)) notes.Append($"\nFlamewave: {chance:P0}");
             if (target.CombatAbilities.Has(CombatAbility.AcidBlood)) notes.Append("\nSplashes Acid Blood when attacked");
             foreach (CreatureStack helper in FindHelpers(target)) notes.Append($"\nJoined by: {helper.Name}");
@@ -2667,6 +2667,7 @@ namespace HommClone.Creatures
             }
             if (RollsEffect(CombatAbility.CripplingWound, target, chance)) target.SufferCripplingWound();
             if (RollsEffect(CombatAbility.MarkOfFire, target, chance)) target.SufferFireMark();
+            CastHitSpells(target, chance, onEveryHit: true, isMelee: false);
         }
 
         private void SufferFireMark()
@@ -3047,7 +3048,7 @@ namespace HommClone.Creatures
             if (dealt > 0)
             {
                 ApplyLastingEffects(target, dealt, chance);
-                isStunned = ApplyShotControl(target, chance);
+                isStunned = ApplyShotControl(target, chance) | (!isAnswer && CastAttackSpells(target, chance, isMelee: false));
             }
             LandSideHits(sideHits, false, "also hits");
             return isStunned;

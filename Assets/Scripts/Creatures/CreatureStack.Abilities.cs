@@ -221,6 +221,8 @@ namespace HommClone.Creatures
                 isInReach = Ability == ActivatedAbility.Leap ? FindLeapTiles(target).Count > 0 : FindPathBeside(target, reachable) != null,
                 hasRoom = Ability != ActivatedAbility.TeleportOther || FindTeleportTile(target).HasValue,
                 ammo = target.creatureData.IsRanged ? target.currentAmmo : 0,
+                spellImmunity = target.SpellImmunity,
+                canBeCleansed = CouldCleanse(target),
                 traits = target.Traits
             });
         }
@@ -645,7 +647,9 @@ namespace HommClone.Creatures
             {
                 case ActivatedAbility.CallLightning:
                 case ActivatedAbility.WheelOfFortune:
-                    return "Immune";
+                case ActivatedAbility.RandomCurse:
+                case ActivatedAbility.RandomBlessing:
+                    return target == this ? "Choose another stack" : "Immune";
                 case ActivatedAbility.Repair:
                     return target.Traits.Has(CreatureTrait.Mechanical) ? "Not damaged" : "Only repairs machines";
                 case ActivatedAbility.ResurrectAllies:
@@ -670,7 +674,10 @@ namespace HommClone.Creatures
             switch (Ability)
             {
                 case ActivatedAbility.CallLightning:
-                    return target.CanResistMagic() ? $"\nChance to resist: {CombatRules.SpellResistChance:P0}" : "";
+                    return target.DescribeResistance();
+                case ActivatedAbility.RandomCurse:
+                case ActivatedAbility.RandomBlessing:
+                    return DescribeRandomSpells(target);
                 case ActivatedAbility.LayHands:
                     return $"\nHeals {target.MaxHealth - target.currentHealth} health" +
                            (target.HasMagicalEffect(isPositive: false) ? "\nDispels harmful magic" : "");
@@ -877,6 +884,10 @@ namespace HommClone.Creatures
                 case ActivatedAbility.WheelOfFortune:
                     amount = BattleRng.Shared.NextInt(1, CombatRules.MaxFortune + 1);
                     target.ChangeFortune(target.playerIndex == playerIndex ? amount : -amount, SpellPower, CasterLevel);
+                    break;
+                case ActivatedAbility.RandomCurse:
+                case ActivatedAbility.RandomBlessing:
+                    CastRandomSpell(target);
                     break;
                 case ActivatedAbility.StealAmmunition:
                     amount = Mathf.Min(target.currentAmmo, GetAbilityAmount());

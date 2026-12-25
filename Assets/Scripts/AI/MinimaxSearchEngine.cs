@@ -138,25 +138,28 @@ namespace HommClone.AI
         }
     }
 
+    /// <summary>
+    /// What the AI prefers and how long it may think. The weights were tuned by the Battle Lab ("lab tune" in Tools/BattleLab).
+    /// </summary>
     public class MinimaxSettings
     {
         public float maxThinkingTimeSeconds = 2.0f;
         public int maxActions = 0; // If set, stops after simulating this many actions instead, so the choice is the same on every computer
         public int maxDepth = 6;
-        public float weightKillShot = 25f;    // 25% bonus of killed stack power
-        public float weightBlockShooters = 15f; // 15% power boost for blocking shooters
+        public float weightKillShot = 7.6f;     // Bonus for killing a stack, in % of its power
+        public float weightShots = 0.25f;       // Worth of a shooter that nobody blocks, as a share of the power its best shot takes per round
 
         // Root action nudges, as fractions of the acting stack's own power. Attack/defend values are deliberately
         // tiny tie-breakers: simulated casualties decide whether an attack is worth making.
-        public float attackTieBreaker = 0.02f;
+        public float attackTieBreaker = 0.036f;
         public float defendPenalty = 0.02f;
-        public float waitPenalty = 0.02f;
-        public float waitBeforeAdvancePenalty = 0.1f; // Waiting for the enemy to come closer, with no attack available
-        public float repositionPenalty = 0.02f;
-        public float sacrificePenalty = 0.25f; // Dying to a retaliation costs the enemy no turn, unlike being hunted down
-        public float advancePerTile = 0.03f;
-        public float threatenedTilePenalty = 0.3f; // Applied in full where the expected damage would wipe out the stack
-        public float refuseToAdvancePenalty = 1.5f; // No attack available: keep closing in so battles always progress
+        public float waitPenalty = 0.0063f;
+        public float waitBeforeAdvancePenalty = 0.19f; // Waiting for the enemy to come closer, with no attack available
+        public float repositionPenalty = 0.051f;
+        public float sacrificePenalty = 0.22f; // Dying to a retaliation costs the enemy no turn, unlike being hunted down
+        public float advancePerTile = 0.011f;
+        public float threatenedTilePenalty = 0.25f; // Applied in full where the expected damage would wipe out the stack
+        public float refuseToAdvancePenalty = 0.38f; // No attack available: keep closing in so battles always progress
 
         // Holding back while the enemy wins the exchange of shots gives it that much more fire. The search rarely looks
         // far enough ahead to see it: a large army's shots use up its depth before the stack's own next turn.
@@ -164,8 +167,17 @@ namespace HommClone.AI
 
         // Holding back gets less attractive the longer the AI goes without attacking, which breaks stand-offs
         public int passiveTurns = 0;
-        public float impatiencePerPassiveTurn = 0.1f;
+        public float impatiencePerPassiveTurn = 0.026f;
         public bool allowKitingWhenAttackAvailable = false;
+
+        // The best few moves are also played out for some turns, which shows what lies beyond the depth of the search
+        public int playoutMoves = 6;            // Fewer than 2 to go by the search alone
+        public int playoutDepth = 3;            // Depth at which both sides choose in a playout, if there is time. At most maxDepth
+        public float playoutRounds = 2f;        // Turns played out, per living stack
+        public float playoutWeight = 1.5f;      // Weight of a playout next to the search
+        public float playoutMargin = 0.06f;     // Only moves that keep a share of all power this close to that of the best move
+        public float netWeight = 0.5f;           // How much of a playout's value comes from the neural net instead of the score
+        public float searchTimeShare = 0.4f;    // Share of the thinking time after which the playouts have to start
 
         public int maxMeleeTilesPerTarget = 3; // Best approach tiles searched per melee target
         public int maxSpellTargets = 3;        // Best targets (or area spell tiles) searched per spell
@@ -174,8 +186,10 @@ namespace HommClone.AI
 
         // Worth of a full mana pool, as a share of the caster's own power (for a hero, of the army's). Keeps casts
         // that gain nothing over a free action from being chosen.
-        public float manaReserveValue = 0.1f;
-        public float weightTempo = 0.25f;      // Power gained per share of extra turns from Haste (lost from Slow), and per share of strength from other lasting magic
+        public float manaReserveValue = 0.16f;
+        public float weightTempo = 0.21f;      // Power gained per share of extra turns from Haste (lost from Slow), and per share of strength from other lasting magic
+
+        public bool UsesPlayouts => playoutMoves > 1;
     }
 
     /// <summary>
@@ -197,6 +211,7 @@ namespace HommClone.AI
         {
             public int aiPlayerIndex;
             public MinimaxSettings settings;
+            public int playoutPly; // Its place in `nodes`, behind those of the search
             public SearchNode[] nodes; // nodes[0] is the real position, nodes[n] the board after n simulated actions
             public readonly MeleeTile[] meleeTiles = new MeleeTile[32];
             public Vector2Int[] blastCenters;
@@ -205,10 +220,11 @@ namespace HommClone.AI
             public int[] teleportedIds;
             public Stopwatch stopwatch;
             public long timeBudgetMs;
+            public float timeShare; // Of the thinking time, for the part that is going on
 
             public int simulatedActions;
 
-            public bool IsOutOfTime => settings.maxActions > 0 ? simulatedActions >= settings.maxActions : stopwatch.ElapsedMilliseconds >= timeBudgetMs;
+            public bool IsOutOfTime => settings.maxActions > 0 ? simulatedActions >= settings.maxActions * timeShare : stopwatch.ElapsedMilliseconds >= timeBudgetMs * timeShare;
         }
 
         public static MinimaxAction FindBestAction(VirtualBattleState initialState, int activeStackId, MinimaxSettings settings)
@@ -222,7 +238,9 @@ namespace HommClone.AI
             {
                 aiPlayerIndex = activeStack.playerIndex,
                 settings = settings,
-                nodes = new SearchNode[settings.maxDepth + 1],
+                playoutPly = settings.maxDepth + 1,
+                nodes = new SearchNode[settings.maxDepth + 1 + (settings.UsesPlayouts ? settings.playoutDepth + 1 : 0)],
+                timeShare = settings.UsesPlayouts ? settings.searchTimeShare : 1f,
                 stopwatch = Stopwatch.StartNew(),
                 timeBudgetMs = (long)(settings.maxThinkingTimeSeconds * 1000f),
                 blastCenters = new Vector2Int[Mathf.Max(1, settings.maxSpellTargets)],
@@ -261,7 +279,7 @@ namespace HommClone.AI
                 {
                     // The bonus is added after the child search, so the window is shifted by it to keep pruning exact
                     MinimaxAction cand = candidates[evaluated];
-                    float score = EvaluateAction(0, cand, depth, maxDepthScore - cand.rootBonus, float.PositiveInfinity, context) + cand.rootBonus;
+                    float score = EvaluateAction(0, cand, depth, GetPlayoutThreshold(maxDepthScore, settings) - cand.rootBonus, float.PositiveInfinity, context) + cand.rootBonus;
                     if (context.IsOutOfTime) break;
 
                     cand.iterationScore = score;
@@ -283,6 +301,7 @@ namespace HommClone.AI
                 candidates.SortByScore(bestAction);
             }
 
+            bestAction = ChooseByPlayouts(candidates, bestAction, context);
             context.stopwatch.Stop();
             LogCandidates(initialState, activeStack, candidates, bestAction, maxDepthReached, context);
 
@@ -844,13 +863,13 @@ namespace HommClone.AI
             int limit = context.blastCenters.Length;
             if (spell.kind == SpellEffectKind.Teleportation)
             {
-                int count = state.FindBestTeleports(caster, spell, context.settings.weightBlockShooters * 0.01f, context.teleportedIds, context.blastCenters, context.blastValues, limit);
+                int count = state.FindBestTeleports(caster, spell, context.settings.weightShots, context.teleportedIds, context.blastCenters, context.blastValues, limit);
                 for (int i = 0; i < count; i++) AddEffect(state, candidates, caster, spellIndex, context.teleportedIds[i], context.blastCenters[i], context.blastValues[i]);
                 return;
             }
             if (spell.IsPlaced)
             {
-                int count = state.FindBestPlaces(caster, spell, context.settings.weightBlockShooters * 0.01f, context.blastCenters, context.blastTurned, context.blastValues, limit);
+                int count = state.FindBestPlaces(caster, spell, context.settings.weightShots, context.blastCenters, context.blastTurned, context.blastValues, limit);
                 for (int i = 0; i < count; i++) AddEffect(state, candidates, caster, spellIndex, 0, context.blastCenters[i], context.blastValues[i], context.blastTurned[i]);
                 return;
             }
@@ -985,7 +1004,7 @@ namespace HommClone.AI
                 if (enemy == target || enemy.IsDead || enemy.IsObject || enemy.playerIndex == attacker.playerIndex) continue;
                 if (!VirtualBattleState.AreAdjacent(tile, attacker.isLarge, enemy.gridPosition, enemy.isLarge)) continue;
 
-                if (enemy.CanShoot) value += enemy.Power * settings.weightBlockShooters * 0.01f;
+                if (enemy.CanShoot) value += state.GetShotValue(enemy) * settings.weightShots;
                 else if (threatMap == null) value -= 0.05f * power;
             }
 

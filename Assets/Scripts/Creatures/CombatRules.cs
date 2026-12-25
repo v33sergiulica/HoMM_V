@@ -70,6 +70,8 @@ namespace HommClone.Creatures
         Object = 1UL << 44,       // Crystal, barrier or hive that a spell put on the battlefield
         BladeBarrier = 1UL << 45, // Hardly harmed by shots and magic, and strikes back at whoever hits it in melee
 
+        ChildOfTheLight = 1UL << 46, // Shares in every blessing that anybody casts
+
         /// <summary>Not alive: immune to Mind magic and Regeneration.</summary>
         NotLiving = Undead | Mechanical | Elemental | Object,
 
@@ -151,6 +153,14 @@ namespace HommClone.Creatures
         LizardBite = 1UL << 50,
         PackHunter = 1UL << 51,
         WheelingAttack = 1UL << 52,
+
+        // Magic cast with a blow, see CombatRules.HitSpells
+        CursingAttack = 1UL << 53,
+        BlindingAttack = 1UL << 54,
+        HexingAttack = 1UL << 55,
+        SorrowStrike = 1UL << 56,
+        WhipStrike = 1UL << 57,
+        Purge = 1UL << 58, // Removes one blessing instead
 
         MeleeArea = FireBreath | ChampionCharge | SprayAttack | Whirlwind | SixHeadedAttack | WarDance | StormStrike | Flamewave | PrismaticBreath,
         ShotArea = DeathCloud | ChainShot | Crossfire,
@@ -441,7 +451,8 @@ namespace HommClone.Creatures
             { "frightfulaura", CreatureTrait.FrightfulAura },
             { "festeringaura", CreatureTrait.FesteringAura },
             { "searingaura", CreatureTrait.SearingAura },
-            { "dampenmagic", CreatureTrait.DampenMagic }
+            { "dampenmagic", CreatureTrait.DampenMagic },
+            { "childofthelight", CreatureTrait.ChildOfTheLight }
         };
 
         private static readonly Dictionary<string, CombatAbility> CombatAbilitiesByKey = new Dictionary<string, CombatAbility>
@@ -498,6 +509,12 @@ namespace HommClone.Creatures
             { "entanglingroots", CombatAbility.EntanglingRoots },
             { "lizardbite", CombatAbility.LizardBite },
             { "packhunter", CombatAbility.PackHunter },
+            { "cursingattack", CombatAbility.CursingAttack },
+            { "blindingattack", CombatAbility.BlindingAttack },
+            { "hexingattack", CombatAbility.HexingAttack },
+            { "sorrowstrike", CombatAbility.SorrowStrike },
+            { "whipstrike", CombatAbility.WhipStrike },
+            { "purge", CombatAbility.Purge },
             { "wheelingattack", CombatAbility.WheelingAttack }
         };
 
@@ -1106,7 +1123,7 @@ namespace HommClone.Creatures
         {
             if (ability.Has(CombatAbility.Bash) && target.Has(CreatureTrait.Mechanical)) return true;
             if (target.Has(CreatureTrait.Object)) return true;
-            return ability.Has(CombatAbility.Poison | CombatAbility.StrongPoison | CombatAbility.Torpor) &&
+            return ability.Has(CombatAbility.Poison | CombatAbility.StrongPoison | CombatAbility.Torpor | CombatAbility.WhipStrike) &&
                    target.Has(CreatureTrait.Undead | CreatureTrait.Mechanical | CreatureTrait.Elemental);
         }
 

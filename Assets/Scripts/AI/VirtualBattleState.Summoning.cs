@@ -51,6 +51,7 @@ namespace HommClone.AI
             weeklyGrowth = source.weeklyGrowth;
             tier = source.tier;
             casterLevel = source.casterLevel;
+            isNeutral = source.isNeutral;
             isSummoned = source.isSummoned;
             conjuredBy = source.conjuredBy;
             blastDamage = source.blastDamage;
@@ -147,6 +148,7 @@ namespace HommClone.AI
         private const int MaxStacks = 64;            // Sets of stacks are stored in 64 bits
         private const float ExpectedMineHits = 0.3f; // Share of the hidden mines that an enemy will step on
         private const float ExpectedBlastShare = 0.3f; // Somebody may well leave a crystal alone
+        private const float DelayedShare = 0.065f;   // Worth of keeping a melee stack from a shooter, as a share of its power
         private const float DelayedWithoutShooters = 0.4f;
         private const int WallRange = 2;             // How far from a stack an object still counts as in its way
 
@@ -227,7 +229,7 @@ namespace HommClone.AI
         /// <summary>
         /// Damage as a phantom feels it, which vanishes whatever hurts it. The chance to be missed is still to be applied.
         /// </summary>
-        private static int GetHarm(VirtualStackState target, int damage) => target.IsPhantom && damage > 0 ? target.TotalHealth : damage;
+        private static int GetHarm(VirtualStackState target, int damage) => target.IsPhantom && damage > 0 ? target.TotalHealth + target.bonusHealth : damage;
 
         /// <summary>
         /// What an attack dealt, for effects that depend on it: a phantom loses all its health to the weakest blow.
@@ -280,7 +282,8 @@ namespace HommClone.AI
             slot.CopyFixedFrom(original);
             slot.CopyMutableFrom(original);
             slot.BecomePhantom(caster.playerIndex);
-            slot.aiValuePerUnit = GetPhantomWorth(original.aiValuePerUnit);
+            if (!original.IsPhantom) slot.aiValuePerUnit = GetPhantomWorth(original.aiValuePerUnit);
+            slot.hasStandYourGround = caster.hasStandYourGround;
             slot.gridPosition = tile;
         }
 
@@ -450,8 +453,8 @@ namespace HommClone.AI
         /// other targets, a hive far from everybody, objects in the way of enemy melee stacks, and traps ahead of them.
         /// Returns how many entries were filled, best first.
         /// </summary>
-        /// <param name="shooterWeight">Worth of keeping a melee stack from a shooter, as a share of its power.</param>
-        public int FindBestPlaces(VirtualStackState caster, VirtualSpell spell, float shooterWeight, Vector2Int[] tiles, bool[] turned, float[] values, int limit)
+        /// <param name="shotWeight">Worth of an enemy shooter's shots, from MinimaxSettings.weightShots.</param>
+        public int FindBestPlaces(VirtualStackState caster, VirtualSpell spell, float shotWeight, Vector2Int[] tiles, bool[] turned, float[] values, int limit)
         {
             int count = 0;
             RefreshOccupants();
@@ -468,13 +471,13 @@ namespace HommClone.AI
             {
                 if (FindSafeTile(conjured, out Vector2Int refuge)) AddPlace(refuge, false, 0.5f * conjured.Power, tiles, turned, values, limit, ref count);
             }
-            else if (conjured.IsObject) FindObstaclePlaces(caster, spell, shooterWeight, tiles, turned, values, limit, ref count);
+            else if (conjured.IsObject) FindObstaclePlaces(caster, spell, tiles, turned, values, limit, ref count);
             else
             {
                 foreach (var enemy in stacks)
                 {
                     if (enemy.IsDead || enemy.IsObject || enemy.playerIndex == caster.playerIndex || enemy.IsHiddenFrom(caster.playerIndex)) continue;
-                    if (!FindTileAt(conjured, enemy, shooterWeight, out Vector2Int tile, out float value)) continue;
+                    if (!FindTileAt(conjured, enemy, shotWeight, out Vector2Int tile, out float value)) continue;
                     value += conjured.Power + 0.5f * TeleportedStrikeShare * GetDamageValue(enemy, CalculateMeleeAttackDamage(conjured, enemy, 0));
                     AddPlace(tile, false, value, tiles, turned, values, limit, ref count);
                 }
@@ -485,14 +488,14 @@ namespace HommClone.AI
         /// <summary>
         /// Tiles in front of each enemy that walks into melee, and in front of the stack it is most likely after.
         /// </summary>
-        private void FindObstaclePlaces(VirtualStackState caster, VirtualSpell spell, float shooterWeight, Vector2Int[] tiles, bool[] turned, float[] values, int limit, ref int count)
+        private void FindObstaclePlaces(VirtualStackState caster, VirtualSpell spell, Vector2Int[] tiles, bool[] turned, float[] values, int limit, ref int count)
         {
             foreach (var enemy in stacks)
             {
                 if (!IsWalkingIntoMelee(enemy, caster.playerIndex)) continue;
                 VirtualStackState prey = FindPrey(enemy);
                 if (prey == null || AreAdjacent(enemy.gridPosition, enemy.isLarge, prey.gridPosition, prey.isLarge)) continue;
-                float delayed = enemy.Power * shooterWeight * (prey.CanShoot ? 1f : DelayedWithoutShooters);
+                float delayed = enemy.Power * DelayedShare * (prey.CanShoot ? 1f : DelayedWithoutShooters);
                 for (int end = 0; end < 2; end++)
                 {
                     VirtualStackState from = end == 0 ? enemy : prey;

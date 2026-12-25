@@ -20,14 +20,12 @@ namespace HommClone.AI
         [SerializeField] private bool aiEnabled = true;
         [SerializeField] private bool useMinimax = true;
         [SerializeField] private float maxThinkingTimeSeconds = 2.0f;
-        [Tooltip("Nudge towards attacking when trades are equal, as a fraction of the acting stack's power.")]
-        [SerializeField] private float attackTieBreaker = 0.02f;
         [SerializeField] private bool allowKitingWhenAttackAvailable = false;
         [Tooltip("Actions simulated per turn in a battle with a fixed seed. A time limit would make the AI depend on how fast the computer is.")]
-        [SerializeField] private int seededSearchActions = 300000;
+        [SerializeField] private int seededSearchActions = 200000;
         public bool AIEnabled => aiEnabled;
 
-        [Header("Utility Score Balancing Weights (100-Scale)")]
+        [Header("Utility Score Balancing Weights (100-Scale), only used without minimax")]
         [SerializeField] private float baseAttackUtility = 100f;
         [SerializeField] private float weightDealtDamageMultiplier = 1.0f;
         [SerializeField] private float weightRetaliationPenalty = -5.0f;
@@ -523,7 +521,7 @@ namespace HommClone.AI
             float avgDmg = (minDmg + maxDmg) / 2f;
 
             // Large base boost for attacking, and damage scaled by target's design power value
-            float score = baseAttackUtility + avgDmg * weightDealtDamageMultiplier * (enemy.Data.AIValue / 100f);
+            float score = baseAttackUtility + avgDmg * weightDealtDamageMultiplier * (GetWorth(enemy.Data) / 100f);
 
             // Add killshot bonus
             if (minKills >= enemy.Count)
@@ -540,7 +538,7 @@ namespace HommClone.AI
             float avgDmg = (minDmg + maxDmg) / 2f;
 
             // Large base boost for attacking, and damage scaled by target's design power value
-            float score = baseAttackUtility + avgDmg * weightDealtDamageMultiplier * (enemy.Data.AIValue / 100f);
+            float score = baseAttackUtility + avgDmg * weightDealtDamageMultiplier * (GetWorth(enemy.Data) / 100f);
 
             if (minKills >= enemy.Count)
             {
@@ -558,7 +556,7 @@ namespace HommClone.AI
                 enemy.GetDamageEstimation(active, isMelee: true, out int retMin, out int retMax, out int retKills, out int retMaxKills);
                 float avgRetDmg = (retMin + retMax) / 2f;
                 
-                score += avgRetDmg * weightRetaliationPenalty * (active.Data.AIValue / 100f);
+                score += avgRetDmg * weightRetaliationPenalty * (GetWorth(active.Data) / 100f);
 
                 if (retKills >= active.Count)
                 {
@@ -597,7 +595,7 @@ namespace HommClone.AI
             float score = 80f - minDistance * 3f;
 
             // Tiny weight for targeting higher value units
-            score += (targetEnemy.Data.AIValue / 500f);
+            score += (GetWorth(targetEnemy.Data) / 500f);
 
             // Penalty for choosing to stand still if not already in range, encouraging progress
             if (tilePos == active.GridPosition)
@@ -617,14 +615,12 @@ namespace HommClone.AI
         {
             var gameData = World.GameDataManager.Instance;
             bool isSeeded = gameData != null && gameData.ChallengeRngSeed != 0;
+            // The weights are not set here: their defaults are what the Battle Lab tests, and values saved in a scene would hide them
             MinimaxSettings settings = new MinimaxSettings
             {
                 maxThinkingTimeSeconds = this.maxThinkingTimeSeconds,
                 maxActions = isSeeded ? Mathf.Max(1, seededSearchActions) : 0,
-                attackTieBreaker = this.attackTieBreaker,
                 passiveTurns = _passiveTurns[playerIndex],
-                weightKillShot = this.weightKillShot,
-                weightBlockShooters = this.weightBlockShooters,
                 allowKitingWhenAttackAvailable = this.allowKitingWhenAttackAvailable
             };
 
@@ -699,6 +695,7 @@ namespace HommClone.AI
                         tier = stack.Data.Tier,
                         isSummoned = stack.IsSummoned,
                         casterLevel = stack.CasterLevel,
+                        isNeutral = stack.IsNeutral,
                         traits = stack.Traits,
                         ownTraits = stack.IsPhantom ? stack.Data.Traits | CreatureTrait.Incorporeal : stack.Data.Traits,
                         abilities = stack.CombatAbilities,
@@ -732,7 +729,7 @@ namespace HommClone.AI
                         hasNoEnemyRetaliation = stack.HasNoEnemyRetaliation,
                         hasFearAttack = hasFear,
                         fearTriggerChance = fearChance,
-                        aiValuePerUnit = stack.IsPhantom ? VirtualBattleState.GetPhantomWorth(stack.Data.AIValue) : stack.Data.AIValue,
+                        aiValuePerUnit = stack.IsPhantom ? VirtualBattleState.GetPhantomWorth(GetWorth(stack.Data)) : GetWorth(stack.Data),
                         creatureType = stack.Data,
                         weeklyGrowth = stack.Data.WeeklyGrowth,
                         spells = stack.IsSpellCaster ? BuildVirtualSpells(stack, stack.Spells, stack.GetMasteryForSpell) : null,
@@ -769,6 +766,7 @@ namespace HommClone.AI
                         heroSpellPower = hero.SpellPower - CreatureStack.GetStrongestChannel(hero.PlayerIndex),
                         casterLevel = hero.CasterLevel,
                         knowledge = hero.Knowledge,
+                        hasStandYourGround = hero.Data != null && hero.Data.HasUnlockedPerk("stand_your_ground"),
                         initiative = hero.Initiative,
                         initiativeBeforeEffects = hero.Initiative,
                         atb = hero.ATB,
@@ -857,6 +855,7 @@ namespace HommClone.AI
                     conjuredBy = spell.id,
                     blastDamage = spell.id == SpellId.ArcaneCrystal ? CombatRules.GetSummoningAmount(spell.id, spell.mastery, spellPower) : 0,
                     casterLevel = CombatRules.GetCreatureLevel(data.Tier, data.UpgradeRank > 0),
+                    isNeutral = data.FactionType == Faction.Neutrals,
                     traits = data.Traits,
                     ownTraits = data.Traits,
                     abilities = data.CombatAbilities,
@@ -880,7 +879,7 @@ namespace HommClone.AI
                     hasUnlimitedRetaliation = data.HasUnlimitedRetaliation,
                     hasFearAttack = data.HasFearAttack,
                     fearTriggerChance = data.HasFearAttack ? data.GetFearAttackTriggerChance() : 0f,
-                    aiValuePerUnit = data.AIValue,
+                    aiValuePerUnit = GetWorth(data),
                     creatureType = data,
                     weeklyGrowth = data.WeeklyGrowth
                 };
@@ -1101,6 +1100,8 @@ namespace HommClone.AI
             }
         }
 
+        private static int GetWorth(CreatureData data) => CreatureWorth.Get(data.CreatureName, data.AIValue);
+
         private CreatureStack ChooseHeroStrikeTarget(Heroes.Hero hero)
         {
             CreatureStack best = null;
@@ -1111,7 +1112,7 @@ namespace HommClone.AI
                 int maxHealth = stack.MaxHealth;
                 int health = (stack.Count - 1) * maxHealth + stack.CurrentHealth;
                 int damage = CombatRules.GetHeroStrikeDamage(hero.Attack, stack.Defense, stack.Frostbite);
-                float value = (float)Mathf.Min(damage, health) / maxHealth * stack.Data.AIValue;
+                float value = (float)Mathf.Min(damage, health) / maxHealth * GetWorth(stack.Data);
                 if (value > bestValue)
                 {
                     bestValue = value;
