@@ -821,6 +821,8 @@ namespace HommClone.Creatures
             }
 
             // R0 Vampire: slender dueling rapier (+X/+Z)
+            AddPart(p, "ArmL", GetCyl6(), new Vector3(-0.20f, 0.64f, 0.04f), new Vector3(22f, 0f, 10f), new Vector3(0.09f, 0.34f, 0.09f), armorMat);
+            AddPart(p, "ArmR", GetCyl6(), new Vector3(0.20f, 0.64f, 0.04f), new Vector3(22f, 0f, -10f), new Vector3(0.09f, 0.34f, 0.09f), armorMat);
             AddSwordAssembly(p, new Vector3(0.22f, 0.60f, 0.16f), new Vector3(54f, 0f, -6f), 0.58f, 0.045f, MatSilver, MatGold);
             return 1.20f;
         }
@@ -1008,12 +1010,22 @@ namespace HommClone.Creatures
             AddPart(p, "Head", GetLowSphere(), new Vector3(0f, legH + 0.52f, 0.01f), Vector3.zero, new Vector3(0.21f, 0.23f, 0.21f), headMat);
         }
 
+        private static Material MatBowString => GetLit("Shared_BowString", new Color(0.86f, 0.82f, 0.72f), 0.15f, 0.0f);
+
         private static void AddBowAssembly(Transform p, float x, float y, float z, float bowHeight, Material limbMat, Material tipMat)
         {
             float limbLen = bowHeight * 0.54f;
             AddPart(p, "BowUpper", GetBox(), new Vector3(x, y + limbLen * 0.44f, z - 0.03f), new Vector3(-28f, 0f, 0f), new Vector3(0.045f, limbLen, 0.045f), limbMat);
             AddPart(p, "BowLower", GetBox(), new Vector3(x, y - limbLen * 0.44f, z - 0.03f), new Vector3(28f, 0f, 0f), new Vector3(0.045f, limbLen, 0.045f), limbMat);
             AddPart(p, "Arrow", GetCyl6(), new Vector3(x, y, z + 0.04f), new Vector3(90f, 0f, 0f), new Vector3(0.025f, 0.44f, 0.025f), tipMat);
+
+            // The string, in two halves that meet where the arrow is drawn
+            Quaternion tilt = Quaternion.Euler(-28f, 0f, 0f);
+            Vector3 tip = new Vector3(0f, limbLen * 0.44f, -0.03f) + tilt * new Vector3(0f, limbLen * 0.5f, 0f);
+            for (int side = -1; side <= 1; side += 2)
+            {
+                AddPart(p, side > 0 ? "BowStringTop" : "BowStringBottom", GetCyl6(), new Vector3(x, y + side * tip.y * 0.5f, z + tip.z), Vector3.zero, new Vector3(0.01f, tip.y, 0.01f), MatBowString);
+            }
         }
 
         private static void AddSwordAssembly(Transform p, Vector3 hiltPos, Vector3 eulerRot, float bladeLen, float bladeWidth, Material bladeMat, Material hiltMat)

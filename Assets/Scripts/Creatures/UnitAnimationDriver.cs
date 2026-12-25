@@ -30,6 +30,7 @@ namespace HommClone.Creatures
         private readonly Dictionary<int, AnimatorControllerParameterType> _validParams =
             new Dictionary<int, AnimatorControllerParameterType>();
         private bool _paramsCached;
+        private TroopAnimator _troopAnimator; // For troops built in code
 
         public Animator Animator => _animator;
         public float LastAttackHitDelay { get; private set; } = 0.35f;
@@ -70,6 +71,7 @@ namespace HommClone.Creatures
 
             Transform root = _searchRoot != null ? _searchRoot : transform;
             _animator = FindBestAnimator(root);
+            _troopAnimator = root.GetComponentInChildren<TroopAnimator>(true);
             _cachedController = null;
             _validParams.Clear();
             _paramsCached = false;
@@ -179,17 +181,30 @@ namespace HommClone.Creatures
         }
 
         /// <summary>
-        /// Triggers "Attack" when supported by the Animator and records the impact delay so callers
-        /// can sync damage/VFX with the strike. Returns false if no Animator/Attack trigger exists
-        /// so CreatureStack falls back to its classic directional lunge.
+        /// Whether the attack that is playing brings its own sounds.
         /// </summary>
-        public bool PlayAttack(float hitDelayFallback = 0.35f)
-        {
-            if (!HasParameter(HashAttack, AnimatorControllerParameterType.Trigger)) return false;
+        public bool HasAttackSound { get; private set; }
 
-            LastAttackHitDelay = Mathf.Max(0f, hitDelayFallback);
-            _animator.ResetTrigger(HashAttack);
-            _animator.SetTrigger(HashAttack);
+        /// <summary>
+        /// Triggers "Attack" when supported by the Animator, or else the attack of a troop built in code, and records the impact
+        /// delay so callers can sync damage/VFX with the strike. Returns false if the unit has neither, so CreatureStack falls
+        /// back to its classic directional lunge.
+        /// </summary>
+        /// <param name="shotAim">Where a shot is aimed at in the world, null for a melee attack.</param>
+        public bool PlayAttack(float hitDelayFallback = 0.35f, Vector3? shotAim = null)
+        {
+            HasAttackSound = false;
+            if (HasParameter(HashAttack, AnimatorControllerParameterType.Trigger))
+            {
+                LastAttackHitDelay = Mathf.Max(0f, hitDelayFallback);
+                _animator.ResetTrigger(HashAttack);
+                _animator.SetTrigger(HashAttack);
+                return true;
+            }
+
+            if (_troopAnimator == null || !_troopAnimator.TryAttack(shotAim.HasValue, shotAim ?? Vector3.zero, out float hitDelay)) return false;
+            LastAttackHitDelay = hitDelay;
+            HasAttackSound = true;
             return true;
         }
 

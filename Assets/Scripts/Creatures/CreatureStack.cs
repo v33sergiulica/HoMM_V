@@ -2153,8 +2153,8 @@ namespace HommClone.Creatures
 
             if (canRetaliate && !IsDead && target.CanRetaliateAgainst(this, tilesWalked) && IsAdjacentTo(target))
             {
-                yield return new WaitForSeconds(1.5f);
-                target.Retaliate(this);
+                yield return new WaitForSeconds(1.2f);
+                yield return target.RetaliateCoroutine(this);
                 yield return new WaitForSeconds(1.3f);
             }
             else
@@ -2185,7 +2185,7 @@ namespace HommClone.Creatures
                 StartCoroutine(PlayVisualLungeCoroutine(0.28f, 0.24f));
             }
 
-            if (HommClone.Audio.AudioManager.Instance != null)
+            if (HommClone.Audio.AudioManager.Instance != null && !HasOwnAttackSound)
             {
                 HommClone.Audio.AudioManager.Instance.PlayMeleeSound();
             }
@@ -2970,7 +2970,7 @@ namespace HommClone.Creatures
                 for (int shots = CombatAbilities.Has(CombatAbility.DoubleShot) ? 2 : 1; shots > 0 && !target.IsDead; shots--)
                 {
                     FaceTarget(target.transform.position);
-                    yield return PlayShotCoroutine(this);
+                    yield return PlayShotCoroutine(this, target);
                     if (target == null || target.IsDead) break;
                     if (Shoot(target, "shoots")) canRetaliate = false;
                     yield return new WaitForSeconds(shots > 1 ? 0.7f : 1.8f);
@@ -2982,7 +2982,7 @@ namespace HommClone.Creatures
                 if (canRetaliate && target != null && target.CanShootBackAt(this))
                 {
                     target.FaceTarget(transform.position);
-                    yield return PlayShotCoroutine(target);
+                    yield return PlayShotCoroutine(target, this);
                     target.ShootBack(this);
                     yield return new WaitForSeconds(1.8f);
                 }
@@ -3015,15 +3015,17 @@ namespace HommClone.Creatures
         }
 
         /// <summary>
-        /// Plays the shooting animation up to the moment the shot lands.
+        /// Plays the shooting animation up to the moment the shot lands. Without a target it flies straight ahead.
         /// </summary>
-        private static System.Collections.IEnumerator PlayShotCoroutine(CreatureStack shooter)
+        private static System.Collections.IEnumerator PlayShotCoroutine(CreatureStack shooter, CreatureStack target)
         {
-            if (HommClone.Audio.AudioManager.Instance != null)
+            Vector3 aim = target != null ? target.GetChestPosition() : shooter.GetChestPosition() + shooter.transform.forward * 6f;
+            bool isAnimated = shooter._animationDriver != null && shooter._animationDriver.PlayAttack(0.30f, aim);
+            if (HommClone.Audio.AudioManager.Instance != null && !shooter.HasOwnAttackSound)
             {
                 HommClone.Audio.AudioManager.Instance.PlayRangedSound();
             }
-            if (shooter._animationDriver != null && shooter._animationDriver.PlayAttack(0.30f))
+            if (isAnimated)
             {
                 yield return new WaitForSeconds(shooter._animationDriver.LastAttackHitDelay);
             }
@@ -3031,6 +3033,14 @@ namespace HommClone.Creatures
             {
                 shooter.StartCoroutine(shooter.PlayVisualLungeCoroutine(-0.10f, 0.20f));
             }
+        }
+
+        private bool HasOwnAttackSound => _animationDriver != null && _animationDriver.HasAttackSound;
+
+        private Vector3 GetChestPosition()
+        {
+            Vector3 feet = _visualModelTransform != null ? _visualModelTransform.position : transform.position;
+            return feet + Vector3.up * (IsLarge ? 0.95f : 0.65f);
         }
 
         /// <summary>
@@ -3134,9 +3144,9 @@ namespace HommClone.Creatures
         /// <summary>
         /// Performs a retaliation strike back against an attacker.
         /// </summary>
-        public void Retaliate(CreatureStack attacker)
+        private System.Collections.IEnumerator RetaliateCoroutine(CreatureStack attacker)
         {
-            if (attacker == null || attacker.IsDead || this.IsDead) return;
+            if (attacker == null || attacker.IsDead || this.IsDead) yield break;
 
             int earlierRetaliations = _retaliationsSinceTurn;
             SpendRetaliation();
@@ -3150,9 +3160,15 @@ namespace HommClone.Creatures
                 StartCoroutine(PlayRetaliateLungeCoroutine());
             }
 
-            if (HommClone.Audio.AudioManager.Instance != null)
+            if (HommClone.Audio.AudioManager.Instance != null && !HasOwnAttackSound)
             {
                 HommClone.Audio.AudioManager.Instance.PlayRetaliationSound();
+            }
+
+            if (animatedRetaliate)
+            {
+                yield return new WaitForSeconds(_animationDriver.LastAttackHitDelay);
+                if (attacker == null || attacker.IsDead || IsDead) yield break;
             }
 
             float chance = GetTriggerChance(attacker);

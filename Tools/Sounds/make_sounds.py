@@ -1,0 +1,150 @@
+"""Makes combat sounds out of noise and sine waves, into Assets/Resources/Audio/Combat.
+
+    python Tools/Sounds/make_sounds.py
+
+Needs numpy and scipy. The game picks at random among files with the same name, such as BowShot_1 and BowShot_2.
+A recording can take the place of any of them: delete the made ones and add yours under the same name.
+"""
+import wave
+from pathlib import Path
+
+import numpy as np
+from scipy.signal import butter, sosfilt
+
+RATE = 44100
+FOLDER = Path(__file__).resolve().parents[2] / "Assets/Resources/Audio/Combat"
+
+
+def times(seconds):
+    return np.arange(int(RATE * seconds)) / RATE
+
+
+def band(sound, low, high):
+    return sosfilt(butter(2, [low, high], "band", fs=RATE, output="sos"), sound)
+
+
+def curve(t, *points):
+    """A line through (time, value) points."""
+    return np.interp(t, *zip(*points))
+
+
+def wobble(random, length, rate, depth):
+    """Slow random changes in volume, around 1."""
+    steps = random.uniform(1 - depth, 1 + depth, int(length / RATE * rate) + 3)
+    return np.interp(np.arange(length) / RATE * rate, np.arange(len(steps)), steps)
+
+
+def add(sound, piece, at):
+    start = int(at * RATE)
+    end = min(len(sound), start + len(piece))
+    if start < end:
+        sound[start:end] += piece[: end - start]
+
+
+def bow_draw(random):
+    """Wood that creaks under tension: ever quicker little cracks."""
+    t = times(0.42)
+    sound = 0.05 * band(random.normal(size=len(t)), 300, 1800) * curve(t, (0, 0), (0.1, 1), (0.42, 0))
+    at = 0.03
+    while at < 0.36:
+        c = times(0.03)
+        pitch = random.uniform(380, 520) * (1 + at)
+        add(sound, random.uniform(0.3, 0.8) * np.sin(2 * np.pi * pitch * c) * np.exp(-c * 190), at)
+        at += random.uniform(0.012, 0.03)
+    return sound, 0.22
+
+
+def bow_shot(random):
+    """The string snaps back and hums, and the arrow leaves with a hiss."""
+    t = times(0.5)
+    pitch = random.uniform(125, 150)
+    hum = sum(np.sin(2 * np.pi * pitch * k * t * (1 - 0.05 * t)) * np.exp(-t * (11 + 7 * k)) / k for k in range(1, 7))
+    snap = band(random.normal(size=len(t)), 700, 5000) * np.exp(-t * 95)
+    hiss = band(random.normal(size=len(t)), 1800, 7000) * curve(t, (0, 0), (0.03, 1), (0.3, 0), (0.5, 0)) ** 2
+    return 0.8 * hum + 1.6 * snap + 0.9 * hiss, 0.75
+
+
+def arrow_hit(random):
+    """A dull thud, with a short rattle of the shaft."""
+    t = times(0.32)
+    pitch = random.uniform(95, 125)
+    thud = np.sin(2 * np.pi * pitch * t * (1 + 0.6 * np.exp(-t * 60))) * np.exp(-t * 26)
+    knock = band(random.normal(size=len(t)), 250, 2400) * np.exp(-t * 75)
+    rattle = np.sin(2 * np.pi * random.uniform(330, 420) * t) * np.exp(-t * 20) * (0.5 + 0.5 * np.sin(2 * np.pi * 38 * t))
+    return 1.1 * thud + 1.7 * knock + 0.2 * rattle, 0.8
+
+
+def fire_breath(random):
+    """A deep roar of flames with crackles in it."""
+    t = times(1.25)
+    n = len(t)
+    volume = curve(t, (0, 0), (0.07, 1), (0.55, 0.85), (1.25, 0)) ** 1.4
+    rumble = band(random.normal(size=n), 45, 170) * wobble(random, n, 14, 0.35)
+    flames = band(random.normal(size=n), 180, 900) * wobble(random, n, 24, 0.45)
+    air = band(random.normal(size=n), 900, 4200) * wobble(random, n, 32, 0.5)
+    sound = (3.2 * rumble + 1.6 * flames + 0.55 * air * curve(t, (0, 1), (0.6, 0.6), (1.25, 0.1))) * volume
+    for at in random.uniform(0.1, 1.05, 34):
+        c = times(0.012)
+        add(sound, random.uniform(0.2, 0.9) * band(random.normal(size=len(c)), 1200, 6000) * np.exp(-c * 420), at)
+    return sound, 0.9
+
+
+def acid_breath(random):
+    """Hissing spray with bubbles."""
+    t = times(1.2)
+    n = len(t)
+    volume = curve(t, (0, 0), (0.05, 1), (0.5, 0.8), (1.2, 0)) ** 1.4
+    hiss = band(random.normal(size=n), 2200, 8500) * wobble(random, n, 30, 0.35)
+    spray = band(random.normal(size=n), 350, 1500) * wobble(random, n, 22, 0.6)
+    sound = (0.7 * hiss + 1.1 * spray) * volume
+    for at in random.uniform(0.05, 1.0, 40):
+        b = times(random.uniform(0.03, 0.07))
+        pitch = random.uniform(260, 800)
+        rise = 2 * np.pi * pitch * (b + 6 * b * b)
+        add(sound, random.uniform(0.15, 0.5) * np.sin(rise) * np.sin(np.pi * b / b[-1]), at)
+    return sound, 0.8
+
+
+def prismatic_breath(random):
+    """Glassy tones that shimmer over a rush of air."""
+    t = times(1.4)
+    n = len(t)
+    volume = curve(t, (0, 0), (0.08, 1), (0.55, 0.75), (1.4, 0)) ** 1.4
+    tones = np.zeros(n)
+    for note in (523.25, 659.26, 783.99, 987.77, 1318.5, 1975.5):
+        shimmer = 0.6 + 0.4 * np.sin(2 * np.pi * random.uniform(5, 11) * t + random.uniform(0, 6))
+        tones += np.sin(2 * np.pi * note * t * (1 + 0.03 * t) + random.uniform(0, 6)) * shimmer * (500 / note) ** 0.5
+    rush = band(random.normal(size=n), 500, 5000) * wobble(random, n, 20, 0.4)
+    rumble = band(random.normal(size=n), 60, 200)
+    return (0.22 * tones + 0.8 * rush + 1.2 * rumble) * volume, 0.8
+
+
+def save(name, sound, peak):
+    sound = np.asarray(sound, float).copy()
+    fade = int(0.004 * RATE)
+    sound[-fade:] *= np.linspace(1, 0, fade)
+    sound = np.tanh(1.3 * sound / np.percentile(np.abs(sound), 99.8))
+    sound *= peak / np.max(np.abs(sound))
+    with wave.open(str(FOLDER / f"{name}.wav"), "wb") as file:
+        file.setnchannels(1)
+        file.setsampwidth(2)
+        file.setframerate(RATE)
+        file.writeframes((sound * 32767).astype("<i2").tobytes())
+
+
+SOUNDS = {
+    "BowDraw": (bow_draw, 2),
+    "BowShot": (bow_shot, 3),
+    "ArrowHit": (arrow_hit, 3),
+    "FireBreath": (fire_breath, 2),
+    "AcidBreath": (acid_breath, 2),
+    "PrismaticBreath": (prismatic_breath, 2),
+}
+
+if __name__ == "__main__":
+    FOLDER.mkdir(parents=True, exist_ok=True)
+    for name, (make, count) in SOUNDS.items():
+        for i in range(1, count + 1):
+            random = np.random.default_rng([i, *name.encode()])  # The same files every time
+            save(f"{name}_{i}", *make(random))
+            print(f"{name}_{i}.wav")

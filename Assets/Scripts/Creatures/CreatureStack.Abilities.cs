@@ -783,7 +783,7 @@ namespace HommClone.Creatures
             if (CombatRules.IsAimedShot(Ability))
             {
                 yield return new WaitForSeconds(0.3f);
-                yield return PlayShotCoroutine(this);
+                yield return PlayShotCoroutine(this, target);
             }
             else if (_animationDriver != null && _animationDriver.PlayCast(0.4f))
             {
