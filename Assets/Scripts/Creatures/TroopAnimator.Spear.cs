@@ -48,7 +48,7 @@ namespace HommClone.Creatures
                 drawn = shoulder + new Vector3(0.12f, -0.55f, -0.3f) * ArmLengthR;
                 stab = shoulder + new Vector3(-0.15f, -0.25f, 0.92f) * ArmLengthR;
             }
-            HoldSpear(Vector3.Lerp(Vector3.Lerp(rest, drawn, ready), stab, thrust), new Vector3(0f, -0.06f, 1f), ready, new Vector3(0.55f, -0.5f, -0.65f));
+            HoldWeapon(Vector3.Lerp(Vector3.Lerp(rest, drawn, ready), stab, thrust), new Vector3(0f, -0.06f, 1f), ready, new Vector3(0.55f, -0.5f, -0.65f));
         }
 
         /// <summary>
@@ -70,7 +70,7 @@ namespace HommClone.Creatures
             Vector3 thrown = shoulder + new Vector3(-0.05f, 0.4f, 0.85f) * ArmLengthR;
             Vector3 lowered = shoulder + new Vector3(-0.3f, -0.55f, 0.65f) * ArmLengthR;
             Vector3 hand = Vector3.Lerp(Vector3.Lerp(Vector3.Lerp(InBody(_rig.handR), raised, ready), thrown, swing), lowered, follow);
-            HoldSpear(hand, new Vector3(0f, 0.14f, 1f), ready, new Vector3(0.8f, -0.2f, -0.3f));
+            HoldWeapon(hand, new Vector3(0f, 0.14f, 1f), ready, new Vector3(0.8f, -0.2f, -0.3f));
 
             float shown = _time < ThrowReleased ? 1f : Mathf.SmoothStep(0f, 1f, (_time - NextSpear) / 0.2f);
             Bone(TroopBone.Weapon).localScale = Vector3.one * shown;
@@ -84,9 +84,9 @@ namespace HommClone.Creatures
         }
 
         /// <summary>
-        /// Brings the right hand to a place with the spear in it, turned by `share` from its rest to `direction`.
+        /// Brings the right hand to a place with its weapon, turned by `share` from its rest to `direction`.
         /// </summary>
-        private void HoldSpear(Vector3 hand, Vector3 direction, float share, Vector3 elbowSide)
+        private void HoldWeapon(Vector3 hand, Vector3 direction, float share, Vector3 elbowSide)
         {
             hand = Reach(TroopBone.ArmR, TroopBone.ForearmR, PlaceOf(TroopBone.ArmR), _rig.handR, hand, elbowSide);
             Transform weapon = Bone(TroopBone.Weapon);

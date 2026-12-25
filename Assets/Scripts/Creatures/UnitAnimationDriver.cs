@@ -268,12 +268,17 @@ namespace HommClone.Creatures
         }
 
         /// <summary>
-        /// Triggers "Cast" when supported by the Animator and records the cast timing.
+        /// Triggers "Cast" when supported by the Animator, or else the gesture of a caster built in code, and records the cast timing.
         /// Returns false when unsupported so CreatureStack uses its existing cast behavior.
         /// </summary>
         public bool PlayCast(float castDelayFallback = 0.4f)
         {
-            if (!HasParameter(HashCast, AnimatorControllerParameterType.Trigger)) return false;
+            if (!HasParameter(HashCast, AnimatorControllerParameterType.Trigger))
+            {
+                if (_troopAnimator == null || !_troopAnimator.TryCast(out float delay)) return false;
+                LastCastDelay = delay;
+                return true;
+            }
 
             LastCastDelay = Mathf.Max(0f, castDelayFallback);
             Trigger(HashCast);

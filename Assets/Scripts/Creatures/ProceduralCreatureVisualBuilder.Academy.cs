@@ -110,9 +110,9 @@ namespace HommClone.Creatures
 
             // Long brass/iron shooting tube angled forward (+Z)
             Material tubeMat = (rank == 0) ? MatBronze : (rank == 1 ? MatGold : MatAcadBrassOchre);
-            AddPart(p, "TubeStock", GetBox(), new Vector3(0.12f, 0.48f, 0.12f), new Vector3(4f, 0f, 0f), new Vector3(0.07f, 0.08f, 0.24f), MatWood);
-            AddPart(p, "TubeBarrel", GetCyl6(), new Vector3(0.10f, 0.50f, 0.42f), new Vector3(86f, 0f, 0f), new Vector3(0.075f, 0.62f, 0.075f), tubeMat);
-            AddPart(p, "TubeMuzzle", GetFrustum6(), new Vector3(0.10f, 0.52f, 0.68f), new Vector3(-94f, 0f, 0f), new Vector3(rank == 2 ? 0.16f : 0.12f, 0.12f, rank == 2 ? 0.16f : 0.12f), metalMat);
+            AddPart(p, "TubeStock", GetBox(), new Vector3(0.06f, 0.48f, 0.12f), new Vector3(4f, 0f, 0f), new Vector3(0.07f, 0.08f, 0.24f), MatWood);
+            AddPart(p, "TubeBarrel", GetCyl6(), new Vector3(0.04f, 0.50f, 0.42f), new Vector3(86f, 0f, 0f), new Vector3(0.075f, 0.62f, 0.075f), tubeMat);
+            AddPart(p, "TubeMuzzle", GetFrustum6(), new Vector3(0.04f, 0.52f, 0.68f), new Vector3(-94f, 0f, 0f), new Vector3(rank == 2 ? 0.16f : 0.12f, 0.12f, rank == 2 ? 0.16f : 0.12f), metalMat);
 
             if (rank == 0) // Gremlin: desert cap
             {

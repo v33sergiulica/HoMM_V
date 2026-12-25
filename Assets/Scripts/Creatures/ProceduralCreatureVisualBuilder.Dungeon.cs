@@ -427,8 +427,8 @@ namespace HommClone.Creatures
 
             // Tall ornate fan-like dark-elf collar behind head
             AddPart(p, "HighCollarC", GetWedge(), new Vector3(0f, 1.12f, -0.13f), new Vector3(-16f, 0f, 0f), new Vector3(0.48f, 0.42f, 0.08f), collarMat);
-            AddPart(p, "HighCollarL", GetCone6(), new Vector3(-0.20f, 1.24f, -0.14f), new Vector3(-14f, 0f, 22f), new Vector3(0.09f, 0.32f, 0.07f), trimMat);
-            AddPart(p, "HighCollarR", GetCone6(), new Vector3(0.20f, 1.24f, -0.14f), new Vector3(-14f, 0f, -22f), new Vector3(0.09f, 0.32f, 0.07f), trimMat);
+            AddPart(p, "HighCollarL", GetCone6(), new Vector3(-0.19f, 1.12f, -0.13f), new Vector3(-14f, 0f, 22f), new Vector3(0.09f, 0.32f, 0.07f), trimMat);
+            AddPart(p, "HighCollarR", GetCone6(), new Vector3(0.19f, 1.12f, -0.13f), new Vector3(-14f, 0f, -22f), new Vector3(0.09f, 0.32f, 0.07f), trimMat);
 
             // Head, pointed ears, dark crown & glowing eyes
             Vector3 headPos = new Vector3(0f, 1.10f, 0.02f);

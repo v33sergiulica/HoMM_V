@@ -27,6 +27,7 @@ namespace HommClone.Creatures
         private bool _hasSounded;
         private bool _hasDrawn;
         private bool _isShot;
+        private bool _hasShot;
         private Vector3 _aim;
 
         public bool IsPlaying => _time >= 0f;
@@ -55,25 +56,33 @@ namespace HommClone.Creatures
             ResetPose();
             _time = 0f;
             _hasSounded = _hasDrawn = false;
+            _hasShot = false;
             _aim = aim;
             _isShot = isShot;
             float distance = isShot ? Vector3.Distance(transform.position, aim) : 0f;
-            hitDelay = _rig.style switch
+            hitDelay = Style switch
             {
                 AttackStyle.Bow => BowShot / _speed + distance / ArrowSpeed,
+                AttackStyle.Gun => GunShot / _speed + distance / BoltSpeed,
+                AttackStyle.Cast => MagicReleased / _speed + distance / MagicSpeed,
+                AttackStyle.Hurl => MagicReleased / _speed + distance / MagicSpeed,
                 AttackStyle.Spear => isShot ? ThrowReleased / _speed + distance / SpearSpeed : SpearHit / _speed,
-                _ => TroopMotion.Of(_rig.style).hit / _speed
+                _ => TroopMotion.Of(Style).hit / _speed
             };
             return true;
         }
 
-        private bool CanPlay(bool isShot) => _rig.style == AttackStyle.Spear || isShot == (_rig.style == AttackStyle.Bow);
+        private AttackStyle Style => _isShot ? _rig.shotStyle : _rig.style;
 
-        private float Length => _rig.style switch
+        private bool CanPlay(bool isShot) => (isShot ? _rig.shotStyle : _rig.style) != AttackStyle.None;
+
+        private float Length => Style switch
         {
             AttackStyle.Bow => BowEnd,
+            AttackStyle.Gun => GunEnd,
+            AttackStyle.Cast => CastEnd,
             AttackStyle.Spear => _isShot ? ThrowEnd : SpearEnd,
-            _ => TroopMotion.Of(_rig.style).length + (_rig.extraHeads.Count + (_rig.hasSecondArms ? 1 : 0)) * HeadDelay
+            _ => TroopMotion.Of(Style).length + (_rig.extraHeads.Count + (_rig.hasSecondArms ? 1 : 0)) * HeadDelay
         };
 
         private void OnDisable()
@@ -89,25 +98,35 @@ namespace HommClone.Creatures
             {
                 ResetPose();
             }
-            else if (_rig.style == AttackStyle.Bow)
+            else if (Style == AttackStyle.Bow)
             {
                 PoseBow();
                 if (!_hasDrawn && _time >= BowRaised) Draw();
                 if (!_hasSounded && _time >= BowShot) Loose();
             }
-            else if (_rig.style == AttackStyle.Spear && _isShot)
+            else if (Style == AttackStyle.Gun)
+            {
+                PoseGun();
+                if (!_hasShot && _time >= GunShot) Shoot();
+            }
+            else if (Style == AttackStyle.Cast)
+            {
+                PoseCast();
+                Conjure();
+            }
+            else if (Style == AttackStyle.Spear && _isShot)
             {
                 PoseThrow();
                 if (!_hasSounded && _time >= ThrowReleased) Throw();
             }
-            else if (_rig.style == AttackStyle.Spear)
+            else if (Style == AttackStyle.Spear)
             {
                 PoseThrust();
                 if (!_hasSounded && _time >= SpearHit - ImpactInSound) Strike();
             }
             else
             {
-                TroopMotion motion = TroopMotion.Of(_rig.style);
+                TroopMotion motion = TroopMotion.Of(Style);
                 motion.Apply(_time, _bones, _rest, _rig.neckBend);
                 MoveHand(motion, true);
                 MoveHand(motion, false);
@@ -127,7 +146,15 @@ namespace HommClone.Creatures
                 }
                 if (_rig.isMounted) TroopMotion.Charge.Apply(_time / motion.hit, _bones, _rest, 1f);
                 if (_rig.holdsWithBoth) FollowWithLeftHand(Bone(TroopBone.ForearmR));
-                if (!_hasSounded && _time >= motion.sound) Strike();
+                FollowHand(TroopBone.Weapon, TroopBone.ForearmR);
+                FollowHand(TroopBone.Bow, TroopBone.ForearmL);
+                if (_rig.shotStyle == AttackStyle.Bow)
+                {
+                    bool isInRightHand = Vector3.Distance(_rig.PivotOf(TroopBone.Arrow), _rig.handR) < 0.15f;
+                    FollowHand(TroopBone.Arrow, isInRightHand ? TroopBone.ForearmR : TroopBone.ForearmL);
+                }
+                if (Style == AttackStyle.Hurl) Conjure();
+                else if (!_hasSounded && _time >= motion.sound) Strike();
             }
         }
 
@@ -164,6 +191,15 @@ namespace HommClone.Creatures
         }
 
         /// <summary>
+        /// Keeps something that has a bone of its own in a hand while the arm swings.
+        /// </summary>
+        private void FollowHand(TroopBone held, TroopBone forearm)
+        {
+            if (Bone(held) == null) return;
+            Bone(held).SetPositionAndRotation(Bone(forearm).TransformPoint(_rig.PivotOf(held) - _rig.PivotOf(forearm)), Bone(forearm).rotation);
+        }
+
+        /// <summary>
         /// Keeps the left hand where it holds the weapon, which moves with `holder` and the right hand.
         /// </summary>
         private void FollowWithLeftHand(Transform holder)
@@ -180,9 +216,9 @@ namespace HommClone.Creatures
         private void Strike()
         {
             _hasSounded = true;
-            if (_rig.style != AttackStyle.Breath)
+            if (Style != AttackStyle.Breath)
             {
-                Play(_rig.style switch
+                Play(Style switch
                 {
                     AttackStyle.Axe => CombatSound.Axe,
                     AttackStyle.Hammer => CombatSound.Hammer,
@@ -195,6 +231,9 @@ namespace HommClone.Creatures
                     AttackStyle.Slam => CombatSound.Slam,
                     AttackStyle.Bite => CombatSound.Bite,
                     AttackStyle.Gore => CombatSound.Gore,
+                    AttackStyle.Staff => CombatSound.Staff,
+                    AttackStyle.Butt => CombatSound.Staff,
+                    AttackStyle.Whip => CombatSound.Whip,
                     _ => CombatSound.Sword
                 });
                 return;

@@ -11,15 +11,17 @@ namespace HommClone.Creatures
 
         private static void AddDetails(Transform p)
         {
-            Transform torso = FindPart(p, "RiderTorso", "Torso", "Cuirass", "ChestPlate", "Spine");
+            Transform torso = FindPart(p, "RiderTorso", "Torso", "Cuirass", "ChestPlate", "Spine", "LichTorso");
             if (torso == null || torso.localScale.z > torso.localScale.x * 1.15f) return; // Beasts have no arms
 
             Transform head = FindPart(p, "Head");
             Material skin = head != null ? GetMaterial(head) : null;
             bool hasSkin = skin == MatSkin;
 
-            AddArm(p, torso, -1f, hasSkin ? skin : null);
-            AddArm(p, torso, 1f, hasSkin ? skin : null);
+            Material hands = hasSkin ? skin : torso.name == "LichTorso" ? GetMaterial(p.Find("Skull")) : null;
+
+            AddArm(p, torso, -1f, hands);
+            AddArm(p, torso, 1f, hands);
             if (p.Find("SecondArmL") != null)
             {
                 AddArm(p, torso, -1f, null, "Second");
@@ -76,11 +78,12 @@ namespace HommClone.Creatures
             }
             else
             {
-                Transform pauldron = FindPart(p, "Pauldron" + tag, "RiderPauldron" + tag, "Shoulder" + tag);
-                if (pauldron == null) return;
+                Transform pauldron = FindPart(p, "Pauldron" + tag, "RiderPauldron" + tag, "Shoulder" + tag, "Mantle" + tag);
+                if (pauldron == null && p.Find("Tome") == null) return;
                 length = torso.localScale.y * 1.15f;
                 thickness = Mathf.Max(0.09f, torso.localScale.x * 0.26f);
-                shoulder = pauldron.localPosition + new Vector3(0f, -pauldron.localScale.y * 0.1f, 0f);
+                shoulder = pauldron != null ? pauldron.localPosition + new Vector3(0f, -pauldron.localScale.y * 0.1f, 0f)
+                    : torso.localPosition + new Vector3(side * torso.localScale.x * 0.5f, torso.localScale.y * 0.34f, 0f);
                 rest = shoulder + new Vector3(side * 0.05f, -length * 0.75f, length * 0.4f);
                 sleeve = GetMaterial(torso);
             }
@@ -125,6 +128,9 @@ namespace HommClone.Creatures
             limb.localScale = new Vector3(thickness, along.magnitude + thickness * 0.35f, thickness);
         }
 
+        private static readonly string[] _leftGrips = { "Tome", "Grimoire", "ScrollParchment", "ArcaneOrb", "XbowTrim", "TubeBarrel" };
+        private static readonly string[] _rightGrips = { "XbowStock", "CrossbowStock", "TubeStock" };
+
         /// <summary>
         /// The point of a weapon that a hand can hold from this shoulder, or where the hand hangs if there is none.
         /// </summary>
@@ -137,6 +143,7 @@ namespace HommClone.Creatures
                 string name = part.name;
                 bool isGuard = name == "SwordGuard";
                 bool isPoint = name == "Arrow" || name == "LeftHook" || name.StartsWith("FireOrb") || name.StartsWith("HowlBlade") || name.StartsWith(pair + "Scimitar");
+                isPoint |= System.Array.IndexOf(shoulder.x < 0f ? _leftGrips : _rightGrips, name) >= 0;
                 if (!isGuard && !isPoint && !name.EndsWith("Shaft") && !name.EndsWith("Handle") && !name.Contains("Hilt") && !name.EndsWith("Grip")) continue;
                 Vector3 up = part.localRotation * Vector3.up;
                 Vector3 from = part.localPosition, to = from;
@@ -146,6 +153,7 @@ namespace HommClone.Creatures
                     to = from + up * (part.localScale.y * 0.15f);
                     from -= up * (Mathf.Max(0f, part.localScale.y - 0.8f) * 0.35f); // Long ones are held further back
                 }
+                else if (name == "TubeBarrel") from = to = from - up * (part.localScale.y * 0.36f); // Near its back end
                 else if (!isPoint)
                 {
                     from -= up * (part.localScale.y * 0.42f);

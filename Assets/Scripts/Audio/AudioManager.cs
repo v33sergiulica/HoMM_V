@@ -9,7 +9,7 @@ namespace HommClone.Audio
     /// </summary>
     public enum CombatSound
     {
-        Sword, Axe, Hammer, Scythe, Spear, SpearThrow, Punch, Claw, Slam, Bite, Daggers, Whirl, Gore, BowDraw, BowShot, ArrowHit, FireBreath, AcidBreath, PrismaticBreath
+        Sword, Axe, Hammer, Scythe, Spear, SpearThrow, Punch, Claw, Slam, Bite, Daggers, Whirl, Gore, Staff, Whip, CrossbowShot, TubeShot, MagicShot, MagicHit, BowDraw, BowShot, ArrowHit, FireBreath, AcidBreath, PrismaticBreath
     }
 
     /// <summary>
@@ -206,6 +206,10 @@ namespace HommClone.Audio
             {
                 CombatSound.BowShot => rangedSound,
                 CombatSound.SpearThrow => rangedSound,
+                CombatSound.CrossbowShot => rangedSound,
+                CombatSound.TubeShot => rangedSound,
+                CombatSound.MagicShot => rangedSound,
+                CombatSound.MagicHit => null,
                 CombatSound.BowDraw => null,
                 CombatSound.ArrowHit => null,
                 _ => meleeSound

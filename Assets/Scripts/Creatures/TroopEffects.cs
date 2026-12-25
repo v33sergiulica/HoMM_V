@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
 using HommClone.Audio;
@@ -54,6 +55,100 @@ namespace HommClone.Creatures
             Vector3 direction = _to - _from + Vector3.up * (4f * height * (1f - 2f * share));
             if (direction.sqrMagnitude > 0.0001f) transform.rotation = Quaternion.LookRotation(direction);
         }
+    }
+
+    /// <summary>
+    /// A ball of magic, or the shot of a tube, that leaves a trail and bursts at its target. Only for show, like an arrow.
+    /// </summary>
+    public class MagicBolt : MonoBehaviour
+    {
+        private const float TrailPerSecond = 60f;
+        private const float SparkLife = 0.3f;
+        private const int BurstSparks = 12;
+
+        private struct Spark
+        {
+            public Transform body;
+            public Vector3 velocity;
+            public float age, size;
+        }
+
+        private readonly List<Spark> _sparks = new List<Spark>();
+        private Vector3 _from, _to;
+        private Material _material;
+        private CombatSound? _hitSound;
+        private Transform _core;
+        private float _size, _time, _duration;
+        private int _trail;
+
+        public static void Spawn(Vector3 from, Vector3 to, float speed, Material material, float size, CombatSound? hitSound)
+        {
+            var bolt = new GameObject("MagicBolt").AddComponent<MagicBolt>();
+            bolt._from = from;
+            bolt._to = to;
+            bolt._duration = Mathf.Max(0.05f, Vector3.Distance(from, to) / speed);
+            bolt._material = material;
+            bolt._size = size;
+            bolt._hitSound = hitSound;
+            bolt._core = bolt.AddBall(from, size);
+            for (int i = 0; i < 5; i++) bolt.AddSpark(from, ((to - from).normalized + Random.insideUnitSphere) * 1.6f, size * 0.7f);
+        }
+
+        private Transform AddBall(Vector3 place, float size)
+        {
+            var ball = new GameObject("Ball");
+            ball.transform.SetParent(transform, false);
+            ball.transform.SetPositionAndRotation(place, Random.rotation);
+            ball.transform.localScale = Vector3.one * size;
+            ball.AddComponent<MeshFilter>().sharedMesh = ProceduralCreatureVisualBuilder.PuffMesh;
+            var ballRenderer = ball.AddComponent<MeshRenderer>();
+            ballRenderer.sharedMaterial = _material;
+            ballRenderer.shadowCastingMode = ShadowCastingMode.Off;
+            return ball.transform;
+        }
+
+        private void AddSpark(Vector3 place, Vector3 velocity, float size)
+        {
+            _sparks.Add(new Spark { body = AddBall(place, size), velocity = velocity, size = size });
+        }
+
+        private void Update()
+        {
+            _time += Time.deltaTime;
+            if (_core != null) Fly();
+            for (int i = _sparks.Count - 1; i >= 0; i--)
+            {
+                Spark spark = _sparks[i];
+                spark.age += Time.deltaTime / SparkLife;
+                if (spark.age >= 1f)
+                {
+                    Destroy(spark.body.gameObject);
+                    _sparks.RemoveAt(i);
+                    continue;
+                }
+                spark.body.position += spark.velocity * Time.deltaTime;
+                spark.body.localScale = Vector3.one * (spark.size * (1f - spark.age));
+                _sparks[i] = spark;
+            }
+            if (_core == null && _sparks.Count == 0) Destroy(gameObject);
+        }
+
+        private void Fly()
+        {
+            for (int due = (int)(Mathf.Min(_time, _duration) * TrailPerSecond); _trail < due; _trail++)
+            {
+                AddSpark(PlaceAt((_trail + 1) / TrailPerSecond), Random.insideUnitSphere * 0.4f, _size * 0.75f);
+            }
+            _core.position = PlaceAt(_time);
+            if (_time < _duration) return;
+
+            Destroy(_core.gameObject);
+            _core = null;
+            for (int i = 0; i < BurstSparks; i++) AddSpark(_to, Random.onUnitSphere * Random.Range(1.4f, 3f), _size * Random.Range(0.6f, 1.1f));
+            if (_hitSound.HasValue && AudioManager.Instance != null) AudioManager.Instance.PlayCombatSound(_hitSound.Value, Random.Range(0.93f, 1.07f));
+        }
+
+        private Vector3 PlaceAt(float time) => Vector3.Lerp(_from, _to, time / _duration);
     }
 
     /// <summary>

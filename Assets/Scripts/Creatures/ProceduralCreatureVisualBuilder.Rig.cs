@@ -16,7 +16,8 @@ namespace HommClone.Creatures
             public Vector3 pivot;
         }
 
-        public AttackStyle style;
+        public AttackStyle style;     // In melee
+        public AttackStyle shotStyle; // At a distance, None if it has no animation for that
         public BreathKind breath;
         public float height;
         public float neckBend = 1f; // Beasts with a short neck lower their head less
@@ -26,7 +27,10 @@ namespace HommClone.Creatures
         public bool hasSecondArms; // Four arms, of which the lower ones follow the upper ones
         public Vector3 handL, handR;
         public Vector3 bowTop, bowBottom;
-        public Vector3 weaponAlong;   // From the hand to the tip of a spear
+        public readonly List<string> glows = new List<string>(); // Parts that magic shots leave from
+        public Material shotMaterial;
+        public Vector3 weaponAlong;   // From the hand to the tip of a spear or to the target of a crossbow
+        public Vector3 frontGrip, muzzle; // Of a crossbow, from the right hand
         public float weaponLength;
         public bool holdsWithBoth;    // The left hand is on the weapon of the right one
         public bool isMounted;
@@ -190,12 +194,15 @@ namespace HommClone.Creatures
         /// </summary>
         private static readonly (string part, AttackStyle style)[] _fighters =
         {
-            ("BowUpper", AttackStyle.Bow), ("SwordBlade", AttackStyle.Sword), ("HowlBladeL", AttackStyle.TwinSwords), ("ScimitarL", AttackStyle.TwinSwords),
+            ("BowUpper", AttackStyle.Bow), ("XbowStock", AttackStyle.Gun), ("CrossbowStock", AttackStyle.Gun), ("TubeStock", AttackStyle.Gun),
+            ("SwordBlade", AttackStyle.Sword), ("HowlBladeL", AttackStyle.TwinSwords), ("ScimitarL", AttackStyle.TwinSwords),
             ("CurvedBladeL", AttackStyle.Whirl), ("DaggerL", AttackStyle.Daggers),
             ("DefenderAxeShaft", AttackStyle.Axe), ("MinotaurAxeShaft", AttackStyle.Axe), ("DevilAxeShaft", AttackStyle.Axe),
             ("AxeShaft", AttackStyle.Axe), ("ClubShaft", AttackStyle.Axe), ("ScytheShaft", AttackStyle.Scythe),
             ("MaulShaft", AttackStyle.Hammer), ("BearRiderHammerShaft", AttackStyle.Hammer), ("ThaneHammerShaft", AttackStyle.Hammer),
             ("SpearShaft", AttackStyle.Spear), ("LanceShaft", AttackStyle.Spear), ("ForkShaft", AttackStyle.Spear),
+            ("StaffShaft", AttackStyle.Staff), ("MageStaffShaft", AttackStyle.Staff), ("DruidStaffShaft", AttackStyle.Staff),
+            ("RuneStaffShaft", AttackStyle.Staff), ("WhipHandle", AttackStyle.Whip),
             ("DaggerPunchL", AttackStyle.Punch), ("ArcaneHandL", AttackStyle.Punch), ("RamHornBaseL", AttackStyle.Punch),
             ("PecHarness", AttackStyle.Punch), ("CannonArmL", AttackStyle.Punch),
             ("UpperArmL", AttackStyle.Slam), ("RockArmL", AttackStyle.Slam), ("BranchArmL", AttackStyle.Slam),
@@ -206,10 +213,20 @@ namespace HommClone.Creatures
             ("SteedHornBaseL", AttackStyle.Gore), ("UnicornHorn", AttackStyle.Gore)
         };
 
+        /// <summary>
+        /// The parts that magic shots leave from. Those on a staff are swung with it, the others are pushed forward with both hands.
+        /// </summary>
+        private static readonly string[] _glowParts =
+        {
+            "StaffSun", "CenserFlame", "CrosierOrb", "StaffOrb", "MageStaffOrb", "DruidStaffOrb", "RuneStaffCore",
+            "ArcaneOrb", "PalmChargeL", "PalmChargeR", "FireOrbL", "FireOrbR", "CannonCoreL", "CannonCoreR"
+        };
+
         private static readonly string[] _weaponParts =
         {
             "Sword", "BladeCore", "SpawnSwordEdge", "HowlBlade", "DefenderAxe", "MinotaurAxe", "DevilAxe", "Axe", "Club", "Cleaver", "LeftHook",
-            "Scythe", "Maul", "BearRiderHammer", "ThaneHammer", "Spear", "Harpoon", "Lance", "Fork", "BladeHilt", "CurvedBlade", "Dagger", "Scimitar"
+            "Scythe", "Maul", "BearRiderHammer", "ThaneHammer", "Spear", "Harpoon", "Lance", "Fork", "BladeHilt", "CurvedBlade", "Dagger", "Scimitar",
+            "Staff", "Censer", "Crosier", "MageStaff", "DruidStaff", "RuneStaff", "Xbow", "Crossbow", "Tube"
         };
 
         /// <summary>
@@ -217,7 +234,7 @@ namespace HommClone.Creatures
         /// </summary>
         private static TroopRig BuildArmedRig(Transform p, Transform weapon, AttackStyle style)
         {
-            Transform torso = FindPart(p, "RiderTorso", "Torso", "Cuirass", "ChestPlate", "Spine", "ShroudBody", "TrunkUpper", "TorsoBoulder", "StormChest");
+            Transform torso = FindPart(p, "RiderTorso", "Torso", "Cuirass", "ChestPlate", "Spine", "ShroudBody", "TrunkUpper", "TorsoBoulder", "StormChest", "LichTorso");
             Transform head = FindPart(p, "Head", "Skull", "RiderHelm", "VoidFace", "ShadowFace");
             if (torso == null || head == null) return null;
 
@@ -247,6 +264,8 @@ namespace HommClone.Creatures
             if (style == AttackStyle.Bow)
             {
                 Transform upperLimb = p.Find("BowUpper"), lowerLimb = p.Find("BowLower"), arrow = p.Find("Arrow");
+                rig.style = AttackStyle.Punch; // With the bow in one hand and the arrow in the other
+                rig.shotStyle = AttackStyle.Bow;
                 rig.bowTop = EndOf(upperLimb, 0.5f);
                 rig.bowBottom = EndOf(lowerLimb, -0.5f);
                 rig.arrowMaterial = rig.tipMaterial = GetMaterial(arrow);
@@ -258,10 +277,31 @@ namespace HommClone.Creatures
             else if (style == AttackStyle.Spear)
             {
                 Transform tip = FindPart(p, "SpearTip", "SpearBlade", "LanceTip", "LanceBlade", "ForkHead");
+                rig.shotStyle = AttackStyle.Spear;
                 rig.weaponAlong = weapon.localRotation * Vector3.up;
                 rig.weaponLength = weapon.localScale.y;
                 rig.arrowMaterial = GetMaterial(weapon);
                 rig.tipMaterial = tip != null ? GetMaterial(tip) : rig.arrowMaterial;
+                rig.Add(TroopBone.Weapon, TroopBone.Root, rig.handR);
+            }
+            else if (style == AttackStyle.Gun)
+            {
+                rig.style = AttackStyle.Butt;
+                rig.shotStyle = AttackStyle.Gun;
+                Transform bolt = FindPart(p, "XbowBolt", "CrossbowBolt"), barrel = p.Find("TubeBarrel"), front = FindPart(p, "TubeBarrel", "XbowTrim");
+                rig.weaponAlong = barrel != null ? barrel.localRotation * Vector3.up : weapon.localRotation * Vector3.forward;
+                rig.frontGrip = (front != null ? front.localPosition : weapon.localPosition + rig.weaponAlong * 0.08f) - rig.handR;
+                rig.muzzle = (bolt != null ? bolt : p.Find("TubeMuzzle")).localPosition - rig.handR;
+                rig.Add(TroopBone.Weapon, TroopBone.Root, rig.handR);
+                if (bolt != null)
+                {
+                    rig.arrowMaterial = rig.tipMaterial = GetMaterial(bolt);
+                    rig.Add(TroopBone.Arrow, TroopBone.Weapon, bolt.localPosition);
+                }
+            }
+            else if (style == AttackStyle.Staff)
+            {
+                rig.weaponAlong = weapon.localRotation * Vector3.up;
                 rig.Add(TroopBone.Weapon, TroopBone.Root, rig.handR);
             }
             else
@@ -270,6 +310,17 @@ namespace HommClone.Creatures
                 {
                     if (part.name == "SwordGuard" && part.localPosition.x < 0f) rig.style = AttackStyle.TwinSwords;
                 }
+            }
+
+            foreach (string name in _glowParts)
+            {
+                Transform glow = p.Find(name);
+                if (glow == null) continue;
+                TroopBone holder = FindBone(rig, glow);
+                rig.Add(TroopBone.Glow + rig.glows.Count, holder, glow.localPosition);
+                rig.glows.Add(name);
+                rig.shotMaterial = GetMaterial(glow);
+                rig.shotStyle = style == AttackStyle.Staff ? AttackStyle.Cast : AttackStyle.Hurl;
             }
             return rig;
         }
@@ -381,6 +432,7 @@ namespace HommClone.Creatures
         {
             string name = part.name;
             Vector3 place = part.localPosition;
+            if (rig.glows.Contains(name)) return TroopBone.Glow + rig.glows.IndexOf(name);
             if (rig.Has(TroopBone.WingL) && (name.Contains("Wing") || name.StartsWith("BatCloak"))) return name.EndsWith("L") ? TroopBone.WingL : TroopBone.WingR;
             return rig.Has(TroopBone.Neck) ? FindBeastBone(rig, name, place) : FindArmedBone(rig, name, place);
         }
@@ -411,7 +463,8 @@ namespace HommClone.Creatures
         private static readonly string[] _armParts = { "UpperArm", "BranchArm", "WoodClaw", "RockArm", "RockFist", "WindArm", "Cannon" };
         private static readonly string[] _forearmParts =
         {
-            "ArmLower", "Forearm", "Elbow", "Hand", "Fist", "Claw", "Gauntlet", "Bracer", "Whip", "ChainWhip", "ShadowWhip", "ArcaneHand", "PalmCharge", "FireOrb", "BandageStrip", "DaggerPunch"
+            "ArmLower", "Forearm", "Elbow", "Hand", "Fist", "Claw", "Gauntlet", "Bracer", "Whip", "ChainWhip", "ShadowWhip", "ArcaneHand", "PalmCharge", "FireOrb", "BandageStrip", "DaggerPunch",
+            "Tome", "Grimoire", "Scroll", "ArcaneOrb"
         };
         private static readonly string[] _riderParts = { "Rider", "Eye", "Beard", "Champ", "Visor", "Pauldron" };
 
@@ -422,7 +475,7 @@ namespace HommClone.Creatures
                 case "BowUpper": case "BowLower": return TroopBone.Bow;
                 case "BowStringTop": return TroopBone.StringTop;
                 case "BowStringBottom": return TroopBone.StringBottom;
-                case "Arrow": case "ArcaneArrowGlow": return TroopBone.Arrow;
+                case "Arrow": case "ArcaneArrowGlow": case "XbowBolt": case "CrossbowBolt": return TroopBone.Arrow;
                 case "ArmL": return TroopBone.ArmL;
                 case "ArmR": return TroopBone.ArmR;
             }
@@ -446,7 +499,8 @@ namespace HommClone.Creatures
             bool isWorn = name.Contains("Collar") || name.Contains("Pauldron") || name.Contains("Shoulder") || name.Contains("Quiver") || name.Contains("Fletch")
                           || name.Contains("Back") || name.Contains("Fume") || name.StartsWith("Neck") || name.StartsWith("Spare") || name == "Hunch"
                           || name.StartsWith("FlameLordL") || name.StartsWith("FlameLordR") || name.StartsWith("StormArc")
-                          || name.StartsWith("OverseerSh") || name.StartsWith("MagArc") || name.StartsWith("BoulderPeak");
+                          || name.StartsWith("OverseerSh") || name.StartsWith("MagArc") || name.StartsWith("BoulderPeak")
+                          || name.Contains("Mantle") || name.Contains("Stole") || name.StartsWith("Wrench") || name == "PowderKeg" || name == "FuseSpark" || name.StartsWith("SoulCrystal");
             return !isWorn && place.y > neck.y - 0.03f && Mathf.Abs(place.x) < 0.5f ? TroopBone.Head : TroopBone.Upper;
         }
 

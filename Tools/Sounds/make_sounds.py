@@ -222,6 +222,71 @@ def bow_shot(random):
     return 0.8 * hum + 1.6 * snap + 0.9 * hiss, 0.75
 
 
+def crossbow_shot(random):
+    """The latch clicks, the short steel bow slams forward and the bolt leaves with a hiss."""
+    t = times(0.4)
+    clack = band(random.normal(size=len(t)), 900, 5500) * np.exp(-t * 130)
+    slam = np.sin(2 * np.pi * random.uniform(150, 175) * t * (1 + 0.5 * np.exp(-t * 70))) * np.exp(-t * 32)
+    steel = ring(t, random, (640, 1530, 2470), 24)
+    hiss = band(random.normal(size=len(t)), 2200, 8000) * curve(t, (0, 0), (0.025, 1), (0.22, 0), (0.4, 0)) ** 2
+    return 2.0 * clack + 1.2 * slam + 0.3 * steel + 0.8 * hiss, 0.8
+
+
+def tube_shot(random):
+    """Powder that pops in a pipe, with a hollow echo and a fizzle."""
+    t = times(0.55)
+    pop = np.sin(2 * np.pi * random.uniform(105, 125) * t * (1 + 1.2 * np.exp(-t * 60))) * np.exp(-t * 20)
+    blast = band(random.normal(size=len(t)), 200, 3500) * np.exp(-t * 38)
+    pipe = np.sin(2 * np.pi * random.uniform(310, 350) * t) * np.exp(-t * 16)
+    fizz = band(random.normal(size=len(t)), 3000, 8000) * curve(t, (0, 0), (0.06, 0.5), (0.5, 0), (0.55, 0))
+    return 1.6 * pop + 2.0 * blast + 0.4 * pipe + 0.35 * fizz, 0.85
+
+
+def magic_shot(random):
+    """A shimmer that gathers for 0.3 s and then rushes away."""
+    t = times(1.0)
+    s, gone = after(t, 0.30)
+    base = random.uniform(300, 340)
+    gather = sum(np.sin(2 * np.pi * np.cumsum(base * k * curve(t, (0, 0.7), (0.3, 1.5), (1.0, 1.5))) / RATE + k) * (0.7 + 0.3 * np.sin(2 * np.pi * (9 + k) * t)) / k for k in (1, 1.5, 2, 3))
+    gather *= curve(t, (0, 0), (0.27, 1), (0.36, 0.25), (0.6, 0), (1.0, 0)) ** 1.5
+    fall = np.sin(2 * np.pi * np.cumsum(base * 2.4 * np.exp(-s * 3.2)) / RATE) * np.exp(-s * 8) * gone
+    rush = band(random.normal(size=len(t)), 500, 4200) * np.exp(-s * 9) * (1 - np.exp(-s * 90)) * gone
+    boom = np.sin(2 * np.pi * 85 * s) * np.exp(-s * 18) * gone
+    return 0.45 * gather + 0.8 * fall + 1.6 * rush + 0.7 * boom, 0.7
+
+
+def magic_hit(random):
+    """A soft burst with sparks that ring out."""
+    t = times(0.7)
+    boom = np.sin(2 * np.pi * random.uniform(78, 92) * t * (1 + 0.9 * np.exp(-t * 45))) * np.exp(-t * 14)
+    burst = band(random.normal(size=len(t)), 400, 3800) * np.exp(-t * 26)
+    sound = 1.3 * boom + 1.7 * burst
+    for at in random.uniform(0.02, 0.35, 9):
+        c = times(0.2)
+        add(sound, random.uniform(0.05, 0.16) * np.sin(2 * np.pi * random.uniform(1400, 3600) * c) * np.exp(-c * 30), at)
+    return sound, 0.8
+
+
+def staff(random):
+    """A wooden staff or stock that swings and knocks hard."""
+    t = times(0.4)
+    s, hit = after(t, IMPACT)
+    knock = sum(np.sin(2 * np.pi * p * random.uniform(0.96, 1.04) * s) * np.exp(-s * d) for p, d in ((235, 38), (520, 55), (980, 80)))
+    smack = band(random.normal(size=len(t)), 400, 3000) * np.exp(-s * 85)
+    thud = np.sin(2 * np.pi * 105 * s) * np.exp(-s * 34)
+    return 0.8 * swing(random, t, 350, 1400) + (0.9 * knock + 1.4 * smack + 1.0 * thud) * hit, 0.85
+
+
+def whip(random):
+    """A long hiss that ends in a sharp crack."""
+    t = times(0.5)
+    s, hit = after(t, IMPACT)
+    crack = band(random.normal(size=len(t)), 1500, 10000) * np.exp(-s * 120)
+    snap = np.sin(2 * np.pi * 420 * s * np.exp(-s * 8)) * np.exp(-s * 60)
+    tail = band(random.normal(size=len(t)), 800, 4000) * np.exp(-s * 18)
+    return 0.9 * swing(random, t, 1200, 4500, IMPACT - 0.03, 0.05) + (3.0 * crack + 0.8 * snap + 0.25 * tail) * hit, 0.85
+
+
 def arrow_hit(random):
     """A dull thud, with a short rattle of the shaft."""
     t = times(0.32)
@@ -303,6 +368,12 @@ SOUNDS = {
     "Daggers": (daggers, 3),
     "Whirl": (whirl, 3),
     "Gore": (gore, 3),
+    "Staff": (staff, 3),
+    "Whip": (whip, 3),
+    "CrossbowShot": (crossbow_shot, 3),
+    "TubeShot": (tube_shot, 3),
+    "MagicShot": (magic_shot, 3),
+    "MagicHit": (magic_hit, 3),
     "BowDraw": (bow_draw, 2),
     "BowShot": (bow_shot, 3),
     "ArrowHit": (arrow_hit, 3),

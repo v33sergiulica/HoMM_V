@@ -8,7 +8,7 @@ namespace HommClone.Creatures
     /// </summary>
     public enum TroopBone
     {
-        Root, Upper, Neck, Head, Jaw, ArmL, ArmR, ForearmL, ForearmR, WingL, WingR, Bow, StringTop, StringBottom, Arrow, Weapon, Tail,
+        Root, Upper, Neck, Head, Jaw, ArmL, ArmR, ForearmL, ForearmR, WingL, WingR, Bow, StringTop, StringBottom, Arrow, Weapon, Tail, Glow, Glow2,
         Extra // The first bone of the other heads of a beast, see TroopRig.ExtraBone
     }
 
@@ -17,7 +17,7 @@ namespace HommClone.Creatures
     /// </summary>
     public enum AttackStyle
     {
-        None, Sword, TwinSwords, Daggers, Whirl, Axe, Hammer, Scythe, Spear, Punch, Claw, Slam, Bite, Gore, Bow, Breath
+        None, Sword, TwinSwords, Daggers, Whirl, Axe, Hammer, Scythe, Spear, Punch, Claw, Slam, Bite, Gore, Staff, Butt, Whip, Bow, Gun, Cast, Hurl, Breath
     }
 
     /// <summary>
@@ -229,6 +229,28 @@ namespace HommClone.Creatures
             .Turn(TroopBone.Head, 0.24f, 18f, 0f, 0f, 0.46f, 14f, 0f, 0f, 0.52f, 14f, 0f, 0f, 0.68f, -16f, 0f, 0f);
 
         /// <summary>
+        /// Strikes with a crossbow or a tube, shorter than with an axe.
+        /// </summary>
+        private static readonly TroopMotion Butt = new TroopMotion(0.95f, 0.40f, 0.28f)
+            .Shift(TroopBone.Root, 0.24f, 0f, 0f, -0.07f, 0.40f, 0f, 0f, 0.24f, 0.56f, 0f, 0f, 0.22f)
+            .Turn(TroopBone.Upper, 0.24f, -10f, 26f, 0f, 0.40f, 14f, -20f, 0f, 0.56f, 15f, -24f, 0f)
+            .Turn(TroopBone.Head, 0.24f, 8f, -20f, 0f, 0.40f, -10f, 16f, 0f, 0.56f, -10f, 18f, 0f)
+            .Turn(TroopBone.ArmR, 0.24f, -70f, 0f, -8f, 0.40f, -22f, -4f, 4f, 0.56f, -16f, -6f, 6f)
+            .Turn(TroopBone.ForearmR, 0.24f, -24f, 0f, 0f, 0.40f, 16f, 0f, 0f, 0.56f, 20f, 0f, 0f)
+            .Turn(TroopBone.ArmL, 0.24f, -14f, 0f, 6f, 0.40f, 16f, 0f, -6f, 0.56f, 16f, 0f, -6f);
+
+        /// <summary>
+        /// Gathers magic at the hips and pushes it forward with both hands. The magic leaves at `hit`.
+        /// </summary>
+        private static readonly TroopMotion Hurl = new TroopMotion(1.25f, 0.56f, 0.26f)
+            .Shift(TroopBone.Root, 0.38f, 0f, 0f, -0.06f, 0.56f, 0f, 0f, 0.16f, 0.78f, 0f, 0f, 0.14f)
+            .Turn(TroopBone.Upper, 0.38f, -9f, 0f, 0f, 0.56f, 13f, 0f, 0f, 0.78f, 11f, 0f, 0f)
+            .Turn(TroopBone.Head, 0.38f, 7f, 0f, 0f, 0.56f, -9f, 0f, 0f, 0.78f, -8f, 0f, 0f)
+            .ReachRight(0.38f, 0.20f, -0.40f, -0.05f, 0.56f, -0.16f, 0.05f, 1f, 0.78f, -0.16f, 0.02f, 0.98f)
+            .ReachLeft(0.38f, 0.20f, -0.40f, -0.05f, 0.56f, -0.16f, 0.05f, 1f, 0.78f, -0.16f, 0.02f, 0.98f)
+            .TurnBoth(TroopBone.WingL, TroopBone.WingR, 0.38f, 0f, -10f, 26f, 0.58f, 0f, 14f, -18f, 0.8f, 0f, 8f, -8f);
+
+        /// <summary>
         /// Rears back, then lowers the head with open jaws and sweeps it from side to side.
         /// </summary>
         private static readonly TroopMotion Breath = new TroopMotion(1.6f, 0.72f, BreathStart)
@@ -253,6 +275,10 @@ namespace HommClone.Creatures
             AttackStyle.Scythe => Scythe,
             AttackStyle.Daggers => Daggers,
             AttackStyle.Whirl => Whirl,
+            AttackStyle.Staff => Axe,
+            AttackStyle.Butt => Butt,
+            AttackStyle.Whip => Sword,
+            AttackStyle.Hurl => Hurl,
             AttackStyle.Punch => Punch,
             AttackStyle.Claw => Claw,
             AttackStyle.Slam => Slam,
