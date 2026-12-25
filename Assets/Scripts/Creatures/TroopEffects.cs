@@ -58,6 +58,25 @@ namespace HommClone.Creatures
     }
 
     /// <summary>
+    /// Lets a model that has no death animation of its own fall on its back.
+    /// </summary>
+    public class FallingBody : MonoBehaviour
+    {
+        public const float Duration = 1.25f;
+        private const float FallEnd = 0.55f;
+        private Quaternion _upright;
+        private float _time;
+
+        private void Awake() => _upright = transform.localRotation;
+
+        private void Update()
+        {
+            _time += Time.deltaTime;
+            transform.localRotation = _upright * Quaternion.Euler(-86f * Mathf.Pow(Mathf.Clamp01(_time / FallEnd), 2.4f), 0f, 0f);
+        }
+    }
+
+    /// <summary>
     /// A ball of magic, or the shot of a tube, that leaves a trail and bursts at its target. Only for show, like an arrow.
     /// </summary>
     public class MagicBolt : MonoBehaviour
@@ -92,6 +111,16 @@ namespace HommClone.Creatures
             bolt._hitSound = hitSound;
             bolt._core = bolt.AddBall(from, size);
             for (int i = 0; i < 5; i++) bolt.AddSpark(from, ((to - from).normalized + Random.insideUnitSphere) * 1.6f, size * 0.7f);
+        }
+
+        /// <summary>
+        /// Only sparks, which drift apart and along `drift`.
+        /// </summary>
+        public static void Burst(Vector3 place, Material material, float size, int count, Vector3 drift)
+        {
+            var burst = new GameObject("Burst").AddComponent<MagicBolt>();
+            burst._material = material;
+            for (int i = 0; i < count; i++) burst.AddSpark(place + Random.insideUnitSphere * 0.2f, drift + Random.insideUnitSphere * 0.7f, size * Random.Range(0.6f, 1.2f));
         }
 
         private Transform AddBall(Vector3 place, float size)

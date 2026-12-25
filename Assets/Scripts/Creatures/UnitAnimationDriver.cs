@@ -181,6 +181,11 @@ namespace HommClone.Creatures
         }
 
         /// <summary>
+        /// Whether the troop is dying and still falls.
+        /// </summary>
+        public bool IsFalling => _troopAnimator != null && _troopAnimator.IsFalling;
+
+        /// <summary>
         /// Whether an attack, a cast or a reaction to a hit is still playing.
         /// </summary>
         public bool IsBusy
@@ -220,6 +225,13 @@ namespace HommClone.Creatures
             _animator.SetTrigger(hash);
             _triggeredAt = Time.time;
         }
+
+        public float LastDeathDuration { get; private set; }
+
+        /// <summary>
+        /// Whether the last hit or death brought its own sounds.
+        /// </summary>
+        public bool HasBodySound { get; private set; }
 
         /// <summary>
         /// Whether the attack that is playing brings its own sounds.
@@ -286,10 +298,12 @@ namespace HommClone.Creatures
         }
 
         /// <summary>
-        /// Triggers "Hit" when supported by the Animator. Returns true if triggered, false otherwise.
+        /// Triggers "Hit" when supported by the Animator, or else lets a troop built in code flinch. Returns true if triggered, false otherwise.
         /// </summary>
         public bool PlayHit()
         {
+            HasBodySound = _troopAnimator != null && _troopAnimator.TryFlinch();
+            if (HasBodySound) return true;
             if (!HasParameter(HashHit, AnimatorControllerParameterType.Trigger)) return false;
 
             Trigger(HashHit);
@@ -297,11 +311,19 @@ namespace HommClone.Creatures
         }
 
         /// <summary>
-        /// Triggers "Die" (and clears "IsMoving") when supported by the Animator.
-        /// Returns true if an animated death was started, false to keep classic instant hide behavior.
+        /// Triggers "Die" (and clears "IsMoving") when supported by the Animator, or else lets a troop built in code die.
+        /// Returns true if an animated death was started, which takes LastDeathDuration.
         /// </summary>
-        public bool PlayDeath()
+        public bool PlayDeath(bool isPhantom)
         {
+            LastDeathDuration = 1.45f;
+            float duration = 0f;
+            HasBodySound = _troopAnimator != null && _troopAnimator.TryDie(isPhantom, out duration);
+            if (HasBodySound)
+            {
+                LastDeathDuration = duration;
+                return true;
+            }
             if (!HasParameter(HashDie, AnimatorControllerParameterType.Trigger)) return false;
 
             if (HasParameter(HashIsMoving, AnimatorControllerParameterType.Bool))

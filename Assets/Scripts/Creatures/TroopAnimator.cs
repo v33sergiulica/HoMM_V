@@ -52,9 +52,8 @@ namespace HommClone.Creatures
         public bool TryAttack(bool isShot, Vector3 aim, out float hitDelay)
         {
             hitDelay = 0f;
-            if (_rig == null || !isActiveAndEnabled || !CanPlay(isShot)) return false;
-            ResetPose();
-            _time = 0f;
+            if (_rig == null || !isActiveAndEnabled || _act == Act.Death || !CanPlay(isShot)) return false;
+            Begin(Act.Attack);
             _hasSounded = _hasDrawn = false;
             _hasShot = false;
             _aim = aim;
@@ -76,14 +75,16 @@ namespace HommClone.Creatures
 
         private bool CanPlay(bool isShot) => (isShot ? _rig.shotStyle : _rig.style) != AttackStyle.None;
 
-        private float Length => Style switch
+        private float Length => _act != Act.Attack ? _act == Act.Flinch ? LengthOf(TroopMotion.Flinch) : DeathEnd : Style switch
         {
             AttackStyle.Bow => BowEnd,
             AttackStyle.Gun => GunEnd,
             AttackStyle.Cast => CastEnd,
             AttackStyle.Spear => _isShot ? ThrowEnd : SpearEnd,
-            _ => TroopMotion.Of(Style).length + (_rig.extraHeads.Count + (_rig.hasSecondArms ? 1 : 0)) * HeadDelay
+            _ => LengthOf(TroopMotion.Of(Style))
         };
+
+        private float LengthOf(TroopMotion motion) => motion.length + (_rig.extraHeads.Count + (_rig.hasSecondArms ? 1 : 0)) * HeadDelay;
 
         private void OnDisable()
         {
@@ -94,9 +95,17 @@ namespace HommClone.Creatures
         {
             if (!IsPlaying) return;
             _time += Time.deltaTime * _speed;
-            if (_time >= Length)
+            if (_act == Act.Death)
+            {
+                PoseDeath();
+            }
+            else if (_time >= Length)
             {
                 ResetPose();
+            }
+            else if (_act == Act.Flinch)
+            {
+                Pose(TroopMotion.Flinch);
             }
             else if (Style == AttackStyle.Bow)
             {
@@ -127,34 +136,42 @@ namespace HommClone.Creatures
             else
             {
                 TroopMotion motion = TroopMotion.Of(Style);
-                motion.Apply(_time, _bones, _rest, _rig.neckBend);
-                MoveHand(motion, true);
-                MoveHand(motion, false);
-                for (int i = 0; i < _rig.extraHeads.Count; i++)
-                {
-                    float time = _time - (i + 1) * HeadDelay;
-                    motion.ApplyTo(Bone(TroopRig.ExtraBone(i, 0)), TroopBone.Neck, time);
-                    motion.ApplyTo(Bone(TroopRig.ExtraBone(i, 1)), TroopBone.Head, time);
-                    motion.ApplyTo(Bone(TroopRig.ExtraBone(i, 2)), TroopBone.Jaw, time);
-                }
-                if (_rig.hasSecondArms)
-                {
-                    motion.ApplyTo(Bone(TroopRig.ExtraBone(0, 0)), TroopBone.ArmL, _time - HeadDelay);
-                    motion.ApplyTo(Bone(TroopRig.ExtraBone(0, 1)), TroopBone.ForearmL, _time - HeadDelay);
-                    motion.ApplyTo(Bone(TroopRig.ExtraBone(1, 0)), TroopBone.ArmR, _time - HeadDelay);
-                    motion.ApplyTo(Bone(TroopRig.ExtraBone(1, 1)), TroopBone.ForearmR, _time - HeadDelay);
-                }
-                if (_rig.isMounted) TroopMotion.Charge.Apply(_time / motion.hit, _bones, _rest, 1f);
-                if (_rig.holdsWithBoth) FollowWithLeftHand(Bone(TroopBone.ForearmR));
-                FollowHand(TroopBone.Weapon, TroopBone.ForearmR);
-                FollowHand(TroopBone.Bow, TroopBone.ForearmL);
-                if (_rig.shotStyle == AttackStyle.Bow)
-                {
-                    bool isInRightHand = Vector3.Distance(_rig.PivotOf(TroopBone.Arrow), _rig.handR) < 0.15f;
-                    FollowHand(TroopBone.Arrow, isInRightHand ? TroopBone.ForearmR : TroopBone.ForearmL);
-                }
+                Pose(motion);
                 if (Style == AttackStyle.Hurl) Conjure();
                 else if (!_hasSounded && _time >= motion.sound) Strike();
+            }
+        }
+
+        /// <summary>
+        /// Puts the whole troop where a motion wants it now.
+        /// </summary>
+        private void Pose(TroopMotion motion)
+        {
+            motion.Apply(_time, _bones, _rest, _rig.neckBend);
+            MoveHand(motion, true);
+            MoveHand(motion, false);
+            for (int i = 0; i < _rig.extraHeads.Count; i++)
+            {
+                float time = _time - (i + 1) * HeadDelay;
+                motion.ApplyTo(Bone(TroopRig.ExtraBone(i, 0)), TroopBone.Neck, time);
+                motion.ApplyTo(Bone(TroopRig.ExtraBone(i, 1)), TroopBone.Head, time);
+                motion.ApplyTo(Bone(TroopRig.ExtraBone(i, 2)), TroopBone.Jaw, time);
+            }
+            if (_rig.hasSecondArms)
+            {
+                motion.ApplyTo(Bone(TroopRig.ExtraBone(0, 0)), TroopBone.ArmL, _time - HeadDelay);
+                motion.ApplyTo(Bone(TroopRig.ExtraBone(0, 1)), TroopBone.ForearmL, _time - HeadDelay);
+                motion.ApplyTo(Bone(TroopRig.ExtraBone(1, 0)), TroopBone.ArmR, _time - HeadDelay);
+                motion.ApplyTo(Bone(TroopRig.ExtraBone(1, 1)), TroopBone.ForearmR, _time - HeadDelay);
+            }
+            if (_rig.isMounted && _act == Act.Attack) TroopMotion.Charge.Apply(_time / motion.hit, _bones, _rest, 1f);
+            if (_rig.holdsWithBoth) FollowWithLeftHand(Bone(TroopBone.ForearmR));
+            FollowHand(TroopBone.Weapon, TroopBone.ForearmR);
+            FollowHand(TroopBone.Bow, TroopBone.ForearmL);
+            if (_rig.shotStyle == AttackStyle.Bow)
+            {
+                bool isInRightHand = Vector3.Distance(_rig.PivotOf(TroopBone.Arrow), _rig.handR) < 0.15f;
+                FollowHand(TroopBone.Arrow, isInRightHand ? TroopBone.ForearmR : TroopBone.ForearmL);
             }
         }
 

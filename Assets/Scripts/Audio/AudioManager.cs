@@ -9,7 +9,9 @@ namespace HommClone.Audio
     /// </summary>
     public enum CombatSound
     {
-        Sword, Axe, Hammer, Scythe, Spear, SpearThrow, Punch, Claw, Slam, Bite, Daggers, Whirl, Gore, Staff, Whip, CrossbowShot, TubeShot, MagicShot, MagicHit, BowDraw, BowShot, ArrowHit, FireBreath, AcidBreath, PrismaticBreath
+        Sword, Axe, Hammer, Scythe, Spear, SpearThrow, Punch, Claw, Slam, Bite, Daggers, Whirl, Gore, Staff, Whip, CrossbowShot, TubeShot, MagicShot, MagicHit, BowDraw, BowShot, ArrowHit, FireBreath, AcidBreath, PrismaticBreath,
+        HitFlesh, HitArmor, HitBone, HitStone, HitWood, HitSpirit, // In the order of BodyKind
+        FallFlesh, FallArmor, FallBone, FallStone, FallWood, FallSpirit
     }
 
     /// <summary>
@@ -166,13 +168,15 @@ namespace HommClone.Audio
         /// </summary>
         public void PlayCombatSound(CombatSound sound, float pitch)
         {
+            if (_combatSoundTimes.TryGetValue(sound, out float last) && Time.unscaledTime - last < 0.05f) return; // Several targets hit at once are one sound
             AudioClip clip = GetCombatClip(sound);
             if (clip == null) return;
+            _combatSoundTimes[sound] = Time.unscaledTime;
             EnsureAudioSources();
             if (_combatSources == null)
             {
                 // Pitch belongs to the source, so sounds that overlap need one each
-                _combatSources = new AudioSource[4];
+                _combatSources = new AudioSource[8];
                 for (int i = 0; i < _combatSources.Length; i++)
                 {
                     var sourceObj = new GameObject("Combat_Source" + i);
@@ -189,6 +193,8 @@ namespace HommClone.Audio
             source.Play();
         }
 
+        private readonly Dictionary<CombatSound, float> _combatSoundTimes = new Dictionary<CombatSound, float>();
+
         private AudioClip GetCombatClip(CombatSound sound)
         {
             if (_combatClips == null)
@@ -202,6 +208,7 @@ namespace HommClone.Audio
                 }
             }
             if (_combatClips.TryGetValue(sound.ToString(), out List<AudioClip> choices)) return choices[Random.Range(0, choices.Count)];
+            if (sound >= CombatSound.HitFlesh) return null;
             return sound switch
             {
                 CombatSound.BowShot => rangedSound,

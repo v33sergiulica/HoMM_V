@@ -56,6 +56,7 @@ namespace HommClone.Creatures
         private MaterialPropertyBlock _hitFlashBlock;
         private Coroutine _hitFeedbackCoroutine;
         private Coroutine _deathHideCoroutine;
+        private float _bodyGoneAt;
         private int _activeAnimationCount = 0;
 
         public bool IsAnimating { get; private set; }
@@ -848,6 +849,7 @@ namespace HommClone.Creatures
         {
             if (!Application.isPlaying || !isActiveAndEnabled || IsDead) return;
             bool animatedHit = _animationDriver != null && _animationDriver.PlayHit();
+            PlayBodySound(HommClone.Audio.CombatSound.HitFlesh, HommClone.Audio.CombatSound.HitStone);
             if (_hitFeedbackCoroutine != null)
             {
                 StopCoroutine(_hitFeedbackCoroutine);
@@ -858,6 +860,15 @@ namespace HommClone.Creatures
                 }
             }
             _hitFeedbackCoroutine = StartCoroutine(PlayHitFeedbackCoroutine(skipPositionRecoil: animatedHit));
+        }
+
+        /// <summary>
+        /// Plays the sound of a hit or a fall for troops with a model of their own and for objects, which have no body kind.
+        /// </summary>
+        private void PlayBodySound(HommClone.Audio.CombatSound ofTroop, HommClone.Audio.CombatSound ofObject)
+        {
+            if (HommClone.Audio.AudioManager.Instance == null || _animationDriver != null && _animationDriver.HasBodySound) return;
+            HommClone.Audio.AudioManager.Instance.PlayCombatSound(IsObject ? ofObject : ofTroop, Random.Range(0.95f, 1.05f));
         }
 
         private System.Collections.IEnumerator PlayHitFeedbackCoroutine(bool skipPositionRecoil = false)
@@ -2178,7 +2189,7 @@ namespace HommClone.Creatures
         {
             if (seconds > 0f) yield return new WaitForSeconds(seconds);
             float latest = Time.time + 4f; // An Animator that got stuck must not stop the battle
-            while (Time.time < latest && System.Array.Exists(stacks, stack => stack != null && !stack.IsDead && stack._animationDriver != null && stack._animationDriver.IsBusy))
+            while (Time.time < latest && System.Array.Exists(stacks, stack => stack != null && stack._animationDriver != null && (stack.IsDead ? stack._animationDriver.IsFalling : stack._animationDriver.IsBusy)))
             {
                 yield return null;
             }
@@ -3424,18 +3435,42 @@ namespace HommClone.Creatures
             // Hide the text label
             if (stackSizeText != null) stackSizeText.gameObject.SetActive(false);
 
-            // Play animated death clip if available; otherwise immediately hide VisualModel (classic behavior)
+            // Play the death animation if there is one, let other troops fall over and hide objects at once
             Transform visual = transform.Find("VisualModel");
-            bool playedAnimatedDeath = Application.isPlaying && isActiveAndEnabled && _animationDriver != null && _animationDriver.PlayDeath();
+            bool playedAnimatedDeath = Application.isPlaying && isActiveAndEnabled && _animationDriver != null && _animationDriver.PlayDeath(IsPhantom);
+            if (Application.isPlaying) PlayBodySound(HommClone.Audio.CombatSound.FallFlesh, HommClone.Audio.CombatSound.FallStone);
             if (playedAnimatedDeath)
             {
-                if (_deathHideCoroutine != null) StopCoroutine(_deathHideCoroutine);
-                _deathHideCoroutine = StartCoroutine(HideVisualAfterDeathCoroutine(visual, 1.45f));
+                HideBodyAfter(_animationDriver.LastDeathDuration);
+            }
+            else if (visual != null && Application.isPlaying && isActiveAndEnabled && !IsObject)
+            {
+                visual.gameObject.AddComponent<FallingBody>();
+                HideBodyAfter(FallingBody.Duration);
             }
             else if (visual != null)
             {
                 visual.gameObject.SetActive(false);
             }
+        }
+
+        /// <summary>
+        /// Lets the body finish its death on the battlefield after the stack itself is gone.
+        /// </summary>
+        public void LeaveBody()
+        {
+            Transform visual = transform.Find("VisualModel");
+            float timeLeft = _bodyGoneAt - Time.time;
+            if (visual == null || !visual.gameObject.activeSelf || timeLeft <= 0f) return;
+            visual.SetParent(null, true);
+            Destroy(visual.gameObject, timeLeft);
+        }
+
+        private void HideBodyAfter(float seconds)
+        {
+            _bodyGoneAt = Time.time + seconds;
+            if (_deathHideCoroutine != null) StopCoroutine(_deathHideCoroutine);
+            _deathHideCoroutine = StartCoroutine(HideVisualAfterDeathCoroutine(transform.Find("VisualModel"), seconds));
         }
 
         private System.Collections.IEnumerator HideVisualAfterDeathCoroutine(Transform visual, float delaySeconds)

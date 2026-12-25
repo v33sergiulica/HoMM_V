@@ -199,6 +199,132 @@ def gore(random):
     return sound, 0.85
 
 
+def grains(random, sound, start, end, count, low, high, decay, strength):
+    """Scatters short knocks of one pitch each between two times, thinning out towards the end."""
+    for at in start + (end - start) * random.uniform(0, 1, count) ** 1.6:
+        c = times(min(0.12, 6 / decay))
+        fade = 1 - 0.7 * (at - start) / (end - start)
+        add(sound, strength * fade * random.uniform(0.3, 1.0) * np.sin(2 * np.pi * random.uniform(low, high) * c) * np.exp(-c * decay), at)
+
+
+def hit_flesh(random):
+    """A dull slap on a body."""
+    t = times(0.28)
+    thud = np.sin(2 * np.pi * random.uniform(105, 125) * t * (1 + 0.7 * np.exp(-t * 60))) * np.exp(-t * 30)
+    slap = band(random.normal(size=len(t)), 250, 1600) * np.exp(-t * 55)
+    return 1.4 * thud + 1.4 * slap, 0.5
+
+
+def hit_armor(random):
+    """A plate that takes a blow: a short clank over a thud."""
+    t = times(0.45)
+    clank = ring(t, random, (780, 1290, 2140, 3370), 19)
+    thud = np.sin(2 * np.pi * random.uniform(120, 140) * t) * np.exp(-t * 32)
+    tick = band(random.normal(size=len(t)), 1200, 6000) * np.exp(-t * 110)
+    return 0.45 * clank + 1.1 * thud + 1.2 * tick, 0.5
+
+
+def hit_bone(random):
+    """Dry bones that knock and rattle once."""
+    t = times(0.35)
+    sound = 1.2 * band(random.normal(size=len(t)), 900, 4000) * np.exp(-t * 90)
+    grains(random, sound, 0.0, 0.2, 7, 700, 1500, 70, 0.9)
+    return sound, 0.5
+
+
+def hit_stone(random):
+    """A crack in stone and a few crumbs."""
+    t = times(0.45)
+    sound = 1.6 * band(random.normal(size=len(t)), 200, 2600) * np.exp(-t * 48) + 1.2 * np.sin(2 * np.pi * random.uniform(80, 95) * t) * np.exp(-t * 28)
+    grains(random, sound, 0.04, 0.4, 12, 500, 1900, 120, 0.3)
+    return sound, 0.55
+
+
+def hit_wood(random):
+    """A trunk that is struck, hollow and short."""
+    t = times(0.35)
+    knock = sum(np.sin(2 * np.pi * p * random.uniform(0.96, 1.04) * t) * np.exp(-t * d) for p, d in ((165, 24), (370, 40), (690, 65)))
+    split = band(random.normal(size=len(t)), 500, 3000) * np.exp(-t * 70)
+    return 1.0 * knock + 1.3 * split, 0.55
+
+
+def hit_spirit(random):
+    """A breath of cold air that wavers."""
+    t = times(0.5)
+    breath = band(random.normal(size=len(t)), 500, 2200) * curve(t, (0, 0), (0.03, 1), (0.2, 0.3), (0.5, 0))
+    tone = sum(np.sin(2 * np.pi * p * (1 - 0.25 * t) * t + 2.5 * np.sin(2 * np.pi * 7 * t)) for p in (430, 512, 655))
+    return 1.2 * breath + 0.35 * tone * curve(t, (0, 0), (0.04, 1), (0.5, 0)) ** 1.5, 0.4
+
+
+def body_lands(random, t):
+    """The ground under a heavy body, IMPACT after the start, and once more softly."""
+    sound = np.zeros(len(t))
+    for at, strength in ((IMPACT, 1.0), (IMPACT + 0.17, 0.3)):
+        s, hit = after(t, at)
+        boom = np.sin(2 * np.pi * random.uniform(58, 70) * s * (1 + 0.8 * np.exp(-s * 45))) * np.exp(-s * 17)
+        dust = band(random.normal(size=len(t)), 120, 1100) * np.exp(-s * 26)
+        sound += strength * (1.6 * boom + 1.6 * dust) * hit
+    return sound
+
+
+def fall_flesh(random):
+    """A body that drops to the ground."""
+    t = times(0.7)
+    return body_lands(random, t) + 0.25 * swing(random, t, 200, 900, 0.07, 0.05), 0.75
+
+
+def fall_armor(random):
+    """A body in plate that crashes down, and pieces that settle."""
+    t = times(1.0)
+    sound = body_lands(random, t)
+    for at in (IMPACT, IMPACT + 0.07, IMPACT + 0.17, IMPACT + 0.31):
+        s, hit = after(t, at + random.uniform(-0.01, 0.01))
+        pitch = random.uniform(0.8, 1.25)
+        sound += 0.55 * np.exp(-(at - IMPACT) * 4) * ring(s, random, (690 * pitch, 1180 * pitch, 1930 * pitch, 3010 * pitch), 15) * hit
+    return sound, 0.8
+
+
+def fall_bone(random):
+    """A skeleton that comes apart into a rattling heap."""
+    t = times(1.0)
+    sound = 0.4 * body_lands(random, t)
+    grains(random, sound, 0.02, 0.85, 42, 550, 1700, 60, 0.8)
+    return sound, 0.65
+
+
+def fall_stone(random):
+    """Boulders that tumble, with rubble after them."""
+    t = times(1.25)
+    sound = 0.15 * band(random.normal(size=len(t)), 100, 900) * curve(t, (0, 0), (0.1, 1), (1.0, 0.2), (1.25, 0))
+    for at in (0.05, 0.2, 0.31, 0.46, 0.62):
+        s, hit = after(t, at + random.uniform(-0.02, 0.02))
+        block = np.sin(2 * np.pi * random.uniform(55, 95) * s * (1 + 0.6 * np.exp(-s * 50))) * np.exp(-s * 20) + 1.1 * band(random.normal(size=len(t)), 150, 1800) * np.exp(-s * 36)
+        sound += random.uniform(0.7, 1.1) * block * hit
+    grains(random, sound, 0.1, 1.15, 45, 400, 2000, 110, 0.3)
+    return sound, 0.85
+
+
+def fall_wood(random):
+    """A tree that cracks and comes down."""
+    t = times(1.1)
+    sound = body_lands(random, t)
+    grains(random, sound, 0.0, 0.14, 9, 350, 800, 90, 0.8)
+    rustle = band(random.normal(size=len(t)), 2000, 7000) * (0.6 + 0.4 * np.sin(2 * np.pi * 23 * t))
+    sound += 0.7 * rustle * curve(t, (0, 0.1), (IMPACT, 1), (0.5, 0.3), (1.1, 0))
+    grains(random, sound, IMPACT, 0.7, 14, 500, 1300, 80, 0.4)
+    return sound, 0.8
+
+
+def fall_spirit(random):
+    """A long sigh that rises and is gone."""
+    t = times(1.1)
+    fade = curve(t, (0, 0), (0.12, 1), (0.5, 0.6), (1.1, 0)) ** 1.4
+    breath = band(random.normal(size=len(t)), 400, 1700) + 0.7 * band(random.normal(size=len(t)), 1700, 4500) * curve(t, (0, 0), (1.1, 1))
+    pitch = curve(t, (0, 1.0), (1.1, 1.7))
+    tone = sum(np.sin(2 * np.pi * np.cumsum(p * pitch * (1 + 0.012 * np.sin(2 * np.pi * 6 * t))) / RATE) for p in (310, 372, 466))
+    return (1.0 * breath + 0.3 * tone) * fade, 0.55
+
+
 def bow_draw(random):
     """Wood that creaks under tension: ever quicker little cracks."""
     t = times(0.42)
@@ -374,6 +500,18 @@ SOUNDS = {
     "TubeShot": (tube_shot, 3),
     "MagicShot": (magic_shot, 3),
     "MagicHit": (magic_hit, 3),
+    "HitFlesh": (hit_flesh, 3),
+    "HitArmor": (hit_armor, 3),
+    "HitBone": (hit_bone, 3),
+    "HitStone": (hit_stone, 3),
+    "HitWood": (hit_wood, 3),
+    "HitSpirit": (hit_spirit, 3),
+    "FallFlesh": (fall_flesh, 3),
+    "FallArmor": (fall_armor, 3),
+    "FallBone": (fall_bone, 2),
+    "FallStone": (fall_stone, 2),
+    "FallWood": (fall_wood, 2),
+    "FallSpirit": (fall_spirit, 2),
     "BowDraw": (bow_draw, 2),
     "BowShot": (bow_shot, 3),
     "ArrowHit": (arrow_hit, 3),

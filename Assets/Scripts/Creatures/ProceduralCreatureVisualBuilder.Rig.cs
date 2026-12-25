@@ -19,6 +19,10 @@ namespace HommClone.Creatures
         public AttackStyle style;     // In melee
         public AttackStyle shotStyle; // At a distance, None if it has no animation for that
         public BreathKind breath;
+        public BodyKind body;
+        public bool fallsApart;       // Its parts come loose when it dies
+        public bool fallsSideways;    // Beasts and riders, others fall on their back
+        public Vector3 fallShift;     // Puts the fallen body on the ground of its tile
         public float height;
         public float neckBend = 1f; // Beasts with a short neck lower their head less
         public readonly List<Joint> joints = new List<Joint>();
@@ -43,9 +47,19 @@ namespace HommClone.Creatures
         public static TroopBone ExtraBone(int head, int part) => TroopBone.Extra + head * 3 + part;
         public const int BoneCount = (int)TroopBone.Extra + 5 * 3;
 
+        public Quaternion Lying => fallsSideways ? Quaternion.Euler(0f, 0f, 84f) : Quaternion.Euler(-86f, 0f, 0f);
+
         public int IndexOf(TroopBone bone) => joints.FindIndex(joint => joint.bone == bone);
         public bool Has(TroopBone bone) => IndexOf(bone) >= 0;
         public Vector3 PivotOf(TroopBone bone) => joints[IndexOf(bone)].pivot;
+    }
+
+    /// <summary>
+    /// What a troop is made of, for how it sounds and falls. In the same order as the sounds of hits and falls.
+    /// </summary>
+    public enum BodyKind
+    {
+        Flesh, Armor, Bone, Stone, Wood, Spirit
     }
 
     public enum BreathKind
@@ -76,7 +90,14 @@ namespace HommClone.Creatures
             string key = $"{data.FactionType}_{data.Tier}_{data.UpgradeRank}_{data.CreatureName}";
             if (!_battleModels.TryGetValue(key, out BattleModel merged) || merged.mesh == null || System.Array.Exists(merged.materials, m => m == null))
             {
-                merged = Merge(key, model, BuildRig(data, model));
+                TroopRig rig = BuildRig(data, model);
+                if (rig != null)
+                {
+                    rig.body = GetBody(data, model);
+                    rig.fallsApart = rig.body == BodyKind.Bone || rig.body == BodyKind.Stone || data.Traits.Has(CreatureTrait.Mechanical);
+                    rig.fallsSideways = rig.isMounted || rig.Has(TroopBone.Neck);
+                }
+                merged = Merge(key, model, rig);
                 _battleModels[key] = merged;
             }
             for (int i = model.childCount - 1; i >= 0; i--)
@@ -166,7 +187,11 @@ namespace HommClone.Creatures
             for (int i = 0; i < triangles.Count; i++) result.SetTriangles(triangles[i], i);
             result.RecalculateBounds();
             result.Optimize();
-            if (rig != null) rig.height = result.bounds.max.y;
+            if (rig != null)
+            {
+                rig.height = result.bounds.max.y;
+                rig.fallShift = GetFallShift(rig, vertices);
+            }
             return new BattleModel { mesh = result, materials = materials.ToArray(), rig = rig };
         }
 
@@ -187,6 +212,31 @@ namespace HommClone.Creatures
                 if (weapon != null) return style == AttackStyle.Bite || style == AttackStyle.Gore ? BuildBeastRig(p, style) : BuildArmedRig(p, weapon, style);
             }
             return null;
+        }
+
+        private static readonly string[] _armorParts = { "Cuirass", "ChestPlate", "ChestArmor", "MailSkirt", "BardingChest", "BardingBack", "HelmDome", "HelmCap", "Helm", "GreaveL", "PauldronL", "RiderHelm" };
+        private static readonly string[] _spiritParts = { "ShroudBody", "CloakBase", "FlameDraft" };
+
+        private static BodyKind GetBody(CreatureData data, Transform p)
+        {
+            if (p.Find("TorsoBoulder") != null || p.Find("StonePlinth") != null || p.Find("MoltenBelly") != null) return BodyKind.Stone;
+            if (data.Traits.Has(CreatureTrait.Incorporeal) || data.Traits.Has(CreatureTrait.Elemental) || FindPart(p, _spiritParts) != null) return BodyKind.Spirit;
+            if (p.Find("TrunkUpper") != null) return BodyKind.Wood;
+            if (p.Find("Skull") != null || p.Find("SpineBody") != null || p.Find("Spine") != null) return BodyKind.Bone;
+            return data.Traits.Has(CreatureTrait.Armoured | CreatureTrait.Mechanical) || FindPart(p, _armorParts) != null ? BodyKind.Armor : BodyKind.Flesh;
+        }
+
+        /// <summary>
+        /// How far a body has to move when it falls over to lie on the ground of its own tile.
+        /// </summary>
+        private static Vector3 GetFallShift(TroopRig rig, List<Vector3> vertices)
+        {
+            Quaternion lying = rig.Lying;
+            Vector3 pivot = rig.PivotOf(TroopBone.Root);
+            List<float> heights = vertices.ConvertAll(vertex => (lying * (vertex - pivot) + pivot).y);
+            heights.Sort();
+            float ground = heights[heights.Count / 20]; // The few points below are weapons and spikes, which may stick in the ground
+            return (rig.fallsSideways ? Vector3.right : Vector3.forward) * (rig.height * 0.4f) + Vector3.down * ground;
         }
 
         /// <summary>

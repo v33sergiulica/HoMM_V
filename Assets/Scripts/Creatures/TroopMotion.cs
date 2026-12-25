@@ -240,6 +240,35 @@ namespace HommClone.Creatures
             .Turn(TroopBone.ArmL, 0.24f, -14f, 0f, 6f, 0.40f, 16f, 0f, -6f, 0.56f, 16f, 0f, -6f);
 
         /// <summary>
+        /// Jerks back from a blow.
+        /// </summary>
+        public static readonly TroopMotion Flinch = new TroopMotion(0.5f, 0f, 0f)
+            .Shift(TroopBone.Root, 0.08f, 0f, 0f, -0.13f, 0.17f, 0f, 0f, -0.14f)
+            .Turn(TroopBone.Root, 0.08f, -5f, 0f, 0f, 0.17f, -4f, 0f, 0f)
+            .Turn(TroopBone.Upper, 0.08f, -13f, 12f, 0f, 0.17f, -11f, 9f, 0f)
+            .Turn(TroopBone.Neck, 0.08f, -16f, 9f, 0f, 0.19f, -12f, 6f, 0f)
+            .Turn(TroopBone.Head, 0.10f, -12f, -8f, 0f, 0.21f, 6f, -6f, 0f)
+            .Turn(TroopBone.Jaw, 0.10f, 16f, 0f, 0f, 0.22f, 10f, 0f, 0f)
+            .TurnBoth(TroopBone.ArmL, TroopBone.ArmR, 0.10f, -16f, 0f, 18f, 0.20f, -10f, 0f, 14f)
+            .TurnBoth(TroopBone.ForearmL, TroopBone.ForearmR, 0.10f, -18f, 0f, 0f, 0.20f, -10f, 0f, 0f)
+            .TurnBoth(TroopBone.WingL, TroopBone.WingR, 0.10f, 0f, -8f, 18f, 0.22f, 0f, -4f, 10f);
+
+        private const float Forever = 99f;
+
+        /// <summary>
+        /// What the rest of the body does while it falls over. It stays like that.
+        /// </summary>
+        public static readonly TroopMotion Limp = new TroopMotion(Forever + 1f, 0f, 0f)
+            .Turn(TroopBone.Upper, 0.20f, 10f, 8f, 0f, 0.55f, -3f, 0f, 0f, Forever, -3f, 0f, 0f)
+            .Turn(TroopBone.Head, 0.25f, 16f, 0f, 0f, 0.60f, -10f, 24f, 0f, Forever, -10f, 24f, 0f)
+            .Turn(TroopBone.Neck, 0.25f, -14f, 0f, 0f, 0.60f, 20f, 0f, 10f, Forever, 20f, 0f, 10f)
+            .Turn(TroopBone.Jaw, 0.25f, 20f, 0f, 0f, 0.60f, 12f, 0f, 0f, Forever, 12f, 0f, 0f)
+            .Turn(TroopBone.Tail, 0.60f, 24f, 0f, 0f, Forever, 24f, 0f, 0f)
+            .TurnBoth(TroopBone.ArmL, TroopBone.ArmR, 0.25f, -34f, 0f, 24f, 0.60f, -12f, 0f, 58f, Forever, -12f, 0f, 58f)
+            .TurnBoth(TroopBone.ForearmL, TroopBone.ForearmR, 0.60f, 34f, 0f, 0f, Forever, 34f, 0f, 0f)
+            .TurnBoth(TroopBone.WingL, TroopBone.WingR, 0.25f, 0f, -10f, 24f, 0.60f, 0f, 10f, -22f, Forever, 0f, 10f, -22f);
+
+        /// <summary>
         /// Gathers magic at the hips and pushes it forward with both hands. The magic leaves at `hit`.
         /// </summary>
         private static readonly TroopMotion Hurl = new TroopMotion(1.25f, 0.56f, 0.26f)
