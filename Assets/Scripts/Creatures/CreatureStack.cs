@@ -421,6 +421,7 @@ namespace HommClone.Creatures
 
                 if (ProceduralCreatureVisualBuilder.TryBuildVisual(creatureData, visualModelRoot.transform, out float proceduralHeight))
                 {
+                    ProceduralCreatureVisualBuilder.MergeParts(creatureData, visualModelRoot.transform);
                     visualObj = visualModelRoot;
                     _visualBaseLocalPos = new Vector3(0f, localGroundY, 0f);
                     visualHeight = proceduralHeight;

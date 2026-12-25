@@ -75,6 +75,13 @@ namespace HommClone.Creatures
         /// </summary>
         public static bool TryBuildVisual(CreatureData data, Transform parent, out float visualHeight)
         {
+            if (!TryBuildParts(data, parent, out visualHeight)) return false;
+            if (!data.Traits.IsObject()) AddDetails(parent);
+            return true;
+        }
+
+        private static bool TryBuildParts(CreatureData data, Transform parent, out float visualHeight)
+        {
             visualHeight = 1.15f;
             if (data == null || parent == null) return false;
             if (data.Traits.IsObject())
@@ -1355,10 +1362,10 @@ namespace HommClone.Creatures
             go.transform.localScale = localScale;
 
             MeshFilter mf = go.AddComponent<MeshFilter>();
-            mf.sharedMesh = mesh;
+            mf.sharedMesh = Refine(partName, mesh, localScale);
 
             MeshRenderer mr = go.AddComponent<MeshRenderer>();
-            mr.sharedMaterial = mat;
+            mr.sharedMaterial = partName.StartsWith("Hair") ? GetHairMaterial(mat) : mat;
             mr.shadowCastingMode = ShadowCastingMode.On;
             mr.receiveShadows = true;
         }
@@ -1373,10 +1380,15 @@ namespace HommClone.Creatures
             {
                 return cached;
             }
-            Material mat = MaterialUtils.CreateURPLitMaterial("Mat_ProcUnit_" + key, color, null, smoothness, metallic);
+            Material mat = MaterialUtils.CreateURPLitMaterial("Mat_ProcUnit_" + key, color, GetShadeTexture(), smoothness, metallic);
             _matCache[key] = mat;
             return mat;
         }
+
+        /// <summary>
+        /// The same color without the shine of metal.
+        /// </summary>
+        private static Material GetHairMaterial(Material mat) => GetLit("Hair_" + mat.name, mat.GetColor("_BaseColor"), 0.22f, 0f);
 
         private static Material GetEmissive(string key, Color baseColor, Color emissionColor, float smoothness, float metallic)
         {
@@ -1384,7 +1396,7 @@ namespace HommClone.Creatures
             {
                 return cached;
             }
-            Material mat = MaterialUtils.CreateURPLitMaterial("Mat_ProcUnit_" + key, baseColor, null, smoothness, metallic);
+            Material mat = MaterialUtils.CreateURPLitMaterial("Mat_ProcUnit_" + key, baseColor, GetShadeTexture(), smoothness, metallic);
             if (mat.HasProperty("_EmissionColor"))
             {
                 mat.EnableKeyword("_EMISSION");
@@ -1563,6 +1575,7 @@ namespace HommClone.Creatures
                 }
             }
 
+            if (sides > 8) return Store(key, v, t, 50f);
             Mesh m = WorldTerrainVisuals.FinalizeFlatMesh("Mesh_ProcUnit_" + key, v, t);
             _meshCache[key] = m;
             return m;
