@@ -682,5 +682,9 @@ namespace HommClone.Creatures
         public static Mesh PuffMesh => GetLowSphere();
         public static Mesh ArrowShaftMesh => GetCyl6();
         public static Mesh ArrowTipMesh => GetCone6();
+        public static Mesh BoxMesh => GetBox();
+        public static Mesh ShardMesh => GetOcta();
+        public static Mesh RingMesh => GetRing();
+        public static Material RopeMaterial => GetLit("Rope", new Color(0.90f, 0.74f, 0.46f), 0.1f, 0f);
     }
 }

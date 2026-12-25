@@ -8,7 +8,7 @@ namespace HommClone.Creatures
     /// </summary>
     public partial class TroopAnimator
     {
-        private const float TilesPerSecond = 5f;
+        private const float TilesPerSecond = CreatureStack.WalkingSpeed;
 
         private bool _isMoving;
         private float _moveTime;
@@ -99,7 +99,7 @@ namespace HommClone.Creatures
             {
                 switch (_rig.gait)
                 {
-                    case Gait.Walk: return Mathf.Clamp(TilesPerSecond / (2.6f * _rig.PivotOf(TroopBone.LegL).y), 2f, 3.2f); // Small troops hurry
+                    case Gait.Walk: return Mathf.Clamp(TilesPerSecond / (2.6f * _rig.PivotOf(TroopBone.LegL).y), 1.6f, 3f); // Small troops hurry
                     case Gait.Shuffle: return 2.4f;
                     case Gait.Gallop: return 2.5f;
                     case Gait.Crawl: return 2.2f;

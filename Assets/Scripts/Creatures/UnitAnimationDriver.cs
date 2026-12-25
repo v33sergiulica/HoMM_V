@@ -264,6 +264,14 @@ namespace HommClone.Creatures
         }
 
         /// <summary>
+        /// Ties a rope to the next spear that this troop throws, which gets stuck in `target`.
+        /// </summary>
+        public void TieRope(Transform target)
+        {
+            if (_troopAnimator != null) _troopAnimator.RopeTarget = target;
+        }
+
+        /// <summary>
         /// Coroutine helper that triggers "Attack" and waits for the strike impact timing.
         /// Invokes onResult(true) when animated, or onResult(false) immediately for classic fallback.
         /// </summary>

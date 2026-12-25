@@ -229,7 +229,7 @@ namespace HommClone.Creatures
             if (_blastDamage <= 0) return;
             int blast = _blastDamage;
             _blastDamage = 0;
-            SpellBurstVfx.Play(this, SpellBurstVfx.GetColor(SpellElement.None));
+            SpellBurstVfx.Play(GetChestPosition(), SpellBurstVfx.GetColor(SpellElement.None));
 
             List<CreatureStack> victims = FindLiving(stack => stack != this && !stack._isDiving && IsAdjacentTo(stack));
             int level = CombatRules.GetEffectSpell(SpellId.ArcaneCrystal).level;

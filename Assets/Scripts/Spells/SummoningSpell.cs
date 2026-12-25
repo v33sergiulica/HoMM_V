@@ -149,7 +149,7 @@ namespace HommClone.Spells
         private void Conjure(ITimelineParticipant caster, Vector2Int tile, SpellMastery mastery, int power)
         {
             CreatureStack stack = CreatureStack.Conjure(Id, mastery, power, caster, tile);
-            if (stack != null) SpellBurstVfx.Play(stack, SpellBurstVfx.GetColor(School));
+            if (stack != null) SpellBurstVfx.Play(stack, School);
         }
 
         protected override void ApplyTo(ITimelineParticipant caster, CreatureStack target, Vector2Int tile, SpellMastery mastery)

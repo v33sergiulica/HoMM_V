@@ -783,6 +783,7 @@ namespace HommClone.Creatures
             if (CombatRules.IsAimedShot(Ability))
             {
                 yield return new WaitForSeconds(0.3f);
+                if (Ability == ActivatedAbility.HarpoonStrike && _animationDriver != null) _animationDriver.TieRope(target.transform);
                 yield return PlayShotCoroutine(this, target);
             }
             else if (_animationDriver != null && _animationDriver.PlayCast(0.4f))
@@ -818,6 +819,7 @@ namespace HommClone.Creatures
             switch (Ability)
             {
                 case ActivatedAbility.CallLightning:
+                    SpellBurstVfx.StrikeLightning(target);
                     LandStrike(GetStrike(tile, 0), new List<CreatureStack> { target }, "strikes lightning into");
                     break;
                 case ActivatedAbility.DeathWail:
@@ -920,6 +922,7 @@ namespace HommClone.Creatures
             int rawDamage = CalculateRawDamage();
             List<SideHit> sideHits = MeasureSideHits(target, true, 0, rawDamage);
             LandStrike(GetStrike(target.gridPosition, rawDamage), new List<CreatureStack> { target }, "hurls a storm bolt at");
+            ShowStorm(target, sideHits);
             LandSideHits(sideHits, false, "also strikes");
         }
 
@@ -1050,7 +1053,7 @@ namespace HommClone.Creatures
             FaceTarget(end);
             gridPosition = tile;
             _hasMoved = true;
-            yield return FlyCoroutine(end, 0.55f, 1.6f);
+            yield return FlyCoroutine(end, 0.75f, 1.6f);
             SnapToGridPosition();
             TriggerMines();
 
@@ -1098,7 +1101,7 @@ namespace HommClone.Creatures
         {
             _diveTile = tile;
             TakeOffFrom(gridPosition);
-            yield return FlyCoroutine(transform.position + Vector3.up * 6f, 0.7f, 0f);
+            yield return FlyCoroutine(transform.position + Vector3.up * 6f, 0.95f, 0f);
             RefreshVisibility();
         }
 
@@ -1116,7 +1119,7 @@ namespace HommClone.Creatures
                 Vector3 impact = targetTile != null ? targetTile.transform.position + Vector3.up * heightOffset : transform.position;
                 transform.position = impact + Vector3.up * 6f;
                 SetVisible(true);
-                yield return FlyCoroutine(impact, 0.45f, 0f);
+                yield return FlyCoroutine(impact, 0.6f, 0f);
 
                 _lastAction = StackLastActionType.Attack;
                 yield return PlaySwingCoroutine();
@@ -1127,7 +1130,7 @@ namespace HommClone.Creatures
                 gridPosition = ChooseLandingTile();
                 _isDiving = false;
                 _hasMoved = true;
-                yield return FlyCoroutine(GetWorldPositionForGrid(gridPosition), 0.5f, 1.2f);
+                yield return FlyCoroutine(GetWorldPositionForGrid(gridPosition), 0.8f, 1.2f);
                 SnapToGridPosition();
                 RefreshVisibility();
                 FaceDefaultDirection();
@@ -1172,17 +1175,17 @@ namespace HommClone.Creatures
         {
             if (IsAnchored || IsAdjacentTo(harpooner)) return;
             Vector2Int destination = gridPosition - CombatRules.GetPushStep(harpooner.gridPosition, harpooner.IsLarge, gridPosition, IsLarge);
-            if (IsFree(destination)) PutAt(destination);
+            if (IsFree(destination)) PutAt(destination, 0.7f);
         }
 
         /// <summary>
         /// Moves the stack to a free tile without walking there.
         /// </summary>
-        private void PutAt(Vector2Int destination)
+        private void PutAt(Vector2Int destination, float duration = 0.25f)
         {
             gridPosition = destination;
             _hasMoved = true;
-            if (isActiveAndEnabled) StartCoroutine(SlideToGridPositionCoroutine());
+            if (isActiveAndEnabled) StartCoroutine(SlideToGridPositionCoroutine(duration));
             else SnapToGridPosition();
             TriggerMines();
             RevealBesideEnemy();

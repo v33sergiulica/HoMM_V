@@ -1718,13 +1718,14 @@ namespace HommClone.Creatures
                 if (_animationDriver != null && _animationDriver.PlayCast(0.4f))
                 {
                     yield return new WaitForSeconds(_animationDriver.LastCastDelay);
-                    if (this == null || IsDead || !spell.CanCastAt(this, aim))
-                    {
-                        EndAnimation();
-                        animEnded = true;
-                        onComplete?.Invoke();
-                        yield break;
-                    }
+                }
+                yield return new WaitForSeconds(SpellBurstVfx.Announce(spell, GetChestPosition() + transform.forward * 0.4f + Vector3.up * 0.3f, aim));
+                if (this == null || IsDead || !spell.CanCastAt(this, aim))
+                {
+                    EndAnimation();
+                    animEnded = true;
+                    onComplete?.Invoke();
+                    yield break;
                 }
 
                 // 3. Apply the spell effect (hostile target faces caster for hit/death reaction)
@@ -2244,6 +2245,7 @@ namespace HommClone.Creatures
                 SufferFireShield(target, dealt);
                 SufferBlades(target, dealt);
             }
+            if (CombatAbilities.Has(CombatAbility.StormStrike)) ShowStorm(target, sideHits);
             LandSideHits(sideHits, true, "also hits");
             return isStunned;
         }
@@ -2362,6 +2364,15 @@ namespace HommClone.Creatures
             return isMelee
                 ? CombatRules.GetMeleeDamage(raw, ToCombatant(), hit.stack.ToCombatant(), tilesWalked)
                 : GetShotDamage(raw, hit.stack, distance);
+        }
+
+        /// <summary>
+        /// Shows how the lightning of a Storm Strike jumps from the target to everybody else it hits.
+        /// </summary>
+        private void ShowStorm(CreatureStack target, List<SideHit> hits)
+        {
+            SpellBurstVfx.StrikeLightning(target);
+            if (hits != null) SpellBurstVfx.Spread(target, hits.ConvertAll(hit => hit.stack), 0.14f);
         }
 
         private void LandSideHits(List<SideHit> hits, bool isMelee, string verb)
@@ -2935,13 +2946,13 @@ namespace HommClone.Creatures
             if (destination != gridPosition && IsFree(destination)) PutAt(destination);
         }
 
-        private System.Collections.IEnumerator SlideToGridPositionCoroutine()
+        private System.Collections.IEnumerator SlideToGridPositionCoroutine(float duration)
         {
             Vector3 start = transform.position;
             Vector3 end = GetWorldPositionForGrid(gridPosition);
-            for (float elapsed = 0f; elapsed < 0.25f; elapsed += Time.deltaTime)
+            for (float elapsed = 0f; elapsed < duration; elapsed += Time.deltaTime)
             {
-                transform.position = Vector3.Lerp(start, end, elapsed / 0.25f);
+                transform.position = Vector3.Lerp(start, end, Mathf.SmoothStep(0f, 1f, elapsed / duration));
                 yield return null;
             }
             SnapToGridPosition();
@@ -3063,10 +3074,11 @@ namespace HommClone.Creatures
 
         private bool HasOwnAttackSound => _animationDriver != null && _animationDriver.HasAttackSound;
 
-        private Vector3 GetChestPosition()
+        public Vector3 FeetPosition => _visualModelTransform != null ? _visualModelTransform.position : transform.position;
+
+        public Vector3 GetChestPosition()
         {
-            Vector3 feet = _visualModelTransform != null ? _visualModelTransform.position : transform.position;
-            return feet + Vector3.up * (IsLarge ? 0.95f : 0.65f);
+            return FeetPosition + Vector3.up * (IsLarge ? 0.95f : 0.65f);
         }
 
         /// <summary>
@@ -3276,6 +3288,9 @@ namespace HommClone.Creatures
             return transform.position;
         }
 
+        public const float WalkingSpeed = 3.7f; // Tiles per second
+        private const float FlyingSpeed = 4.6f;
+
         /// <summary>
         /// Moves the stack smoothly along a 2D tile grid path.
         /// Optional attackTarget triggers the cinematic camera on the final step.
@@ -3340,7 +3355,10 @@ namespace HommClone.Creatures
                         Vector3 targetPos = GetWorldPositionForGrid(node);
                         Vector3 startPos = transform.position;
                         float elapsed = 0f;
-                        float duration = 0.2f; // Time to travel between adjacent tiles
+                        // A flight is a single step however far it goes
+                        float distance = Vector3.Distance(startPos, targetPos);
+                        float duration = creatureData.IsFlying ? Mathf.Clamp(distance / FlyingSpeed, 0.6f, 2f) : distance / WalkingSpeed;
+                        float height = creatureData.IsFlying ? Mathf.Min(0.7f, 0.12f * distance) : 0f;
 
                         // Rotate to face travel direction
                         Vector3 dir = targetPos - startPos;
@@ -3362,7 +3380,9 @@ namespace HommClone.Creatures
 
                         while (elapsed < duration)
                         {
-                            transform.position = Vector3.Lerp(startPos, targetPos, elapsed / duration);
+                            float share = elapsed / duration;
+                            if (creatureData.IsFlying) share = Mathf.SmoothStep(0f, 1f, share);
+                            transform.position = Vector3.Lerp(startPos, targetPos, share) + Vector3.up * (4f * height * share * (1f - share));
                             elapsed += Time.deltaTime;
                             yield return null;
                         }

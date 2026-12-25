@@ -113,7 +113,7 @@ namespace HommClone.Spells
             foreach (CreatureStack child in children)
             {
                 if (!CanAffect(caster, child)) continue;
-                SpellBurstVfx.Play(child, SpellBurstVfx.GetColor(School));
+                SpellBurstVfx.Play(child, School);
                 ApplyEffect(caster, child, child.GridPosition, CombatRules.ChildOfTheLightMastery, isHelp: true);
             }
         }

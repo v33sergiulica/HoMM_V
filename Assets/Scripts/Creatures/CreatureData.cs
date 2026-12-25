@@ -86,7 +86,19 @@ namespace HommClone.Creatures
 
         // Getters
         public string CreatureName => creatureName;
-        public GameObject Prefab => prefab;
+
+        /// <summary>
+        /// Model made by hand, or null. One that cannot move makes way for the model that is built in code, which can.
+        /// </summary>
+        public GameObject Prefab
+        {
+            get
+            {
+                Animator animator = prefab != null ? prefab.GetComponentInChildren<Animator>(true) : null;
+                return animator != null && animator.runtimeAnimatorController != null ? prefab : null;
+            }
+        }
+
         public Sprite Icon => icon;
         public Faction FactionType => faction;
         public int Tier => tier;

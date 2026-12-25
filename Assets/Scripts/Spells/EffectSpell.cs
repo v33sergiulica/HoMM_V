@@ -109,11 +109,10 @@ namespace HommClone.Spells
         /// </summary>
         protected virtual void ApplyAt(ITimelineParticipant caster, in SpellAim aim, SpellMastery mastery)
         {
-            Color color = SpellBurstVfx.GetColor(School);
             foreach (CreatureStack target in FindTargets(caster, aim, DamageSpell.Everybody))
             {
                 if (!CanAffect(caster, target) || target.ResistsSpell(this)) continue;
-                SpellBurstVfx.Play(target, color);
+                SpellBurstVfx.Play(target, School);
                 ApplyTo(caster, target, aim.tile, mastery);
             }
         }

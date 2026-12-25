@@ -11,9 +11,10 @@ namespace HommClone.Creatures
     public class FlyingArrow : MonoBehaviour
     {
         private Vector3 _from, _to;
-        private float _time, _duration;
+        private float _time, _duration, _stuckTime;
+        private Transform _target;
 
-        public static void Spawn(Vector3 from, Vector3 to, float speed, Material shaft, Material tip, float length = 0.5f)
+        public static FlyingArrow Spawn(Vector3 from, Vector3 to, float speed, Material shaft, Material tip, float length = 0.5f)
         {
             var arrow = new GameObject("FlyingArrow").AddComponent<FlyingArrow>();
             arrow._from = from;
@@ -22,6 +23,16 @@ namespace HommClone.Creatures
             AddPart(arrow.transform, ProceduralCreatureVisualBuilder.ArrowShaftMesh, shaft, Vector3.zero, new Vector3(0.035f, length, 0.035f));
             AddPart(arrow.transform, ProceduralCreatureVisualBuilder.ArrowTipMesh, tip, new Vector3(0f, 0f, length * 0.48f), new Vector3(0.09f, 0.08f + length * 0.12f, 0.09f));
             arrow.Move();
+            return arrow;
+        }
+
+        /// <summary>
+        /// Lets it stay in `target` for a while after it has hit.
+        /// </summary>
+        public void StickTo(Transform target, float seconds)
+        {
+            _target = target;
+            _stuckTime = seconds;
         }
 
         private static void AddPart(Transform arrow, Mesh mesh, Material material, Vector3 place, Vector3 scale)
@@ -44,7 +55,9 @@ namespace HommClone.Creatures
                 return;
             }
             if (AudioManager.Instance != null) AudioManager.Instance.PlayCombatSound(CombatSound.ArrowHit, Random.Range(0.93f, 1.07f));
-            Destroy(gameObject);
+            if (_target != null) transform.SetParent(_target, true);
+            Destroy(gameObject, _target != null ? _stuckTime : 0f);
+            enabled = false;
         }
 
         private void Move()
@@ -54,6 +67,55 @@ namespace HommClone.Creatures
             transform.position = Vector3.Lerp(_from, _to, share) + Vector3.up * (4f * height * share * (1f - share));
             Vector3 direction = _to - _from + Vector3.up * (4f * height * (1f - 2f * share));
             if (direction.sqrMagnitude > 0.0001f) transform.rotation = Quaternion.LookRotation(direction);
+        }
+    }
+
+    /// <summary>
+    /// The rope between a thrower's hand and a harpoon. It gets taut when the harpoon hits, and is hauled in when that is gone.
+    /// </summary>
+    public class HarpoonRope : MonoBehaviour
+    {
+        private const int Points = 14;
+        private const float HaulTime = 0.3f;
+        private Transform _hand, _harpoon;
+        private Vector3 _end;
+        private LineRenderer _line;
+        private float _slack = 0.45f, _hauled;
+
+        public static void Spawn(Transform hand, Transform harpoon)
+        {
+            var rope = new GameObject("HarpoonRope").AddComponent<HarpoonRope>();
+            rope._hand = hand;
+            rope._harpoon = harpoon;
+            rope._line = rope.gameObject.AddComponent<LineRenderer>();
+            rope._line.sharedMaterial = ProceduralCreatureVisualBuilder.RopeMaterial;
+            rope._line.positionCount = Points;
+            rope._line.widthMultiplier = 0.075f;
+            rope._line.shadowCastingMode = ShadowCastingMode.Off;
+            rope.LateUpdate();
+        }
+
+        private void LateUpdate() // After the hand and the target have moved
+        {
+            if (_harpoon != null)
+            {
+                _end = _harpoon.position;
+                if (_harpoon.parent != null) _slack = Mathf.MoveTowards(_slack, 0f, 4f * Time.deltaTime);
+            }
+            else _hauled += Time.deltaTime / HaulTime;
+            if (_hand == null || _hauled >= 1f)
+            {
+                Destroy(gameObject);
+                return;
+            }
+
+            Vector3 start = _hand.position;
+            Vector3 end = Vector3.Lerp(_end, start, _hauled);
+            for (int i = 0; i < Points; i++)
+            {
+                float share = i / (Points - 1f);
+                _line.SetPosition(i, Vector3.Lerp(start, end, share) + Vector3.down * (4f * _slack * share * (1f - share)));
+            }
         }
     }
 

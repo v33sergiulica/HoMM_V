@@ -76,11 +76,18 @@ namespace HommClone.Creatures
             Bone(TroopBone.Weapon).localScale = Vector3.one * shown;
         }
 
+        public Transform RopeTarget { get; set; }
+
         private void Throw()
         {
             _hasSounded = true;
             Play(CombatSound.SpearThrow);
-            FlyingArrow.Spawn(Bone(TroopBone.Weapon).position, _aim, SpearSpeed, _rig.arrowMaterial, _rig.tipMaterial, _rig.weaponLength);
+            Transform hand = Bone(TroopBone.Weapon);
+            FlyingArrow spear = FlyingArrow.Spawn(hand.position, _aim, SpearSpeed, _rig.arrowMaterial, _rig.tipMaterial, _rig.weaponLength);
+            if (RopeTarget == null) return;
+            spear.StickTo(RopeTarget, 1.05f);
+            HarpoonRope.Spawn(hand, spear.transform);
+            RopeTarget = null;
         }
 
         /// <summary>

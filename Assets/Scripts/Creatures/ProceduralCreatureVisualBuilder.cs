@@ -19,6 +19,7 @@ namespace HommClone.Creatures
 
         // Shared URP Lit & Emissive Palette Keys
         private static Material MatHavenLinen => GetLit("Haven_Linen", new Color(0.84f, 0.80f, 0.72f), 0.14f, 0.0f);
+        private static Material MatStraw => GetLit("Straw", new Color(0.86f, 0.70f, 0.34f), 0.10f, 0.0f);
         private static Material MatHavenBlue => GetLit("Haven_Blue", new Color(0.16f, 0.34f, 0.68f), 0.22f, 0.05f);
         private static Material MatHavenNavy => GetLit("Haven_Navy", new Color(0.11f, 0.19f, 0.38f), 0.24f, 0.08f);
         private static Material MatHavenCrimson => GetLit("Haven_Crimson", new Color(0.66f, 0.14f, 0.16f), 0.24f, 0.06f);
@@ -247,7 +248,7 @@ namespace HommClone.Creatures
 
         private static float BuildHavenTier1(Transform p, int rank)
         {
-            // R0 Peasant fallback (if Prefab ever unassigned), R1 Conscript (white/gold spear+buckler), R2 Brute (crimson/iron 2H maul)
+            // R0 Peasant (straw hat, patched vest, pitchfork), R1 Conscript (white/gold spear+buckler), R2 Brute (crimson/iron 2H maul)
             if (rank == 2) // Brute (Upgrade C): crimson war-tunic, dark-iron armor accents, heavy two-handed maul
             {
                 AddHumanoidBase(p, 0.34f, 0.44f, 0.25f, 0.36f, MatObsidian, MatHavenCrimson, MatSkin, 0.08f);
@@ -290,12 +291,27 @@ namespace HommClone.Creatures
                 AddPart(p, "SpearTip", GetCone6(), new Vector3(0.27f, 1.18f, 0.39f), new Vector3(26f, 0f, -4f), new Vector3(0.095f, 0.25f, 0.095f), MatSilver);
                 return 1.24f;
             }
-            // R0 Peasant fallback (never called while Peasant.asset has PeasantMesh.prefab)
+            // Peasant: linen shirt, leather vest and apron, wide straw hat, three-pronged pitchfork
             AddHumanoidBase(p, 0.28f, 0.40f, 0.20f, 0.27f, MatHavenLeather, MatHavenLinen, MatSkin, 0.0f);
-            AddPart(p, "StrawHat", GetCone6(), new Vector3(0f, 0.94f, 0f), Vector3.zero, new Vector3(0.38f, 0.14f, 0.38f), MatTawnyFur);
-            AddPart(p, "ForkShaft", GetCyl6(), new Vector3(0.22f, 0.64f, 0.10f), new Vector3(16f, 0f, 0f), new Vector3(0.04f, 0.96f, 0.04f), MatWood);
-            AddPart(p, "ForkHead", GetBox(), new Vector3(0.22f, 1.10f, 0.23f), new Vector3(16f, 0f, 0f), new Vector3(0.16f, 0.04f, 0.04f), MatRustIron);
-            return 1.14f;
+            AddPart(p, "VestL", GetBox(), new Vector3(-0.10f, 0.62f, 0.01f), Vector3.zero, new Vector3(0.10f, 0.26f, 0.23f), MatHavenLeather);
+            AddPart(p, "VestR", GetBox(), new Vector3(0.10f, 0.62f, 0.01f), Vector3.zero, new Vector3(0.10f, 0.26f, 0.23f), MatHavenLeather);
+            AddPart(p, "Apron", GetBox(), new Vector3(0f, 0.36f, 0.09f), Vector3.zero, new Vector3(0.20f, 0.20f, 0.05f), MatHavenLinen);
+            AddPart(p, "RopeBelt", GetBox(), new Vector3(0f, 0.46f, 0.01f), Vector3.zero, new Vector3(0.30f, 0.05f, 0.23f), RopeMaterial);
+            AddPart(p, "NeckScarf", GetCyl8(), new Vector3(0f, 0.79f, 0.01f), Vector3.zero, new Vector3(0.20f, 0.07f, 0.19f), MatHavenCrimson);
+            AddPart(p, "HatBrim", GetCyl8(), new Vector3(0f, 0.95f, 0f), new Vector3(-4f, 0f, 0f), new Vector3(0.44f, 0.03f, 0.44f), MatStraw);
+            AddPart(p, "HatBand", GetCyl8(), new Vector3(0f, 0.98f, 0f), new Vector3(-4f, 0f, 0f), new Vector3(0.245f, 0.05f, 0.245f), MatHavenCrimson);
+            AddPart(p, "HatCrown", GetFrustum6(), new Vector3(0f, 0.97f, 0f), new Vector3(-4f, 0f, 0f), new Vector3(0.23f, 0.15f, 0.23f), MatStraw);
+            // Forward-tilted pitchfork (+X/+Z), held as the Conscript holds the spear
+            var tilt = new Vector3(26f, 0f, -4f);
+            Vector3 shaft = Quaternion.Euler(tilt) * Vector3.up;
+            Vector3 fork = new Vector3(0.24f, 0.70f, 0.16f) + shaft * 0.48f;
+            AddPart(p, "ForkShaft", GetCyl6(), new Vector3(0.24f, 0.70f, 0.16f), tilt, new Vector3(0.042f, 0.96f, 0.042f), MatWood);
+            AddPart(p, "ForkHead", GetBox(), fork, tilt, new Vector3(0.20f, 0.04f, 0.04f), MatRustIron);
+            for (int side = -1; side <= 1; side++)
+            {
+                AddPart(p, $"ForkProng{side + 1}", GetCone6(), fork + Quaternion.Euler(tilt) * Vector3.right * (0.085f * side), tilt, new Vector3(0.036f, 0.24f, 0.036f), MatSteel);
+            }
+            return 1.16f;
         }
 
         private static float BuildHavenTier2(Transform p, int rank)
