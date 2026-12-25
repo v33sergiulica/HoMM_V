@@ -6,7 +6,7 @@ namespace HommClone.Creatures
     /// <summary>
     /// Moves the bones of a troop built in code when it attacks. Troops with an Animator of their own don't have one.
     /// </summary>
-    public class TroopAnimator : MonoBehaviour
+    public partial class TroopAnimator : MonoBehaviour
     {
         // Moments of a bow shot
         private const float BowRaised = 0.26f;
@@ -26,9 +26,10 @@ namespace HommClone.Creatures
         private float _pitch = 1f;
         private bool _hasSounded;
         private bool _hasDrawn;
+        private bool _isShot;
         private Vector3 _aim;
 
-        private bool IsPlaying => _time >= 0f;
+        public bool IsPlaying => _time >= 0f;
 
         public void Bind(TroopRig rig, Transform[] bones)
         {
@@ -50,14 +51,30 @@ namespace HommClone.Creatures
         public bool TryAttack(bool isShot, Vector3 aim, out float hitDelay)
         {
             hitDelay = 0f;
-            if (_rig == null || !isActiveAndEnabled || isShot != (_rig.style == AttackStyle.Bow)) return false;
+            if (_rig == null || !isActiveAndEnabled || !CanPlay(isShot)) return false;
             ResetPose();
             _time = 0f;
             _hasSounded = _hasDrawn = false;
             _aim = aim;
-            hitDelay = isShot ? BowShot / _speed + Vector3.Distance(transform.position, aim) / ArrowSpeed : TroopMotion.Of(_rig.style).hit / _speed;
+            _isShot = isShot;
+            float distance = isShot ? Vector3.Distance(transform.position, aim) : 0f;
+            hitDelay = _rig.style switch
+            {
+                AttackStyle.Bow => BowShot / _speed + distance / ArrowSpeed,
+                AttackStyle.Spear => isShot ? ThrowReleased / _speed + distance / SpearSpeed : SpearHit / _speed,
+                _ => TroopMotion.Of(_rig.style).hit / _speed
+            };
             return true;
         }
+
+        private bool CanPlay(bool isShot) => _rig.style == AttackStyle.Spear || isShot == (_rig.style == AttackStyle.Bow);
+
+        private float Length => _rig.style switch
+        {
+            AttackStyle.Bow => BowEnd,
+            AttackStyle.Spear => _isShot ? ThrowEnd : SpearEnd,
+            _ => TroopMotion.Of(_rig.style).length
+        };
 
         private void OnDisable()
         {
@@ -68,21 +85,33 @@ namespace HommClone.Creatures
         {
             if (!IsPlaying) return;
             _time += Time.deltaTime * _speed;
-            TroopMotion motion = TroopMotion.Of(_rig.style);
-            if (_time >= (motion != null ? motion.length : BowEnd))
+            if (_time >= Length)
             {
                 ResetPose();
             }
-            else if (motion != null)
-            {
-                motion.Apply(_time, _bones, _rest, _rig.neckBend);
-                if (!_hasSounded && _time >= motion.sound) Strike();
-            }
-            else
+            else if (_rig.style == AttackStyle.Bow)
             {
                 PoseBow();
                 if (!_hasDrawn && _time >= BowRaised) Draw();
                 if (!_hasSounded && _time >= BowShot) Loose();
+            }
+            else if (_rig.style == AttackStyle.Spear && _isShot)
+            {
+                PoseThrow();
+                if (!_hasSounded && _time >= ThrowReleased) Throw();
+            }
+            else if (_rig.style == AttackStyle.Spear)
+            {
+                PoseThrust();
+                if (!_hasSounded && _time >= SpearHit - ImpactInSound) Strike();
+            }
+            else
+            {
+                TroopMotion motion = TroopMotion.Of(_rig.style);
+                motion.Apply(_time, _bones, _rest, _rig.neckBend);
+                if (_rig.isMounted) TroopMotion.Charge.Apply(_time / motion.hit, _bones, _rest, 1f);
+                if (_rig.holdsWithBoth) FollowWithLeftHand(Bone(TroopBone.ForearmR));
+                if (!_hasSounded && _time >= motion.sound) Strike();
             }
         }
 
@@ -99,14 +128,33 @@ namespace HommClone.Creatures
             }
         }
 
-        // --- Sword and breath ---
+        /// <summary>
+        /// Keeps the left hand where it holds the weapon, which moves with `holder` and the right hand.
+        /// </summary>
+        private void FollowWithLeftHand(Transform holder)
+        {
+            Vector3 pivot = holder == Bone(TroopBone.ForearmR) ? _rig.PivotOf(TroopBone.ForearmR) : _rig.handR;
+            Vector3 grip = transform.InverseTransformPoint(holder.TransformPoint(_rig.handL - pivot));
+            Reach(TroopBone.ArmL, TroopBone.ForearmL, PlaceOf(TroopBone.ArmL), _rig.handL, grip, new Vector3(-0.55f, -0.5f, -0.65f));
+        }
+
+        // --- Blows and breath ---
+
+        private const float ImpactInSound = 0.12f; // The sounds of heavy weapons begin with the swing
 
         private void Strike()
         {
             _hasSounded = true;
             if (_rig.style != AttackStyle.Breath)
             {
-                Play(CombatSound.Sword);
+                Play(_rig.style switch
+                {
+                    AttackStyle.Axe => CombatSound.Axe,
+                    AttackStyle.Hammer => CombatSound.Hammer,
+                    AttackStyle.Scythe => CombatSound.Scythe,
+                    AttackStyle.Spear => CombatSound.Spear,
+                    _ => CombatSound.Sword
+                });
                 return;
             }
             Play(_rig.breath == BreathKind.Acid ? CombatSound.AcidBreath : _rig.breath == BreathKind.Prismatic ? CombatSound.PrismaticBreath : CombatSound.FireBreath);
@@ -134,7 +182,7 @@ namespace HommClone.Creatures
         {
             _hasSounded = true;
             Play(CombatSound.BowShot);
-            FlyingArrow.Spawn(Bone(TroopBone.Arrow).position, _aim, ArrowSpeed, _rig.arrowMaterial);
+            FlyingArrow.Spawn(Bone(TroopBone.Arrow).position, _aim, ArrowSpeed, _rig.arrowMaterial, _rig.tipMaterial);
         }
 
         /// <summary>
@@ -183,8 +231,9 @@ namespace HommClone.Creatures
 
         /// <summary>
         /// Bends an arm so that its hand gets to `target`, or as close as it can. All places are relative to the troop.
+        /// Returns where the hand ends up.
         /// </summary>
-        private void Reach(TroopBone upper, TroopBone lower, Vector3 shoulder, Vector3 handAtRest, Vector3 target, Vector3 elbowSide)
+        private Vector3 Reach(TroopBone upper, TroopBone lower, Vector3 shoulder, Vector3 handAtRest, Vector3 target, Vector3 elbowSide)
         {
             Vector3 upperRest = _rig.PivotOf(lower) - _rig.PivotOf(upper);
             Vector3 lowerRest = handAtRest - _rig.PivotOf(lower);
@@ -197,6 +246,7 @@ namespace HommClone.Creatures
             Vector3 elbow = direction * along + Vector3.ProjectOnPlane(elbowSide, direction).normalized * bend;
             Bone(upper).rotation = transform.rotation * Quaternion.FromToRotation(upperRest, elbow);
             Bone(lower).rotation = transform.rotation * Quaternion.FromToRotation(lowerRest, direction * distance - elbow);
+            return shoulder + direction * distance;
         }
 
         private Transform Bone(TroopBone bone) => _bones[(int)bone];

@@ -181,6 +181,47 @@ namespace HommClone.Creatures
         }
 
         /// <summary>
+        /// Whether an attack, a cast or a reaction to a hit is still playing.
+        /// </summary>
+        public bool IsBusy
+        {
+            get
+            {
+                if (_troopAnimator != null && _troopAnimator.IsPlaying) return true;
+                if (_triggeredAt < 0f) return false;
+                if (HasValidAnimator && _animator.isActiveAndEnabled)
+                {
+                    if (Time.time - _triggeredAt < 0.15f || _animator.IsInTransition(0)) return true; // The clip is about to start or to end
+                    AnimatorStateInfo state = _animator.GetCurrentAnimatorStateInfo(0);
+                    if (!state.loop && state.normalizedTime < 1f) return true;
+                }
+                _triggeredAt = -1f;
+                return false;
+            }
+        }
+
+        private const float ClipHitShare = 0.39f; // Measured on the Strigoi, whose claw is furthest forward at this point of its attack
+
+        /// <summary>
+        /// When the blow of the attack that the Animator was just told to play lands.
+        /// </summary>
+        private float GetClipHitDelay(float fallback)
+        {
+            _animator.Update(0f); // Starts the transition now, so that the next state is known
+            AnimatorStateInfo attack = _animator.GetNextAnimatorStateInfo(0);
+            return _animator.IsInTransition(0) && !attack.loop && attack.length > 0f ? attack.length * ClipHitShare : Mathf.Max(0f, fallback);
+        }
+
+        private float _triggeredAt = -1f; // When the Animator was last told to play something, negative once it has finished
+
+        private void Trigger(int hash)
+        {
+            _animator.ResetTrigger(hash);
+            _animator.SetTrigger(hash);
+            _triggeredAt = Time.time;
+        }
+
+        /// <summary>
         /// Whether the attack that is playing brings its own sounds.
         /// </summary>
         public bool HasAttackSound { get; private set; }
@@ -196,9 +237,8 @@ namespace HommClone.Creatures
             HasAttackSound = false;
             if (HasParameter(HashAttack, AnimatorControllerParameterType.Trigger))
             {
-                LastAttackHitDelay = Mathf.Max(0f, hitDelayFallback);
-                _animator.ResetTrigger(HashAttack);
-                _animator.SetTrigger(HashAttack);
+                Trigger(HashAttack);
+                LastAttackHitDelay = GetClipHitDelay(hitDelayFallback);
                 return true;
             }
 
@@ -236,8 +276,7 @@ namespace HommClone.Creatures
             if (!HasParameter(HashCast, AnimatorControllerParameterType.Trigger)) return false;
 
             LastCastDelay = Mathf.Max(0f, castDelayFallback);
-            _animator.ResetTrigger(HashCast);
-            _animator.SetTrigger(HashCast);
+            Trigger(HashCast);
             return true;
         }
 
@@ -248,8 +287,7 @@ namespace HommClone.Creatures
         {
             if (!HasParameter(HashHit, AnimatorControllerParameterType.Trigger)) return false;
 
-            _animator.ResetTrigger(HashHit);
-            _animator.SetTrigger(HashHit);
+            Trigger(HashHit);
             return true;
         }
 

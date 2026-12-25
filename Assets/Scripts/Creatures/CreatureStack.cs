@@ -1721,7 +1721,7 @@ namespace HommClone.Creatures
                 spell.Apply(this, aim, mastery);
 
                 // 4. Wait briefly for floating numbers to rise
-                yield return new WaitForSeconds(1.5f);
+                yield return WaitForAnimationsCoroutine(1.5f, this, target);
 
                 // 5. Restore default facing directions if they still exist
                 if (this != null) FaceDefaultDirection();
@@ -2119,7 +2119,7 @@ namespace HommClone.Creatures
             {
                 yield return PlaySwingCoroutine();
                 StrikeInPassing(passed, tilesWalked);
-                yield return new WaitForSeconds(0.9f);
+                yield return WaitForAnimationsCoroutine(0.9f, this);
                 if (IsDead) yield break;
             }
 
@@ -2132,7 +2132,7 @@ namespace HommClone.Creatures
 
             if (kills > 0 && !IsDead && !target.IsDead && CombatAbilities.Has(CombatAbility.Cleave))
             {
-                yield return new WaitForSeconds(0.9f);
+                yield return WaitForAnimationsCoroutine(0.9f, this);
                 yield return PlaySwingCoroutine();
                 StrikeInMelee(target, tilesWalked, out _);
             }
@@ -2153,13 +2153,13 @@ namespace HommClone.Creatures
 
             if (canRetaliate && !IsDead && target.CanRetaliateAgainst(this, tilesWalked) && IsAdjacentTo(target))
             {
-                yield return new WaitForSeconds(1.2f);
+                yield return WaitForAnimationsCoroutine(1.2f, this, target);
                 yield return target.RetaliateCoroutine(this);
-                yield return new WaitForSeconds(1.3f);
+                yield return WaitForAnimationsCoroutine(1.3f, this, target);
             }
             else
             {
-                yield return new WaitForSeconds(1.2f);
+                yield return WaitForAnimationsCoroutine(1.2f, this, target);
             }
 
             if (StrikesAgain(target))
@@ -2167,7 +2167,20 @@ namespace HommClone.Creatures
                 FaceTarget(target.transform.position);
                 yield return PlaySwingCoroutine();
                 StrikeInMelee(target, tilesWalked, out _);
-                yield return new WaitForSeconds(1.2f);
+                yield return WaitForAnimationsCoroutine(1.2f, this, target);
+            }
+        }
+
+        /// <summary>
+        /// Waits at least this long, and until these stacks have finished what they are doing, so that nothing cuts off an animation.
+        /// </summary>
+        private static System.Collections.IEnumerator WaitForAnimationsCoroutine(float seconds, params CreatureStack[] stacks)
+        {
+            if (seconds > 0f) yield return new WaitForSeconds(seconds);
+            float latest = Time.time + 4f; // An Animator that got stuck must not stop the battle
+            while (Time.time < latest && System.Array.Exists(stacks, stack => stack != null && !stack.IsDead && stack._animationDriver != null && stack._animationDriver.IsBusy))
+            {
+                yield return null;
             }
         }
 
@@ -2176,6 +2189,7 @@ namespace HommClone.Creatures
         /// </summary>
         private System.Collections.IEnumerator PlaySwingCoroutine()
         {
+            yield return WaitForAnimationsCoroutine(0f, this);
             if (_animationDriver != null && _animationDriver.PlayAttack(0.35f))
             {
                 yield return new WaitForSeconds(_animationDriver.LastAttackHitDelay);
@@ -2464,7 +2478,7 @@ namespace HommClone.Creatures
                 yield return new WaitForSeconds(0.5f);
                 yield return helper.PlaySwingCoroutine();
                 helper.JoinAttack(target, GetAssistShare(helper));
-                yield return new WaitForSeconds(0.6f);
+                yield return WaitForAnimationsCoroutine(0.6f, helper);
                 helper.FaceDefaultDirection();
             }
         }
@@ -2973,7 +2987,7 @@ namespace HommClone.Creatures
                     yield return PlayShotCoroutine(this, target);
                     if (target == null || target.IsDead) break;
                     if (Shoot(target, "shoots")) canRetaliate = false;
-                    yield return new WaitForSeconds(shots > 1 ? 0.7f : 1.8f);
+                    yield return WaitForAnimationsCoroutine(shots > 1 ? 0.7f : 1.8f, this, target);
                 }
 
                 yield return CallHelpersCoroutine(target);
@@ -2984,7 +2998,7 @@ namespace HommClone.Creatures
                     target.FaceTarget(transform.position);
                     yield return PlayShotCoroutine(target, this);
                     target.ShootBack(this);
-                    yield return new WaitForSeconds(1.8f);
+                    yield return WaitForAnimationsCoroutine(1.8f, this, target);
                 }
 
                 // 5. Restore default facing directions if they still exist
@@ -3019,6 +3033,7 @@ namespace HommClone.Creatures
         /// </summary>
         private static System.Collections.IEnumerator PlayShotCoroutine(CreatureStack shooter, CreatureStack target)
         {
+            yield return WaitForAnimationsCoroutine(0f, shooter);
             Vector3 aim = target != null ? target.GetChestPosition() : shooter.GetChestPosition() + shooter.transform.forward * 6f;
             bool isAnimated = shooter._animationDriver != null && shooter._animationDriver.PlayAttack(0.30f, aim);
             if (HommClone.Audio.AudioManager.Instance != null && !shooter.HasOwnAttackSound)
@@ -3153,6 +3168,7 @@ namespace HommClone.Creatures
 
             // Face attacker BEFORE starting the retaliation swing animation
             FaceTarget(attacker.transform.position);
+            yield return WaitForAnimationsCoroutine(0f, this);
 
             bool animatedRetaliate = _animationDriver != null && _animationDriver.PlayAttack(0.35f);
             if (!animatedRetaliate && isActiveAndEnabled)

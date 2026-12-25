@@ -24,7 +24,11 @@ namespace HommClone.Creatures
         public readonly List<Vector3> mouths = new List<Vector3>(); // At rest, like everything else here
         public Vector3 handL, handR;
         public Vector3 bowTop, bowBottom;
-        public Material arrowMaterial;
+        public Vector3 weaponAlong;   // From the hand to the tip of a spear
+        public float weaponLength;
+        public bool holdsWithBoth;    // The left hand is on the weapon of the right one
+        public bool isMounted;
+        public Material arrowMaterial, tipMaterial;
 
         public void Add(TroopBone bone, TroopBone parent, Vector3 pivot) => joints.Add(new Joint { bone = bone, parent = Has(parent) ? parent : TroopBone.Root, pivot = pivot });
         public int IndexOf(TroopBone bone) => joints.FindIndex(joint => joint.bone == bone);
@@ -160,37 +164,83 @@ namespace HommClone.Creatures
         {
             const CombatAbility breaths = CombatAbility.FireBreath | CombatAbility.PrismaticBreath | CombatAbility.LiquidFlame;
             if ((data.CombatAbilities & breaths) != 0) return BuildBeastRig(data, p);
-            if (p.Find("BowUpper") != null) return BuildArmedRig(p, AttackStyle.Bow);
-            return p.Find("SwordBlade") != null ? BuildArmedRig(p, AttackStyle.Sword) : null;
+            foreach ((string part, AttackStyle style) in _weapons)
+            {
+                Transform weapon = p.Find(part);
+                if (weapon != null) return BuildArmedRig(p, weapon, style);
+            }
+            return null;
         }
 
         /// <summary>
-        /// A troop with two arms, a waist and perhaps wings.
+        /// The part that tells what a troop fights with.
         /// </summary>
-        private static TroopRig BuildArmedRig(Transform p, AttackStyle style)
+        private static readonly (string part, AttackStyle style)[] _weapons =
         {
-            Transform torso = FindPart(p, "Torso", "Cuirass", "ChestPlate", "Spine");
-            Transform head = FindPart(p, "Head", "Skull");
-            if (torso == null || head == null || p.Find("HandL") == null || p.Find("HandR") == null) return null;
+            ("BowUpper", AttackStyle.Bow), ("SwordBlade", AttackStyle.Sword), ("HowlBladeL", AttackStyle.TwinSwords),
+            ("DefenderAxeShaft", AttackStyle.Axe), ("MinotaurAxeShaft", AttackStyle.Axe), ("DevilAxeShaft", AttackStyle.Axe),
+            ("AxeShaft", AttackStyle.Axe), ("ClubShaft", AttackStyle.Axe), ("ScytheShaft", AttackStyle.Scythe),
+            ("MaulShaft", AttackStyle.Hammer), ("BearRiderHammerShaft", AttackStyle.Hammer), ("ThaneHammerShaft", AttackStyle.Hammer),
+            ("SpearShaft", AttackStyle.Spear), ("LanceShaft", AttackStyle.Spear), ("ForkShaft", AttackStyle.Spear)
+        };
 
-            var rig = new TroopRig { style = style, handL = p.Find("HandL").localPosition, handR = p.Find("HandR").localPosition };
-            rig.Add(TroopBone.Root, TroopBone.Root, Vector3.zero);
+        private static readonly string[] _weaponParts =
+        {
+            "Sword", "BladeCore", "SpawnSwordEdge", "HowlBlade", "DefenderAxe", "MinotaurAxe", "DevilAxe", "Axe", "Club", "Cleaver", "LeftHook",
+            "Scythe", "Maul", "BearRiderHammer", "ThaneHammer", "Spear", "Harpoon", "Lance", "Fork"
+        };
+
+        /// <summary>
+        /// A troop with two arms, a waist and perhaps wings or a mount.
+        /// </summary>
+        private static TroopRig BuildArmedRig(Transform p, Transform weapon, AttackStyle style)
+        {
+            Transform torso = FindPart(p, "RiderTorso", "Torso", "Cuirass", "ChestPlate", "Spine", "ShroudBody");
+            Transform head = FindPart(p, "Head", "Skull", "RiderHelm", "VoidFace", "ShadowFace");
+            Transform handL = p.Find("HandL"), handR = p.Find("HandR");
+            bool isGhost = torso != null && torso.name == "ShroudBody"; // Its arms have neither elbows nor hands
+            if (torso == null || head == null || !isGhost && (handL == null || handR == null)) return null;
+
+            Transform hindLeg = torso.name == "RiderTorso" ? p.Find("LegBL") : null;
+            var rig = new TroopRig { style = isGhost ? AttackStyle.Axe : style, isMounted = hindLeg != null };
+            rig.Add(TroopBone.Root, TroopBone.Root, rig.isMounted ? new Vector3(0f, 0f, hindLeg.localPosition.z) : Vector3.zero); // Mounts rear up on their hind legs
             rig.Add(TroopBone.Upper, TroopBone.Root, torso.localPosition - Vector3.up * (torso.localScale.y * 0.5f));
             rig.Add(TroopBone.Head, TroopBone.Upper, head.localPosition - Vector3.up * (head.localScale.y * 0.5f));
-            AddArmBones(rig, p.Find("ArmL"), TroopBone.ArmL, TroopBone.ForearmL);
-            AddArmBones(rig, p.Find("ArmR"), TroopBone.ArmR, TroopBone.ForearmR);
-            AddWingBones(rig, p, TroopBone.Upper, "WingUpper", "BatCloak");
+            if (isGhost)
+            {
+                rig.Add(TroopBone.ArmL, TroopBone.Upper, EndOf(p.Find("ArmL"), -0.5f));
+                rig.Add(TroopBone.ArmR, TroopBone.Upper, EndOf(p.Find("ArmR"), -0.5f));
+            }
+            else
+            {
+                rig.handL = handL.localPosition;
+                rig.handR = handR.localPosition;
+                AddArmBones(rig, p.Find("ArmL"), TroopBone.ArmL, TroopBone.ForearmL);
+                AddArmBones(rig, p.Find("ArmR"), TroopBone.ArmR, TroopBone.ForearmR);
+                Vector3 toLeftHand = rig.handL - weapon.localPosition;
+                rig.holdsWithBoth = weapon.name.EndsWith("Shaft") && Vector3.ProjectOnPlane(toLeftHand, weapon.localRotation * Vector3.up).magnitude < 0.02f;
+            }
+            AddWingBones(rig, p, TroopBone.Upper, "WingUpper", "BatCloak", "DevilWing");
 
             if (style == AttackStyle.Bow)
             {
                 Transform upperLimb = p.Find("BowUpper"), lowerLimb = p.Find("BowLower"), arrow = p.Find("Arrow");
                 rig.bowTop = EndOf(upperLimb, 0.5f);
                 rig.bowBottom = EndOf(lowerLimb, -0.5f);
-                rig.arrowMaterial = GetMaterial(arrow);
+                rig.arrowMaterial = rig.tipMaterial = GetMaterial(arrow);
                 rig.Add(TroopBone.Bow, TroopBone.Root, (upperLimb.localPosition + lowerLimb.localPosition) * 0.5f);
                 rig.Add(TroopBone.StringTop, TroopBone.Bow, rig.bowTop);
                 rig.Add(TroopBone.StringBottom, TroopBone.Bow, rig.bowBottom);
                 rig.Add(TroopBone.Arrow, TroopBone.Root, arrow.localPosition);
+            }
+            else if (style == AttackStyle.Spear)
+            {
+                Transform tip = FindPart(p, "SpearTip", "SpearBlade", "LanceTip", "LanceBlade", "ForkHead");
+                rig.weaponAlong = weapon.localRotation * Vector3.up;
+                rig.weaponLength = weapon.localScale.y;
+                rig.arrowMaterial = GetMaterial(weapon);
+                rig.tipMaterial = tip != null ? GetMaterial(tip) : rig.arrowMaterial;
+                rig.Add(TroopBone.Weapon, TroopBone.Root, rig.handR);
             }
             else
             {
@@ -280,6 +330,8 @@ namespace HommClone.Creatures
             return isRidge && place.y > rig.PivotOf(TroopBone.Neck).y + 0.2f ? TroopBone.Neck : TroopBone.Root;
         }
 
+        private static readonly string[] _riderParts = { "Rider", "Eye", "Beard", "Champ", "Visor", "Pauldron" };
+
         private static TroopBone FindArmedBone(TroopRig rig, string name, Vector3 place, bool isLeft)
         {
             switch (name)
@@ -292,13 +344,23 @@ namespace HommClone.Creatures
                 case "ArmR": return TroopBone.ArmR;
             }
             if (name.StartsWith("ArmLower") || name.StartsWith("Hand") || name.StartsWith("Gauntlet") || name.StartsWith("Bracer") || name.StartsWith("Whip")) return isLeft ? TroopBone.ForearmL : TroopBone.ForearmR;
-            if (name.StartsWith("Sword") || name == "BladeCore" || name == "SpawnSwordEdge" || name.Contains("Shield")) return place.x < 0f ? TroopBone.ForearmL : TroopBone.ForearmR;
-            if (name.StartsWith("Cape") || name.StartsWith("Cloak")) return TroopBone.Upper; // Hangs from the shoulders
+            bool isWeapon = name != "SpearQuiver" && System.Array.Exists(_weaponParts, name.StartsWith);
+            if (isWeapon && rig.Has(TroopBone.Weapon)) return TroopBone.Weapon;
+            if (isWeapon || name.Contains("Shield") || name.StartsWith("Buckler"))
+            {
+                if (!rig.Has(TroopBone.ForearmR)) return TroopBone.ArmR;
+                return place.x < 0f ? TroopBone.ForearmL : TroopBone.ForearmR;
+            }
+            if (rig.isMounted && !System.Array.Exists(_riderParts, name.StartsWith)) return TroopBone.Root;
+            if (name == "CloakBase" || name == "CloakTrail") return TroopBone.Root; // A robe down to the ground
+            if (name.Contains("Cape") || name.Contains("Cloak")) return TroopBone.Upper; // Hangs from the shoulders
             if (place.y < rig.PivotOf(TroopBone.Upper).y) return TroopBone.Root;
+            if (name.StartsWith("Beard")) return TroopBone.Head;
 
             Vector3 neck = rig.PivotOf(TroopBone.Head);
             bool isWorn = name.Contains("Collar") || name.Contains("Pauldron") || name.Contains("Shoulder") || name.Contains("Quiver") || name.Contains("Fletch")
-                          || name.Contains("Back") || name.Contains("Fume") || name.StartsWith("Neck");
+                          || name.Contains("Back") || name.Contains("Fume") || name.StartsWith("Neck") || name.StartsWith("Spare") || name == "Hunch"
+                          || name.StartsWith("FlameLordL") || name.StartsWith("FlameLordR") || name.StartsWith("StormArc");
             return !isWorn && place.y > neck.y - 0.03f && Mathf.Abs(place.x) < 0.5f ? TroopBone.Head : TroopBone.Upper;
         }
 

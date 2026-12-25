@@ -796,7 +796,7 @@ namespace HommClone.Creatures
 
             if (IsDead) yield break;
             ApplyAbility(target, tile);
-            yield return new WaitForSeconds(1.3f);
+            yield return WaitForAnimationsCoroutine(1.3f, this, target);
         }
 
         private void FaceAbilityTarget(CreatureStack target, Vector2Int tile)
@@ -1116,10 +1116,10 @@ namespace HommClone.Creatures
                 yield return FlyCoroutine(impact, 0.45f, 0f);
 
                 _lastAction = StackLastActionType.Attack;
+                yield return PlaySwingCoroutine();
                 AbilityStrike strike = GetStrike(_diveTile, CalculateRawDamage());
                 LandStrike(strike, FindStrikeVictims(strike), "dives at");
-                yield return PlaySwingCoroutine();
-                yield return new WaitForSeconds(0.9f);
+                yield return WaitForAnimationsCoroutine(0.9f, this);
 
                 gridPosition = ChooseLandingTile();
                 _isDiving = false;

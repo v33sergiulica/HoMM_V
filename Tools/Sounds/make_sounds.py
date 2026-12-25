@@ -41,6 +41,76 @@ def add(sound, piece, at):
         sound[start:end] += piece[: end - start]
 
 
+IMPACT = 0.12  # When a heavy weapon lands, after its sound has begun with the swing
+
+
+def swing(random, t, low, high, peak=IMPACT, width=0.06):
+    """Air that a weapon cuts through, loudest at `peak`."""
+    noise = random.normal(size=len(t))
+    rise = np.exp(-(((t - peak) / width) ** 2))
+    return band(noise, low, high) * rise + 0.5 * band(noise, high, high * 2.2) * rise ** 2
+
+
+def after(t, start):
+    """Time since `start`, and whether it has passed."""
+    return np.maximum(0, t - start), t >= start
+
+
+def ring(t, random, pitches, decay):
+    """Metal that rings: tones that don't fit together."""
+    return sum(np.sin(2 * np.pi * p * random.uniform(0.98, 1.02) * t) * np.exp(-t * decay * (1 + 0.3 * i)) / (1 + 0.5 * i) for i, p in enumerate(pitches))
+
+
+def axe(random):
+    """A whoosh that ends in a hard chop with a little metal in it."""
+    t = times(0.5)
+    s, hit = after(t, IMPACT)
+    thud = np.sin(2 * np.pi * random.uniform(88, 104) * s * (1 + 0.5 * np.exp(-s * 50))) * np.exp(-s * 24)
+    crack = band(random.normal(size=len(t)), 400, 3200) * np.exp(-s * 60)
+    metal = ring(s, random, (1130, 1720, 2590, 3410), 26)
+    return 1.1 * swing(random, t, 350, 1300) + (1.3 * thud + 2.2 * crack + 0.16 * metal) * hit, 0.85
+
+
+def hammer(random):
+    """A slow, low whoosh and a heavy slam that shakes the ground."""
+    t = times(0.8)
+    s, hit = after(t, IMPACT)
+    boom = np.sin(2 * np.pi * random.uniform(50, 58) * s * (1 + 0.9 * np.exp(-s * 38))) * np.exp(-s * 9)
+    slam = band(random.normal(size=len(t)), 120, 1100) * np.exp(-s * 34)
+    metal = ring(s, random, (310, 545, 870, 1390), 15)
+    sound = 0.9 * swing(random, t, 160, 700, width=0.08) + (1.7 * boom + 2.4 * slam + 0.13 * metal) * hit
+    for at in random.uniform(0.2, 0.6, 14):  # Small stones that fall back
+        c = times(0.02)
+        add(sound, random.uniform(0.03, 0.12) * band(random.normal(size=len(c)), 700, 3000) * np.exp(-c * 260), at)
+    return sound, 0.95
+
+
+def scythe(random):
+    """A long, thin blade: a wide sweep of air with a ringing edge."""
+    t = times(0.6)
+    s, hit = after(t, 0.06)
+    sing = ring(s, random, (2100, 3170, 4720), 9) * hit
+    s, hit = after(t, IMPACT)
+    cut = band(random.normal(size=len(t)), 900, 5200) * np.exp(-s * 38) * hit
+    return 1.6 * swing(random, t, 600, 2600, 0.14, 0.10) + 0.10 * sing + 1.1 * cut, 0.75
+
+
+def spear(random):
+    """A short hiss of air and a dull stab."""
+    t = times(0.36)
+    s, hit = after(t, IMPACT)
+    thud = np.sin(2 * np.pi * random.uniform(120, 145) * s * (1 + 0.5 * np.exp(-s * 70))) * np.exp(-s * 34)
+    stab = band(random.normal(size=len(t)), 500, 3600) * np.exp(-s * 85)
+    return 1.0 * swing(random, t, 900, 3000, 0.09, 0.035) + (1.1 * thud + 1.8 * stab) * hit, 0.75
+
+
+def spear_throw(random):
+    """An arm that whips forward and a shaft that hums away."""
+    t = times(0.5)
+    hum = np.sin(2 * np.pi * random.uniform(85, 100) * t + 1.5 * np.sin(2 * np.pi * 17 * t)) * curve(t, (0, 0), (0.05, 1), (0.4, 0), (0.5, 0))
+    return 1.7 * swing(random, t, 450, 1900, 0.05, 0.05) + 0.7 * swing(random, t, 900, 3200, 0.16, 0.12) + 0.28 * hum, 0.75
+
+
 def bow_draw(random):
     """Wood that creaks under tension: ever quicker little cracks."""
     t = times(0.42)
@@ -133,6 +203,11 @@ def save(name, sound, peak):
 
 
 SOUNDS = {
+    "Axe": (axe, 3),
+    "Hammer": (hammer, 3),
+    "Scythe": (scythe, 2),
+    "Spear": (spear, 3),
+    "SpearThrow": (spear_throw, 2),
     "BowDraw": (bow_draw, 2),
     "BowShot": (bow_shot, 3),
     "ArrowHit": (arrow_hit, 3),

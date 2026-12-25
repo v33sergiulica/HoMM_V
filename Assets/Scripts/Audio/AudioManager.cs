@@ -9,7 +9,7 @@ namespace HommClone.Audio
     /// </summary>
     public enum CombatSound
     {
-        Sword, BowDraw, BowShot, ArrowHit, FireBreath, AcidBreath, PrismaticBreath
+        Sword, Axe, Hammer, Scythe, Spear, SpearThrow, BowDraw, BowShot, ArrowHit, FireBreath, AcidBreath, PrismaticBreath
     }
 
     /// <summary>
@@ -204,12 +204,11 @@ namespace HommClone.Audio
             if (_combatClips.TryGetValue(sound.ToString(), out List<AudioClip> choices)) return choices[Random.Range(0, choices.Count)];
             return sound switch
             {
-                CombatSound.Sword => meleeSound,
                 CombatSound.BowShot => rangedSound,
-                CombatSound.FireBreath => meleeSound,
-                CombatSound.AcidBreath => meleeSound,
-                CombatSound.PrismaticBreath => meleeSound,
-                _ => null
+                CombatSound.SpearThrow => rangedSound,
+                CombatSound.BowDraw => null,
+                CombatSound.ArrowHit => null,
+                _ => meleeSound
             };
         }
 

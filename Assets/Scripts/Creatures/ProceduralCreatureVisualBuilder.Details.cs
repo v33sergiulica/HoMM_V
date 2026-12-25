@@ -11,7 +11,7 @@ namespace HommClone.Creatures
 
         private static void AddDetails(Transform p)
         {
-            Transform torso = FindPart(p, "Torso", "Cuirass", "ChestPlate", "RiderTorso", "Spine");
+            Transform torso = FindPart(p, "RiderTorso", "Torso", "Cuirass", "ChestPlate", "Spine");
             if (torso == null || torso.localScale.z > torso.localScale.x * 1.15f) return; // Beasts have no arms
 
             Transform head = FindPart(p, "Head");
@@ -111,12 +111,17 @@ namespace HommClone.Creatures
             {
                 string name = part.name;
                 bool isGuard = name == "SwordGuard";
-                if (!isGuard && !name.EndsWith("Shaft") && !name.EndsWith("Handle") && !name.Contains("Hilt") && !name.EndsWith("Grip") && name != "Arrow") continue;
+                bool isPoint = name == "Arrow" || name == "LeftHook" || name.StartsWith("HowlBlade");
+                if (!isGuard && !isPoint && !name.EndsWith("Shaft") && !name.EndsWith("Handle") && !name.Contains("Hilt") && !name.EndsWith("Grip")) continue;
                 Vector3 up = part.localRotation * Vector3.up;
                 Vector3 from = part.localPosition, to = from;
                 if (isGuard) from = to = from - up * 0.05f; // The hand sits below the guard
-                else if (name == "LanceShaft") to = from + up * (part.localScale.y * 0.15f);
-                else if (name != "Arrow")
+                else if (name == "LanceShaft")
+                {
+                    to = from + up * (part.localScale.y * 0.15f);
+                    from -= up * (Mathf.Max(0f, part.localScale.y - 0.8f) * 0.35f); // Long ones are held further back
+                }
+                else if (!isPoint)
                 {
                     from -= up * (part.localScale.y * 0.42f);
                     to += up * (part.localScale.y * 0.42f);

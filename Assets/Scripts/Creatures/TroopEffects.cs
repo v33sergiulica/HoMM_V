@@ -5,21 +5,21 @@ using HommClone.Audio;
 namespace HommClone.Creatures
 {
     /// <summary>
-    /// An arrow on its way to a target. Only for show: the shot lands on its own.
+    /// An arrow or a thrown spear on its way to a target. Only for show: the shot lands on its own.
     /// </summary>
     public class FlyingArrow : MonoBehaviour
     {
         private Vector3 _from, _to;
         private float _time, _duration;
 
-        public static void Spawn(Vector3 from, Vector3 to, float speed, Material material)
+        public static void Spawn(Vector3 from, Vector3 to, float speed, Material shaft, Material tip, float length = 0.5f)
         {
             var arrow = new GameObject("FlyingArrow").AddComponent<FlyingArrow>();
             arrow._from = from;
             arrow._to = to;
             arrow._duration = Mathf.Max(0.05f, Vector3.Distance(from, to) / speed);
-            AddPart(arrow.transform, ProceduralCreatureVisualBuilder.ArrowShaftMesh, material, Vector3.zero, new Vector3(0.035f, 0.5f, 0.035f));
-            AddPart(arrow.transform, ProceduralCreatureVisualBuilder.ArrowTipMesh, material, new Vector3(0f, 0f, 0.24f), new Vector3(0.09f, 0.14f, 0.09f));
+            AddPart(arrow.transform, ProceduralCreatureVisualBuilder.ArrowShaftMesh, shaft, Vector3.zero, new Vector3(0.035f, length, 0.035f));
+            AddPart(arrow.transform, ProceduralCreatureVisualBuilder.ArrowTipMesh, tip, new Vector3(0f, 0f, length * 0.48f), new Vector3(0.09f, 0.08f + length * 0.12f, 0.09f));
             arrow.Move();
         }
 
