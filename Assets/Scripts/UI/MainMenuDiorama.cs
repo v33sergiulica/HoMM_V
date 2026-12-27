@@ -1016,6 +1016,8 @@ namespace HommClone.UI
             }
         }
 
+        internal static AnimationClip LoadIdleClip() => LoadFirstClip(IdleClipPath);
+
         private static AnimationClip LoadFirstClip(string resourcePath)
         {
             List<AnimationClip> clips = LoadClipsFiltered(resourcePath);

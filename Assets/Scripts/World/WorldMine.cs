@@ -155,12 +155,18 @@ namespace HommClone.World
 
             if (text != null)
             {
-                string mTitle = mineType == ResourceType.Wood ? "Sawmill" : (mineType == ResourceType.Ore ? "Ore Pit" : $"{mineType} Mine");
                 string ownerStr = ownerPlayerIndex == 1 ? "<color=#66AAFF>[P1]</color>" : (ownerPlayerIndex == 2 ? "<color=#FF6666>[P2]</color>" : "<color=#AAAAAA>[Neutral]</color>");
                 string incomeStr = mineType == ResourceType.Gold ? $"+{dailyIncome}g" : $"+{dailyIncome} {mineType}";
-                text.text = $"<b><color=#FFD700>{mTitle}</color></b> {ownerStr}\n<size=70%><color=#88FF88>({incomeStr}/day)</color></size>";
+                text.text = $"<b><color=#FFD700>{DisplayName}</color></b> {ownerStr}\n<size=70%><color=#88FF88>({incomeStr}/day)</color></size>";
             }
         }
+
+        public string DisplayName => mineType switch
+        {
+            ResourceType.Wood => "Sawmill",
+            ResourceType.Ore => "Ore Pit",
+            _ => $"{mineType} Mine"
+        };
 
         private void SetupMineVisuals()
         {

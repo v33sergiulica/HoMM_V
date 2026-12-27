@@ -1,30 +1,32 @@
-using UnityEngine;
-using UnityEngine.EventSystems;
-using UnityEngine.InputSystem;
-using UnityEngine.UI;
-using TMPro;
+using System.Collections.Generic;
 using HommClone.Creatures;
 using HommClone.UI;
+using TMPro;
+using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.UI;
 
 namespace HommClone.World
 {
     /// <summary>
-    /// Compact HoMM V square medieval card for right-click Monster Stack inspection on the World Map.
-    /// Displays strictly 3 centered elements: Creature Portrait, Creature Name, and Quantity band.
+    /// The card of a monster stack on the map: who they are, roughly how many, and how dangerous they are for the active
+    /// hero. A right click on the troop opens its page.
     /// </summary>
     public class MonsterInspectionUI : MonoBehaviour
     {
+        private const int ArmySlots = 7;
+        private const float Width = 352f;
+        private const float Height = 352f;
+        private const float SlotSize = 66f;
+        private const float SlotGap = 9f;
+
         public static MonsterInspectionUI Instance { get; private set; }
 
-        private GameObject _canvasObj;
-        private GameObject _panelObj;
-        private Image _monsterIconImage;
-        private TextMeshProUGUI _monsterTitleText;
-        private TextMeshProUGUI _monsterQuantityText;
-        private WorldMonsterStack _inspectingMonster;
+        private GameObject _canvasObject;
+        private RectTransform _card;
 
-        public WorldMonsterStack InspectingMonster => _inspectingMonster;
-        public bool IsOpen => _canvasObj != null && _canvasObj.activeSelf;
+        public WorldMonsterStack InspectingMonster { get; private set; }
+        public bool IsOpen => _canvasObject != null && _canvasObject.activeSelf;
 
         private void Awake()
         {
@@ -34,72 +36,41 @@ namespace HommClone.World
                 return;
             }
             Instance = this;
-            CreateUIWindow();
-            HideWindow();
         }
 
         private void OnDestroy()
         {
-            if (Instance == this)
-            {
-                Instance = null;
-            }
+            if (Instance == this) Instance = null;
         }
 
         private void Update()
         {
-            if (!IsOpen) return;
-
-            if (Keyboard.current != null && Keyboard.current.escapeKey.wasPressedThisFrame)
-            {
-                HideWindow();
-                MedievalUITheme.ConsumeEscapeThisFrame();
-            }
+            if (!IsOpen || Keyboard.current == null || !Keyboard.current.escapeKey.wasPressedThisFrame) return;
+            HideWindow();
+            MedievalUITheme.ConsumeEscapeThisFrame();
         }
 
         public static MonsterInspectionUI GetOrCreateInstance()
         {
-            if (Instance == null)
-            {
-                var existing = FindFirstObjectByType<MonsterInspectionUI>();
-                if (existing != null)
-                {
-                    Instance = existing;
-                }
-                else
-                {
-                    GameObject obj = new GameObject("MonsterInspectionUI_Manager");
-                    Instance = obj.AddComponent<MonsterInspectionUI>();
-                }
-            }
+            if (Instance == null) Instance = FindFirstObjectByType<MonsterInspectionUI>();
+            if (Instance == null) Instance = new GameObject("MonsterInspectionUI_Manager").AddComponent<MonsterInspectionUI>();
             return Instance;
         }
 
         public void ShowWindow(WorldMonsterStack monster)
         {
             if (monster == null) return;
-
-            var infoUI = WorldObjectInfoUI.Instance;
-            if (infoUI != null && infoUI.IsShowing)
-            {
-                infoUI.HideInfo();
-            }
-
-            if (_canvasObj == null) CreateUIWindow();
-            if (_canvasObj != null)
-            {
-                _canvasObj.SetActive(true);
-                RefreshData(monster);
-            }
+            if (WorldObjectInfoUI.Instance != null && WorldObjectInfoUI.Instance.IsShowing) WorldObjectInfoUI.Instance.HideInfo();
+            if (_canvasObject == null) CreateCanvas();
+            InspectingMonster = monster;
+            _canvasObject.SetActive(true);
+            FillCard(monster);
         }
 
         public void HideWindow()
         {
-            _inspectingMonster = null;
-            if (_canvasObj != null)
-            {
-                _canvasObj.SetActive(false);
-            }
+            InspectingMonster = null;
+            if (_canvasObject != null) _canvasObject.SetActive(false);
         }
 
         public static string GetVagueDescriptor(int count)
@@ -115,233 +86,61 @@ namespace HommClone.World
             return "Legion (1000+)";
         }
 
-        private void RefreshData(WorldMonsterStack monster)
+        private void CreateCanvas()
         {
-            _inspectingMonster = monster;
-            if (monster == null) return;
+            _canvasObject = new GameObject("MonsterInspection_Canvas", typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
+            _canvasObject.transform.SetParent(transform, false);
+            var canvas = _canvasObject.GetComponent<Canvas>();
+            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            canvas.sortingOrder = 115; // Above the resource bar
+            MedievalUITheme.ConfigureCanvasScaler(_canvasObject.GetComponent<CanvasScaler>());
+        }
 
-            CreatureData data = monster.CreatureData;
-            string cName = data != null && !string.IsNullOrEmpty(data.CreatureName)
-                ? MedievalUITheme.SanitizeAscii(data.CreatureName)
-                : "Hostile Stack";
+        private void FillCard(WorldMonsterStack monster)
+        {
+            if (_card != null) Destroy(_card.gameObject);
+            _card = BookParts.Section(_canvasObject.transform, "Card", 0f, 0f, Width, Height);
+            _card.GetComponent<Image>().raycastTarget = true;
+            _card.anchorMin = _card.anchorMax = _card.pivot = new Vector2(0.5f, 0.5f);
+            _card.anchoredPosition = new Vector2(0f, 60f);
 
+            CreatureData creature = monster.CreatureData;
+            HeroData hero = GameDataManager.Instance != null ? GameDataManager.Instance.GetActiveHero() : null;
             int count = Mathf.Max(1, monster.Count);
-            var gdm = GameDataManager.Instance;
-            HeroData activeHero = gdm != null ? gdm.GetActiveHero() : null;
-            bool hasScouting = activeHero != null && activeHero.HasScouting();
-            string quantityDisplay = hasScouting
-                ? $"{count} - {GetVagueDescriptor(count)}"
-                : GetVagueDescriptor(count);
+            string estimate = GetVagueDescriptor(count);
+            bool isExact = hero != null && hero.HasScouting();
 
-            // 1. Portrait (LoadRealCreaturePortrait falling back to CreatureData.Icon)
-            if (_monsterIconImage != null)
+            TextMeshProUGUI title = AddLine(14f, 34f, creature != null ? creature.CreatureName : "Monsters", 27f, MedievalUITheme.GoldHighlight);
+            title.fontStyle = FontStyles.Bold | FontStyles.Italic;
+            AddLine(50f, 26f, "Neutral", 19f, Color.white);
+            AddLine(82f, 28f, "Army", 21f, BookParts.Heading);
+            for (int place = 0; place < ArmySlots; place++)
             {
-                Sprite creatureSprite = data != null ? MedievalUITheme.LoadRealCreaturePortrait(data) : null;
-                if (creatureSprite == null && data != null)
-                {
-                    creatureSprite = data.Icon;
-                }
-
-                if (creatureSprite != null)
-                {
-                    _monsterIconImage.sprite = creatureSprite;
-                    _monsterIconImage.color = Color.white;
-                }
-                else
-                {
-                    _monsterIconImage.sprite = MedievalUITheme.IconStatAttack;
-                    _monsterIconImage.color = new Color(0.86f, 0.34f, 0.28f, 1f);
-                }
+                Vector2 position = BookParts.GetArmyPlace(place, SlotSize, SlotGap, Width);
+                BookSlot slot = BookSlot.Create(_card, $"Troop{place + 1}", position.x, position.y + 116f, SlotSize, BookArt.Slot);
+                if (place > 0 || creature == null) continue;
+                slot.Show(MedievalUITheme.LoadRealCreaturePortrait(creature));
+                slot.SetCorner(isExact ? count.ToString() : estimate.Split(' ')[0], 15f);
+                slot.RightClicked = () => OpenCreature(creature, isExact ? count.ToString() : estimate);
             }
-
-            // 2. Creature Name
-            if (_monsterTitleText != null)
+            AddLine(268f, 26f, isExact ? $"{count} in number" : estimate, 18f, BookParts.Label);
+            if (WorldMapManager.TryGetThreat(hero, monster, out string threat, out string color))
             {
-                _monsterTitleText.text = $"<b>{cName}</b>";
-            }
-
-            // 3. Quantity
-            if (_monsterQuantityText != null)
-            {
-                _monsterQuantityText.text = quantityDisplay;
+                AddLine(298f, 28f, $"Threat level: <color={color}>{threat}</color>", 20f, BookParts.Heading);
             }
         }
 
-        private void CreateUIWindow()
+        private TextMeshProUGUI AddLine(float y, float height, string text, float size, Color color)
         {
-            if (_canvasObj != null) return;
+            TextMeshProUGUI line = BookParts.Text(_card, "Line", 14f, y, Width - 28f, height, text, size, color, TextAlignmentOptions.Center);
+            line.fontStyle = FontStyles.Italic;
+            return line;
+        }
 
-            _canvasObj = new GameObject("MonsterInspection_Canvas");
-            _canvasObj.transform.SetParent(transform, false);
-
-            Canvas canvas = _canvasObj.AddComponent<Canvas>();
-            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-            canvas.sortingOrder = 115;
-
-            CanvasScaler scaler = _canvasObj.AddComponent<CanvasScaler>();
-            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-            scaler.referenceResolution = new Vector2(1920f, 1080f);
-            scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.MatchWidthOrHeight;
-            scaler.matchWidthOrHeight = 0.5f;
-
-            _canvasObj.AddComponent<GraphicRaycaster>();
-
-            // Fullscreen click-outside dismiss overlay (left-click & right-click)
-            GameObject overlay = new GameObject("DismissOverlay", typeof(RectTransform), typeof(Image));
-            overlay.transform.SetParent(_canvasObj.transform, false);
-            RectTransform overRect = overlay.GetComponent<RectTransform>();
-            overRect.anchorMin = Vector2.zero;
-            overRect.anchorMax = Vector2.one;
-            overRect.offsetMin = Vector2.zero;
-            overRect.offsetMax = Vector2.zero;
-            overRect.localScale = Vector3.one;
-
-            Image overImg = overlay.GetComponent<Image>();
-            overImg.color = new Color(0f, 0f, 0f, 0.32f);
-            overImg.raycastTarget = true;
-
-            EventTrigger trigger = overlay.AddComponent<EventTrigger>();
-            EventTrigger.Entry clickEntry = new EventTrigger.Entry { eventID = EventTriggerType.PointerDown };
-            clickEntry.callback.AddListener(_ => HideWindow());
-            trigger.triggers.Add(clickEntry);
-
-            // Compact Square Medieval Card (260 x 260)
-            _panelObj = new GameObject("InspectionPanel", typeof(RectTransform), typeof(Image));
-            _panelObj.transform.SetParent(_canvasObj.transform, false);
-            RectTransform pRect = _panelObj.GetComponent<RectTransform>();
-            pRect.anchorMin = new Vector2(0.5f, 0.5f);
-            pRect.anchorMax = new Vector2(0.5f, 0.5f);
-            pRect.pivot = new Vector2(0.5f, 0.5f);
-            pRect.anchoredPosition = Vector2.zero;
-            pRect.sizeDelta = new Vector2(260f, 260f);
-            pRect.localScale = Vector3.one;
-
-            Image outerBg = _panelObj.GetComponent<Image>();
-            MedievalUITheme.ApplyIronPanel(outerBg);
-            outerBg.raycastTarget = true;
-
-            Outline outerTrim = _panelObj.AddComponent<Outline>();
-            outerTrim.effectColor = MedievalUITheme.GoldHighlight;
-            outerTrim.effectDistance = new Vector2(1.8f, -1.8f);
-
-            Shadow outerShadow = _panelObj.AddComponent<Shadow>();
-            outerShadow.effectColor = new Color(0f, 0f, 0f, 0.72f);
-            outerShadow.effectDistance = new Vector2(0f, -6f);
-
-            // Recessed Dark Inner Well
-            GameObject innerWell = new GameObject("InnerWell", typeof(RectTransform), typeof(Image));
-            innerWell.transform.SetParent(_panelObj.transform, false);
-            RectTransform inRect = innerWell.GetComponent<RectTransform>();
-            inRect.anchorMin = Vector2.zero;
-            inRect.anchorMax = Vector2.one;
-            inRect.offsetMin = new Vector2(10f, 10f);
-            inRect.offsetMax = new Vector2(-10f, -10f);
-            inRect.localScale = Vector3.one;
-
-            Image wellImg = innerWell.GetComponent<Image>();
-            MedievalUITheme.ApplyInnerWell(wellImg);
-            wellImg.raycastTarget = false;
-
-            Outline innerTrim = innerWell.AddComponent<Outline>();
-            innerTrim.effectColor = new Color(0.76f, 0.60f, 0.28f, 0.55f);
-            innerTrim.effectDistance = new Vector2(1f, -1f);
-
-            // 1. Centered Framed Portrait (124 x 124) at top
-            GameObject portraitFrame = new GameObject("PortraitFrame", typeof(RectTransform), typeof(Image));
-            portraitFrame.transform.SetParent(innerWell.transform, false);
-            RectTransform pfRect = portraitFrame.GetComponent<RectTransform>();
-            pfRect.anchorMin = new Vector2(0.5f, 1f);
-            pfRect.anchorMax = new Vector2(0.5f, 1f);
-            pfRect.pivot = new Vector2(0.5f, 1f);
-            pfRect.anchoredPosition = new Vector2(0f, -18f);
-            pfRect.sizeDelta = new Vector2(124f, 124f);
-            pfRect.localScale = Vector3.one;
-
-            Image pfBg = portraitFrame.GetComponent<Image>();
-            pfBg.color = new Color(0.06f, 0.05f, 0.07f, 1f);
-            pfBg.raycastTarget = false;
-
-            Outline crimsonBorder = portraitFrame.AddComponent<Outline>();
-            crimsonBorder.effectColor = new Color(0.76f, 0.24f, 0.20f, 1f);
-            crimsonBorder.effectDistance = new Vector2(2.2f, -2.2f);
-
-            GameObject goldRim = new GameObject("GoldRim", typeof(RectTransform), typeof(Image));
-            goldRim.transform.SetParent(portraitFrame.transform, false);
-            RectTransform grRect = goldRim.GetComponent<RectTransform>();
-            grRect.anchorMin = Vector2.zero;
-            grRect.anchorMax = Vector2.one;
-            grRect.offsetMin = new Vector2(-2f, -2f);
-            grRect.offsetMax = new Vector2(2f, 2f);
-            grRect.localScale = Vector3.one;
-            Image grImg = goldRim.GetComponent<Image>();
-            MedievalUITheme.ApplyBronzeFrame(grImg);
-            grImg.raycastTarget = false;
-
-            GameObject iconObj = new GameObject("MonsterIcon", typeof(RectTransform), typeof(Image));
-            iconObj.transform.SetParent(portraitFrame.transform, false);
-            RectTransform iconRect = iconObj.GetComponent<RectTransform>();
-            iconRect.anchorMin = Vector2.zero;
-            iconRect.anchorMax = Vector2.one;
-            iconRect.offsetMin = new Vector2(4f, 4f);
-            iconRect.offsetMax = new Vector2(-4f, -4f);
-            iconRect.localScale = Vector3.one;
-
-            _monsterIconImage = iconObj.GetComponent<Image>();
-            _monsterIconImage.preserveAspect = true;
-            _monsterIconImage.raycastTarget = false;
-
-            // 2. Centered Creature Name (bold gold/ivory, fontSize = 18)
-            GameObject titleObj = new GameObject("MonsterTitle", typeof(RectTransform), typeof(TextMeshProUGUI));
-            titleObj.transform.SetParent(innerWell.transform, false);
-            RectTransform titleRect = titleObj.GetComponent<RectTransform>();
-            titleRect.anchorMin = new Vector2(0.5f, 1f);
-            titleRect.anchorMax = new Vector2(0.5f, 1f);
-            titleRect.pivot = new Vector2(0.5f, 1f);
-            titleRect.anchoredPosition = new Vector2(0f, -154f);
-            titleRect.sizeDelta = new Vector2(224f, 30f);
-            titleRect.localScale = Vector3.one;
-
-            _monsterTitleText = titleObj.GetComponent<TextMeshProUGUI>();
-            _monsterTitleText.fontSize = 18f;
-            _monsterTitleText.color = MedievalUITheme.GoldHighlight;
-            _monsterTitleText.alignment = TextAlignmentOptions.Center;
-            _monsterTitleText.textWrappingMode = TextWrappingModes.NoWrap;
-            _monsterTitleText.overflowMode = TextOverflowModes.Ellipsis;
-            _monsterTitleText.raycastTarget = false;
-
-            // 3. Centered Quantity Band (ivory, fontSize = 15)
-            GameObject qtyObj = new GameObject("MonsterQuantity", typeof(RectTransform), typeof(TextMeshProUGUI));
-            qtyObj.transform.SetParent(innerWell.transform, false);
-            RectTransform qtyRect = qtyObj.GetComponent<RectTransform>();
-            qtyRect.anchorMin = new Vector2(0.5f, 1f);
-            qtyRect.anchorMax = new Vector2(0.5f, 1f);
-            qtyRect.pivot = new Vector2(0.5f, 1f);
-            qtyRect.anchoredPosition = new Vector2(0f, -190f);
-            qtyRect.sizeDelta = new Vector2(224f, 26f);
-            qtyRect.localScale = Vector3.one;
-
-            _monsterQuantityText = qtyObj.GetComponent<TextMeshProUGUI>();
-            _monsterQuantityText.fontSize = 15f;
-            _monsterQuantityText.color = MedievalUITheme.IvoryLight;
-            _monsterQuantityText.alignment = TextAlignmentOptions.Center;
-            _monsterQuantityText.textWrappingMode = TextWrappingModes.NoWrap;
-            _monsterQuantityText.overflowMode = TextOverflowModes.Ellipsis;
-            _monsterQuantityText.raycastTarget = false;
-
-            // Small Wax-Seal X Close Button (28 x 28) in top-right corner
-            GameObject closeBtnObj = new GameObject("CloseBtn", typeof(RectTransform), typeof(Image), typeof(Button));
-            closeBtnObj.transform.SetParent(_panelObj.transform, false);
-            RectTransform closeRect = closeBtnObj.GetComponent<RectTransform>();
-            closeRect.anchorMin = new Vector2(1f, 1f);
-            closeRect.anchorMax = new Vector2(1f, 1f);
-            closeRect.pivot = new Vector2(1f, 1f);
-            closeRect.anchoredPosition = new Vector2(-6f, -6f);
-            closeRect.sizeDelta = new Vector2(28f, 28f);
-            closeRect.localScale = Vector3.one;
-
-            Button closeBtn = closeBtnObj.GetComponent<Button>();
-            closeBtn.onClick.AddListener(HideWindow);
-            MedievalUITheme.ApplyCloseButton(closeBtn);
+        private void OpenCreature(CreatureData creature, string count)
+        {
+            HideWindow();
+            CreatureInfoUI.GetOrCreateInstance().Show(new List<TroopEntry> { new TroopEntry { Creature = creature, Count = count } }, 0, null);
         }
     }
 }

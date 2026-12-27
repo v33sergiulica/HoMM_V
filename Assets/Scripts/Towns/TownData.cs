@@ -128,6 +128,19 @@ namespace HommClone.Towns
             return true;
         }
 
+        /// <summary>
+        /// Whether something can still be built here today with these resources.
+        /// </summary>
+        public bool CanBuildAnything(PlayerResources playerRes)
+        {
+            if (hasBuiltToday) return false;
+            foreach (TownBuildingDefinition def in TownBuildingDatabase.GetBuildingTreeForFaction(faction))
+            {
+                if (CanBuildBuilding(def, playerRes, out _)) return true;
+            }
+            return false;
+        }
+
         public bool BuildBuilding(TownBuildingDefinition def, PlayerResources playerRes)
         {
             if (!CanBuildBuilding(def, playerRes, out string reason))
@@ -263,7 +276,20 @@ namespace HommClone.Towns
 
         public void ProcessWeeklyGrowth()
         {
-            if (builtBuildingIds == null) return;
+            foreach (TownBuildingDefinition def in GetGrowingDwellings())
+            {
+                int growth = GetEffectiveDwellingGrowth(def);
+                AddDwellingReserve(def.associatedCreatureTier, def.isUpgradedDwelling, growth);
+                Debug.Log($"[TownData] Weekly Growth: +{growth} Tier {def.associatedCreatureTier} (Upgraded: {def.isUpgradedDwelling}) added to '{townName}'");
+            }
+        }
+
+        /// <summary>
+        /// The dwellings that get new recruits every week, one for each creature tier, lowest tier first.
+        /// </summary>
+        public List<TownBuildingDefinition> GetGrowingDwellings()
+        {
+            if (builtBuildingIds == null) return new List<TownBuildingDefinition>();
 
             // Grant weekly growth ONCE per built creature tier (preferring upgraded dwelling when both exist)
             var highestByTier = new Dictionary<int, TownBuildingDefinition>();
@@ -282,13 +308,9 @@ namespace HommClone.Towns
                 }
             }
 
-            foreach (var kvp in highestByTier)
-            {
-                var def = kvp.Value;
-                int growth = GetEffectiveDwellingGrowth(def);
-                AddDwellingReserve(def.associatedCreatureTier, def.isUpgradedDwelling, growth);
-                Debug.Log($"[TownData] Weekly Growth: +{growth} Tier {def.associatedCreatureTier} (Upgraded: {def.isUpgradedDwelling}) added to '{townName}'");
-            }
+            var dwellings = new List<TownBuildingDefinition>(highestByTier.Values);
+            dwellings.Sort((a, b) => a.associatedCreatureTier.CompareTo(b.associatedCreatureTier));
+            return dwellings;
         }
 
         public int GetMageGuildLevel()

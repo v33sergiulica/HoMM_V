@@ -209,8 +209,7 @@ namespace HommClone.Turns
 #endif
         }
 
-#if UNITY_EDITOR
-        private static bool IsAnyInputFieldFocused()
+        public static bool IsAnyInputFieldFocused()
         {
             var eventSystem = UnityEngine.EventSystems.EventSystem.current;
             if (eventSystem == null) return false;
@@ -227,6 +226,7 @@ namespace HommClone.Turns
             return false;
         }
 
+#if UNITY_EDITOR
         private void PrintTimelinePrediction()
         {
             var nextTurns = PredictFutureTimeline(5);

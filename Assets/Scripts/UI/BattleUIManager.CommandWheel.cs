@@ -63,7 +63,7 @@ namespace HommClone.UI
 
             if (_wheel == null) return;
             bool hasAbility = creature != null && creature.Ability != ActivatedAbility.None;
-            _wheel.Special.SetIcon(hasAbility && !canCast ? BattleCommandIcon.Ability : BattleCommandIcon.Book);
+            _wheel.Special.SetIcon(hasAbility && !canCast ? CommandWheelIcon.Ability : CommandWheelIcon.Book);
             _wheel.Special.SetBadge(isPlayersTurn && hasAbility && creature.AbilityUsesLeft != CombatRules.UnlimitedUses ? creature.AbilityUsesLeft.ToString() : null);
             UpdateCommandStates();
             _wheel.RefreshTooltip();
@@ -127,7 +127,7 @@ namespace HommClone.UI
 
         // --- Tooltips ---
 
-        private string DescribeCommand(BattleCommandButton button)
+        private string DescribeCommand(CommandWheelButton button)
         {
             if (button == _wheel.Special) return DescribeSpecialCommand();
             if (button == _wheel.Settings) return FormatCommand("Settings", "Music and sound volume.");

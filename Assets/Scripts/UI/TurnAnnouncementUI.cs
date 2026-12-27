@@ -1,17 +1,28 @@
 using System;
 using System.Collections;
+using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 
 namespace HommClone.UI
 {
+    /// <summary>
+    /// The ribbon that says whose turn begins: blue for player 1, red for player 2.
+    /// </summary>
     public class TurnAnnouncementUI : MonoBehaviour
     {
+        private const float RibbonWidth = 620f;
+        private const float RibbonHeight = 84f;
+        private const float FadeSeconds = 0.3f;
+        private const float HoldSeconds = 1.5f;
+
         public static TurnAnnouncementUI Instance { get; private set; }
 
-        private GameObject _bannerObj;
-        private Text _bannerText;
+        private Image _ribbon;
+        private TextMeshProUGUI _title;
         private CanvasGroup _canvasGroup;
+
+        public bool IsShowing => _ribbon != null && _ribbon.gameObject.activeInHierarchy;
 
         private void Awake()
         {
@@ -26,93 +37,67 @@ namespace HommClone.UI
 
         private void BuildUI()
         {
-            if (_bannerObj != null) return;
+            if (_ribbon != null) return;
 
-            GameObject canvasObj = new GameObject("TurnAnnouncement_Canvas");
-            canvasObj.transform.SetParent(transform, false);
-
-            Canvas canvas = canvasObj.AddComponent<Canvas>();
+            var canvasObject = new GameObject("TurnAnnouncement_Canvas", typeof(Canvas), typeof(CanvasScaler));
+            canvasObject.transform.SetParent(transform, false);
+            var canvas = canvasObject.GetComponent<Canvas>();
             canvas.renderMode = RenderMode.ScreenSpaceOverlay;
             canvas.sortingOrder = 80;
-            canvasObj.AddComponent<CanvasScaler>();
-            canvasObj.AddComponent<GraphicRaycaster>();
+            MedievalUITheme.ConfigureCanvasScaler(canvasObject.GetComponent<CanvasScaler>());
 
-            _bannerObj = new GameObject("TurnAnnouncementBanner", typeof(RectTransform), typeof(Image), typeof(CanvasGroup));
-            _bannerObj.transform.SetParent(canvasObj.transform, false);
+            var ribbonObject = new GameObject("TurnRibbon", typeof(RectTransform), typeof(Image), typeof(CanvasGroup));
+            ribbonObject.transform.SetParent(canvasObject.transform, false);
+            _ribbon = ribbonObject.GetComponent<Image>();
+            _ribbon.raycastTarget = false;
+            _ribbon.rectTransform.anchorMin = _ribbon.rectTransform.anchorMax = new Vector2(0.5f, 0.78f);
+            _ribbon.rectTransform.sizeDelta = new Vector2(RibbonWidth, RibbonHeight);
+            _canvasGroup = ribbonObject.GetComponent<CanvasGroup>();
+            _canvasGroup.blocksRaycasts = false;
 
-            RectTransform bannerRect = _bannerObj.GetComponent<RectTransform>();
-            bannerRect.anchorMin = new Vector2(0f, 0.7f);
-            bannerRect.anchorMax = new Vector2(1f, 0.82f);
-            bannerRect.sizeDelta = Vector2.zero;
+            _title = new GameObject("Title", typeof(RectTransform)).AddComponent<TextMeshProUGUI>();
+            _title.transform.SetParent(ribbonObject.transform, false);
+            _title.rectTransform.anchorMin = new Vector2(0f, 1f - ParchmentArt.RibbonBand);
+            _title.rectTransform.anchorMax = Vector2.one;
+            _title.rectTransform.offsetMin = _title.rectTransform.offsetMax = Vector2.zero;
+            _title.fontSize = 32f;
+            _title.fontStyle = FontStyles.Bold;
+            _title.alignment = TextAlignmentOptions.Center;
+            _title.color = MedievalUITheme.GoldHighlight;
+            _title.raycastTarget = false;
 
-            Image bannerImg = _bannerObj.GetComponent<Image>();
-            bannerImg.color = new Color(0.1f, 0.12f, 0.18f, 0.92f);
-
-            _canvasGroup = _bannerObj.GetComponent<CanvasGroup>();
-
-            // Banner Text
-            GameObject textObj = new GameObject("BannerText", typeof(RectTransform), typeof(Text));
-            textObj.transform.SetParent(_bannerObj.transform, false);
-
-            RectTransform textRect = textObj.GetComponent<RectTransform>();
-            textRect.anchorMin = Vector2.zero;
-            textRect.anchorMax = Vector2.one;
-            textRect.sizeDelta = Vector2.zero;
-
-            _bannerText = textObj.GetComponent<Text>();
-            _bannerText.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-            _bannerText.fontSize = 28;
-            _bannerText.fontStyle = FontStyle.Bold;
-            _bannerText.alignment = TextAnchor.MiddleCenter;
-            _bannerText.color = new Color(1f, 0.85f, 0.3f);
-            _bannerText.text = "PLAYER 1'S TURN - DAY 1";
-
-            _bannerObj.SetActive(false);
+            ribbonObject.SetActive(false);
         }
 
         public void AnnounceTurn(int playerIndex, int day, Action onComplete = null)
         {
-            if (_bannerObj == null) BuildUI();
-
-            Color playerColor = playerIndex == 1 ? new Color(0.3f, 0.6f, 1f) : new Color(1f, 0.3f, 0.3f);
-            string playerTitle = playerIndex == 1 ? "PLAYER 1" : "PLAYER 2";
-
-            _bannerText.text = $"<color=#{ColorUtility.ToHtmlStringRGB(playerColor)}><b>{playerTitle}'S TURN</b></color>  |  <color=#FFD700>DAY {day}</color>";
+            BuildUI();
+            _ribbon.sprite = playerIndex == 1 ? ParchmentArt.BlueRibbon : ParchmentArt.RedRibbon;
+            ParchmentArt.FitRibbon(_ribbon, RibbonHeight);
+            _title.text = $"Player {playerIndex}  -  Day {day}";
 
             StopAllCoroutines();
-            StartCoroutine(BannerAnimationCoroutine(onComplete));
+            StartCoroutine(ShowRibbon(onComplete));
         }
 
-        private IEnumerator BannerAnimationCoroutine(Action onComplete)
+        private IEnumerator ShowRibbon(Action onComplete)
         {
-            _bannerObj.SetActive(true);
-            _canvasGroup.alpha = 0f;
-
-            // Fade In
-            float elapsed = 0f;
-            while (elapsed < 0.3f)
-            {
-                _canvasGroup.alpha = Mathf.Lerp(0f, 1f, elapsed / 0.3f);
-                elapsed += Time.deltaTime;
-                yield return null;
-            }
-            _canvasGroup.alpha = 1f;
-
-            // Hold Banner
-            yield return new WaitForSeconds(1.5f);
-
-            // Fade Out
-            elapsed = 0f;
-            while (elapsed < 0.3f)
-            {
-                _canvasGroup.alpha = Mathf.Lerp(1f, 0f, elapsed / 0.3f);
-                elapsed += Time.deltaTime;
-                yield return null;
-            }
-            _canvasGroup.alpha = 0f;
-            _bannerObj.SetActive(false);
-
+            _ribbon.gameObject.SetActive(true);
+            yield return Fade(0f, 1f);
+            yield return new WaitForSeconds(HoldSeconds);
+            yield return Fade(1f, 0f);
+            _ribbon.gameObject.SetActive(false);
             onComplete?.Invoke();
+        }
+
+        private IEnumerator Fade(float from, float to)
+        {
+            for (float elapsed = 0f; elapsed < FadeSeconds; elapsed += Time.deltaTime)
+            {
+                _canvasGroup.alpha = Mathf.Lerp(from, to, elapsed / FadeSeconds);
+                yield return null;
+            }
+            _canvasGroup.alpha = to;
         }
     }
 }

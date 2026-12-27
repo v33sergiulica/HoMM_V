@@ -1127,53 +1127,32 @@ namespace HommClone.World
 
         public void ProcessDailyIncome()
         {
+            CalculateDailyIncome(out ResourceAmounts p1Income, out ResourceAmounts p2Income);
+            ApplyIncomeDelta(player1Resources, p1Income, 1);
+            ApplyIncomeDelta(player2Resources, p2Income, 2);
+        }
+
+        /// <summary>
+        /// What a player's mines and towns bring in every day.
+        /// </summary>
+        public ResourceAmounts GetDailyIncome(int playerIndex)
+        {
+            CalculateDailyIncome(out ResourceAmounts p1Income, out ResourceAmounts p2Income);
+            return playerIndex == 2 ? p2Income : p1Income;
+        }
+
+        private void CalculateDailyIncome(out ResourceAmounts p1Income, out ResourceAmounts p2Income)
+        {
+            var registry = WorldEntityRegistry.Instance;
+            if (registry != null) registry.EnsureSceneSyncedOnce();
+            IReadOnlyList<WorldMine> mines = registry != null ? registry.Mines : FindObjectsByType<WorldMine>(FindObjectsSortMode.None);
+
             var mineSources = new List<MineIncomeSource>();
-            var reg = WorldEntityRegistry.Instance;
-            if (reg != null)
+            foreach (WorldMine mine in mines)
             {
-                reg.EnsureSceneSyncedOnce();
-                var mines = reg.Mines;
-                for (int i = 0; i < mines.Count; i++)
-                {
-                    var mine = mines[i];
-                    if (mine == null) continue;
-                    int owner = GetSavedMineOwner(mine.GridPosition, mine.OwnerPlayerIndex);
-                    if (owner <= 0) continue;
-
-                    TurnResourceKind kind;
-                    switch (mine.Type)
-                    {
-                        case ResourceType.Gold: kind = TurnResourceKind.Gold; break;
-                        case ResourceType.Wood: kind = TurnResourceKind.Wood; break;
-                        case ResourceType.Ore: kind = TurnResourceKind.Ore; break;
-                        case ResourceType.Gems: kind = TurnResourceKind.Gems; break;
-                        default: continue;
-                    }
-
-                    mineSources.Add(new MineIncomeSource(owner, kind, mine.Income));
-                }
-            }
-            else
-            {
-                WorldMine[] mines = FindObjectsByType<WorldMine>(FindObjectsSortMode.None);
-                foreach (var mine in mines)
-                {
-                    if (mine == null) continue;
-                    int owner = GetSavedMineOwner(mine.GridPosition, mine.OwnerPlayerIndex);
-                    if (owner <= 0) continue;
-
-                    TurnResourceKind kind;
-                    switch (mine.Type)
-                    {
-                        case ResourceType.Gold: kind = TurnResourceKind.Gold; break;
-                        case ResourceType.Wood: kind = TurnResourceKind.Wood; break;
-                        case ResourceType.Ore: kind = TurnResourceKind.Ore; break;
-                        case ResourceType.Gems: kind = TurnResourceKind.Gems; break;
-                        default: continue;
-                    }
-
-                    mineSources.Add(new MineIncomeSource(owner, kind, mine.Income));
-                }
+                if (mine == null) continue;
+                int owner = GetSavedMineOwner(mine.GridPosition, mine.OwnerPlayerIndex);
+                if (owner > 0 && TryGetResourceKind(mine.Type, out TurnResourceKind kind)) mineSources.Add(new MineIncomeSource(owner, kind, mine.Income));
             }
 
             var townSources = new List<TownIncomeSource>();
@@ -1186,10 +1165,19 @@ namespace HommClone.World
                 }
             }
 
-            TurnEconomyRules.CalculateDailyIncome(mineSources, townSources, out ResourceAmounts p1Income, out ResourceAmounts p2Income);
+            TurnEconomyRules.CalculateDailyIncome(mineSources, townSources, out p1Income, out p2Income);
+        }
 
-            ApplyIncomeDelta(player1Resources, p1Income, 1);
-            ApplyIncomeDelta(player2Resources, p2Income, 2);
+        private static bool TryGetResourceKind(ResourceType type, out TurnResourceKind kind)
+        {
+            switch (type)
+            {
+                case ResourceType.Gold: kind = TurnResourceKind.Gold; return true;
+                case ResourceType.Wood: kind = TurnResourceKind.Wood; return true;
+                case ResourceType.Ore: kind = TurnResourceKind.Ore; return true;
+                case ResourceType.Gems: kind = TurnResourceKind.Gems; return true;
+                default: kind = default; return false;
+            }
         }
 
         private static void ApplyIncomeDelta(PlayerResources targetRes, ResourceAmounts delta, int playerIndex)

@@ -106,13 +106,18 @@ namespace HommClone.World.TurnLogic
         public const int DaysPerWeek = 7;
         public const int DaysPerMonth = 28;
 
+        /// <summary>
+        /// 1 to 7; days are counted from 1 and never start over.
+        /// </summary>
+        public static int GetDayOfWeek(int currentDay) => currentDay < 1 ? 1 : (currentDay - 1) % DaysPerWeek + 1;
+
         public static CalendarState AdvanceCalendar(int currentDay)
         {
             int safeDay = currentDay < 0 ? 0 : currentDay;
             int nextDay = safeDay + 1;
             int week = ((nextDay - 1) / DaysPerWeek) + 1;
             int month = ((nextDay - 1) / DaysPerMonth) + 1;
-            bool isNewWeek = (nextDay - 1) % DaysPerWeek == 0;
+            bool isNewWeek = GetDayOfWeek(nextDay) == 1;
             return new CalendarState(nextDay, week, month, isNewWeek);
         }
 

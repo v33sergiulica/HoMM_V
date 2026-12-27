@@ -24,9 +24,6 @@ namespace HommClone.UI
         private TextMeshProUGUI _gemsText;
         private TextMeshProUGUI _dayText;
 
-        private readonly List<WorldMine> _cachedMines = new List<WorldMine>();
-        private bool _mineCacheDirty = true;
-
         private void Awake()
         {
             if (Instance != null && Instance != this)
@@ -44,39 +41,6 @@ namespace HommClone.UI
             {
                 Instance = null;
             }
-        }
-
-        public void InvalidateMineCache()
-        {
-            _mineCacheDirty = true;
-        }
-
-        private void RefreshMineCacheIfNeeded()
-        {
-            if (!_mineCacheDirty)
-            {
-                for (int i = 0; i < _cachedMines.Count; i++)
-                {
-                    if (_cachedMines[i] == null)
-                    {
-                        _mineCacheDirty = true;
-                        break;
-                    }
-                }
-            }
-
-            if (!_mineCacheDirty) return;
-
-            _cachedMines.Clear();
-            var mines = FindObjectsByType<WorldMine>(FindObjectsSortMode.None);
-            if (mines != null)
-            {
-                for (int i = 0; i < mines.Length; i++)
-                {
-                    if (mines[i] != null) _cachedMines.Add(mines[i]);
-                }
-            }
-            _mineCacheDirty = false;
         }
 
         private void Start()
@@ -118,24 +82,7 @@ namespace HommClone.UI
             var res = gameData.GetActiveResources();
             if (res == null) return;
 
-            RefreshMineCacheIfNeeded();
-            int dailyGold = 0, dailyWood = 0, dailyOre = 0, dailyGems = 0;
-            for (int i = 0; i < _cachedMines.Count; i++)
-            {
-                var m = _cachedMines[i];
-                if (m == null) continue;
-                int owner = gameData.GetSavedMineOwner(m.GridPosition, m.OwnerPlayerIndex);
-                if (owner == activePlayer)
-                {
-                    switch (m.MineType)
-                    {
-                        case ResourceType.Gold: dailyGold += m.DailyIncome; break;
-                        case ResourceType.Wood: dailyWood += m.DailyIncome; break;
-                        case ResourceType.Ore:  dailyOre  += m.DailyIncome; break;
-                        case ResourceType.Gems: dailyGems += m.DailyIncome; break;
-                    }
-                }
-            }
+            var income = gameData.GetDailyIncome(activePlayer);
 
             HeroData activeHero = activePlayer == 2 ? gameData.player2Hero : gameData.player1Hero;
             Faction activeFaction = activeHero != null
@@ -153,10 +100,10 @@ namespace HommClone.UI
                 _playerTagText.text = $"<color={pCol}><b>P{activePlayer} {activeFaction.ToString().ToUpperInvariant()}</b></color>";
             }
 
-            if (_goldText != null) _goldText.text = FormatResourceVal(MedievalUITheme.HexGold, res.gold, dailyGold);
-            if (_woodText != null) _woodText.text = FormatResourceVal(MedievalUITheme.HexWood, res.wood, dailyWood);
-            if (_oreText  != null) _oreText.text  = FormatResourceVal(MedievalUITheme.HexOre,  res.ore,  dailyOre);
-            if (_gemsText != null) _gemsText.text = FormatResourceVal(MedievalUITheme.HexGems, res.gems, dailyGems);
+            if (_goldText != null) _goldText.text = FormatResourceVal(MedievalUITheme.HexGold, res.gold, income.Gold);
+            if (_woodText != null) _woodText.text = FormatResourceVal(MedievalUITheme.HexWood, res.wood, income.Wood);
+            if (_oreText  != null) _oreText.text  = FormatResourceVal(MedievalUITheme.HexOre,  res.ore,  income.Ore);
+            if (_gemsText != null) _gemsText.text = FormatResourceVal(MedievalUITheme.HexGems, res.gems, income.Gems);
             if (_dayText  != null) _dayText.text  = $"<color={MedievalUITheme.HexGold}><b>Day {gameData.currentDay}</b></color> <size=80%><color={MedievalUITheme.HexMuted}>(W{gameData.currentWeek} M{gameData.currentMonth})</color></size>";
         }
 

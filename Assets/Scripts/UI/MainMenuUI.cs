@@ -1322,9 +1322,6 @@ namespace HommClone.UI
             mpRect.anchoredPosition = new Vector2(56f, 44f);
             mpRect.sizeDelta = new Vector2(390f, 514f);
 
-            Image mpImg = mainPanel.GetComponent<Image>();
-            MedievalUITheme.ApplyParchmentPanel(mpImg, rolledScroll: true);
-
             if (!mainPanel.TryGetComponent<Shadow>(out Shadow mpShadow))
             {
                 mpShadow = mainPanel.AddComponent<Shadow>();
@@ -1399,6 +1396,9 @@ namespace HommClone.UI
                     div.transform.SetSiblingIndex(siblingCursor++);
                 }
             }
+
+            // Last, so that the page ends up behind the buttons that were just put in order
+            MedievalUITheme.ApplyParchmentPanel(mainPanel.GetComponent<Image>(), rolledScroll: true);
         }
 
         private void EnsureBestiaryMenuButton()
@@ -2187,6 +2187,7 @@ namespace HommClone.UI
             }
             if (selectedSaveDetailsText != null)
             {
+                selectedSaveDetailsText.textWrappingMode = TextWrappingModes.Normal;
                 selectedSaveDetailsText.text = "<color=#4A3622><i>Select a saved chronicle on the left to inspect its timeline and commanders.</i></color>";
             }
 

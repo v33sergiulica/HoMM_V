@@ -3,9 +3,9 @@ using UnityEngine;
 namespace HommClone.UI
 {
     /// <summary>
-    /// Pictures of the battle command wheel, drawn once and cached. A PNG with the same name in Resources/UI replaces any of them.
+    /// Pictures of the command wheels, drawn once and cached. A PNG with the same name in Resources/UI replaces any of them.
     /// </summary>
-    internal static class BattleCommandWheelArt
+    internal static partial class CommandWheelArt
     {
         private const int RingSize = 512;
         private const int IconSize = 192;
@@ -26,9 +26,9 @@ namespace HommClone.UI
                 painter => DrawDisc(painter, isLarge, isUsable));
         }
 
-        public static Sprite GetIcon(BattleCommandIcon icon, bool isUsable)
+        public static Sprite GetIcon(CommandWheelIcon icon, bool isUsable)
         {
-            int size = icon == BattleCommandIcon.Shield ? LargeSize : IconSize;
+            int size = icon == CommandWheelIcon.Shield ? LargeSize : IconSize;
             string name = $"Wheel_Icon_{icon}";
             ShapePainter painter = null;
             Sprite usable = MedievalUITheme.GetOrCreateSprite(name, () => (painter = Draw(icon, size)).ToSprite());
@@ -37,7 +37,7 @@ namespace HommClone.UI
             return isUsable ? usable : disabled;
         }
 
-        private static ShapePainter Draw(BattleCommandIcon icon, int size)
+        private static ShapePainter Draw(CommandWheelIcon icon, int size)
         {
             var painter = new ShapePainter(size);
             DrawIcon(painter, icon);
@@ -139,17 +139,24 @@ namespace HommClone.UI
 
         // --- Icons ---
 
-        internal static void DrawIcon(ShapePainter painter, BattleCommandIcon icon)
+        internal static void DrawIcon(ShapePainter painter, CommandWheelIcon icon)
         {
             switch (icon)
             {
-                case BattleCommandIcon.Shield: DrawShield(painter); break;
-                case BattleCommandIcon.Hourglass: DrawHourglass(painter); break;
-                case BattleCommandIcon.Swords: DrawSwords(painter); break;
-                case BattleCommandIcon.Gears: DrawGears(painter); break;
-                case BattleCommandIcon.Flag: DrawFlag(painter); break;
-                case BattleCommandIcon.Book: DrawBook(painter); break;
-                case BattleCommandIcon.Ability: DrawAbility(painter); break;
+                case CommandWheelIcon.Shield: DrawShield(painter); break;
+                case CommandWheelIcon.Hourglass: DrawHourglass(painter); break;
+                case CommandWheelIcon.Swords: DrawSwords(painter); break;
+                case CommandWheelIcon.Gears: DrawGears(painter); break;
+                case CommandWheelIcon.Flag: DrawFlag(painter); break;
+                case CommandWheelIcon.Book: DrawBook(painter); break;
+                case CommandWheelIcon.Ability: DrawAbility(painter); break;
+                case CommandWheelIcon.Helmet: DrawHelmet(painter); break;
+                case CommandWheelIcon.Map: DrawMap(painter); break;
+                case CommandWheelIcon.Horse: DrawHorse(painter); break;
+                case CommandWheelIcon.Castle: DrawCastle(painter); break;
+                case CommandWheelIcon.Door: DrawDoor(painter); break;
+                case CommandWheelIcon.ArrowLeft: DrawArrow(painter, true); break;
+                case CommandWheelIcon.ArrowRight: DrawArrow(painter, false); break;
             }
         }
 

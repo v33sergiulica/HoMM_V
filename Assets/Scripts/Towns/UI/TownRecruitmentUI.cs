@@ -257,8 +257,9 @@ namespace HommClone.Towns.UI
             pRect.anchorMin = new Vector2(0f, 0f);
             pRect.anchorMax = new Vector2(0.38f, 1f);
             pRect.pivot = new Vector2(0f, 0.5f);
-            pRect.offsetMin = new Vector2(16f, 10f);
-            pRect.offsetMax = new Vector2(0f, -60f);
+            // The page reaches past the panel on every side
+            pRect.offsetMin = new Vector2(ParchmentArt.Overhang + 6f, ParchmentArt.Overhang + 4f);
+            pRect.offsetMax = new Vector2(ParchmentArt.Overhang * 0.5f, -56f - ParchmentArt.Overhang);
 
             MedievalUITheme.ApplyParchmentPanel(panelObj.GetComponent<Image>(), rolledScroll: true);
 

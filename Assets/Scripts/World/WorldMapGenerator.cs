@@ -174,7 +174,6 @@ namespace HommClone.World
                 }
             }
 
-            UI.ResourceBarUI.Instance?.InvalidateMineCache();
         }
 
         public void GenerateFromSaveData(GameSaveData saveData)
@@ -246,7 +245,6 @@ namespace HommClone.World
                 fog.RefreshFogOfWar();
             }
 
-            UI.ResourceBarUI.Instance?.InvalidateMineCache();
         }
 
         private void Update()
@@ -324,7 +322,6 @@ namespace HommClone.World
             }
 
             HasGeneratedMap = false;
-            UI.ResourceBarUI.Instance?.InvalidateMineCache();
             Debug.Log("[WorldMapGenerator] Entire World Map cleared successfully!");
         }
 
@@ -707,7 +704,6 @@ namespace HommClone.World
             SpawnHeroes(heroCat, blueprint.Player1Spawn, blueprint.Player2Spawn, reg);
 
             // 7. Refresh caches, camera, UI, and Fog of War (triggers lazy build of explored chunks only!)
-            UI.ResourceBarUI.Instance?.InvalidateMineCache();
 
             var mapManager = WorldMapManager.Instance;
             if (mapManager == null) mapManager = FindFirstObjectByType<WorldMapManager>();

@@ -832,7 +832,6 @@ namespace HommClone.World
                         mine.SetOwner(clientPlayerIndex);
                     }
                 }
-                UI.ResourceBarUI.Instance?.InvalidateMineCache();
             }
 
             // 2b. Sync adventure dwelling available counts monotonically (lowered when client recruited)
@@ -983,7 +982,6 @@ namespace HommClone.World
                     }
                 }
             }
-            UI.ResourceBarUI.Instance?.InvalidateMineCache();
 
             // 2b. Sync Adventure Dwellings available counts
             if (data.savedDwellings != null && data.savedDwellings.Count > 0)

@@ -2750,7 +2750,7 @@ namespace HommClone.UI
         private void BuildGrimoireAbilityEntry(Transform parentColumn, CreatureStack owner)
         {
             string note = owner.AbilityUsesLeft == CombatRules.UnlimitedUses ? "Special ability" : $"Special ability, uses left: {owner.AbilityUsesLeft}";
-            BuildGrimoireEntry(parentColumn, owner.AbilityName, BattleCommandWheelArt.GetIcon(BattleCommandIcon.Ability, true), note,
+            BuildGrimoireEntry(parentColumn, owner.AbilityName, CommandWheelArt.GetIcon(CommandWheelIcon.Ability, true), note,
                 owner.CanUseAbility(), MedievalUITheme.BronzeBright, DescribeAbility(owner), () =>
                 {
                     if (Interaction.BattleInteractionManager.Instance != null) Interaction.BattleInteractionManager.Instance.StartAbility();
@@ -3514,7 +3514,7 @@ namespace HommClone.UI
             return _grimoireCloseBtnSprite;
         }
 
-        private static Sprite GetSpellGrimoireIcon(Spell spell)
+        internal static Sprite GetSpellGrimoireIcon(Spell spell)
         {
             if (spell == null) return null;
 

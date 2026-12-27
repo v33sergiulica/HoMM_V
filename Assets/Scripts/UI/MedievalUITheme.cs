@@ -24,8 +24,8 @@ namespace HommClone.UI
         // =====================================================================
         // PALETTE CONSTANTS
         // =====================================================================
-        public static readonly Color ParchmentLight  = new Color(0.867f, 0.788f, 0.643f, 1f); // #DEC9A4
-        public static readonly Color ParchmentMid    = new Color(0.784f, 0.682f, 0.502f, 1f); // #C8AE80
+        public static readonly Color ParchmentLight  = new Color(0.914f, 0.773f, 0.553f, 1f); // #E9C58D
+        public static readonly Color ParchmentMid    = new Color(0.831f, 0.655f, 0.424f, 1f); // #D4A76C
         public static readonly Color ParchmentDark   = new Color(0.635f, 0.522f, 0.349f, 1f); // #A28559
         public static readonly Color ParchmentEdge   = new Color(0.412f, 0.302f, 0.184f, 1f); // #694D2F
 
@@ -200,7 +200,7 @@ namespace HommClone.UI
         }
 
         // 9-Slice Chrome Properties
-        public static Sprite ParchmentScrollSprite => GetOrCreateSprite("Panel_ParchmentScroll", BuildParchmentScrollSprite);
+        public static Sprite ParchmentPageSprite   => GetOrCreateSprite("Panel_ParchmentPage", ParchmentArt.CreatePage);
         public static Sprite ParchmentCardSprite   => GetOrCreateSprite("Panel_ParchmentCard", BuildParchmentCardSprite);
         public static Sprite DarkIronPanelSprite   => GetOrCreateSprite("Panel_DarkIron", BuildDarkIronPanelSprite);
         public static Sprite BronzeFrameSprite     => GetOrCreateSprite("Panel_BronzeFrame", BuildBronzeFrameSprite);
@@ -491,6 +491,7 @@ namespace HommClone.UI
         public static bool IsAnyModalOpen()
         {
             if (HeroCharacterSheetUI.Instance != null && HeroCharacterSheetUI.Instance.IsOpen) return true;
+            if (CreatureInfoUI.Instance != null && CreatureInfoUI.Instance.IsOpen) return true;
             if (AdventureSkillTreeUI.Instance != null && AdventureSkillTreeUI.Instance.IsOpen) return true;
             if (HeroSkillsAbilitiesUI.Instance != null && HeroSkillsAbilitiesUI.Instance.IsOpen) return true;
             if (HeroEquipmentUI.Instance != null && HeroEquipmentUI.Instance.IsOpen) return true;
@@ -710,12 +711,61 @@ namespace HommClone.UI
         // =====================================================================
         // HIGH-LEVEL STYLING HELPERS
         // =====================================================================
+        /// <summary>
+        /// Gives a window its parchment. The page of a whole window has torn edges, an ornamented band and rolled corners;
+        /// these lie around the window, so they never cover what is in it.
+        /// </summary>
         public static void ApplyParchmentPanel(Image img, bool rolledScroll = true)
         {
             if (img == null) return;
-            img.sprite = rolledScroll ? ParchmentScrollSprite : ParchmentCardSprite;
+            if (rolledScroll)
+            {
+                AddParchmentPage(img);
+                return;
+            }
+            img.sprite = ParchmentCardSprite;
             img.type = Image.Type.Sliced;
             img.color = Color.white;
+        }
+
+        private static void AddParchmentPage(Image window)
+        {
+            // The window keeps an invisible picture that catches the pointer
+            window.sprite = null;
+            window.color = Color.clear;
+
+            const string pageName = "ParchmentPage";
+            Transform existing = window.transform.Find(pageName);
+            if (existing != null)
+            {
+                existing.SetAsFirstSibling();
+                return;
+            }
+
+            var pageObject = new GameObject(pageName, typeof(RectTransform), typeof(Image), typeof(LayoutElement));
+            pageObject.transform.SetParent(window.transform, false);
+            pageObject.transform.SetSiblingIndex(0);
+            pageObject.GetComponent<LayoutElement>().ignoreLayout = true;
+
+            RectTransform rect = pageObject.GetComponent<RectTransform>();
+            rect.anchorMin = Vector2.zero;
+            rect.anchorMax = Vector2.one;
+            rect.offsetMin = Vector2.one * -ParchmentArt.Overhang;
+            rect.offsetMax = Vector2.one * ParchmentArt.Overhang;
+
+            Image page = pageObject.GetComponent<Image>();
+            page.sprite = ParchmentPageSprite;
+            page.type = Image.Type.Tiled;
+            page.raycastTarget = false;
+
+            var paper = new GameObject("Paper", typeof(RectTransform)).AddComponent<Image>();
+            paper.transform.SetParent(pageObject.transform, false);
+            paper.sprite = ParchmentArt.PlainPaper;
+            paper.raycastTarget = false;
+            paper.rectTransform.anchorMin = Vector2.zero;
+            paper.rectTransform.anchorMax = Vector2.one;
+            paper.rectTransform.offsetMin = Vector2.one * ParchmentArt.PaperInset;
+            paper.rectTransform.offsetMax = Vector2.one * -ParchmentArt.PaperInset;
         }
 
         public static void ApplyIronPanel(Image img)
@@ -984,39 +1034,7 @@ namespace HommClone.UI
         public static void ApplyParchmentModalBackdrop(GameObject panel)
         {
             if (panel == null) return;
-
-            Image outerImg = panel.GetComponent<Image>() ?? panel.AddComponent<Image>();
-            ApplyIronPanel(outerImg);
-
-            Outline outerOutline = panel.GetComponent<Outline>() ?? panel.AddComponent<Outline>();
-            outerOutline.effectColor = BronzeMid;
-            outerOutline.effectDistance = new Vector2(2f, -2f);
-
-            Shadow panelShadow = panel.GetComponent<Shadow>() ?? panel.AddComponent<Shadow>();
-            panelShadow.effectColor = new Color(0f, 0f, 0f, 0.82f);
-            panelShadow.effectDistance = new Vector2(8f, -10f);
-
-            Transform existingSheet = panel.transform.Find("ParchmentInnerSheet");
-            GameObject sheetObj = existingSheet != null
-                ? existingSheet.gameObject
-                : new GameObject("ParchmentInnerSheet", typeof(RectTransform), typeof(Image));
-            sheetObj.transform.SetParent(panel.transform, false);
-            sheetObj.transform.SetSiblingIndex(0);
-
-            RectTransform sheetRect = sheetObj.GetComponent<RectTransform>();
-            sheetRect.anchorMin = Vector2.zero;
-            sheetRect.anchorMax = Vector2.one;
-            sheetRect.offsetMin = new Vector2(12f, 12f);
-            sheetRect.offsetMax = new Vector2(-12f, -12f);
-
-            Image sheetImg = sheetObj.GetComponent<Image>();
-            ApplyParchmentPanel(sheetImg, rolledScroll: false);
-            sheetImg.color = new Color(1.04f, 1.00f, 0.94f, 1f); // Warm aged parchment #E8D9B5
-            sheetImg.raycastTarget = false;
-
-            Outline innerBorder = sheetObj.GetComponent<Outline>() ?? sheetObj.AddComponent<Outline>();
-            innerBorder.effectColor = BronzeDark;
-            innerBorder.effectDistance = new Vector2(1.5f, -1.5f);
+            ApplyParchmentPanel(panel.GetComponent<Image>() ?? panel.AddComponent<Image>());
         }
 
         public static void StyleParchmentInsetBox(Image img)
@@ -1473,57 +1491,6 @@ namespace HommClone.UI
             float c = HashNoise(ix, iy + 1);
             float d = HashNoise(ix + 1, iy + 1);
             return Mathf.Lerp(Mathf.Lerp(a, b, fx), Mathf.Lerp(c, d, fx), fy);
-        }
-
-        private static Sprite BuildParchmentScrollSprite()
-        {
-            int w = 96, h = 96;
-            var tex = new Texture2D(w, h, TextureFormat.RGBA32, false);
-            var pixels = new Color[w * h];
-
-            for (int y = 0; y < h; y++)
-            {
-                for (int x = 0; x < w; x++)
-                {
-                    float grain = SmoothNoise(x * 0.25f, y * 0.25f) * 0.08f + SmoothNoise(x * 0.08f, y * 0.08f) * 0.06f - 0.07f;
-                    float edgeDistX = Mathf.Min(x, w - 1 - x) / 18f;
-                    float edgeDistY = Mathf.Min(y, h - 1 - y) / 20f;
-                    float edgeVignette = Mathf.Clamp01(Mathf.Min(edgeDistX, edgeDistY));
-
-                    Color col = Color.Lerp(ParchmentDark, ParchmentLight, Mathf.Clamp01(edgeVignette * 0.85f + 0.15f));
-                    col.r = Mathf.Clamp01(col.r + grain);
-                    col.g = Mathf.Clamp01(col.g + grain * 0.9f);
-                    col.b = Mathf.Clamp01(col.b + grain * 0.75f);
-
-                    // Top & bottom curled scroll roll cylinder shading (rows 0..13 and h-14..h-1)
-                    int topDist = h - 1 - y;
-                    int botDist = y;
-                    int rollDist = Mathf.Min(topDist, botDist);
-                    if (rollDist < 13)
-                    {
-                        float t = rollDist / 12f; // 0 at outer lip, 1 at crease
-                        float cyl = Mathf.Sin(t * Mathf.PI);
-                        col = Color.Lerp(ParchmentEdge, ParchmentLight * 1.06f, cyl * 0.85f);
-                        if (rollDist == 12 || rollDist == 11)
-                            col = Color.Lerp(col, ParchmentEdge, 0.55f); // Roll crease shadow
-                    }
-
-                    // Ornate dark bronze-ink outer & inner rules
-                    int bx = Mathf.Min(x, w - 1 - x);
-                    int by = Mathf.Min(y, h - 1 - y);
-                    int bMin = Mathf.Min(bx, by);
-
-                    if (bMin <= 1) col = new Color(0.22f, 0.15f, 0.09f, 0.98f);
-                    else if (bMin == 2 || bMin == 3) col = BronzeMid;
-                    else if (bMin == 4) col = ParchmentEdge;
-                    else if (bx == 8 && by >= 13 || (by == 15 && bx >= 8))
-                        col = Color.Lerp(col, BronzeDark, 0.45f);
-
-                    pixels[y * w + x] = col;
-                }
-            }
-            tex.SetPixels(pixels);
-            return CreateClampedSprite(tex, new Vector4(18, 20, 18, 20));
         }
 
         private static Sprite BuildParchmentCardSprite()
