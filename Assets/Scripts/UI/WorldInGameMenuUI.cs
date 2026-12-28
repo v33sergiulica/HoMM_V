@@ -20,7 +20,6 @@ namespace HommClone.UI
         public static WorldInGameMenuUI Instance { get; private set; }
 
         private GameObject _canvasObj;
-        private GameObject _menuButtonObj;
         private GameObject _modalPanelObj;
         private GameObject _customSaveModalObj;
         private TMP_InputField _saveNameInputField;
@@ -46,10 +45,6 @@ namespace HommClone.UI
             if (!visible)
             {
                 CloseMenu();
-            }
-            if (_menuButtonObj != null)
-            {
-                _menuButtonObj.SetActive(visible);
             }
         }
 
@@ -88,6 +83,7 @@ namespace HommClone.UI
             // Guard #2: Never trigger World Pause Menu on the same frame Escape closes a Hero / Skill / Equipment / Chest / Level-Up modal
             if (MedievalUITheme.WasEscapeConsumedThisFrame ||
                 (HeroCharacterSheetUI.Instance != null && HeroCharacterSheetUI.Instance.IsOpen) ||
+                (CreatureInfoUI.Instance != null && CreatureInfoUI.Instance.IsOpen) ||
                 (AdventureSkillTreeUI.Instance != null && AdventureSkillTreeUI.Instance.IsOpen) ||
                 (HeroSkillsAbilitiesUI.Instance != null && HeroSkillsAbilitiesUI.Instance.IsOpen) ||
                 (HeroEquipmentUI.Instance != null && HeroEquipmentUI.Instance.IsOpen) ||
@@ -151,32 +147,7 @@ namespace HommClone.UI
 
             MedievalUITheme.ConfigureCanvasScaler(_canvasObj.GetComponent<CanvasScaler>());
 
-            // 1. Compact Dark-Iron/Bronze MENU Badge tucked neatly to the LEFT of the bottom-right radial wheel
-            // Radial wheel spans X [-360..-10]; docking MENU (126x40) at X -385 leaves ~25px clean gap with zero overlap.
-            _menuButtonObj = CreateUIElement("Btn_OpenMenuHUD", _canvasObj.transform);
-            var btnRect = _menuButtonObj.GetComponent<RectTransform>();
-            btnRect.anchorMin = new Vector2(1f, 0f);
-            btnRect.anchorMax = new Vector2(1f, 0f);
-            btnRect.pivot = new Vector2(1f, 0f);
-            btnRect.anchoredPosition = new Vector2(-385f, 18f);
-            btnRect.sizeDelta = new Vector2(126f, 40f);
-
-            _menuButtonObj.AddComponent<Image>();
-            var hudBtn = _menuButtonObj.AddComponent<Button>();
-            hudBtn.onClick.AddListener(ToggleMenu);
-
-            var sh = _menuButtonObj.AddComponent<Shadow>();
-            sh.effectColor = new Color(0f, 0f, 0f, 0.72f);
-            sh.effectDistance = new Vector2(2f, -3f);
-
-            var btnText = CreateText("Label", _menuButtonObj.transform, "<b>MENU</b>", 15.5f, Vector2.zero, btnRect.sizeDelta);
-            btnText.alignment = TextAlignmentOptions.Center;
-
-            MedievalUITheme.ApplyIronButton(hudBtn, btnText);
-            MedievalUITheme.AttachButtonLeftIcon(hudBtn, MedievalUITheme.IconMenu, 20f, 12f);
-            _menuButtonObj.SetActive(_hudVisible);
-
-            // 2. Main In-Game Menu Modal (Dim backdrop + Dark-Iron & Bronze Center Card)
+            // Main In-Game Menu Modal (Dim backdrop + Dark-Iron & Bronze Center Card)
             _modalPanelObj = CreateUIElement("InGameMenuModal", _canvasObj.transform);
             var modalRect = _modalPanelObj.GetComponent<RectTransform>();
             modalRect.anchorMin = Vector2.zero;

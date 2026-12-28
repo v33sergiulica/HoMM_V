@@ -13,4 +13,4 @@ MonoBehaviour:
   m_Name: LargeCreatureAbility
   m_EditorClassIdentifier: 
   abilityName: Large Creature
-  description: This creature occupies a 2 by 2 space
+  description: Takes up 2x2 tiles on the battlefield.

@@ -13,4 +13,4 @@ MonoBehaviour:
   m_Name: Dampen_Magic
   m_EditorClassIdentifier: 
   abilityName: Dampen Magic
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Adjacent friendly stacks take no damage from Magic Attack shots.

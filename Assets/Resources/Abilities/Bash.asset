@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: Bash
   m_EditorClassIdentifier: 
   abilityName: Bash
-  description: Stub ability auto-created during CreatureData batch import.
+  description: 'Attacks have a chance to stun: the target''s ATB drops to 0 and it
+    cannot retaliate. Mechanical creatures are immune.'

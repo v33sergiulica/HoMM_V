@@ -13,7 +13,7 @@ namespace HommClone.World
     /// top-bar UI rendering (Resources, MP, Day/Week), and End Turn advancement.
     /// Uses Unity's New Input System package.
     /// </summary>
-    public class WorldMapManager : MonoBehaviour
+    public partial class WorldMapManager : MonoBehaviour
     {
         public static WorldMapManager Instance { get; private set; }
 
@@ -22,17 +22,14 @@ namespace HommClone.World
         private List<Vector2Int> _currentPath = new List<Vector2Int>();
 
         [Header("User UI References (Optional / Custom Canvas)")]
-        [SerializeField] private Button endTurnButton;
+        [SerializeField] private Button endTurnButton; // Replaced by WorldCommandWheel and hidden
         [SerializeField] private TextMeshProUGUI resourceText;
         [SerializeField] private TextMeshProUGUI heroInfoText;
         [SerializeField] private TextMeshProUGUI dateText;
-        [SerializeField] private Image dayProgressImage; // Radial Filled Image for Day 1-7
-        [SerializeField] private Image movementProgressImage; // Radial Filled Image for Hero MP
-        [SerializeField] private Image heroHUDPortraitImage; // Bottom-Left Hero Portrait Image
-        [SerializeField] private Button heroHUDButton; // Clickable Bottom-Left Hero Portrait Button
-        [SerializeField] [Range(0f, 1f)] private float dayMinFill = 0.0f;
-        [SerializeField] [Range(0f, 1f)] private float dayMaxFill = 1.0f;
-        [SerializeField] private List<Image> daySegmentImages = new List<Image>(); // Optional 7 discrete segment images
+        [SerializeField] private Image dayProgressImage; // Replaced by WorldCommandWheel and hidden
+        [SerializeField] private Image movementProgressImage; // Replaced by WorldDockUI and hidden
+        [SerializeField] private Image heroHUDPortraitImage; // Replaced by WorldDockUI and hidden
+        [SerializeField] private Button heroHUDButton; // Replaced by WorldDockUI and hidden
         [SerializeField] private string battleSceneName = "SampleScene"; // Name of your Battle Scene in Unity
         [SerializeField] private bool autoCreateFallbackUI = false;
 
@@ -40,18 +37,6 @@ namespace HommClone.World
         private GameObject _uiCanvas;
 
         // Cached UI state to avoid redundant per-frame UI/mine refreshes
-        private GameObject _heroHudFrameObj;
-        private Image _heroHudOuterFrameImg;
-        private Outline _heroHudFrameOutline;
-        private GameObject _portraitDockObj;
-        private Image _heroMpBarFillImg;
-        private Image _townHudPortraitImg;
-        private Image _townHudOwnerPennantImg;
-        private Image _townHudStatusBadgeImg;
-        private Outline _townHudFrameOutline;
-        private int _focusedTownCycleIndex = 0;
-        private float _lastHeroSlotClickTime = -10f;
-        private float _lastTownSlotClickTime = -10f;
         private bool _rmbStartedInWorld = false;
         private WorldCameraController _cachedCameraController;
         private int _lastUiPlayer = -1;
@@ -129,13 +114,8 @@ namespace HommClone.World
             UI.WorldInGameMenuUI.GetOrCreateInstance();
             UI.WorldMinimapUI.GetOrCreateInstance();
 
-            if (endTurnButton != null)
-            {
-                endTurnButton.onClick.RemoveAllListeners();
-                endTurnButton.onClick.AddListener(OnEndTurnClicked);
-            }
-
-            EnsureHeroHUDPortraitFrame();
+            CreateCommandWheel();
+            CreateDock();
 
             if (autoCreateFallbackUI)
             {
@@ -323,7 +303,6 @@ namespace HommClone.World
                     // Clean HoMM V alcove resolution: defeating a guard removes the monster stack and opens
                     // direct access to guarded mines, resource piles, chests, artifacts, shrines, and dwellings
                     // without blindly auto-vacuuming rewards through obstacle walls across a radius.
-                    UI.ResourceBarUI.Instance?.InvalidateMineCache();
                 }
 
                 if (awardBattleXp)
@@ -545,10 +524,7 @@ namespace HommClone.World
             var net = Network.GameNetManager.GetOrCreateInstance();
             bool isMyTurn = net == null || net.IsMyTurn();
 
-            if (endTurnButton != null)
-            {
-                endTurnButton.interactable = isMyTurn && (_activeHero == null || !_activeHero.IsMoving);
-            }
+            UpdateCommandWheel(isMyTurn);
 
             // Block input if it is not the local player's turn in Multiplayer!
             if (!isMyTurn)
@@ -563,6 +539,8 @@ namespace HommClone.World
                 _rmbStartedInWorld = false;
                 return;
             }
+
+            if (HandleShortcuts()) return;
 
             bool isOverUi = UnityEngine.EventSystems.EventSystem.current != null && UnityEngine.EventSystems.EventSystem.current.IsPointerOverGameObject();
 
@@ -604,207 +582,153 @@ namespace HommClone.World
             // Left-Click for 2-Step Path Selection & Confirmation (HoMM Classic Style + Stop-In-Front Interaction)
             if (Mouse.current.leftButton.wasPressedThisFrame)
             {
-                Vector2Int targetPos = new Vector2Int(-1, -1);
-                Vector2Int clickedEntityPos = new Vector2Int(-1, -1);
-                WorldTown clickedTownDirect = null;
-                bool hasHit = false;
+                if (!TryPickWorldTarget(ray, out WorldTarget target)) return;
 
-                if (Physics.Raycast(ray, out RaycastHit hit))
-                {
-                    hasHit = true;
-                    Collider hitCol = hit.collider;
+                // Dismiss right-click inspection popups if active
+                var infoUI = UI.WorldObjectInfoUI.Instance;
+                if (infoUI != null && infoUI.IsShowing) infoUI.HideInfo();
+                var monUI = MonsterInspectionUI.Instance;
+                if (monUI != null && monUI.IsOpen) monUI.HideWindow();
 
-                    WorldMonsterStack targetMonster = hitCol.GetComponentInParent<WorldMonsterStack>();
-                    if (targetMonster != null)
-                    {
-                        targetPos = targetMonster.GridPosition;
-                        clickedEntityPos = targetMonster.GridPosition;
-                    }
-                    else
-                    {
-                        WorldHero targetHero = hitCol.GetComponentInParent<WorldHero>();
-                        if (targetHero != null && targetHero != _activeHero)
-                        {
-                            targetPos = targetHero.GridPosition;
-                            clickedEntityPos = targetHero.GridPosition;
-                        }
-                        else if (hitCol.GetComponentInParent<WorldTreasureChest>() is WorldTreasureChest targetChest)
-                        {
-                            targetPos = targetChest.GridPosition;
-                            clickedEntityPos = targetChest.GridPosition;
-                        }
-                        else if (hitCol.GetComponentInParent<WorldArtifactPickable>() is WorldArtifactPickable targetArtifact)
-                        {
-                            targetPos = targetArtifact.GridPosition;
-                            clickedEntityPos = targetArtifact.GridPosition;
-                        }
-                        else if (hitCol.GetComponentInParent<WorldResourcePickable>() is WorldResourcePickable targetPickable)
-                        {
-                            targetPos = targetPickable.GridPosition;
-                            clickedEntityPos = targetPickable.GridPosition;
-                        }
-                        else if (hitCol.GetComponentInParent<WorldMine>() is WorldMine targetMine)
-                        {
-                            targetPos = targetMine.GridPosition;
-                            clickedEntityPos = targetMine.GridPosition;
-                        }
-                        else if (hitCol.GetComponentInParent<WorldTown>() is WorldTown targetTown)
-                        {
-                            clickedTownDirect = targetTown;
-                            targetPos = targetTown.GridPosition;
-                            clickedEntityPos = targetTown.GridPosition;
-                        }
-                        else if (hitCol.GetComponentInParent<WorldAdventureDwelling>() is WorldAdventureDwelling targetDwelling)
-                        {
-                            targetPos = targetDwelling.GridPosition;
-                            clickedEntityPos = targetDwelling.GridPosition;
-                        }
-                        else if (hitCol.GetComponentInParent<WorldSpellShrine>() is WorldSpellShrine targetShrine)
-                        {
-                            targetPos = targetShrine.GridPosition;
-                            clickedEntityPos = targetShrine.GridPosition;
-                        }
-                        else if (hitCol.GetComponentInParent<WorldAdventureLandmark>() is WorldAdventureLandmark targetLandmark)
-                        {
-                            targetPos = targetLandmark.GridPosition;
-                            clickedEntityPos = targetLandmark.GridPosition;
-                        }
-                        else if (hitCol.GetComponentInParent<WorldTile>() is WorldTile tile)
-                        {
-                            targetPos = tile.GridPosition;
-                        }
-                        else if (_gridManager != null)
-                        {
-                            Vector2Int hitGrid = _gridManager.WorldToGridPosition(hit.point);
-                            if (_gridManager.IsValidGridPosition(hitGrid))
-                            {
-                                targetPos = hitGrid;
-                            }
-                        }
-                    }
-                }
-                else if (TryPickGroundTile(ray, out Vector2Int groundTile))
-                {
-                    hasHit = true;
-                    targetPos = groundTile;
-                }
-
-                if (hasHit)
-                {
-                    // Guard 2: Strictly block clicking/pathing into Unexplored Fog of War
-                    bool townAllowedThroughFog = clickedTownDirect != null && IsTownExploredForClick(clickedTownDirect);
-                    if (!townAllowedThroughFog &&
-                        (IsTileBlockedByUnexploredFog(targetPos) ||
-                        (clickedEntityPos != new Vector2Int(-1, -1) && IsTileBlockedByUnexploredFog(clickedEntityPos))))
-                    {
-                        return;
-                    }
-
-                    if (targetPos != new Vector2Int(-1, -1))
-                    {
-                        // Dismiss right-click inspection popups if active
-                        var infoUI = UI.WorldObjectInfoUI.Instance;
-                        if (infoUI != null && infoUI.IsShowing) infoUI.HideInfo();
-                        var monUI = MonsterInspectionUI.Instance;
-                        if (monUI != null && monUI.IsOpen) monUI.HideWindow();
-
-                        if (TryResolveMovePathForHero(
-                            _activeHero,
-                            targetPos,
-                            blockUnexploredFog: true,
-                            out List<Vector2Int> resolvedPath,
-                            out Vector2Int resolvedStopPos,
-                            out bool resolvedHasInteraction,
-                            out Vector2Int resolvedInteractTile,
-                            out bool resolvedIsCombat,
-                            clickedTownDirect))
-                        {
-                            bool isSameConfirm =
-                                (_selectedHasInteraction && resolvedHasInteraction && resolvedInteractTile == _selectedInteractTile) ||
-                                (!_selectedHasInteraction && !resolvedHasInteraction && _selectedPath != null && _selectedPath.Count > 1 && resolvedStopPos == _selectedStopPos);
-
-                            // 2nd Click on SAME target -> CONFIRM & EXECUTE MOVEMENT / INTERACTION!
-                            if (isSameConfirm)
-                            {
-                                List<Vector2Int> candidatePath = _selectedPath != null
-                                    ? new List<Vector2Int>(_selectedPath)
-                                    : new List<Vector2Int>(resolvedPath);
-                                Vector2Int capturedStopPos = _selectedStopPos;
-                                bool capturedHasInteraction = _selectedHasInteraction;
-                                Vector2Int capturedInteractTile = _selectedInteractTile;
-
-                                ClearSelectedPathState();
-
-                                if (candidatePath.Count <= 1)
-                                {
-                                    // Hero is already standing on the stop-in-front tile -> interact immediately!
-                                    if (capturedHasInteraction && _activeHero.GridPosition == capturedStopPos)
-                                    {
-                                        _activeHero.FaceTile(capturedInteractTile);
-                                        TriggerInteractionAtTile(capturedInteractTile);
-                                        InvalidatePathQueryLookups();
-                                        UpdateUI();
-                                    }
-                                }
-                                else
-                                {
-                                    List<Vector2Int> executablePath = BuildExecutableMovePath(_activeHero, candidatePath, out float plannedRemainingMp);
-                                    if (executablePath.Count > 1)
-                                    {
-                                        Network.GameNetManager.GetOrCreateInstance().BroadcastHeroMove(_activeHero.PlayerIndex, executablePath, plannedRemainingMp);
-
-                                        if (_cachedCameraController == null) _cachedCameraController = FindFirstObjectByType<WorldCameraController>();
-                                        if (_cachedCameraController != null)
-                                        {
-                                            _cachedCameraController.FollowHeroSmooth(_activeHero.transform);
-                                        }
-
-                                        StartCoroutine(_activeHero.MoveAlongPathCoroutine(executablePath, () => {
-                                            InvalidatePathQueryLookups();
-                                            UpdateUI();
-                                            if (capturedHasInteraction && _activeHero != null && !_activeHero.WasMovementInterrupted && _activeHero.GridPosition == capturedStopPos)
-                                            {
-                                                _activeHero.FaceTile(capturedInteractTile);
-                                                TriggerInteractionAtTile(capturedInteractTile);
-                                                InvalidatePathQueryLookups();
-                                                UpdateUI();
-                                            }
-                                        }));
-                                    }
-                                }
-                            }
-                            // 1st Click on NEW target -> PROJECT PATH PREVIEW (stopping in front of objects)!
-                            else
-                            {
-                                _selectedPath = resolvedPath;
-                                _selectedTargetPos = targetPos;
-                                _selectedStopPos = resolvedStopPos;
-                                _selectedHasInteraction = resolvedHasInteraction;
-                                _selectedInteractTile = resolvedInteractTile;
-                                _selectedInteractIsCombat = resolvedIsCombat;
-
-                                HighlightCurrentPath(
-                                    _selectedPath,
-                                    resolvedHasInteraction ? (Vector2Int?)resolvedInteractTile : null,
-                                    resolvedIsCombat);
-                            }
-                        }
-                        else
-                        {
-                            ClearSelectedPathState();
-                        }
-                    }
-                    else
-                    {
-                        ClearSelectedPathState();
-
-                        var infoUI = UI.WorldObjectInfoUI.Instance;
-                        if (infoUI != null && infoUI.IsShowing) infoUI.HideInfo();
-                        var monUI = MonsterInspectionUI.Instance;
-                        if (monUI != null && monUI.IsOpen) monUI.HideWindow();
-                    }
-                }
+                HandleTargetClicked(target);
             }
+        }
+
+        /// <summary>
+        /// What lies under the pointer: a tile, and the object on it if there is one.
+        /// </summary>
+        private struct WorldTarget
+        {
+            public Vector2Int Tile;
+            public Component Object;
+            public WorldTown Town => Object as WorldTown;
+        }
+
+        /// <summary>
+        /// Finds what the pointer is on. Nothing is found in the unexplored part of the map, except explored towns.
+        /// </summary>
+        private bool TryPickWorldTarget(Ray ray, out WorldTarget target)
+        {
+            target = new WorldTarget { Tile = new Vector2Int(-1, -1) };
+            if (Physics.Raycast(ray, out RaycastHit hit))
+            {
+                Collider hitCollider = hit.collider;
+                if (hitCollider.GetComponentInParent<WorldMonsterStack>() is WorldMonsterStack monster) SetTarget(ref target, monster, monster.GridPosition);
+                else if (hitCollider.GetComponentInParent<WorldHero>() is WorldHero hero && hero != _activeHero) SetTarget(ref target, hero, hero.GridPosition);
+                else if (hitCollider.GetComponentInParent<WorldTreasureChest>() is WorldTreasureChest chest) SetTarget(ref target, chest, chest.GridPosition);
+                else if (hitCollider.GetComponentInParent<WorldArtifactPickable>() is WorldArtifactPickable artifact) SetTarget(ref target, artifact, artifact.GridPosition);
+                else if (hitCollider.GetComponentInParent<WorldResourcePickable>() is WorldResourcePickable pickable) SetTarget(ref target, pickable, pickable.GridPosition);
+                else if (hitCollider.GetComponentInParent<WorldMine>() is WorldMine mine) SetTarget(ref target, mine, mine.GridPosition);
+                else if (hitCollider.GetComponentInParent<WorldTown>() is WorldTown town) SetTarget(ref target, town, town.GridPosition);
+                else if (hitCollider.GetComponentInParent<WorldAdventureDwelling>() is WorldAdventureDwelling dwelling) SetTarget(ref target, dwelling, dwelling.GridPosition);
+                else if (hitCollider.GetComponentInParent<WorldSpellShrine>() is WorldSpellShrine shrine) SetTarget(ref target, shrine, shrine.GridPosition);
+                else if (hitCollider.GetComponentInParent<WorldAdventureLandmark>() is WorldAdventureLandmark landmark) SetTarget(ref target, landmark, landmark.GridPosition);
+                else if (hitCollider.GetComponentInParent<WorldTile>() is WorldTile tile) target.Tile = tile.GridPosition;
+                else if (_gridManager != null) target.Tile = _gridManager.WorldToGridPosition(hit.point);
+            }
+            else if (TryPickGroundTile(ray, out Vector2Int groundTile))
+            {
+                target.Tile = groundTile;
+            }
+
+            if (_gridManager == null || !_gridManager.IsValidGridPosition(target.Tile)) return false;
+            bool isExploredTown = target.Town != null && IsTownExploredForClick(target.Town);
+            return isExploredTown || !IsTileBlockedByUnexploredFog(target.Tile);
+        }
+
+        private static void SetTarget(ref WorldTarget target, Component worldObject, Vector2Int tile)
+        {
+            target.Object = worldObject;
+            target.Tile = tile;
+        }
+
+        /// <summary>
+        /// The first click on a target shows the way there, the second one sets off.
+        /// </summary>
+        private void HandleTargetClicked(WorldTarget target)
+        {
+            bool hadPath = _selectedPath != null;
+            bool hadInteraction = _selectedHasInteraction;
+            Vector2Int oldStop = _selectedStopPos;
+            Vector2Int oldInteract = _selectedInteractTile;
+            if (!SelectPathTo(target.Tile, target.Town)) return;
+
+            bool isSameTarget = hadInteraction
+                ? _selectedHasInteraction && _selectedInteractTile == oldInteract
+                : hadPath && !_selectedHasInteraction && _selectedStopPos == oldStop;
+            if (isSameTarget) FollowSelectedPath();
+        }
+
+        /// <summary>
+        /// Plans and shows the way to a tile, stopping in front of objects.
+        /// </summary>
+        private bool SelectPathTo(Vector2Int tile, WorldTown town = null)
+        {
+            if (!TryResolveMovePathForHero(_activeHero, tile, true, out List<Vector2Int> path, out Vector2Int stopPos,
+                    out bool hasInteraction, out Vector2Int interactTile, out bool isCombat, town))
+            {
+                ClearSelectedPathState();
+                return false;
+            }
+
+            _selectedPath = path;
+            _selectedTargetPos = tile;
+            _selectedStopPos = stopPos;
+            _selectedHasInteraction = hasInteraction;
+            _selectedInteractTile = interactTile;
+            _selectedInteractIsCombat = isCombat;
+            SetJourney(tile);
+            HighlightCurrentPath(_selectedPath, hasInteraction ? (Vector2Int?)interactTile : null, isCombat);
+            return true;
+        }
+
+        /// <summary>
+        /// Walks the shown path as far as today's movement allows and uses what waits at its end.
+        /// </summary>
+        private void FollowSelectedPath()
+        {
+            if (_activeHero == null || _activeHero.IsMoving || _selectedPath == null) return;
+
+            WorldHero hero = _activeHero;
+            var path = new List<Vector2Int>(_selectedPath);
+            Vector2Int stopPos = _selectedStopPos;
+            bool hasInteraction = _selectedHasInteraction;
+            Vector2Int interactTile = _selectedInteractTile;
+            ClearSelectedPathState();
+
+            if (path.Count <= 1)
+            {
+                // The hero already stands in front of the object
+                FinishJourney(hero, stopPos, hasInteraction, interactTile);
+                return;
+            }
+
+            List<Vector2Int> executablePath = BuildExecutableMovePath(hero, path, out float plannedRemainingMp);
+            if (executablePath.Count <= 1) return;
+
+            Network.GameNetManager.GetOrCreateInstance().BroadcastHeroMove(hero.PlayerIndex, executablePath, plannedRemainingMp);
+
+            if (_cachedCameraController == null) _cachedCameraController = FindFirstObjectByType<WorldCameraController>();
+            if (_cachedCameraController != null) _cachedCameraController.FollowHeroSmooth(hero.transform);
+
+            StartCoroutine(hero.MoveAlongPathCoroutine(executablePath, () =>
+            {
+                InvalidatePathQueryLookups();
+                UpdateUI();
+                if (_activeHero == hero && hero != null && !hero.WasMovementInterrupted) FinishJourney(hero, stopPos, hasInteraction, interactTile);
+            }));
+        }
+
+        private void FinishJourney(WorldHero hero, Vector2Int stopPos, bool hasInteraction, Vector2Int interactTile)
+        {
+            if (hero.GridPosition != stopPos) return; // Out of movement for today
+            SetJourney(null);
+            if (!hasInteraction) return;
+
+            hero.FaceTile(interactTile);
+            TriggerInteractionAtTile(interactTile);
+            InvalidatePathQueryLookups();
+            UpdateUI();
         }
 
         private bool TryPickGroundTile(Ray ray, out Vector2Int gridPos)
@@ -939,6 +863,7 @@ namespace HommClone.World
                 }
 
                 ClearSelectedPathState();
+                SetJourney(null);
 
                 if (!hadActivePathOrMove)
                 {
@@ -2023,7 +1948,6 @@ namespace HommClone.World
                     else
                     {
                         mine.ClaimMine(manager != null ? manager.activePlayerIndex : 1);
-                        UI.ResourceBarUI.Instance?.InvalidateMineCache();
                         UpdateUI();
                         return true;
                     }
@@ -2396,6 +2320,9 @@ namespace HommClone.World
                 interactionTarget,
                 interactionIsCombat,
                 targetInRange);
+
+            int days = GetPathDays(path, _pathDays);
+            WorldPathPreviewVisual.Instance.ShowDays(_gridManager, _pathDays, interactionTarget ?? _selectedStopPos, days);
         }
 
         private void ClearPathHighlight()
@@ -2464,301 +2391,9 @@ namespace HommClone.World
                     dateText.text = $"Month {manager.currentMonth}, Week {manager.currentWeek}, Day {manager.currentDay}";
                 }
 
-                // Fill Radial Ring for Day 1-7 progress (1/7 to 7/7)
-                if (dayProgressImage != null)
-                {
-                    dayProgressImage.type = Image.Type.Filled;
-                    float progress = Mathf.Clamp01((float)manager.currentDay / 7.0f);
-                    dayProgressImage.fillAmount = Mathf.Lerp(dayMinFill, dayMaxFill, progress);
-                }
-
-                // Optional 7 Discrete Day Segment Images (lights up Segment 1 to Segment 7 one by one!)
-                if (daySegmentImages != null && daySegmentImages.Count > 0)
-                {
-                    for (int i = 0; i < daySegmentImages.Count; i++)
-                    {
-                        if (daySegmentImages[i] != null)
-                        {
-                            daySegmentImages[i].gameObject.SetActive(i < manager.currentDay);
-                        }
-                    }
-                }
-
-                // Fill Radial Ring for Hero Movement Points progress & bottom-left green MP bar
-                float effectiveMax = h != null ? h.GetEffectiveMaxMovementPoints() : 0f;
-                float mpFraction = (h != null && effectiveMax > 0f)
-                    ? Mathf.Clamp01(h.currentMovementPoints / effectiveMax)
-                    : 0f;
-                if (movementProgressImage != null && h != null && effectiveMax > 0f)
-                {
-                    movementProgressImage.type = Image.Type.Filled;
-                    movementProgressImage.fillAmount = mpFraction;
-                }
-                if (_heroMpBarFillImg != null)
-                {
-                    RectTransform fillRect = _heroMpBarFillImg.rectTransform;
-                    fillRect.anchorMax = new Vector2(mpFraction, 1f);
-                    _heroMpBarFillImg.color = mpFraction > 0.25f
-                        ? new Color(0.26f, 0.84f, 0.34f, 1f)  // Lush HoMM emerald green
-                        : new Color(0.92f, 0.58f, 0.16f, 1f); // Low-MP warm amber
-                }
-
-                // Update Hero & Town Vertical Portrait Dock next to Minimap
-                EnsureHeroHUDPortraitFrame();
-                if (heroHUDPortraitImage != null && h != null)
-                {
-                    Sprite resolvedPortrait = UI.MedievalUITheme.GetHeroPortraitOrDefault(h.heroPortrait, h.faction);
-                    if (resolvedPortrait != null)
-                    {
-                        heroHUDPortraitImage.sprite = resolvedPortrait;
-                        heroHUDPortraitImage.color = Color.white;
-                    }
-                    heroHUDPortraitImage.preserveAspect = true;
-                    UpdateHeroHUDFrameHighlight(manager.activePlayerIndex);
-                }
-                UpdateTownDockSlot(manager.activePlayerIndex);
+                RefreshCommandWheel(manager);
+                RefreshDock(manager);
             }
-        }
-
-        /// <summary>
-        /// Builds the HoMM V bottom-left Vertical Hero (Top) + Town (Bottom) Portrait Dock
-        /// directly beside the Minimap (X = 234, Y = 14, 92x210 px) and re-parents heroHUDPortraitImage
-        /// cleanly into the upper Hero slot without modifying the .unity scene file.
-        /// </summary>
-        private void EnsureHeroHUDPortraitFrame()
-        {
-            if (_portraitDockObj != null) return;
-
-            var minimap = UI.WorldMinimapUI.GetOrCreateInstance();
-            RectTransform clusterParent = minimap != null ? minimap.ClusterRootRect : null;
-            if (clusterParent == null) return;
-
-            // Hide legacy bottom-left radial MP ring if present so nothing ghosts behind the 210x210 Minimap
-            if (movementProgressImage != null)
-            {
-                movementProgressImage.gameObject.SetActive(false);
-            }
-
-            // Vertical Dock Container right next to Minimap (210 + 14 + 10 = 234 px from left, flush 210 px height)
-            _portraitDockObj = new GameObject("VerticalHeroTownDock", typeof(RectTransform), typeof(Image), typeof(Shadow));
-            _portraitDockObj.transform.SetParent(clusterParent, false);
-            RectTransform dockRect = _portraitDockObj.GetComponent<RectTransform>();
-            dockRect.anchorMin = Vector2.zero;
-            dockRect.anchorMax = Vector2.zero;
-            dockRect.pivot = Vector2.zero;
-            dockRect.anchoredPosition = new Vector2(UI.WorldMinimapUI.MinimapOffsetX + UI.WorldMinimapUI.MinimapSize + 10f, UI.WorldMinimapUI.MinimapOffsetY);
-            dockRect.sizeDelta = new Vector2(92f, UI.WorldMinimapUI.MinimapSize);
-
-            Image dockBg = _portraitDockObj.GetComponent<Image>();
-            UI.MedievalUITheme.ApplyIronPanel(dockBg);
-            dockBg.raycastTarget = true;
-
-            Shadow dockShadow = _portraitDockObj.GetComponent<Shadow>();
-            dockShadow.effectColor = new Color(0f, 0f, 0f, 0.85f);
-            dockShadow.effectDistance = new Vector2(4f, -5f);
-
-            Outline dockBorder = _portraitDockObj.AddComponent<Outline>();
-            dockBorder.effectColor = UI.MedievalUITheme.BronzeDark;
-            dockBorder.effectDistance = new Vector2(1.5f, -1.5f);
-
-            // =========================================================
-            // UPPER SLOT: HERO PORTRAIT (74x74) + GREEN MP BAR
-            // =========================================================
-            _heroHudFrameObj = new GameObject("HeroPortraitSlotFrame", typeof(RectTransform), typeof(Image));
-            _heroHudFrameObj.transform.SetParent(_portraitDockObj.transform, false);
-            RectTransform heroFrameRect = _heroHudFrameObj.GetComponent<RectTransform>();
-            heroFrameRect.anchorMin = new Vector2(0.5f, 1f);
-            heroFrameRect.anchorMax = new Vector2(0.5f, 1f);
-            heroFrameRect.pivot = new Vector2(0.5f, 1f);
-            heroFrameRect.anchoredPosition = new Vector2(0f, -8f);
-            heroFrameRect.sizeDelta = new Vector2(78f, 78f);
-
-            _heroHudOuterFrameImg = _heroHudFrameObj.GetComponent<Image>();
-            UI.MedievalUITheme.ApplyIronPanel(_heroHudOuterFrameImg);
-            _heroHudOuterFrameImg.raycastTarget = true;
-
-            _heroHudFrameOutline = _heroHudFrameObj.AddComponent<Outline>();
-            _heroHudFrameOutline.effectColor = UI.MedievalUITheme.GoldHighlight;
-            _heroHudFrameOutline.effectDistance = new Vector2(2.0f, -2.0f);
-
-            GameObject heroWellObj = new GameObject("HeroInnerWell", typeof(RectTransform), typeof(Image));
-            heroWellObj.transform.SetParent(_heroHudFrameObj.transform, false);
-            RectTransform heroWellRect = heroWellObj.GetComponent<RectTransform>();
-            heroWellRect.anchorMin = Vector2.zero;
-            heroWellRect.anchorMax = Vector2.one;
-            heroWellRect.offsetMin = new Vector2(3f, 3f);
-            heroWellRect.offsetMax = new Vector2(-3f, -3f);
-            Image heroWellImg = heroWellObj.GetComponent<Image>();
-            UI.MedievalUITheme.ApplyInnerWell(heroWellImg);
-            heroWellImg.raycastTarget = false;
-
-            if (heroHUDPortraitImage != null)
-            {
-                // Move portrait into the new dock well first (in case it was a child of heroHUDButton in the scene)
-                heroHUDPortraitImage.transform.SetParent(heroWellObj.transform, false);
-                RectTransform pRect = heroHUDPortraitImage.rectTransform;
-                pRect.anchorMin = Vector2.zero;
-                pRect.anchorMax = Vector2.one;
-                pRect.offsetMin = Vector2.zero;
-                pRect.offsetMax = Vector2.zero;
-                pRect.localScale = Vector3.one;
-                pRect.localRotation = Quaternion.identity;
-                heroHUDPortraitImage.preserveAspect = true;
-
-                // Neutralize every legacy Button (runtime + persistent Inspector calls), EventTrigger, and Graphic raycast
-                NeutralizeLegacyHeroClickables(heroHUDPortraitImage.gameObject);
-
-                // Deactivate separate scene heroHUDButton so no legacy single-click listener can ever intercept clicks
-                if (heroHUDButton != null && heroHUDButton.gameObject != heroHUDPortraitImage.gameObject)
-                {
-                    NeutralizeLegacyHeroClickables(heroHUDButton.gameObject);
-                    heroHUDButton.gameObject.SetActive(false);
-                }
-            }
-            else
-            {
-                if (heroHUDButton != null)
-                {
-                    NeutralizeLegacyHeroClickables(heroHUDButton.gameObject);
-                    heroHUDButton.gameObject.SetActive(false);
-                }
-
-                GameObject portObj = new GameObject("HeroPortraitImage", typeof(RectTransform), typeof(Image));
-                portObj.transform.SetParent(heroWellObj.transform, false);
-                RectTransform pRect = portObj.GetComponent<RectTransform>();
-                pRect.anchorMin = Vector2.zero;
-                pRect.anchorMax = Vector2.one;
-                pRect.offsetMin = Vector2.zero;
-                pRect.offsetMax = Vector2.zero;
-                heroHUDPortraitImage = portObj.GetComponent<Image>();
-                heroHUDPortraitImage.preserveAspect = true;
-                heroHUDPortraitImage.raycastTarget = false;
-            }
-
-            DockSlotPointerHandler heroClick = _heroHudFrameObj.AddComponent<DockSlotPointerHandler>();
-            heroClick.Initialize(OnHeroDockLeftClick, OnHeroDockRightClick);
-
-            // Thin Green Movement-Points Progress Bar directly beneath Hero Portrait
-            GameObject mpTrackObj = new GameObject("HeroMPBarTrack", typeof(RectTransform), typeof(Image));
-            mpTrackObj.transform.SetParent(_portraitDockObj.transform, false);
-            RectTransform mpTrackRect = mpTrackObj.GetComponent<RectTransform>();
-            mpTrackRect.anchorMin = new Vector2(0.5f, 1f);
-            mpTrackRect.anchorMax = new Vector2(0.5f, 1f);
-            mpTrackRect.pivot = new Vector2(0.5f, 1f);
-            mpTrackRect.anchoredPosition = new Vector2(0f, -90f);
-            mpTrackRect.sizeDelta = new Vector2(76f, 7f);
-
-            Image mpTrackImg = mpTrackObj.GetComponent<Image>();
-            mpTrackImg.color = new Color(0.07f, 0.06f, 0.05f, 1f);
-            mpTrackImg.raycastTarget = false;
-
-            Outline mpOutline = mpTrackObj.AddComponent<Outline>();
-            mpOutline.effectColor = UI.MedievalUITheme.BronzeDark;
-            mpOutline.effectDistance = new Vector2(1f, -1f);
-
-            GameObject mpFillObj = new GameObject("HeroMPBarFill", typeof(RectTransform), typeof(Image));
-            mpFillObj.transform.SetParent(mpTrackObj.transform, false);
-            RectTransform mpFillRect = mpFillObj.GetComponent<RectTransform>();
-            mpFillRect.anchorMin = Vector2.zero;
-            mpFillRect.anchorMax = Vector2.one;
-            mpFillRect.offsetMin = new Vector2(1f, 1f);
-            mpFillRect.offsetMax = new Vector2(-1f, -1f);
-
-            _heroMpBarFillImg = mpFillObj.GetComponent<Image>();
-            _heroMpBarFillImg.color = new Color(0.26f, 0.84f, 0.34f, 1f);
-            _heroMpBarFillImg.raycastTarget = false;
-
-            // Subtle Ornate Horizontal Divider between Hero and Town slots
-            GameObject divObj = new GameObject("DockDivider", typeof(RectTransform), typeof(Image));
-            divObj.transform.SetParent(_portraitDockObj.transform, false);
-            RectTransform divRect = divObj.GetComponent<RectTransform>();
-            divRect.anchorMin = new Vector2(0.5f, 1f);
-            divRect.anchorMax = new Vector2(0.5f, 1f);
-            divRect.pivot = new Vector2(0.5f, 0.5f);
-            divRect.anchoredPosition = new Vector2(0f, -104f);
-            divRect.sizeDelta = new Vector2(72f, 3f);
-
-            Image divImg = divObj.GetComponent<Image>();
-            divImg.sprite = UI.MedievalUITheme.OrnateDividerSprite;
-            divImg.color = UI.MedievalUITheme.BronzeMid;
-            divImg.raycastTarget = false;
-
-            // =========================================================
-            // LOWER SLOT: TOWN PORTRAIT (74x74)
-            // =========================================================
-            GameObject townFrameObj = new GameObject("TownPortraitSlotFrame", typeof(RectTransform), typeof(Image));
-            townFrameObj.transform.SetParent(_portraitDockObj.transform, false);
-            RectTransform townFrameRect = townFrameObj.GetComponent<RectTransform>();
-            townFrameRect.anchorMin = new Vector2(0.5f, 0f);
-            townFrameRect.anchorMax = new Vector2(0.5f, 0f);
-            townFrameRect.pivot = new Vector2(0.5f, 0f);
-            townFrameRect.anchoredPosition = new Vector2(0f, 10f);
-            townFrameRect.sizeDelta = new Vector2(78f, 78f);
-
-            Image townFrameImg = townFrameObj.GetComponent<Image>();
-            UI.MedievalUITheme.ApplyIronPanel(townFrameImg);
-            townFrameImg.raycastTarget = true;
-
-            _townHudFrameOutline = townFrameObj.AddComponent<Outline>();
-            _townHudFrameOutline.effectColor = UI.MedievalUITheme.BronzeMid;
-            _townHudFrameOutline.effectDistance = new Vector2(1.6f, -1.6f);
-
-            GameObject townWellObj = new GameObject("TownInnerWell", typeof(RectTransform), typeof(Image));
-            townWellObj.transform.SetParent(townFrameObj.transform, false);
-            RectTransform townWellRect = townWellObj.GetComponent<RectTransform>();
-            townWellRect.anchorMin = Vector2.zero;
-            townWellRect.anchorMax = Vector2.one;
-            townWellRect.offsetMin = new Vector2(3f, 3f);
-            townWellRect.offsetMax = new Vector2(-3f, -3f);
-            Image townWellImg = townWellObj.GetComponent<Image>();
-            UI.MedievalUITheme.ApplyInnerWell(townWellImg);
-            townWellImg.raycastTarget = false;
-
-            GameObject townPortObj = new GameObject("TownPortraitImage", typeof(RectTransform), typeof(Image));
-            townPortObj.transform.SetParent(townWellObj.transform, false);
-            RectTransform townPortRect = townPortObj.GetComponent<RectTransform>();
-            townPortRect.anchorMin = Vector2.zero;
-            townPortRect.anchorMax = Vector2.one;
-            townPortRect.offsetMin = Vector2.zero;
-            townPortRect.offsetMax = Vector2.zero;
-            _townHudPortraitImg = townPortObj.GetComponent<Image>();
-            _townHudPortraitImg.sprite = UI.MedievalUITheme.GetTownPortraitSprite(Creatures.Faction.Haven);
-            _townHudPortraitImg.preserveAspect = true;
-            _townHudPortraitImg.raycastTarget = false;
-
-            // Top-left Player Pennant Corner Indicator
-            GameObject pennantObj = new GameObject("TownOwnerPennant", typeof(RectTransform), typeof(Image));
-            pennantObj.transform.SetParent(townFrameObj.transform, false);
-            RectTransform penRect = pennantObj.GetComponent<RectTransform>();
-            penRect.anchorMin = new Vector2(0f, 1f);
-            penRect.anchorMax = new Vector2(0f, 1f);
-            penRect.pivot = new Vector2(0f, 1f);
-            penRect.anchoredPosition = new Vector2(4f, -4f);
-            penRect.sizeDelta = new Vector2(12f, 12f);
-            _townHudOwnerPennantImg = pennantObj.GetComponent<Image>();
-            _townHudOwnerPennantImg.color = new Color(0.20f, 0.56f, 0.96f, 1f);
-            _townHudOwnerPennantImg.raycastTarget = false;
-            Outline penOutline = pennantObj.AddComponent<Outline>();
-            penOutline.effectColor = Color.black;
-            penOutline.effectDistance = new Vector2(1f, -1f);
-
-            // Bottom-right Town Build Status Badge
-            GameObject badgeObj = new GameObject("TownBuildBadge", typeof(RectTransform), typeof(Image));
-            badgeObj.transform.SetParent(townFrameObj.transform, false);
-            RectTransform bRect = badgeObj.GetComponent<RectTransform>();
-            bRect.anchorMin = new Vector2(1f, 0f);
-            bRect.anchorMax = new Vector2(1f, 0f);
-            bRect.pivot = new Vector2(1f, 0f);
-            bRect.anchoredPosition = new Vector2(-4f, 4f);
-            bRect.sizeDelta = new Vector2(18f, 18f);
-            _townHudStatusBadgeImg = badgeObj.GetComponent<Image>();
-            _townHudStatusBadgeImg.sprite = UI.MedievalUITheme.IconBuild;
-            _townHudStatusBadgeImg.color = UI.MedievalUITheme.GoldHighlight;
-            _townHudStatusBadgeImg.preserveAspect = true;
-            _townHudStatusBadgeImg.raycastTarget = false;
-
-            DockSlotPointerHandler townClick = townFrameObj.AddComponent<DockSlotPointerHandler>();
-            townClick.Initialize(OnTownDockLeftClick, OnTownDockRightClick);
         }
 
         private List<TownData> GetFriendlyPlayerTowns(int playerIndex)
@@ -2777,149 +2412,6 @@ namespace HommClone.World
                 }
             }
             return list;
-        }
-
-        private void UpdateTownDockSlot(int activePlayerIndex)
-        {
-            if (_townHudPortraitImg == null) return;
-            int localPlayer = GetLocalOrActivePlayerIndex();
-            var friendlyTowns = GetFriendlyPlayerTowns(localPlayer);
-
-            if (friendlyTowns.Count == 0)
-            {
-                _townHudPortraitImg.color = new Color(0.35f, 0.35f, 0.35f, 0.7f);
-                if (_townHudOwnerPennantImg != null) _townHudOwnerPennantImg.gameObject.SetActive(false);
-                if (_townHudStatusBadgeImg != null) _townHudStatusBadgeImg.gameObject.SetActive(false);
-                return;
-            }
-
-            if (_focusedTownCycleIndex >= friendlyTowns.Count) _focusedTownCycleIndex = 0;
-            TownData primaryTown = friendlyTowns[_focusedTownCycleIndex];
-
-            _townHudPortraitImg.sprite = UI.MedievalUITheme.GetTownPortraitSprite(primaryTown.faction);
-            _townHudPortraitImg.color = Color.white;
-
-            if (_townHudOwnerPennantImg != null)
-            {
-                _townHudOwnerPennantImg.gameObject.SetActive(true);
-                _townHudOwnerPennantImg.color = localPlayer == 2
-                    ? new Color(0.86f, 0.24f, 0.24f, 1f)
-                    : new Color(0.20f, 0.56f, 0.96f, 1f);
-            }
-
-            if (_townHudStatusBadgeImg != null)
-            {
-                _townHudStatusBadgeImg.gameObject.SetActive(true);
-                _townHudStatusBadgeImg.color = UI.MedievalUITheme.GoldHighlight;
-            }
-        }
-
-        private static void NeutralizeLegacyHeroClickables(GameObject root)
-        {
-            if (root == null) return;
-
-            Button[] buttons = root.GetComponentsInChildren<Button>(true);
-            for (int i = 0; i < buttons.Length; i++)
-            {
-                Button b = buttons[i];
-                if (b == null) continue;
-                b.onClick.RemoveAllListeners();
-                int persistentCount = b.onClick.GetPersistentEventCount();
-                for (int p = 0; p < persistentCount; p++)
-                {
-                    b.onClick.SetPersistentListenerState(p, UnityEngine.Events.UnityEventCallState.Off);
-                }
-                b.interactable = false;
-                b.enabled = false;
-            }
-
-            EventTrigger[] triggers = root.GetComponentsInChildren<EventTrigger>(true);
-            for (int i = 0; i < triggers.Length; i++)
-            {
-                EventTrigger et = triggers[i];
-                if (et == null) continue;
-                if (et.triggers != null) et.triggers.Clear();
-                et.enabled = false;
-            }
-
-            Graphic[] graphics = root.GetComponentsInChildren<Graphic>(true);
-            for (int i = 0; i < graphics.Length; i++)
-            {
-                if (graphics[i] != null) graphics[i].raycastTarget = false;
-            }
-        }
-
-        private void OnHeroDockLeftClick()
-        {
-            float now = Time.unscaledTime;
-            bool isDoubleClick = (now - _lastHeroSlotClickTime) < 0.35f;
-            _lastHeroSlotClickTime = now;
-
-            if (isDoubleClick)
-            {
-                OnHeroHUDClicked();
-                return;
-            }
-
-            WorldHero activeHero = GetActiveWorldHero();
-            if (activeHero != null)
-            {
-                WorldCameraController camController = FindFirstObjectByType<WorldCameraController>();
-                if (camController != null)
-                {
-                    camController.FocusOnWorldPoint(activeHero.transform.position, snap: false);
-                }
-                else
-                {
-                    FocusCameraOnActiveHero();
-                }
-            }
-        }
-
-        private void OnHeroDockRightClick()
-        {
-            OnHeroHUDClicked();
-        }
-
-        private void OnTownDockLeftClick()
-        {
-            int localPlayer = GetLocalOrActivePlayerIndex();
-            var friendlyTowns = GetFriendlyPlayerTowns(localPlayer);
-            if (friendlyTowns.Count == 0) return;
-
-            float now = Time.unscaledTime;
-            bool isDoubleClick = (now - _lastTownSlotClickTime) < 0.35f;
-            _lastTownSlotClickTime = now;
-
-            if (!isDoubleClick && friendlyTowns.Count > 1)
-            {
-                _focusedTownCycleIndex = (_focusedTownCycleIndex + 1) % friendlyTowns.Count;
-            }
-            if (_focusedTownCycleIndex >= friendlyTowns.Count) _focusedTownCycleIndex = 0;
-
-            TownData targetTown = friendlyTowns[_focusedTownCycleIndex];
-            UpdateTownDockSlot(localPlayer);
-
-            if (isDoubleClick)
-            {
-                WorldTown matchedWorldTown = FindWorldTownForData(targetTown);
-                OpenFriendlyTownScreen(targetTown, matchedWorldTown);
-                return;
-            }
-
-            FocusCameraOnTown(targetTown);
-        }
-
-        private void OnTownDockRightClick()
-        {
-            int localPlayer = GetLocalOrActivePlayerIndex();
-            var friendlyTowns = GetFriendlyPlayerTowns(localPlayer);
-            if (friendlyTowns.Count == 0) return;
-
-            if (_focusedTownCycleIndex >= friendlyTowns.Count) _focusedTownCycleIndex = 0;
-            TownData targetTown = friendlyTowns[_focusedTownCycleIndex];
-            WorldTown matchedWorldTown = FindWorldTownForData(targetTown);
-            OpenFriendlyTownScreen(targetTown, matchedWorldTown);
         }
 
         private WorldTown FindWorldTownForData(TownData townData)
@@ -2949,57 +2441,6 @@ namespace HommClone.World
             if (camController != null)
             {
                 camController.FocusOnWorldPoint(worldPos, snap: false);
-            }
-        }
-
-        private class DockSlotPointerHandler : MonoBehaviour, IPointerClickHandler
-        {
-            private System.Action _onLeftClick;
-            private System.Action _onRightClick;
-
-            public void Initialize(System.Action onLeftClick, System.Action onRightClick)
-            {
-                _onLeftClick = onLeftClick;
-                _onRightClick = onRightClick;
-            }
-
-            public void OnPointerClick(PointerEventData eventData)
-            {
-                if (eventData.button == PointerEventData.InputButton.Left)
-                {
-                    _onLeftClick?.Invoke();
-                }
-                else if (eventData.button == PointerEventData.InputButton.Right)
-                {
-                    _onRightClick?.Invoke();
-                }
-            }
-        }
-
-        private void UpdateHeroHUDFrameHighlight(int activePlayerIndex)
-        {
-            if (_heroHudFrameObj == null || _heroHudFrameOutline == null) return;
-
-            var net = Network.GameNetManager.Instance;
-            bool isSelectedAndMyTurn = (net == null || net.IsMyTurn()) && (_activeHero == null || _activeHero.PlayerIndex == activePlayerIndex);
-
-            if (isSelectedAndMyTurn)
-            {
-                _heroHudFrameOutline.enabled = true;
-                _heroHudFrameOutline.effectColor = UI.MedievalUITheme.GoldHighlight;
-                if (_heroHudOuterFrameImg != null)
-                {
-                    _heroHudOuterFrameImg.color = new Color(1.12f, 1.05f, 0.90f, 1f);
-                }
-            }
-            else
-            {
-                _heroHudFrameOutline.enabled = true;
-                _heroHudFrameOutline.effectColor = UI.MedievalUITheme.BronzeDark;
-                if (_heroHudOuterFrameImg != null)
-                {
-                    _heroHudOuterFrameImg.color = new Color(0.82f, 0.78f, 0.72f, 0.95f);
-                }
             }
         }
 

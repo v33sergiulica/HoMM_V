@@ -13,4 +13,4 @@ MonoBehaviour:
   m_Name: No_Enemy_Retaliation
   m_EditorClassIdentifier: 
   abilityName: No Enemy Retaliation
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Targets cannot retaliate against this creature's attacks.

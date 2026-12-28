@@ -451,12 +451,6 @@ namespace HommClone.Interaction
                 return hovered;
             }
 
-            CreatureStack inspected = _uiManager.InspectedStack;
-            if (inspected != null && !inspected.IsDead && !ReferenceEquals(inspected, activeUnit))
-            {
-                return inspected;
-            }
-
             return null;
         }
 

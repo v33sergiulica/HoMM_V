@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: Prismatic_Breath
   m_EditorClassIdentifier: 
   abilityName: Prismatic Breath
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Breathes 1 to 5 tiles in a random direction behind the target, hitting
+    friend and foe. Luck makes it longer.

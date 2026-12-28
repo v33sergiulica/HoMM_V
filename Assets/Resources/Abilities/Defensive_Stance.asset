@@ -13,4 +13,4 @@ MonoBehaviour:
   m_Name: Defensive_Stance
   m_EditorClassIdentifier: 
   abilityName: Defensive Stance
-  description: Stub ability auto-created during CreatureData batch import.
+  description: +5 Defense until the stack moves from its starting tile.

@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: Champion_Charge
   m_EditorClassIdentifier: 
   abilityName: Champion Charge
-  description: Stub ability auto-created during CreatureData batch import.
+  description: After walking more than 2 tiles, attacks also deal 50% damage to the
+    stack directly behind the target, friend or foe.

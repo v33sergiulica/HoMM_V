@@ -103,7 +103,19 @@ namespace HommClone.UI
             return this;
         }
 
-        public Sprite ToSprite()
+        /// <summary>
+        /// Mouse pointers need an uncompressed picture that stays readable.
+        /// </summary>
+        public Texture2D ToCursor()
+        {
+            var texture = new Texture2D(_size, _size, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp };
+            texture.SetPixels(_pixels);
+            texture.Apply(false, false);
+            return texture;
+        }
+
+        /// <param name="border">Width in pixels (left, bottom, right, top) of the edge that keeps its size when the sprite is sliced or tiled.</param>
+        public Sprite ToSprite(float pixelsPerUnit = 1f, Vector4 border = default)
         {
             // Mip maps keep the edges clean when the interface is scaled down
             var texture = new Texture2D(_size, _size, TextureFormat.RGBA32, true)
@@ -113,7 +125,8 @@ namespace HommClone.UI
             };
             texture.SetPixels(_pixels);
             texture.Apply(true, true);
-            return Sprite.Create(texture, new Rect(0f, 0f, _size, _size), new Vector2(0.5f, 0.5f), 100f, 0, SpriteMeshType.FullRect);
+            return Sprite.Create(texture, new Rect(0f, 0f, _size, _size), new Vector2(0.5f, 0.5f), 100f * pixelsPerUnit, 0,
+                SpriteMeshType.FullRect, border);
         }
 
         // --- Shapes ---

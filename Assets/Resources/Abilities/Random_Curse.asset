@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: Random_Curse
   m_EditorClassIdentifier: 
   abilityName: Random Curse
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Three times per battle, casts a random curse of Dark Magic on an enemy,
+    from level 1 to 3.

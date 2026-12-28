@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: Mana_Drain
   m_EditorClassIdentifier: 
   abilityName: Mana Drain
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Attacks drain the target's mana, one point per creature in this stack.
+    Every point heals or revives 19 health, up to the starting stack size.

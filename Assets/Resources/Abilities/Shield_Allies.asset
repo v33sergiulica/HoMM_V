@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: Shield_Allies
   m_EditorClassIdentifier: 
   abilityName: Shield Allies
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Adjacent friendly stacks take 50% less damage from non-magical shooting
+    attacks.

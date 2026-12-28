@@ -13,4 +13,4 @@ MonoBehaviour:
   m_Name: War_Dance_Combo
   m_EditorClassIdentifier: 
   abilityName: War Dance Combo
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Attacks also deal 50% damage to all other adjacent enemies.

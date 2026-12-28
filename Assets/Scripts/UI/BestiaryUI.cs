@@ -793,7 +793,7 @@ namespace HommClone.UI
             }
         }
 
-        private static bool IsRealCustomCreaturePrefab(GameObject prefab)
+        internal static bool IsRealCustomCreaturePrefab(GameObject prefab)
         {
             if (prefab == null) return false;
             string pName = prefab.name != null ? prefab.name : "";
@@ -827,7 +827,7 @@ namespace HommClone.UI
             return true;
         }
 
-        private static void StripNonVisualComponents(GameObject root)
+        internal static void StripNonVisualComponents(GameObject root)
         {
             if (root == null) return;
 
@@ -1886,46 +1886,8 @@ namespace HommClone.UI
             // Abilities list
             if (_dossierAbilitiesText != null)
             {
-                var lines = new List<string>();
-                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-                if (creature.IsRanged)
-                {
-                    seen.Add("Shooter");
-                    lines.Add($"<color={MedievalUITheme.HexGold}><b>Shooter:</b></color> Attacks from afar ({creature.MaxAmmo} shots).");
-                }
-                if (creature.IsFlying)
-                {
-                    seen.Add("Flying");
-                    lines.Add($"<color={MedievalUITheme.HexGold}><b>Flying:</b></color> Flies over obstacles and units.");
-                }
-                if (creature.IsLarge)
-                {
-                    seen.Add("Large Creature");
-                    lines.Add($"<color={MedievalUITheme.HexGold}><b>Large Creature:</b></color> Occupies a 2x2 tile footprint.");
-                }
-
-                if (creature.Abilities != null)
-                {
-                    for (int i = 0; i < creature.Abilities.Count; i++)
-                    {
-                        CreatureAbility ab = creature.Abilities[i];
-                        if (ab == null) continue;
-                        string abName = !string.IsNullOrWhiteSpace(ab.AbilityName)
-                            ? MedievalUITheme.SanitizeAscii(ab.AbilityName)
-                            : ab.GetType().Name.Replace("Ability", "");
-                        if (!seen.Add(abName)) continue;
-
-                        string desc = MedievalUITheme.SanitizeAscii(ab.Description);
-                        if (string.IsNullOrWhiteSpace(desc) || desc.StartsWith("Stub ability", StringComparison.OrdinalIgnoreCase))
-                        {
-                            desc = "Combat creature trait.";
-                        }
-                        lines.Add($"<color={MedievalUITheme.HexGold}><b>{abName}:</b></color> {desc}");
-                    }
-                }
-
-                _dossierAbilitiesText.text = lines.Count > 0 ? string.Join("\n", lines) : "<color=#9A8E7A>No special passive abilities.</color>";
+                string text = DescribeAbilities(creature);
+                _dossierAbilitiesText.text = text.Length > 0 ? text : "<color=#9A8E7A>No special passive abilities.</color>";
             }
 
             // Resolved Innate / Caster Spells
@@ -1935,6 +1897,42 @@ namespace HommClone.UI
             {
                 _dossierScrollRect.verticalNormalizedPosition = 1f;
             }
+        }
+
+        /// <summary>
+        /// One line for each ability; empty if there is none.
+        /// </summary>
+        internal static string DescribeAbilities(CreatureData creature)
+        {
+            var lines = new List<string>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            if (creature.IsRanged) // Also without an ability of that name
+            {
+                seen.Add("Shooter");
+                lines.Add($"<color={MedievalUITheme.HexGold}><b>Shooter:</b></color> Attacks from afar while it has shots left and no enemy stands next to it.");
+            }
+
+            if (creature.Abilities != null)
+            {
+                for (int i = 0; i < creature.Abilities.Count; i++)
+                {
+                    CreatureAbility ab = creature.Abilities[i];
+                    if (ab == null) continue;
+                    string abName = !string.IsNullOrWhiteSpace(ab.AbilityName)
+                        ? MedievalUITheme.SanitizeAscii(ab.AbilityName)
+                        : ab.GetType().Name.Replace("Ability", "");
+                    if (!seen.Add(abName)) continue;
+
+                    string desc = MedievalUITheme.SanitizeAscii(ab.Description);
+                    if (string.IsNullOrWhiteSpace(desc) || desc.StartsWith("Stub ability", StringComparison.OrdinalIgnoreCase))
+                    {
+                        desc = "Combat creature trait.";
+                    }
+                    lines.Add($"<color={MedievalUITheme.HexGold}><b>{abName}:</b></color> {desc}");
+                }
+            }
+            return string.Join("\n", lines);
         }
 
         private void RefreshDossierSpells(CreatureData creature)
@@ -2007,7 +2005,7 @@ namespace HommClone.UI
             }
         }
 
-        private static List<CreatureSpellEntry> ResolveCreatureSpellEntries(CreatureData creature)
+        internal static List<CreatureSpellEntry> ResolveCreatureSpellEntries(CreatureData creature)
         {
             var result = new List<CreatureSpellEntry>();
             if (creature == null) return result;

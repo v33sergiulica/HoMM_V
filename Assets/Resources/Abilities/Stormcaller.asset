@@ -13,4 +13,6 @@ MonoBehaviour:
   m_Name: Stormcaller
   m_EditorClassIdentifier: 
   abilityName: Stormcaller
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Creates a thundercloud over 3x3 tiles for 3 turns. It deals 10 Air
+    damage per creature in this stack at once and to whoever ends a turn there, and
+    weakens shots from inside.

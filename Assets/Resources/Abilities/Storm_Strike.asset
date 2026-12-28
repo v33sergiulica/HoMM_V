@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: Storm_Strike
   m_EditorClassIdentifier: 
   abilityName: Storm Strike
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Lightning jumps from the target to all enemies next to it, and on from
+    there, with full strength.

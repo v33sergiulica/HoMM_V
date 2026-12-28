@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: Random_Blessing
   m_EditorClassIdentifier: 
   abilityName: Random Blessing
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Three times per battle, casts a random blessing on a friendly stack,
+    or a random curse or Cleansing on an enemy.

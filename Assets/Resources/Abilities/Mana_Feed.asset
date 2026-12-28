@@ -13,4 +13,4 @@ MonoBehaviour:
   m_Name: Mana_Feed
   m_EditorClassIdentifier: 
   abilityName: Mana Feed
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Hands all of its mana to its hero.

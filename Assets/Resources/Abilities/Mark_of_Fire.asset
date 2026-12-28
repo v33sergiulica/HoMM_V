@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: Mark_of_Fire
   m_EditorClassIdentifier: 
   abilityName: Mark of Fire
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Hits have a chance to double all Fire damage the target takes for 2
+    turns.

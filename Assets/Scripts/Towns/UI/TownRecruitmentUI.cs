@@ -83,6 +83,7 @@ namespace HommClone.Towns.UI
         private TownData _currentTown;
         private HeroData _visitingHero;
         private readonly List<GameObject> _spawnedRowObjects = new List<GameObject>();
+        private readonly List<TroopEntry> _shownTroops = new List<TroopEntry>(); // For the pages of the creatures
         private Vector2 _lastWellSize = Vector2.zero;
 
         // Current selected square state (variantIndex: 0 = Base, 1 = Upgrade A, 2 = Upgrade B)
@@ -257,8 +258,9 @@ namespace HommClone.Towns.UI
             pRect.anchorMin = new Vector2(0f, 0f);
             pRect.anchorMax = new Vector2(0.38f, 1f);
             pRect.pivot = new Vector2(0f, 0.5f);
-            pRect.offsetMin = new Vector2(16f, 10f);
-            pRect.offsetMax = new Vector2(0f, -60f);
+            // The page reaches past the panel on every side
+            pRect.offsetMin = new Vector2(ParchmentArt.Overhang + 6f, ParchmentArt.Overhang + 4f);
+            pRect.offsetMax = new Vector2(ParchmentArt.Overhang * 0.5f, -56f - ParchmentArt.Overhang);
 
             MedievalUITheme.ApplyParchmentPanel(panelObj.GetComponent<Image>(), rolledScroll: true);
 
@@ -1409,6 +1411,7 @@ namespace HommClone.Towns.UI
                 if (_spawnedRowObjects[i] != null) Destroy(_spawnedRowObjects[i]);
             }
             _spawnedRowObjects.Clear();
+            _shownTroops.Clear();
 
             if (_currentTown == null) return;
 
@@ -1901,7 +1904,7 @@ namespace HommClone.Towns.UI
                 });
             }
 
-            // Hover & Right-Click Floating Stat Tooltip
+            // Short stats while hovering, the page of the creature on a right click
             EventTrigger trigger = sqObj.AddComponent<EventTrigger>();
 
             var pEnter = new EventTrigger.Entry { eventID = EventTriggerType.PointerEnter };
@@ -1911,16 +1914,24 @@ namespace HommClone.Towns.UI
             });
             trigger.triggers.Add(pEnter);
 
-            var pClick = new EventTrigger.Entry { eventID = EventTriggerType.PointerClick };
-            pClick.callback.AddListener((data) =>
+            if (creature != null && !IsDefaultPlaceholderTroop(creature))
             {
-                var pData = (PointerEventData)data;
-                if (pData.button == PointerEventData.InputButton.Right)
+                int index = _shownTroops.Count;
+                _shownTroops.Add(new TroopEntry
                 {
-                    ShowFloatingStatTooltip(sqRect, creature, dwelling, tier, variantIndex, isUnlocked, lockHint, costPerUnit, availablePool, weeklyGrowth);
-                }
-            });
-            trigger.triggers.Add(pClick);
+                    Place = index,
+                    Creature = creature,
+                    CountLabel = "To hire",
+                    Count = isUnlocked ? availablePool.ToString() : "0",
+                    Note = isUnlocked ? $"{costPerUnit:N0} Gold each, {weeklyGrowth} more every week" : lockHint,
+                    Hero = _visitingHero
+                });
+                RightClickArea.Add(sqObj, () =>
+                {
+                    HideFloatingStatTooltip();
+                    CreatureInfoUI.GetOrCreateInstance().Show(_shownTroops, index, null);
+                });
+            }
 
             var pExit = new EventTrigger.Entry { eventID = EventTriggerType.PointerExit };
             pExit.callback.AddListener((_) => HideFloatingStatTooltip());

@@ -13,4 +13,4 @@ MonoBehaviour:
   m_Name: Armoured
   m_EditorClassIdentifier: 
   abilityName: Armoured
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Immune to spells and effects that reduce Defense.

@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: Hexing_Attack
   m_EditorClassIdentifier: 
   abilityName: Hexing Attack
-  description: Stub ability auto-created during CreatureData batch import.
+  description: 'Attacks cast one of an expert''s curses on the target at random: Weakness,
+    Slow, Suffering or Vulnerability.'

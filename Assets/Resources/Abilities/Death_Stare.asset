@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: Death_Stare
   m_EditorClassIdentifier: 
   abilityName: Death Stare
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Lowers the Morale of all enemy stacks by 1 for as long as this creature
+    lives.

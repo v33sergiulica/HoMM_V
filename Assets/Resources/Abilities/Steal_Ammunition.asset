@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: Steal_Ammunition
   m_EditorClassIdentifier: 
   abilityName: Steal Ammunition
-  description: Stub ability auto-created during CreatureData batch import.
+  description: 'Once per battle, steals shots from an enemy shooter within reach:
+    one per week of growth in this stack.'

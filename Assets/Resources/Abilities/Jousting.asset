@@ -13,4 +13,4 @@ MonoBehaviour:
   m_Name: Jousting
   m_EditorClassIdentifier: 
   abilityName: Jousting
-  description: Stub ability auto-created during CreatureData batch import.
+  description: +5% damage for every tile walked before the attack.

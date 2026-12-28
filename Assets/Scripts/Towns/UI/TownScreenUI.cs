@@ -120,7 +120,7 @@ namespace HommClone.Towns.UI
                 RevealTownVideo();
             }
 
-            if (!IsOpen || Keyboard.current == null) return;
+            if (!IsOpen || Keyboard.current == null || BookScreen.IsAnyOpen || MedievalUITheme.WasEscapeConsumedThisFrame) return;
 
             if (Keyboard.current.escapeKey.wasPressedThisFrame)
             {
@@ -232,7 +232,6 @@ namespace HommClone.Towns.UI
                 _recruitmentUI.transform.SetSiblingIndex(_actionWheelPanelObj.transform.GetSiblingIndex());
             }
 
-            BuildTooltip();
         }
 
         private void BuildCenterTownEmblem()
@@ -565,59 +564,6 @@ namespace HommClone.Towns.UI
                 Destroy(_townVideoRenderTexture);
                 _townVideoRenderTexture = null;
             }
-        }
-
-        private GameObject _tooltipObj;
-        private TextMeshProUGUI _tooltipText;
-
-        private void BuildTooltip()
-        {
-            _tooltipObj = new GameObject("TownTooltipPanel", typeof(RectTransform), typeof(Image));
-            _tooltipObj.transform.SetParent(_canvasObj.transform, false);
-            RectTransform tRect = _tooltipObj.GetComponent<RectTransform>();
-            tRect.anchorMin = Vector2.zero;
-            tRect.anchorMax = Vector2.zero;
-            tRect.pivot = new Vector2(0f, 1f);
-            tRect.sizeDelta = new Vector2(270f, 140f);
-
-            Image bg = _tooltipObj.GetComponent<Image>();
-            MedievalUITheme.ApplyIronPanel(bg);
-            bg.raycastTarget = false;
-
-            GameObject txtObj = new GameObject("TooltipText", typeof(RectTransform), typeof(TextMeshProUGUI));
-            txtObj.transform.SetParent(_tooltipObj.transform, false);
-            RectTransform txtRect = txtObj.GetComponent<RectTransform>();
-            txtRect.anchorMin = Vector2.zero;
-            txtRect.anchorMax = Vector2.one;
-            txtRect.offsetMin = new Vector2(12f, 10f);
-            txtRect.offsetMax = new Vector2(-12f, -10f);
-
-            _tooltipText = txtObj.GetComponent<TextMeshProUGUI>();
-            _tooltipText.fontSize = 12.5f;
-            _tooltipText.color = MedievalUITheme.IvoryLight;
-            _tooltipText.alignment = TextAlignmentOptions.TopLeft;
-            _tooltipText.richText = true;
-            _tooltipText.raycastTarget = false;
-
-            _tooltipObj.SetActive(false);
-        }
-
-        public void ShowTooltip(Vector2 position, string content)
-        {
-            if (_tooltipObj == null) return;
-            _tooltipText.text = MedievalUITheme.SanitizeAscii(content);
-            _tooltipObj.SetActive(true);
-            _tooltipObj.transform.SetAsLastSibling();
-
-            RectTransform rt = _tooltipObj.GetComponent<RectTransform>();
-            Vector2 offset = new Vector2(18f, 155f);
-            if (position.y > Screen.height * 0.45f) offset.y = -18f;
-            rt.position = position + offset;
-        }
-
-        public void HideTooltip()
-        {
-            if (_tooltipObj != null) _tooltipObj.SetActive(false);
         }
 
         private void BuildTopHeader()
@@ -1124,7 +1070,6 @@ namespace HommClone.Towns.UI
 
         public void CloseTownScreen()
         {
-            HideTooltip();
             if (_buildingTreeUI != null) _buildingTreeUI.Hide();
             if (_recruitmentUI != null)
             {
@@ -1446,42 +1391,23 @@ namespace HommClone.Towns.UI
                 Button slotBtn = slotObj.GetComponent<Button>();
                 slotBtn.onClick.AddListener(() => OnArmySlotClicked(slotIdx, isGarrison));
 
-                UnityEngine.EventSystems.EventTrigger trigger = slotObj.AddComponent<UnityEngine.EventSystems.EventTrigger>();
-
-                var pointerClick = new UnityEngine.EventSystems.EventTrigger.Entry
-                {
-                    eventID = UnityEngine.EventSystems.EventTriggerType.PointerClick
-                };
-                pointerClick.callback.AddListener((data) =>
-                {
-                    var pData = (UnityEngine.EventSystems.PointerEventData)data;
-                    if (pData.button == UnityEngine.EventSystems.PointerEventData.InputButton.Right && occupied)
-                    {
-                        var c = slot.creatureData;
-                        int rank = MedievalUITheme.GetUpgradeRank(c);
-                        string upgTag = rank == 2
-                            ? $" <color={MedievalUITheme.HexAzure}>[Upgrade B]</color>"
-                            : (rank == 1 ? $" <color={MedievalUITheme.HexGold}>[Upgrade A]</color>" : $" <color={MedievalUITheme.HexMuted}>[Base]</color>");
-                        string abText = (c.Abilities != null && c.Abilities.Count > 0)
-                            ? string.Join(", ", c.Abilities.ConvertAll(a => a != null ? a.AbilityName : ""))
-                            : "None";
-
-                        string info = $"<b><color={MedievalUITheme.HexGold}>{c.CreatureName}</color></b>{upgTag} (x{slot.count})\n" +
-                                      $"<size=11.5>Atk: <b>{c.Attack}</b> | Def: <b>{c.Defense}</b> | HP: <b>{c.MaxHealth}</b>\n" +
-                                      $"Dmg: <b>{c.MinDamage}-{c.MaxDamage}</b> | Spd: <b>{c.Speed}</b> | Init: <b>{c.Initiative}</b>\n\n" +
-                                      $"<b>Abilities:</b> <color={MedievalUITheme.HexAzure}>{abText}</color></size>";
-                        ShowTooltip(slotObj.GetComponent<RectTransform>().position, info);
-                    }
-                });
-                trigger.triggers.Add(pointerClick);
-
-                var pointerExit = new UnityEngine.EventSystems.EventTrigger.Entry
-                {
-                    eventID = UnityEngine.EventSystems.EventTriggerType.PointerExit
-                };
-                pointerExit.callback.AddListener((_) => HideTooltip());
-                trigger.triggers.Add(pointerExit);
+                if (occupied) RightClickArea.Add(slotObj, () => ShowTroop(army, slotIdx, isGarrison ? null : _visitingHero));
             }
+        }
+
+        /// <summary>
+        /// The page of a troop in the town. The arrows go through the army it belongs to.
+        /// </summary>
+        private void ShowTroop(List<ArmySlot> army, int slotIndex, HeroData hero)
+        {
+            var troops = new List<TroopEntry>();
+            for (int i = 0; i < army.Count; i++)
+            {
+                if (army[i] == null || army[i].creatureData == null || army[i].count <= 0) continue;
+                troops.Add(new TroopEntry { Place = i, Creature = army[i].creatureData, Count = army[i].count.ToString(), Hero = hero, Note = hero == null ? "Town garrison" : null });
+            }
+            int shown = troops.FindIndex(troop => troop.Place == slotIndex);
+            if (shown >= 0) CreatureInfoUI.GetOrCreateInstance().Show(troops, shown, null);
         }
 
         private int _selectedTransferSlotIndex = -1;

@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: Aura_of_Magic_Resistance
   m_EditorClassIdentifier: 
   abilityName: Aura of Magic Resistance
-  description: Stub ability auto-created during CreatureData batch import.
+  description: This creature and adjacent friendly stacks have a 30% chance to completely
+    resist hostile spells.

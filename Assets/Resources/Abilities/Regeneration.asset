@@ -13,4 +13,4 @@ MonoBehaviour:
   m_Name: Regeneration
   m_EditorClassIdentifier: 
   abilityName: Regeneration
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Heals 30-50 health at the start of each turn. Does not revive the dead.

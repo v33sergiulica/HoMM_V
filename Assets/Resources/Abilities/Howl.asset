@@ -13,4 +13,4 @@ MonoBehaviour:
   m_Name: Howl
   m_EditorClassIdentifier: 
   abilityName: Howl
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Its howl unsettles the enemy. This has no effect in the game yet.

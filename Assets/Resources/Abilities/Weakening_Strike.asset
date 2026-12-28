@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: Weakening_Strike
   m_EditorClassIdentifier: 
   abilityName: Weakening Strike
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Every hit lowers the target's Attack and Defense by 2 for the rest
+    of the battle.

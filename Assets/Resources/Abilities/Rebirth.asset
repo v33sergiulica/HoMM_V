@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: Rebirth
   m_EditorClassIdentifier: 
   abilityName: Rebirth
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Rises from its ashes once it has died. This has no effect in the game
+    yet.

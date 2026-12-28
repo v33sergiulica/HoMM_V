@@ -13,4 +13,4 @@ MonoBehaviour:
   m_Name: Sorrow_Strike
   m_EditorClassIdentifier: 
   abilityName: Sorrow Strike
-  description: Stub ability auto-created during CreatureData batch import.
+  description: 'Attacks cast an expert''s Sorrow on the target: -4 Morale and Luck.'

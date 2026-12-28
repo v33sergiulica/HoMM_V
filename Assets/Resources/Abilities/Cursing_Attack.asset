@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: Cursing_Attack
   m_EditorClassIdentifier: 
   abilityName: Cursing Attack
-  description: Stub ability auto-created during CreatureData batch import.
+  description: 'Every hit and retaliation casts Weakness: the target''s maximum damage
+    falls by 65% of the way to its minimum. More creatures make it last longer.'

@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: Incorporeal
   m_EditorClassIdentifier: 
   abilityName: Incorporeal
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Non-magical attacks have a 50% chance to miss, but never miss or hit
+    more than twice in a row.

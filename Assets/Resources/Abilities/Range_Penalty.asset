@@ -13,4 +13,4 @@ MonoBehaviour:
   m_Name: Range_Penalty
   m_EditorClassIdentifier: 
   abilityName: Range Penalty
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Always deals 50% damage when shooting, but has no melee penalty.

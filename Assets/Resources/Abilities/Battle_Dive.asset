@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: Battle_Dive
   m_EditorClassIdentifier: 
   abilityName: Battle Dive
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Takes off and strikes a chosen tile on its next turn, dealing double
+    damage to whoever is there, friend or foe. Then lands on a random free tile.

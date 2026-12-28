@@ -13,4 +13,4 @@ MonoBehaviour:
   m_Name: Bravery
   m_EditorClassIdentifier: 
   abilityName: Bravery
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Morale is never below +1.

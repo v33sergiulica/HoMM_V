@@ -13,4 +13,4 @@ MonoBehaviour:
   m_Name: Magic_proof_75Pct
   m_EditorClassIdentifier: 
   abilityName: Magic-proof 75%
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Takes 75% less damage from spells.

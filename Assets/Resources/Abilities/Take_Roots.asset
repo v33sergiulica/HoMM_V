@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: Take_Roots
   m_EditorClassIdentifier: 
   abilityName: Take Roots
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Defending gives +50% Defense and unlimited retaliation until the next
+    turn.

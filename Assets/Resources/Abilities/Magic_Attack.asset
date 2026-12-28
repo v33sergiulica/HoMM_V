@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: Magic_Attack
   m_EditorClassIdentifier: 
   abilityName: Magic Attack
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Shots fly on through the target to the edge of the arena and hit every
+    stack in line, friend or foe. They ignore shields and never miss Incorporeal creatures.

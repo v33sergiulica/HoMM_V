@@ -13,4 +13,4 @@ MonoBehaviour:
   m_Name: Deadly_Strike
   m_EditorClassIdentifier: 
   abilityName: Deadly Strike
-  description: Stub ability auto-created during CreatureData batch import.
+  description: 25% chance to kill half of the enemy stack.

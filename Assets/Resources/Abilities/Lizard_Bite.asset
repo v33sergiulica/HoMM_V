@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: Lizard_Bite
   m_EditorClassIdentifier: 
   abilityName: Lizard Bite
-  description: Stub ability auto-created during CreatureData batch import.
+  description: The lizard bites adjacent enemies for 50% damage when a friendly stack
+    attacks them.

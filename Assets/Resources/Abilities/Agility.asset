@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: Agility
   m_EditorClassIdentifier: 
   abilityName: Agility
-  description: Stub ability auto-created during CreatureData batch import.
+  description: +2 Defense for every tile walked, until the next turn. Starts the battle
+    with the full bonus.

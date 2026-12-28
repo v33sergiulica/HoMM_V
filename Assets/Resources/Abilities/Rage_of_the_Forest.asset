@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: Rage_of_the_Forest
   m_EditorClassIdentifier: 
   abilityName: Rage of the Forest
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Turns half of its Defense into Attack and gains 5 Initiative for the
+    rest of the battle, but loses Entangling Roots.

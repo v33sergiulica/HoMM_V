@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: Wheel_of_Fortune
   m_EditorClassIdentifier: 
   abilityName: Wheel of Fortune
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Three times per battle, gives a friendly stack 1 to 3 Luck or takes
+    as much from an enemy.

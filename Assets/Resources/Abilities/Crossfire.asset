@@ -13,4 +13,4 @@ MonoBehaviour:
   m_Name: Crossfire
   m_EditorClassIdentifier: 
   abilityName: Crossfire
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Shots also hit enemies directly beside the target, in a cross.

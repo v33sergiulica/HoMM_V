@@ -13,4 +13,4 @@ MonoBehaviour:
   m_Name: Immune_to_Slow
   m_EditorClassIdentifier: 
   abilityName: Immune to Slow
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Cannot be slowed.

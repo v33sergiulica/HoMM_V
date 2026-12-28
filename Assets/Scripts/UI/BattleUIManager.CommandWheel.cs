@@ -25,7 +25,7 @@ namespace HommClone.UI
         /// <summary>
         /// Whether a window covers the battlefield, so that clicks and keys are not meant for it.
         /// </summary>
-        public bool IsModalOpen => IsSpellBookOpen || _dialog != null;
+        public bool IsModalOpen => IsSpellBookOpen || _dialog != null || BookScreen.IsAnyOpen;
 
         /// <summary>
         /// True while the pointer is on the button that uses the active stack's ability.
@@ -63,7 +63,7 @@ namespace HommClone.UI
 
             if (_wheel == null) return;
             bool hasAbility = creature != null && creature.Ability != ActivatedAbility.None;
-            _wheel.Special.SetIcon(hasAbility && !canCast ? BattleCommandIcon.Ability : BattleCommandIcon.Book);
+            _wheel.Special.SetIcon(hasAbility && !canCast ? CommandWheelIcon.Ability : CommandWheelIcon.Book);
             _wheel.Special.SetBadge(isPlayersTurn && hasAbility && creature.AbilityUsesLeft != CombatRules.UnlimitedUses ? creature.AbilityUsesLeft.ToString() : null);
             UpdateCommandStates();
             _wheel.RefreshTooltip();
@@ -127,7 +127,7 @@ namespace HommClone.UI
 
         // --- Tooltips ---
 
-        private string DescribeCommand(BattleCommandButton button)
+        private string DescribeCommand(CommandWheelButton button)
         {
             if (button == _wheel.Special) return DescribeSpecialCommand();
             if (button == _wheel.Settings) return FormatCommand("Settings", "Music and sound volume.");
@@ -181,7 +181,7 @@ namespace HommClone.UI
             string header = problem == null && CombatRules.GetAbilityTarget(creature.Ability) == AbilityTarget.Nothing
                 ? BattleInteractionManager.DescribeAbility(creature, creature.PreviewAbility(null, creature.GridPosition))
                 : $"<color={MedievalUITheme.HexGold}><b>{creature.AbilityName}</b></color>";
-            string text = $"{header}\n{ResolveAbilityDescription(null, creature.AbilityName)}";
+            string text = $"{header}\n{MedievalUITheme.SanitizeAscii(creature.Data.ActivatedAbilitySource.Description)}";
             if (creature.AbilityUsesLeft != CombatRules.UnlimitedUses) text += $"\nUses left: <b>{creature.AbilityUsesLeft}</b>";
             return problem == null ? text : $"{text}\n<color={MedievalUITheme.HexCrimson}>{problem}</color>";
         }

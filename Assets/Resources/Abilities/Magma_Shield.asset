@@ -13,4 +13,4 @@ MonoBehaviour:
   m_Name: Magma_Shield
   m_EditorClassIdentifier: 
   abilityName: Magma Shield
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Melee attackers take 40% of the damage they deal back as Fire damage.

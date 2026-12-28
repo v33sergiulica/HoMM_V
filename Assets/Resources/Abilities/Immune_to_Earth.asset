@@ -13,4 +13,4 @@ MonoBehaviour:
   m_Name: Immune_to_Earth
   m_EditorClassIdentifier: 
   abilityName: Immune to Earth
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Damaging Earth spells cannot harm this creature.

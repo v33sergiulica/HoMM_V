@@ -13,4 +13,4 @@ MonoBehaviour:
   m_Name: Vorpal_Sword
   m_EditorClassIdentifier: 
   abilityName: Vorpal Sword
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Melee hits deal extra damage equal to the health of one enemy creature.

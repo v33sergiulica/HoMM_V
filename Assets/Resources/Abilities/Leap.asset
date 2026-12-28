@@ -13,4 +13,6 @@ MonoBehaviour:
   m_Name: Leap
   m_EditorClassIdentifier: 
   abilityName: Leap
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Leaps over everything next to an enemy, at least 2 tiles and up to
+    twice its Speed, and attacks with 10% more Attack per tile. The retaliation deals
+    triple damage.

@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: Flamestrike
   m_EditorClassIdentifier: 
   abilityName: Flamestrike
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Once per battle, attacks any enemy on the field for 20% more damage
+    and leaves a Mark of Fire.

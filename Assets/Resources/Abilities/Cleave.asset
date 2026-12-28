@@ -13,4 +13,4 @@ MonoBehaviour:
   m_Name: Cleave
   m_EditorClassIdentifier: 
   abilityName: Cleave
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Strikes again at once if the attack kills at least one creature.

@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: Undead
   m_EditorClassIdentifier: 
   abilityName: Undead
-  description: Stub ability auto-created during CreatureData batch import.
+  description: 'Not alive: its Morale is always neutral, and magic that needs a living
+    mind or body does not work on it, such as poison, Blindness and Frenzy.'

@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: Immune_to_Mind_Control
   m_EditorClassIdentifier: 
   abilityName: Immune to Mind Control
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Cannot be driven into Frenzy, controlled by a Puppet Master or frightened
+    by a Fear Attack.

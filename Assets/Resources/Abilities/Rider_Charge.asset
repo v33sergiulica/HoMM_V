@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: Rider_Charge
   m_EditorClassIdentifier: 
   abilityName: Rider Charge
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Ignores 20% of the target's Defense for every tile walked before the
+    attack.

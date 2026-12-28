@@ -13,4 +13,4 @@ MonoBehaviour:
   m_Name: Dash
   m_EditorClassIdentifier: 
   abilityName: Dash
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Skips this turn. Its Initiative is doubled for its next 3 actions.

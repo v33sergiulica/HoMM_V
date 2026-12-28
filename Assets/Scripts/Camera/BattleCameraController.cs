@@ -185,8 +185,8 @@ namespace HommClone.CameraControl
         {
             if (Mouse.current == null || Keyboard.current == null) return;
 
-            // Only allow manual player controls if NOT in cinematic mode
-            if (!_isCinematicMode)
+            // No manual control in cinematic mode, or while a page covers the arena
+            if (!_isCinematicMode && !UI.BookScreen.IsAnyOpen)
             {
                 bool pointerOverUI = EventSystem.current != null && EventSystem.current.IsPointerOverGameObject();
 

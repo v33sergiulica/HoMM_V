@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: Force_Arrow
   m_EditorClassIdentifier: 
   abilityName: Force Arrow
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Shots ignore half of the target's Defense and may stun it and push
+    it back 1 tile.

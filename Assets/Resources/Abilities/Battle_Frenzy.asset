@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: Battle_Frenzy
   m_EditorClassIdentifier: 
   abilityName: Battle Frenzy
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Each retaliation deals 1.5 times the damage of the one before, until
+    this creature's next turn.

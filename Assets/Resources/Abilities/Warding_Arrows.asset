@@ -13,4 +13,4 @@ MonoBehaviour:
   m_Name: Warding_Arrows
   m_EditorClassIdentifier: 
   abilityName: Warding Arrows
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Shots have a chance to delay the target by 0.2 of a turn.

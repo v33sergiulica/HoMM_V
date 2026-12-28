@@ -13,4 +13,4 @@ MonoBehaviour:
   m_Name: Immune_to_Puppet_Master
   m_EditorClassIdentifier: 
   abilityName: Immune to Puppet Master
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Cannot be controlled by a Puppet Master spell.

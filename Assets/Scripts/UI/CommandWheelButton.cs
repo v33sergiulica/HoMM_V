@@ -7,10 +7,10 @@ using UnityEngine.UI;
 namespace HommClone.UI
 {
     /// <summary>
-    /// One round button of the battle command wheel. Reacts to the pointer inside its circle only, and still shows its
+    /// One round button of a command wheel. Reacts to the pointer inside its circle only, and still shows its
     /// tooltip while it cannot be used.
     /// </summary>
-    public sealed class BattleCommandButton : MonoBehaviour, IPointerEnterHandler, IPointerExitHandler,
+    public sealed class CommandWheelButton : MonoBehaviour, IPointerEnterHandler, IPointerExitHandler,
         IPointerDownHandler, IPointerUpHandler, IPointerClickHandler, ICanvasRaycastFilter
     {
         private const float PressedScale = 0.93f;
@@ -23,29 +23,32 @@ namespace HommClone.UI
         private Image _glow;
         private TextMeshProUGUI _badge;
         private GameObject _badgeObject;
-        private BattleCommandIcon _icon;
+        private CommandWheelIcon _icon;
         private bool _isLarge;
         private bool _isUsable = true;
         private bool _isHovered;
         private bool _isPressed;
+        private bool _wasHidden;
+        private float _iconTurn;
+        private float _iconTarget;
 
         public event Action Clicked;
-        public event Action<BattleCommandButton, bool> HoverChanged;
+        public event Action<CommandWheelButton, bool> HoverChanged;
 
         public bool IsHovered => _isHovered;
 
-        public static BattleCommandButton Create(Transform parent, string name, BattleCommandIcon icon, Vector2 position, float diameter, bool isLarge)
+        public static CommandWheelButton Create(Transform parent, string name, CommandWheelIcon icon, Vector2 position, float diameter, bool isLarge)
         {
-            RectTransform rect = BattleCommandWheel.CreateRect(parent, name, position, diameter);
-            var button = rect.gameObject.AddComponent<BattleCommandButton>();
+            RectTransform rect = CommandWheel.CreateRect(parent, name, position, diameter);
+            var button = rect.gameObject.AddComponent<CommandWheelButton>();
             button._rect = rect;
             button._icon = icon;
             button._isLarge = isLarge;
             button._disc = AddImage(rect, "Disc", null, 1f);
             button._disc.raycastTarget = true;
             button._iconImage = AddImage(rect, "Icon", null, isLarge ? 0.84f : 0.88f);
-            button._highlight = AddImage(rect, "Highlight", BattleCommandWheelArt.Highlight, 1f);
-            button._glow = AddImage(rect, "Glow", BattleCommandWheelArt.Glow, 1.14f);
+            button._highlight = AddImage(rect, "Highlight", CommandWheelArt.Highlight, 1f);
+            button._glow = AddImage(rect, "Glow", CommandWheelArt.Glow, 1.14f);
             button._highlight.gameObject.SetActive(false);
             button._glow.gameObject.SetActive(false);
             button.Refresh();
@@ -54,7 +57,7 @@ namespace HommClone.UI
 
         private static Image AddImage(RectTransform parent, string name, Sprite sprite, float scale)
         {
-            RectTransform rect = BattleCommandWheel.CreateRect(parent, name, Vector2.zero, parent.sizeDelta.x * scale);
+            RectTransform rect = CommandWheel.CreateRect(parent, name, Vector2.zero, parent.sizeDelta.x * scale);
             var image = rect.gameObject.AddComponent<Image>();
             image.sprite = sprite;
             image.raycastTarget = false;
@@ -69,7 +72,7 @@ namespace HommClone.UI
             Refresh();
         }
 
-        public void SetIcon(BattleCommandIcon icon)
+        public void SetIcon(CommandWheelIcon icon)
         {
             if (_icon == icon) return;
             _icon = icon;
@@ -102,13 +105,13 @@ namespace HommClone.UI
         private void CreateBadge()
         {
             float radius = _rect.sizeDelta.x * 0.5f;
-            RectTransform rect = BattleCommandWheel.CreateRect(_rect, "Charges", new Vector2(-radius * 0.68f, -radius * 0.68f), 26f);
+            RectTransform rect = CommandWheel.CreateRect(_rect, "Charges", new Vector2(-radius * 0.68f, -radius * 0.68f), 26f);
             var background = rect.gameObject.AddComponent<Image>();
-            background.sprite = BattleCommandWheelArt.GetDisc(false, false);
+            background.sprite = CommandWheelArt.GetDisc(false, false);
             background.raycastTarget = false;
             _badgeObject = rect.gameObject;
 
-            RectTransform textRect = BattleCommandWheel.CreateRect(rect, "Text", Vector2.zero, 26f);
+            RectTransform textRect = CommandWheel.CreateRect(rect, "Text", Vector2.zero, 26f);
             _badge = textRect.gameObject.AddComponent<TextMeshProUGUI>();
             _badge.alignment = TextAlignmentOptions.Center;
             _badge.fontSize = 15f;
@@ -119,8 +122,8 @@ namespace HommClone.UI
 
         private void Refresh()
         {
-            _disc.sprite = BattleCommandWheelArt.GetDisc(_isLarge, _isUsable);
-            _iconImage.sprite = BattleCommandWheelArt.GetIcon(_icon, _isUsable);
+            _disc.sprite = CommandWheelArt.GetDisc(_isLarge, _isUsable);
+            _iconImage.sprite = CommandWheelArt.GetIcon(_icon, _isUsable);
             _highlight.gameObject.SetActive(_isUsable && _isHovered);
             bool isDown = _isUsable && _isPressed && _isHovered;
             _rect.localScale = Vector3.one * (isDown ? PressedScale : 1f);
@@ -129,8 +132,29 @@ namespace HommClone.UI
             _iconImage.color = tint;
         }
 
+        /// <summary>
+        /// Turns the picture upside down, like an hourglass that starts again.
+        /// </summary>
+        public void TurnIconOver() => _iconTarget += 180f;
+
+        /// <summary>
+        /// The pointer does not report that it left a button that was hidden together with its panel.
+        /// </summary>
+        private void OnDisable() => _wasHidden = true;
+
         private void Update()
         {
+            if (_wasHidden)
+            {
+                _wasHidden = false;
+                ForgetPointer();
+            }
+            if (_iconTurn != _iconTarget)
+            {
+                _iconTurn = Mathf.MoveTowards(_iconTurn, _iconTarget, Time.unscaledDeltaTime * 360f);
+                _iconImage.rectTransform.localRotation = Quaternion.Euler(0f, 0f, -_iconTurn);
+                if (_iconTurn == _iconTarget) _iconTurn = _iconTarget = 0f; // The picture looks the same both ways up
+            }
             if (!_glow.gameObject.activeSelf) return;
             float wave = 0.5f + 0.5f * Mathf.Cos(Time.unscaledTime * GlowPulsesPerSecond * 2f * Mathf.PI);
             _glow.color = new Color(1f, 1f, 1f, 0.55f + 0.45f * wave);
@@ -153,7 +177,7 @@ namespace HommClone.UI
             HoverChanged?.Invoke(this, isHovered);
         }
 
-        public bool IsRaycastLocationValid(Vector2 screenPoint, Camera eventCamera) => BattleCommandWheel.IsInCircle(_rect, screenPoint, eventCamera, 1f);
+        public bool IsRaycastLocationValid(Vector2 screenPoint, Camera eventCamera) => CommandWheel.IsInCircle(_rect, screenPoint, eventCamera, 1f);
 
         public void OnPointerEnter(PointerEventData eventData) => SetHovered(true);
 

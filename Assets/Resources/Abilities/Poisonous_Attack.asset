@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: Poisonous_Attack
   m_EditorClassIdentifier: 
   abilityName: Poisonous Attack
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Poisons living targets, which take damage at the start of their next
+    turns.

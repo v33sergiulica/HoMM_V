@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: Call_Lightning
   m_EditorClassIdentifier: 
   abilityName: Call Lightning
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Strikes a chosen enemy with 30 Air damage per creature in this stack.
+    Magic-proof does not help against it.

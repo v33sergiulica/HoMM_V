@@ -13,4 +13,4 @@ MonoBehaviour:
   m_Name: No_Melee_Penalty
   m_EditorClassIdentifier: 
   abilityName: No Melee Penalty
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Deals full damage even when forced to fight in melee.
