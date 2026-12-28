@@ -4,6 +4,7 @@ using UnityEngine.UI;
 using TMPro;
 using System.Collections;
 using System.Collections.Generic;
+using System.Linq;
 using HommClone.Turns;
 using HommClone.Creatures;
 using HommClone.Spells;
@@ -157,6 +158,7 @@ namespace HommClone.UI
             {
                 _turnManager.OnTurnChanged -= RefreshUI;
             }
+            ForgetRematch();
         }
 
         public static string FormatParticipantTag(string participantName, int playerIndex)
@@ -1572,7 +1574,9 @@ namespace HommClone.UI
                 ? gdm.battleWon
                 : (!string.IsNullOrEmpty(winner) && winner.IndexOf("1", System.StringComparison.Ordinal) >= 0);
 
-            int mySide = (net != null && net.IsConnected) ? net.LocalPlayerIndex : 1;
+            // Two players at one PC read about the winner, everybody else about themselves
+            bool isHotseat = isPvP && (net == null || !net.IsConnected);
+            int mySide = isHotseat ? (p1Won ? 1 : 2) : (net != null && net.IsConnected) ? net.LocalPlayerIndex : 1;
             int enemySide = (mySide == 1) ? 2 : 1;
             bool mySideWon = (mySide == 1) ? p1Won : !p1Won;
             bool enemySideWon = !mySideWon;
@@ -1687,7 +1691,7 @@ namespace HommClone.UI
             l1Txt.fontStyle = FontStyles.Bold | FontStyles.Italic;
             l1Txt.color = mySideWon ? MedievalUITheme.GoldHighlight : MedievalUITheme.WaxCrimsonBright;
             l1Txt.raycastTarget = false;
-            l1Txt.text = mySideWon ? "Victory!" : "Defeat!";
+            l1Txt.text = isHotseat ? $"Player {mySide} wins!" : mySideWon ? "Victory!" : "Defeat!";
 
             GameObject line2Obj = new GameObject("OutcomeSubline", typeof(RectTransform), typeof(TextMeshProUGUI));
             line2Obj.transform.SetParent(wellObj.transform, false);
@@ -1703,7 +1707,8 @@ namespace HommClone.UI
             l2Txt.color = MedievalUITheme.IvoryLight;
             l2Txt.raycastTarget = false;
             bool hasFled = _turnManager != null && _turnManager.FledPlayer != 0;
-            if (mySideWon) l2Txt.text = hasFled ? "The enemy has fled" : "The enemy has been defeated";
+            if (isHotseat) l2Txt.text = $"Player {enemySide}'s army has {(hasFled ? "fled" : "been defeated")}";
+            else if (mySideWon) l2Txt.text = hasFled ? "The enemy has fled" : "The enemy has been defeated";
             else l2Txt.text = hasFled ? "Your army has fled" : "Your army has been defeated";
 
             GameObject line3Obj = new GameObject("OutcomeDetailLine", typeof(RectTransform), typeof(TextMeshProUGUI));
@@ -1791,6 +1796,8 @@ namespace HommClone.UI
             okLbl.raycastTarget = false;
 
             MedievalUITheme.ApplyIronButton(okBtn, okLbl, primaryAccent: true);
+
+            if (isQuickDuel) AddDuelButtons(plaqueObj.transform);
 
             if (!isQuickDuel && !isChallenge)
             {
@@ -2080,6 +2087,7 @@ namespace HommClone.UI
 
             if (isQuickDuel || isChallenge)
             {
+                if (!World.DuelLauncher.ReturnsToLobby) Network.GameNetManager.Instance?.SetModeHotseat();
                 var menuAudio = HommClone.Audio.AudioManager.Instance;
                 if (menuAudio != null)
                 {
@@ -2173,7 +2181,7 @@ namespace HommClone.UI
             {
                 if (manager.player1Hero != null)
                 {
-                    manager.player1Hero.army = GetSurvivingArmyForPlayer(allStacks, 1);
+                    manager.player1Hero.army = GetSurvivingArmyForPlayer(allStacks, 1, manager.player1Hero.army);
                     if (manager.player1Hero.army.Count == 0)
                     {
                         manager.player1Hero.isDead = true;
@@ -2182,7 +2190,7 @@ namespace HommClone.UI
                 }
                 if (manager.player2Hero != null)
                 {
-                    manager.player2Hero.army = GetSurvivingArmyForPlayer(allStacks, 2);
+                    manager.player2Hero.army = GetSurvivingArmyForPlayer(allStacks, 2, manager.player2Hero.army);
                     if (manager.player2Hero.army.Count == 0)
                     {
                         manager.player2Hero.isDead = true;
@@ -2195,7 +2203,7 @@ namespace HommClone.UI
                 var activeHero = manager.GetActiveHero();
                 if (activeHero != null)
                 {
-                    activeHero.army = GetSurvivingArmyForPlayer(allStacks, 1);
+                    activeHero.army = GetSurvivingArmyForPlayer(allStacks, 1, activeHero.army);
                     if (activeHero.army.Count == 0)
                     {
                         activeHero.isDead = true;
@@ -2205,20 +2213,21 @@ namespace HommClone.UI
             }
         }
 
-        private List<World.ArmySlot> GetSurvivingArmyForPlayer(CreatureStack[] stacks, int playerIndex)
+        /// <summary>
+        /// The troops that are left, in the order in which they went into battle. Online it has to be the same on both PCs.
+        /// </summary>
+        private static List<World.ArmySlot> GetSurvivingArmyForPlayer(CreatureStack[] stacks, int playerIndex, List<World.ArmySlot> armyBefore)
         {
-            List<World.ArmySlot> result = new List<World.ArmySlot>();
-            if (stacks == null) return result;
-
-            foreach (var stack in stacks)
+            int GetPlace(CreatureStack stack)
             {
-                if (stack != null && stack.HomePlayer == playerIndex && stack.SurvivingCount > 0 && stack.Data != null)
-                {
-                    result.Add(new World.ArmySlot(stack.Data, stack.SurvivingCount));
-                }
+                int place = armyBefore == null ? -1 : armyBefore.FindIndex(slot => slot != null && slot.creatureData == stack.Data);
+                return place < 0 ? int.MaxValue : place; // Newcomers stand at the end
             }
-
-            return result;
+            return stacks
+                .Where(stack => stack != null && stack.HomePlayer == playerIndex && stack.SurvivingCount > 0 && stack.Data != null)
+                .OrderBy(GetPlace).ThenBy(stack => stack.GridPosition.x).ThenBy(stack => stack.GridPosition.y)
+                .Select(stack => new World.ArmySlot(stack.Data, stack.SurvivingCount))
+                .ToList();
         }
 
         public void ToggleSpellBook()

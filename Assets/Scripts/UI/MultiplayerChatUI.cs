@@ -17,7 +17,13 @@ namespace HommClone.UI
     {
         public static MultiplayerChatUI Instance { get; private set; }
 
+        private const float BattleHudHeight = 184f;
+        private const float MessageSeconds = 8f;
+
         private GameObject _canvasObj;
+        private RectTransform _corner;
+        private GameObject _box;
+        private float _boxShownUntil;
         private CanvasGroup _chatGroup;
         private TMP_InputField _chatInput;
         private TextMeshProUGUI _chatLogText;
@@ -118,6 +124,13 @@ namespace HommClone.UI
                 }
                 _canvasObj.SetActive(visible);
             }
+            if (_corner == null) return;
+
+            // The corner belongs to the battle's own bar, and the box would cover the battlefield
+            bool isInBattle = Turns.BattleSetupManager.Instance != null;
+            _corner.anchoredPosition = new Vector2(0f, isInBattle ? BattleHudHeight : 0f);
+            bool isBoxShown = !isInBattle || _isOpen || Time.unscaledTime < _boxShownUntil;
+            if (_box.activeSelf != isBoxShown) _box.SetActive(isBoxShown);
         }
 
         private void Update()
@@ -168,9 +181,14 @@ namespace HommClone.UI
             MedievalUITheme.ConfigureCanvasScaler(_canvasObj.GetComponent<CanvasScaler>());
             _chatGroup = _canvasObj.GetComponent<CanvasGroup>();
 
+            _corner = new GameObject("Corner", typeof(RectTransform)).GetComponent<RectTransform>();
+            _corner.SetParent(_canvasObj.transform, false);
+            _corner.anchorMin = _corner.anchorMax = _corner.pivot = _corner.sizeDelta = Vector2.zero;
+
             // Container in Bottom-Left
             GameObject container = new GameObject("ChatContainer", typeof(RectTransform), typeof(Image));
-            container.transform.SetParent(_canvasObj.transform, false);
+            container.transform.SetParent(_corner, false);
+            _box = container;
             var contRect = container.GetComponent<RectTransform>();
             contRect.anchorMin = new Vector2(0f, 0f);
             contRect.anchorMax = new Vector2(0f, 0f);
@@ -285,7 +303,7 @@ namespace HommClone.UI
 
             // Chat Toggle Button with procedural Chat Scroll icon
             GameObject toggleBtnObj = new GameObject("ChatToggleBtn", typeof(RectTransform), typeof(Image), typeof(Button));
-            toggleBtnObj.transform.SetParent(_canvasObj.transform, false);
+            toggleBtnObj.transform.SetParent(_corner, false);
             var toggleRect = toggleBtnObj.GetComponent<RectTransform>();
             toggleRect.anchorMin = new Vector2(0f, 0f);
             toggleRect.anchorMax = new Vector2(0f, 0f);
@@ -319,6 +337,7 @@ namespace HommClone.UI
         {
             EnsureEventSystem();
             _isOpen = true;
+            if (_box != null) _box.SetActive(true);
             SetChatFaded(false);
             if (_chatInput != null)
             {
@@ -351,16 +370,13 @@ namespace HommClone.UI
             string text = _chatInput.text.Trim();
             if (!string.IsNullOrEmpty(text))
             {
+                _boxShownUntil = Time.unscaledTime + MessageSeconds;
                 var net = GameNetManager.Instance;
-                int localPlayer = (net != null && net.IsConnected) ? net.LocalPlayerIndex : 1;
-                string senderName = localPlayer == 1 ? "Lord Christian" : "Sandro";
-
-                if (net != null && net.IsConnected)
+                if (net != null)
                 {
                     net.BroadcastChatMessage(text);
+                    AddChatMessage(net.LocalPlayerIndex, net.LocalDisplayName, text);
                 }
-
-                AddChatMessage(localPlayer, senderName, text);
             }
             CloseChat();
         }
@@ -368,6 +384,7 @@ namespace HommClone.UI
         public void ReceiveRemoteMessage(int senderIndex, string senderName, string message)
         {
             AddChatMessage(senderIndex, senderName, message);
+            _boxShownUntil = Time.unscaledTime + MessageSeconds;
             SetChatFaded(false);
             if (_autoHideCoroutine != null) StopCoroutine(_autoHideCoroutine);
             _autoHideCoroutine = StartCoroutine(AutoHideChatCoroutine());
@@ -416,7 +433,7 @@ namespace HommClone.UI
 
         private IEnumerator AutoHideChatCoroutine()
         {
-            yield return new WaitForSeconds(8f);
+            yield return new WaitForSeconds(MessageSeconds);
             float elapsed = 0f;
             while (elapsed < 1f && !_isOpen)
             {

@@ -1371,6 +1371,7 @@ namespace HommClone.Interaction
             string actionLabel = action != null ? action.actionType.ToString() : "null";
             int sender = action != null ? action.sourcePlayerIndex : 0;
             Debug.LogWarning($"[BattleInteractionManager] Rejected remote BattleAction '{actionLabel}' (seq {sequenceId}, P{sender}): {reason}.");
+            Network.GameNetManager.Instance?.ReportOutOfSync($"{actionLabel} of player {sender} is not possible here: {reason}.");
         }
 
         private static Spells.Spell ResolveSpellByName(string spellName)

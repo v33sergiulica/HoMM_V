@@ -35,6 +35,11 @@ namespace HommClone.Turns
         public ITimelineParticipant ActiveUnit => _activeParticipant;
 
         /// <summary>
+        /// Counts the turns of all units in this battle.
+        /// </summary>
+        public int TurnNumber { get; private set; }
+
+        /// <summary>
         /// Tiles set on fire by Liquid Flame Breath or a Firewall; null until the first one burns.
         /// </summary>
         public FireGround FireGround => _fireGround;
@@ -343,6 +348,7 @@ namespace HommClone.Turns
             _participatingHeroP1 = heroes.Find(h => h.PlayerIndex == 1);
             _participatingHeroP2 = heroes.Find(h => h.PlayerIndex == 2);
             _incorporealStreak = 0;
+            TurnNumber = 0;
             _fireGround = null;
             _clouds = null;
             _mines = null;
@@ -517,8 +523,19 @@ namespace HommClone.Turns
                     if (troop.IsInvisible) troop.RefreshVisibility(); // Hotseat players take turns at the screen
                 }
                 ShowMines();
+                CompareWithOtherPlayer();
                 OnTurnChanged?.Invoke();
             }
+        }
+
+        /// <summary>
+        /// In an online duel, makes sure that both players still see the same battle.
+        /// </summary>
+        private void CompareWithOtherPlayer()
+        {
+            TurnNumber++;
+            var net = Network.GameNetManager.Instance;
+            if (net != null && net.IsDuelSession) net.CheckTurn(TurnNumber, BattleChecksum.Describe(this));
         }
 
         /// <summary>
@@ -527,6 +544,8 @@ namespace HommClone.Turns
         private void CompleteBattle(bool p1Alive, bool p2Alive)
         {
             _activeParticipant = null;
+            CompareWithOtherPlayer();
+            Network.GameNetManager.Instance?.EndDuel();
 
             var manager = HommClone.World.GameDataManager.GetOrCreateInstance();
             bool isPvP = manager != null && manager.isPvPBattle;

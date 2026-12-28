@@ -15,10 +15,10 @@ namespace HommClone.UI
     /// <summary>
     /// Complete Main Menu and Launcher UI Manager (HoMM V Parchment & Dark-Iron Edition):
     /// - Looping StreamingAssets video backdrop with RenderTexture lifecycle & sunset fallback
-    /// - Top-left gilded Title Crest & bottom-left Weathered Parchment Scroll navigation
+    /// - Top-left gilded Title Crest & a parchment sheet of menu entries at the lower right (MainMenuUI.Sheet.cs)
     /// - New Game Setup, Load Game, Quick Duel, Online/Hotseat Multiplayer, and Settings sub-panels
     /// </summary>
-    public class MainMenuUI : MonoBehaviour
+    public partial class MainMenuUI : MonoBehaviour
     {
         public static MainMenuUI Instance { get; private set; }
 
@@ -92,8 +92,6 @@ namespace HommClone.UI
         // Dynamically created Phase 7B Map Template, Saved Maps Library, Bestiary & Challenges controls (zero .unity scene edits)
         private TMP_Dropdown _mapTemplateDropdown;
         private Button _btnSavedMaps;
-        private Button _btnBestiary;
-        private Button _btnChallenges;
         private GameObject _savedMapsPanel;
         private Transform _savedMapsListContent;
         private TextMeshProUGUI _noSavedMapsText;
@@ -134,6 +132,8 @@ namespace HommClone.UI
                 ShowChallengesPanel();
             }
 
+            ReturnFromDuel();
+
             if (HommClone.Audio.AudioManager.Instance != null)
             {
                 HommClone.Audio.AudioManager.Instance.PlayMenuMusic();
@@ -147,6 +147,8 @@ namespace HommClone.UI
             {
                 RevealVideoBackdrop();
             }
+
+            GoBackOnEscape();
         }
 
         private void OnDestroy()
@@ -342,11 +344,11 @@ namespace HommClone.UI
             // 1. Top-Left Gilded Fantasy Title Crest
             StyleTopLeftTitleCrest(canvasTransform);
 
-            // 2. Bottom-Right Subtle Version Label
-            BuildBottomRightVersionLabel(canvasTransform);
+            // 2. Version at the lower left
+            BuildVersionLabel(canvasTransform);
 
-            // 3. Bottom-Left Weathered Parchment Scroll Navigation Menu
-            StyleMainParchmentMenu();
+            // 3. The sheet with the menu entries
+            BuildMenuSheet();
 
             // 4. Cohesive HoMM V Parchment + Ornate Dark-Iron/Bronze Sub-Panels
             StyleNewCampaignParchmentPanel();
@@ -1157,31 +1159,7 @@ namespace HommClone.UI
         {
             if (multiplayerPanel == null) return;
 
-            string localIp = "127.0.0.1";
-            try
-            {
-                foreach (var netInterface in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces())
-                {
-                    if (netInterface.OperationalStatus == System.Net.NetworkInformation.OperationalStatus.Up &&
-                        (netInterface.NetworkInterfaceType == System.Net.NetworkInformation.NetworkInterfaceType.Wireless80211 ||
-                         netInterface.NetworkInterfaceType == System.Net.NetworkInformation.NetworkInterfaceType.Ethernet))
-                    {
-                        var ipProps = netInterface.GetIPProperties();
-                        foreach (var addr in ipProps.UnicastAddresses)
-                        {
-                            if (addr.Address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork &&
-                                !addr.Address.ToString().StartsWith("127.") &&
-                                !addr.Address.ToString().StartsWith("169.254."))
-                            {
-                                localIp = addr.Address.ToString();
-                                break;
-                            }
-                        }
-                        if (localIp != "127.0.0.1") break;
-                    }
-                }
-            }
-            catch { }
+            string localIp = Network.GameNetManager.FindLocalAddress();
 
             Transform boxTrans = multiplayerPanel.transform.Find("LanIpHintBox");
             GameObject boxObj = boxTrans != null
@@ -1282,7 +1260,7 @@ namespace HommClone.UI
             shadow.effectDistance = new Vector2(4f, -5f);
         }
 
-        private void BuildBottomRightVersionLabel(Transform canvasTransform)
+        private void BuildVersionLabel(Transform canvasTransform)
         {
             Transform verTrans = canvasTransform.Find("VersionLabel");
             GameObject verObj = verTrans != null
@@ -1291,206 +1269,23 @@ namespace HommClone.UI
             verObj.transform.SetParent(canvasTransform, false);
 
             RectTransform rt = verObj.GetComponent<RectTransform>();
-            rt.anchorMin = new Vector2(1f, 0f);
-            rt.anchorMax = new Vector2(1f, 0f);
-            rt.pivot = new Vector2(1f, 0f);
-            rt.anchoredPosition = new Vector2(-36f, 20f);
-            rt.sizeDelta = new Vector2(260f, 28f);
+            rt.anchorMin = Vector2.zero;
+            rt.anchorMax = Vector2.zero;
+            rt.pivot = Vector2.zero;
+            rt.anchoredPosition = new Vector2(56f, 32f);
+            rt.sizeDelta = new Vector2(300f, 30f);
 
             TextMeshProUGUI txt = verObj.GetComponent<TextMeshProUGUI>() ?? verObj.AddComponent<TextMeshProUGUI>();
             string ver = string.IsNullOrEmpty(Application.version) ? "1.0.0" : Application.version;
-            txt.text = $"<i>Version {ver}</i>";
-            txt.fontSize = 15f;
-            txt.alignment = TextAlignmentOptions.BottomRight;
-            txt.color = new Color(0.88f, 0.80f, 0.65f, 0.78f);
+            txt.text = $"<i>Version: {ver}</i>";
+            txt.fontSize = 19f;
+            txt.alignment = TextAlignmentOptions.BottomLeft;
+            txt.color = new Color(0.96f, 0.90f, 0.76f, 0.95f);
             txt.raycastTarget = false;
 
             Shadow shadow = verObj.GetComponent<Shadow>() ?? verObj.AddComponent<Shadow>();
             shadow.effectColor = new Color(0f, 0f, 0f, 0.85f);
             shadow.effectDistance = new Vector2(1.5f, -1.5f);
-        }
-
-        private void StyleMainParchmentMenu()
-        {
-            if (mainPanel == null) return;
-
-            // Dock compactly in Bottom-Left keeping center diorama unobstructed
-            RectTransform mpRect = mainPanel.GetComponent<RectTransform>();
-            mpRect.anchorMin = new Vector2(0f, 0f);
-            mpRect.anchorMax = new Vector2(0f, 0f);
-            mpRect.pivot = new Vector2(0f, 0f);
-            mpRect.anchoredPosition = new Vector2(56f, 44f);
-            mpRect.sizeDelta = new Vector2(390f, 514f);
-
-            if (!mainPanel.TryGetComponent<Shadow>(out Shadow mpShadow))
-            {
-                mpShadow = mainPanel.AddComponent<Shadow>();
-            }
-            mpShadow.effectColor = new Color(0.03f, 0.02f, 0.01f, 0.72f);
-            mpShadow.effectDistance = new Vector2(6f, -8f);
-
-            if (!mainPanel.TryGetComponent<VerticalLayoutGroup>(out VerticalLayoutGroup vLayout))
-            {
-                vLayout = mainPanel.AddComponent<VerticalLayoutGroup>();
-            }
-            vLayout.padding = new RectOffset(28, 28, 24, 24);
-            vLayout.spacing = 4f;
-            vLayout.childAlignment = TextAnchor.MiddleCenter;
-            vLayout.childControlHeight = true;
-            vLayout.childControlWidth = true;
-            vLayout.childForceExpandHeight = false;
-            vLayout.childForceExpandWidth = true;
-
-            // Remove old dividers if re-initialized
-            var toRemove = new List<GameObject>();
-            foreach (Transform child in mainPanel.transform)
-            {
-                if (child.name == "OrnateDivider") toRemove.Add(child.gameObject);
-            }
-            for (int i = 0; i < toRemove.Count; i++) Destroy(toRemove[i]);
-
-            EnsureBestiaryMenuButton();
-            EnsureChallengesMenuButton();
-
-            Button[] navButtons = { btnCampaign, btnMultiplayer, btnDuel, _btnChallenges, btnLoad, _btnBestiary, btnSettings, btnQuit };
-            string[] navLabels =
-            {
-                "New Campaign (Hotseat)",
-                "Online Multiplayer",
-                "Quick Duel Arena",
-                "Challenges",
-                "Load Saved Game",
-                "Bestiary",
-                "Settings",
-                "Exit Game"
-            };
-
-            int siblingCursor = 0;
-            for (int i = 0; i < navButtons.Length; i++)
-            {
-                Button btn = navButtons[i];
-                if (btn == null) continue;
-
-                btn.transform.SetSiblingIndex(siblingCursor++);
-                if (!btn.TryGetComponent<LayoutElement>(out LayoutElement le))
-                {
-                    le = btn.gameObject.AddComponent<LayoutElement>();
-                }
-                le.minHeight = 39f;
-                le.preferredHeight = 39f;
-                le.flexibleHeight = 0f;
-
-                var lbl = btn.GetComponentInChildren<TextMeshProUGUI>(true);
-                if (lbl != null)
-                {
-                    lbl.text = navLabels[i];
-                    lbl.fontSize = 18f;
-                    lbl.alignment = TextAlignmentOptions.Center;
-                }
-
-                MedievalUITheme.ApplyScrollButton(btn, lbl, isDestructive: btn == btnQuit);
-
-                if (i < navButtons.Length - 1)
-                {
-                    GameObject div = MedievalUITheme.CreateOrnateDivider(mainPanel.transform, 8f);
-                    div.transform.SetSiblingIndex(siblingCursor++);
-                }
-            }
-
-            // Last, so that the page ends up behind the buttons that were just put in order
-            MedievalUITheme.ApplyParchmentPanel(mainPanel.GetComponent<Image>(), rolledScroll: true);
-        }
-
-        private void EnsureBestiaryMenuButton()
-        {
-            if (mainPanel == null) return;
-
-            if (_btnBestiary == null)
-            {
-                Transform existing = mainPanel.transform.Find("BtnBestiary");
-                if (existing != null)
-                {
-                    existing.TryGetComponent<Button>(out _btnBestiary);
-                }
-            }
-
-            if (_btnBestiary == null)
-            {
-                GameObject btnObj = new GameObject("BtnBestiary", typeof(RectTransform), typeof(Image), typeof(Button));
-                btnObj.transform.SetParent(mainPanel.transform, false);
-                RectTransform bRect = btnObj.GetComponent<RectTransform>();
-                bRect.sizeDelta = new Vector2(334f, 42f);
-                bRect.localScale = Vector3.one;
-
-                GameObject lblObj = new GameObject("Label", typeof(RectTransform), typeof(TextMeshProUGUI));
-                lblObj.transform.SetParent(btnObj.transform, false);
-                RectTransform lRect = lblObj.GetComponent<RectTransform>();
-                lRect.anchorMin = Vector2.zero;
-                lRect.anchorMax = Vector2.one;
-                lRect.offsetMin = Vector2.zero;
-                lRect.offsetMax = Vector2.zero;
-                lRect.localScale = Vector3.one;
-
-                TextMeshProUGUI lbl = lblObj.GetComponent<TextMeshProUGUI>();
-                lbl.text = "Bestiary";
-                lbl.fontSize = 18f;
-                lbl.alignment = TextAlignmentOptions.Center;
-                lbl.raycastTarget = false;
-
-                _btnBestiary = btnObj.GetComponent<Button>();
-            }
-
-            if (_btnBestiary != null)
-            {
-                _btnBestiary.onClick.RemoveAllListeners();
-                _btnBestiary.onClick.AddListener(ShowBestiaryPanel);
-            }
-        }
-
-        private void EnsureChallengesMenuButton()
-        {
-            if (mainPanel == null) return;
-
-            if (_btnChallenges == null)
-            {
-                Transform existing = mainPanel.transform.Find("BtnChallenges");
-                if (existing != null)
-                {
-                    existing.TryGetComponent<Button>(out _btnChallenges);
-                }
-            }
-
-            if (_btnChallenges == null)
-            {
-                GameObject btnObj = new GameObject("BtnChallenges", typeof(RectTransform), typeof(Image), typeof(Button));
-                btnObj.transform.SetParent(mainPanel.transform, false);
-                RectTransform bRect = btnObj.GetComponent<RectTransform>();
-                bRect.sizeDelta = new Vector2(334f, 39f);
-                bRect.localScale = Vector3.one;
-
-                GameObject lblObj = new GameObject("Label", typeof(RectTransform), typeof(TextMeshProUGUI));
-                lblObj.transform.SetParent(btnObj.transform, false);
-                RectTransform lRect = lblObj.GetComponent<RectTransform>();
-                lRect.anchorMin = Vector2.zero;
-                lRect.anchorMax = Vector2.one;
-                lRect.offsetMin = Vector2.zero;
-                lRect.offsetMax = Vector2.zero;
-                lRect.localScale = Vector3.one;
-
-                TextMeshProUGUI lbl = lblObj.GetComponent<TextMeshProUGUI>();
-                lbl.text = "Challenges";
-                lbl.fontSize = 18f;
-                lbl.alignment = TextAlignmentOptions.Center;
-                lbl.raycastTarget = false;
-
-                _btnChallenges = btnObj.GetComponent<Button>();
-            }
-
-            if (_btnChallenges != null)
-            {
-                _btnChallenges.onClick.RemoveAllListeners();
-                _btnChallenges.onClick.AddListener(ShowChallengesPanel);
-            }
         }
 
         private void StyleSubPanel(GameObject panel, string headerTitle)
@@ -1654,13 +1449,6 @@ namespace HommClone.UI
 
         private void BindAllButtons()
         {
-            if (btnCampaign != null) { btnCampaign.onClick.RemoveAllListeners(); btnCampaign.onClick.AddListener(ShowGameSetupPanel); }
-            if (btnMultiplayer != null) { btnMultiplayer.onClick.RemoveAllListeners(); btnMultiplayer.onClick.AddListener(ShowMultiplayerPanel); }
-            if (btnDuel != null) { btnDuel.onClick.RemoveAllListeners(); btnDuel.onClick.AddListener(ShowDuelSetupPanel); }
-            if (btnLoad != null) { btnLoad.onClick.RemoveAllListeners(); btnLoad.onClick.AddListener(ShowLoadGamePanel); }
-            if (btnSettings != null) { btnSettings.onClick.RemoveAllListeners(); btnSettings.onClick.AddListener(ShowSettingsPanel); }
-            if (btnQuit != null) { btnQuit.onClick.RemoveAllListeners(); btnQuit.onClick.AddListener(QuitGame); }
-
             if (btnStartGame != null) { btnStartGame.onClick.RemoveAllListeners(); btnStartGame.onClick.AddListener(StartNewGame); }
             if (btnBackSetup != null) { btnBackSetup.onClick.RemoveAllListeners(); btnBackSetup.onClick.AddListener(ShowMainPanel); }
             if (btnRndSeed != null) { btnRndSeed.onClick.RemoveAllListeners(); btnRndSeed.onClick.AddListener(RandomizeSeed); }
@@ -1707,7 +1495,7 @@ namespace HommClone.UI
                 var gdm = GameDataManager.GetOrCreateInstance();
                 gdm.ResetToNewGame(sizeTier, template, seed, p1, p2, GameDataManager.GameMode.OnlineLan, isHard);
 
-                Network.GameNetManager.GetOrCreateInstance().StartHostMode(7777);
+                Network.GameNetManager.GetOrCreateInstance().StartHostMode(Network.GameNetManager.DefaultPort);
                 Debug.Log($"[MainMenuUI] Starting Multiplayer HOST ({sizeTier}, {template}) on port 7777 -> Loading WorldMapScene");
             }
             catch (Exception ex)
@@ -1744,8 +1532,8 @@ namespace HommClone.UI
                 var gdm = GameDataManager.GetOrCreateInstance();
                 gdm.ResetToNewGame(sizeTier, template, seed, p1, p2, GameDataManager.GameMode.OnlineLan, isHard);
 
-                Network.GameNetManager.GetOrCreateInstance().StartClientMode(ip, 7777);
-                Debug.Log($"[MainMenuUI] Starting Multiplayer CLIENT to {ip}:7777 -> Loading WorldMapScene");
+                Network.GameNetManager.GetOrCreateInstance().StartClientMode(ip, Network.GameNetManager.DefaultPort);
+                Debug.Log($"[MainMenuUI] Starting Multiplayer CLIENT to {ip} -> Loading WorldMapScene");
             }
             catch (Exception ex)
             {
@@ -1756,6 +1544,9 @@ namespace HommClone.UI
         }
 
         #region Navigation
+        /// <summary>
+        /// Back to the sheet, on the page it was left from.
+        /// </summary>
         public void ShowMainPanel()
         {
             HideAllPanels();
@@ -1903,6 +1694,7 @@ namespace HommClone.UI
             if (multiplayerPanel != null) multiplayerPanel.SetActive(false);
             if (settingsPanel != null) settingsPanel.SetActive(false);
             if (_savedMapsPanel != null) _savedMapsPanel.SetActive(false);
+            if (_creditsPanel != null) _creditsPanel.SetActive(false);
         }
         #endregion
 
@@ -2412,58 +2204,7 @@ namespace HommClone.UI
                 UpdateDuelPreview();
                 return;
             }
-            var gdm = GameDataManager.GetOrCreateInstance();
-            var allCreatures = SaveSystem.GetAllCreatures();
-
-            gdm.gameMode = GameDataManager.GameMode.QuickDuel;
-            gdm.battleLaunchMode = GameDataManager.BattleLaunchMode.QuickDuel;
-            gdm.activeChallengeId = "";
-            gdm.activeChallengeCurrencySpent = 0;
-            gdm.activeChallengeCurrencyName = "Gold";
-            gdm.activeChallengeBudget = 0;
-            gdm.openChallengesOnMainMenuReturn = false;
-            gdm.pendingBattleMonsterPosition = new Vector2Int(-1, -1);
-            gdm.ClearPendingSiege();
-            gdm.isPvPBattle = true;
-            gdm.isReturningFromBattle = false;
-            gdm.battleWon = false;
-            gdm.activePlayerIndex = 1;
-
-            QuickDuel duel = QuickDuelCatalog.Duels[idx];
-            gdm.player1Hero = duel.player.CreateHero();
-            gdm.player2Hero = duel.enemy.CreateHero();
-            gdm.player1Hero.army = duel.player.CreateArmy(allCreatures);
-            gdm.pendingBattleEnemyArmy.Clear();
-            gdm.pendingBattleEnemyArmy.AddRange(duel.enemy.CreateArmy(allCreatures));
-
-            EnsureFallbackArmy(gdm.player1Hero.army, allCreatures, gdm.player1Hero.faction, 20);
-            EnsureFallbackArmy(gdm.pendingBattleEnemyArmy, allCreatures, gdm.player2Hero.faction, 20);
-
-            foreach (var slot in gdm.pendingBattleEnemyArmy)
-            {
-                if (slot != null && slot.creatureData != null && slot.count > 0)
-                {
-                    gdm.player2Hero.army.Add(new ArmySlot(slot.creatureData, slot.count));
-                }
-            }
-
-            Debug.Log($"[MainMenuUI] Starting Quick Duel (Preset {idx}: P1 {gdm.player1Hero.army.Count} stacks vs P2 {gdm.pendingBattleEnemyArmy.Count} stacks) -> Loading BattleScene (SampleScene)!");
-            SceneManager.LoadScene("SampleScene");
-        }
-
-        private void EnsureFallbackArmy(List<ArmySlot> armyList, List<CreatureData> allCreatures, Faction preferredFaction, int defaultCount)
-        {
-            if (armyList == null || armyList.Count > 0 || allCreatures == null || allCreatures.Count == 0) return;
-
-            var factionUnits = allCreatures.FindAll(c => c != null && c.FactionType == preferredFaction);
-            var pool = factionUnits.Count > 0 ? factionUnits : allCreatures;
-            int added = 0;
-            foreach (var c in pool)
-            {
-                if (c == null) continue;
-                armyList.Add(new ArmySlot(c, Mathf.Max(4, defaultCount / Mathf.Max(1, c.Tier))));
-                if (++added >= 3) break;
-            }
+            DuelLauncher.Launch(DuelKind.AgainstComputer, idx, isSwapped: false);
         }
         #endregion
 

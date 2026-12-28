@@ -36,7 +36,15 @@ namespace HommClone.Network
         DeploymentSync = 7,
         MatchFinished = 8,
         ChatMessage = 9,
-        SceneReady = 10
+        SceneReady = 10,
+        Hello = 11,
+        Refusal = 12,
+        Goodbye = 13,
+        DuelRoom = 14,
+        DuelReady = 15,
+        TurnCheck = 16,
+        OutOfSync = 17,
+        Numbered = 18 // Another message together with its number in the duel
     }
 
     [System.Serializable]
@@ -111,7 +119,7 @@ namespace HommClone.Network
     /// Handles Host/Client connection, full GameState JSON synchronization, hero movements, and turn dispatching.
     /// Uses length-prefixed TCP streams with main-thread action dispatching for 100% reliability.
     /// </summary>
-    public class GameNetManager : MonoBehaviour
+    public partial class GameNetManager : MonoBehaviour
     {
         public static GameNetManager Instance { get; private set; }
 
@@ -133,19 +141,26 @@ namespace HommClone.Network
 
         public NetGameMode CurrentMode => _currentMode;
         public int LocalPlayerIndex => _localPlayerIndex;
-        public bool IsConnected => _isConnected;
+
+        /// <summary>
+        /// Whether this game is played online with somebody. In a duel that is still true while the connection is interrupted.
+        /// </summary>
+        public bool IsConnected => _isConnected || (IsDuelSession && _duelId != 0);
         public bool IsEndTurnRequestPending => _isEndTurnRequestPending;
         public bool HasReceivedInitialHostSync => _hasReceivedInitialHostSync;
         public bool HasPendingHostStateSync => !string.IsNullOrEmpty(_pendingHostStateJson);
         public string LastDisconnectReason { get; private set; } = string.Empty;
         public event Action<string> OnDisconnected;
         public string TargetHostIp { get; private set; } = "127.0.0.1";
-        public ushort TargetPort { get; private set; } = 7777;
+        public ushort TargetPort { get; private set; } = DefaultPort;
 
         // Client end-turn confirmation & initial sync tracking
         private bool _isEndTurnRequestPending = false;
         private float _endTurnRequestSentTime = 0f;
         private const float EndTurnRequestTimeoutSeconds = 8f;
+        private const int ConnectAttempts = 30;
+        private const int DuelConnectAttempts = 8;
+        private const int ConnectMilliseconds = 3000;
         private bool _hasReceivedInitialHostSync = false;
         private string _pendingHostStateJson = null;
 
@@ -252,9 +267,11 @@ namespace HommClone.Network
                 }
                 catch (Exception ex)
                 {
-                    Debug.LogError($"[GameNetManager] Error executing network action on main thread: {ex.Message}");
+                    Debug.LogError($"[GameNetManager] Error executing network action on main thread: {ex}");
                 }
             }
+
+            WatchConnection();
 
             if (_isEndTurnRequestPending && _currentMode == NetGameMode.Client)
             {
@@ -310,17 +327,17 @@ namespace HommClone.Network
 
         public void SetModeHotseat()
         {
+            StopNetworking(); // While it is still known whom to say goodbye to
             _currentMode = NetGameMode.Hotseat;
             _localPlayerIndex = 1;
-            _isEndTurnRequestPending = false;
-            StopNetworking();
         }
 
         #region Host Mode (Server)
-        public void StartHostMode(ushort port = 7777)
+        public void StartHostMode(ushort port, NetSessionKind kind = NetSessionKind.OnlineMatch)
         {
             StopNetworking();
             _currentMode = NetGameMode.Host;
+            BeginSession(kind);
             _localPlayerIndex = 1;
             TargetPort = port;
             LastDisconnectReason = string.Empty;
@@ -378,22 +395,7 @@ namespace HommClone.Network
 
                     Debug.Log($"[GameNetManager] Client connected from: {remoteEndpoint} (session {sessionId})");
 
-                    _mainThreadQueue.Enqueue(() =>
-                    {
-                        if (_activeSessionId != sessionId) return;
-                        LastDisconnectReason = string.Empty;
-                        WorldNotificationUI.ShowNotification("MULTIPLAYER", "Player 2 (Necropolis) connected!", accentColor: new Color(0.2f, 0.9f, 0.4f));
-                        UpdateTurnWaitingScreen();
-                        BroadcastTurnToAll();
-                        if (_sceneHandshake.IsWorldSceneReady)
-                        {
-                            SendSceneReady(NetSceneId.WorldMap);
-                        }
-                        else if (_sceneHandshake.IsBattleSceneReady)
-                        {
-                            SendSceneReady(NetSceneId.Battle);
-                        }
-                    });
+                    _mainThreadQueue.Enqueue(() => HandlePeerConnected(sessionId));
 
                     _ = Task.Run(() => SocketWriteLoop(sessionId, stream, queue, signal, peerToken));
                     _ = Task.Run(() => SocketReadLoop(sessionId, stream, peerToken));
@@ -418,10 +420,11 @@ namespace HommClone.Network
         #endregion
 
         #region Client Mode
-        public void StartClientMode(string ip = "127.0.0.1", ushort port = 7777)
+        public void StartClientMode(string ip, ushort port, NetSessionKind kind = NetSessionKind.OnlineMatch)
         {
             StopNetworking();
             _currentMode = NetGameMode.Client;
+            BeginSession(kind);
             _localPlayerIndex = 2;
             TargetHostIp = string.IsNullOrWhiteSpace(ip) ? "127.0.0.1" : ip.Trim();
             TargetPort = port;
@@ -433,35 +436,47 @@ namespace HommClone.Network
                 _cancelSource = modeCts;
             }
 
-            Task.Run(() => ClientConnectLoop(TargetHostIp, port, modeCts.Token));
+            bool isDuel = kind == NetSessionKind.Duel;
+            Task.Run(() => ClientConnectLoop(TargetHostIp, port, isDuel ? DuelConnectAttempts : ConnectAttempts, isDuel, modeCts.Token));
             Debug.Log($"[GameNetManager] Connecting to Host at {TargetHostIp}:{port} as Player 2...");
         }
 
-        private async Task ClientConnectLoop(string ip, ushort port, CancellationToken token)
+        private void Reconnect()
+        {
+            CancellationTokenSource modeCts = _cancelSource;
+            if (modeCts == null) return;
+            string ip = TargetHostIp;
+            ushort port = TargetPort;
+            CancellationToken token = modeCts.Token;
+            Task.Run(() => ClientConnectLoop(ip, port, int.MaxValue, isQuiet: true, token));
+        }
+
+        /// <param name="isQuiet">Whether the pages of the duel tell the player how it goes, instead of notifications.</param>
+        private async Task ClientConnectLoop(string ip, ushort port, int maxAttempts, bool isQuiet, CancellationToken token)
         {
             int attempts = 0;
             bool connected = false;
             ip = ip.Trim();
-            _mainThreadQueue.Enqueue(() =>
+            if (!isQuiet) _mainThreadQueue.Enqueue(() =>
             {
                 WorldNotificationUI.ShowNotification("CONNECTING", $"Connecting to Host at {ip}:{port}...", accentColor: new Color(0.2f, 0.7f, 1f));
             });
 
-            while (!token.IsCancellationRequested && !connected && attempts < 30)
+            while (!token.IsCancellationRequested && !connected && attempts < maxAttempts)
             {
                 attempts++;
                 TcpClient client = null;
                 try
                 {
                     client = new TcpClient();
-                    if (IPAddress.TryParse(ip, out IPAddress ipAddr))
+                    Task connecting = IPAddress.TryParse(ip, out IPAddress ipAddr) ? client.ConnectAsync(ipAddr, port) : client.ConnectAsync(ip, port);
+                    if (await Task.WhenAny(connecting, Task.Delay(ConnectMilliseconds, token)) != connecting)
                     {
-                        await client.ConnectAsync(ipAddr, port);
+                        _ = connecting.ContinueWith(late => late.Exception, TaskContinuationOptions.OnlyOnFaulted); // Fails when the client is closed
+                        token.ThrowIfCancellationRequested();
+                        throw new TimeoutException("No answer.");
                     }
-                    else
-                    {
-                        await client.ConnectAsync(ip, port);
-                    }
+                    await connecting;
 
                     if (token.IsCancellationRequested)
                     {
@@ -484,23 +499,7 @@ namespace HommClone.Network
 
                     connected = true;
 
-                    _mainThreadQueue.Enqueue(() =>
-                    {
-                        if (_activeSessionId != sessionId) return;
-                        LastDisconnectReason = string.Empty;
-                        WorldNotificationUI.ShowNotification("CONNECTED", $"Connected to Host (Player 1) at {ip}:{port}!", accentColor: new Color(0.2f, 0.9f, 0.4f));
-                        UpdateTurnWaitingScreen();
-                        var fog = World.WorldFogOfWarManager.Instance;
-                        if (fog != null) fog.RefreshFogOfWar();
-                        if (_sceneHandshake.IsWorldSceneReady)
-                        {
-                            SendSceneReady(NetSceneId.WorldMap);
-                        }
-                        else if (_sceneHandshake.IsBattleSceneReady)
-                        {
-                            SendSceneReady(NetSceneId.Battle);
-                        }
-                    });
+                    _mainThreadQueue.Enqueue(() => HandlePeerConnected(sessionId));
 
                     _ = Task.Run(() => SocketWriteLoop(sessionId, stream, queue, signal, peerToken));
                     _ = Task.Run(() => SocketReadLoop(sessionId, stream, peerToken));
@@ -516,12 +515,12 @@ namespace HommClone.Network
                     try { client?.Close(); } catch { }
                     if (token.IsCancellationRequested) return;
 
-                    if (attempts == 1 || attempts % 5 == 0)
+                    if (!isQuiet && (attempts == 1 || attempts % 5 == 0))
                     {
                         string err = ex.Message;
                         _mainThreadQueue.Enqueue(() =>
                         {
-                            WorldNotificationUI.ShowNotification("RETRYING...", $"Attempt {attempts}/30 connecting to {ip}:{port}\n({err})", accentColor: new Color(1f, 0.7f, 0.2f));
+                            WorldNotificationUI.ShowNotification("RETRYING...", $"Attempt {attempts}/{maxAttempts} connecting to {ip}:{port}\n({err})", accentColor: new Color(1f, 0.7f, 0.2f));
                         });
                     }
 
@@ -538,6 +537,11 @@ namespace HommClone.Network
 
             if (!connected && !token.IsCancellationRequested)
             {
+                if (isQuiet)
+                {
+                    _mainThreadQueue.Enqueue(() => Fail($"Nobody answers at {ip}. Is the address right, is the host waiting, and does their firewall allow the game?"));
+                    return;
+                }
                 _mainThreadQueue.Enqueue(() =>
                 {
                     WorldNotificationUI.ShowNotification("CONNECTION FAILED", $"Could not reach Host at {ip}:{port}.\nPlease verify the Host IP and Firewall.", accentColor: new Color(0.9f, 0.2f, 0.2f));
@@ -576,6 +580,7 @@ namespace HommClone.Network
                 _activeSessionId++;
                 sessionId = _activeSessionId;
                 _hasActivePeer = true;
+                Interlocked.Exchange(ref _lastHeard, Clock.ElapsedMilliseconds);
                 _isConnected = true;
                 _socketClient = client;
                 _netStream = stream;
@@ -633,6 +638,14 @@ namespace HommClone.Network
             {
                 if (_activeSessionId != sessionId) return;
 
+                if (IsDuelSession)
+                {
+                    LastDisconnectReason = safeReason;
+                    HandleDuelLinkLost();
+                    return;
+                }
+
+                _isPeerVerified = false;
                 _isEndTurnRequestPending = false;
                 ResetBattleActionSequence();
                 ResetSceneHandshakeRetainingLiveControllers();
@@ -706,6 +719,7 @@ namespace HommClone.Network
 
         private void ProcessIncomingPacket(NetPacketType type, byte[] payload)
         {
+            if (ProcessSessionPacket(type, payload)) return;
             switch (type)
             {
                 case NetPacketType.SyncGameState:
@@ -958,6 +972,9 @@ namespace HommClone.Network
                             var chatData = JsonUtility.FromJson<NetChatMessageData>(chatJson);
                             if (chatData != null)
                             {
+                                chatData.senderName = CleanName(chatData.senderName);
+                                chatData.message = CleanText(chatData.message, MaxChatLength);
+                                AddToChat(chatData.senderName, chatData.message, isRemote: true);
                                 var chatUI = HommClone.UI.MultiplayerChatUI.GetOrCreateInstance();
                                 chatUI.ReceiveRemoteMessage(chatData.senderPlayerIndex, chatData.senderName, chatData.message);
                             }
@@ -975,6 +992,12 @@ namespace HommClone.Network
         #region Packet Sending
         private void SendPacket(NetPacketType type, byte[] payload = null)
         {
+            if (IsDuelSession && IsNumbered(type))
+            {
+                SendNumbered(type, payload);
+                return;
+            }
+
             if (!_isConnected)
             {
                 return;
@@ -1002,18 +1025,23 @@ namespace HommClone.Network
             CancellationToken token)
         {
             string disconnectReason = null;
+            byte[] heartbeat = NetPacketFramer.Encode((byte)NetPacketType.Heartbeat, null);
 
             try
             {
                 while (!token.IsCancellationRequested)
                 {
-                    await signal.WaitAsync(token);
+                    // With nothing to say, a sign of life. The main thread may be busy loading a scene, this one is not
+                    if (!await signal.WaitAsync(HeartbeatMilliseconds, token))
+                    {
+                        await stream.WriteAsync(heartbeat, 0, heartbeat.Length, token);
+                        continue;
+                    }
 
                     while (!token.IsCancellationRequested && queue.TryDequeue(out var packet))
                     {
                         await stream.WriteAsync(packet.Frame, 0, packet.Frame.Length, token);
                         await stream.FlushAsync(token);
-                        Debug.Log($"[GameNetManager] Successfully sent packet {packet.Type} ({packet.Frame.Length} bytes).");
                     }
                 }
             }
@@ -1200,8 +1228,9 @@ namespace HommClone.Network
 
         public void BroadcastChatMessage(string message)
         {
-            string sender = _localPlayerIndex == 1 ? "Lord Christian" : "Sandro";
-            var chatData = new NetChatMessageData { senderPlayerIndex = _localPlayerIndex, senderName = sender, message = message };
+            message = CleanText(message, MaxChatLength);
+            AddToChat(LocalDisplayName, message, isRemote: false);
+            var chatData = new NetChatMessageData { senderPlayerIndex = _localPlayerIndex, senderName = LocalDisplayName, message = message };
             string json = JsonUtility.ToJson(chatData);
             byte[] payload = Encoding.UTF8.GetBytes(json);
             SendPacket(NetPacketType.ChatMessage, payload);
@@ -1379,6 +1408,7 @@ namespace HommClone.Network
             ConcurrentQueue<OutboundPacket> queue;
             bool hadPeer;
 
+            SayGoodbye();
             lock (_connectionLock)
             {
                 hadPeer = _hasActivePeer;
@@ -1416,6 +1446,7 @@ namespace HommClone.Network
             try { modeCts?.Dispose(); } catch { }
 
             while (_mainThreadQueue.TryDequeue(out _)) { }
+            ResetSession();
             _isEndTurnRequestPending = false;
             _hasReceivedInitialHostSync = false;
             _pendingHostStateJson = null;
@@ -1434,7 +1465,7 @@ namespace HommClone.Network
             var gdm = GameDataManager.GetOrCreateInstance();
             if (gdm == null || overlay == null) return;
 
-            if (_currentMode == NetGameMode.Hotseat)
+            if (_currentMode == NetGameMode.Hotseat || IsDuelSession)
             {
                 overlay.HideWaiting();
                 return;
