@@ -26,14 +26,16 @@ namespace HommClone.World
             const float statsHeight = 166f;
             RectTransform stats = AddSection("Attributes", SecondSection, statsHeight);
             BookParts.Title(stats, "Attributes");
-            AddStat(stats, 0, 0, MedievalUITheme.IconStatAttack, "Attack", _hero.GetTotalAttack(), _hero.attack);
-            AddStat(stats, 0, 1, MedievalUITheme.IconStatDefense, "Defense", _hero.GetTotalDefense(), _hero.defense);
-            AddStat(stats, 0, 2, MedievalUITheme.IconStatSpellPower, "Spell power", _hero.GetTotalSpellPower(), _hero.spellPower);
-            AddStat(stats, 0, 3, MedievalUITheme.IconStatKnowledge, "Knowledge", _hero.GetTotalKnowledge(), _hero.knowledge);
+            bool isFighting = _fighter != null;
+            AddStat(stats, 0, 0, MedievalUITheme.IconStatAttack, "Attack", isFighting ? _fighter.Attack : _hero.GetTotalAttack(), _hero.attack);
+            AddStat(stats, 0, 1, MedievalUITheme.IconStatDefense, "Defense", isFighting ? _fighter.Defense : _hero.GetTotalDefense(), _hero.defense);
+            AddStat(stats, 0, 2, MedievalUITheme.IconStatSpellPower, "Spell power", isFighting ? _fighter.SpellPower : _hero.GetTotalSpellPower(), _hero.spellPower);
+            AddStat(stats, 0, 3, MedievalUITheme.IconStatKnowledge, "Knowledge", isFighting ? _fighter.Knowledge : _hero.GetTotalKnowledge(), _hero.knowledge);
             AddStat(stats, 1, 0, MedievalUITheme.IconStatMorale, "Morale", _hero.GetTotalMorale(), 0);
             AddStat(stats, 1, 1, MedievalUITheme.IconStatLuck, "Luck", _hero.GetTotalLuck(), 0);
-            AddStat(stats, 1, 2, MedievalUITheme.IconGems, "Mana", _hero.GetMaxMana(), _hero.GetMaxMana());
-            BookParts.Row(stats, 262f, 44f + 3 * 28f, 216f, MedievalUITheme.IconMovement, "Movement",
+            BookParts.Row(stats, 262f, 44f + 2 * 28f, 216f, MedievalUITheme.IconGems, "Mana", isFighting ? $"{_fighter.CurrentMana} / {_fighter.MaxMana}" : _hero.GetMaxMana().ToString(), Color.white);
+            if (isFighting) BookParts.Row(stats, 262f, 44f + 3 * 28f, 216f, CommandWheelArt.GetIcon(CommandWheelIcon.Hourglass, true), "Initiative", $"{_fighter.Initiative:0.#}", Color.white);
+            else BookParts.Row(stats, 262f, 44f + 3 * 28f, 216f, MedievalUITheme.IconMovement, "Movement",
                 _isEnemy ? "?" : $"{_hero.currentMovementPoints:0.#} / {_hero.GetEffectiveMaxMovementPoints():0.#}", Color.white);
 
             const float armyY = SecondSection + statsHeight + 10f;
@@ -144,7 +146,9 @@ namespace HommClone.World
         {
             slot.Show(MedievalUITheme.GetArtifactSlotIcon(artifact.slotType), 13f);
             slot.SetFrameColor(artifact.rarity == ArtifactRarity.Relic ? new Color(1f, 0.92f, 0.55f) : artifact.rarity == ArtifactRarity.Major ? new Color(0.62f, 0.85f, 1f) : Color.white);
-            slot.Tip = $"{DescribeArtifact(artifact)}\n{Muted(hint)}";
+            slot.Tip = DescribeArtifact(artifact);
+            if (_fighter != null) return; // Nobody changes clothes in battle
+            slot.Tip += $"\n{Muted(hint)}";
             slot.Clicked = () =>
             {
                 change();
@@ -239,13 +243,13 @@ namespace HommClone.World
             for (int i = 0; i < nodes.Count; i++)
             {
                 AdventureSkillNode node = nodes[i];
-                bool isKnown = !_isEnemy && _hero.unlockedAdventureSkills.Contains(node.id);
+                bool isKnown = !_isSecretive && _hero.unlockedAdventureSkills.Contains(node.id);
                 BookSlot slot = AddSlot(section, node.id, 14f + i * (size + gap), 40f, size, isKnown ? BookArt.Slot : BookArt.ClosedSlot);
                 slot.Show(MedievalUITheme.GetAdventureSkillIcon(node.id), 6f);
                 if (!isKnown) slot.Dim(0.5f);
-                string state = _isEnemy ? "Nobody knows whether this hero has it." : isKnown ? "Learned." : "Click opens the adventure skills.";
+                string state = _isSecretive ? "Nobody knows whether this hero has it." : isKnown ? "Learned." : _fighter != null ? "Not learned." : "Click opens the adventure skills.";
                 slot.Tip = $"{Bold(node.name)}\n{node.description}\n{Muted(state)}";
-                if (!_isEnemy) slot.Clicked = OpenAdventureSkills;
+                if (!_isEnemy && _fighter == null) slot.Clicked = OpenAdventureSkills;
             }
         }
 

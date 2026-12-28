@@ -964,6 +964,7 @@ namespace HommClone.Turns
             heroFrameRect.anchoredPosition = Vector2.zero;
             heroFrameRect.sizeDelta = new Vector2(156f, 156f);
             UI.MedievalUITheme.ApplyIronPanel(heroFrameObj.GetComponent<Image>());
+            UI.RightClickArea.Add(heroFrameObj, ShowDeployingHero);
 
             Shadow heroShadow = heroFrameObj.GetComponent<Shadow>();
             heroShadow.effectColor = new Color(0f, 0f, 0f, 0.84f);
@@ -1153,6 +1154,32 @@ namespace HommClone.Turns
             }
         }
 
+        /// <summary>
+        /// The page of a troop that waits for its place. The arrows go through all that still wait.
+        /// </summary>
+        private void ShowReserveTroop(int index)
+        {
+            bool isP2 = _currentState == SetupState.Player2Deployment;
+            List<CreatureData> types = isP2 ? _p2DraftedTypes : _p1DraftedTypes;
+            List<int> counts = isP2 ? _p2DraftedCounts : _p1DraftedCounts;
+            Heroes.Hero hero = isP2 ? _sidelineHeroP2 : _sidelineHeroP1;
+            var troops = new List<UI.TroopEntry>();
+            for (int i = 0; i < types.Count && i < counts.Count; i++)
+            {
+                if (types[i] == null || counts[i] <= 0) continue;
+                troops.Add(new UI.TroopEntry { Place = i, Creature = types[i], Count = counts[i].ToString(), Hero = hero != null ? hero.Data : null });
+            }
+            int shown = troops.FindIndex(troop => troop.Place == index);
+            if (shown >= 0) UI.CreatureInfoUI.GetOrCreateInstance().Show(troops, shown, null);
+        }
+
+        private void ShowDeployingHero()
+        {
+            Heroes.Hero hero = _currentState == SetupState.Player2Deployment ? _sidelineHeroP2 : _sidelineHeroP1;
+            var battleUI = FindFirstObjectByType<UI.BattleUIManager>();
+            if (battleUI != null) battleUI.ShowHeroInfoPanel(hero);
+        }
+
         private void BuildEmptyDeploymentSlot(int slotIndex)
         {
             GameObject slotObj = new GameObject($"ReserveSlotEmpty_{slotIndex}", typeof(RectTransform), typeof(Image), typeof(LayoutElement));
@@ -1245,6 +1272,7 @@ namespace HommClone.Turns
                     _selectedReserveIndex = index;
                     RefreshDeploymentTray();
                 });
+                UI.RightClickArea.Add(btnObj, () => ShowReserveTroop(index));
 
                 // Inner dark well holding Phase 5A portrait
                 GameObject wellObj = new GameObject("PortraitWell", typeof(RectTransform), typeof(Image));
@@ -1683,7 +1711,7 @@ namespace HommClone.Turns
 
         private void HandleDeploymentInput()
         {
-            if (_gridManager == null || Camera.main == null || UnityEngine.InputSystem.Mouse.current == null)
+            if (_gridManager == null || Camera.main == null || UnityEngine.InputSystem.Mouse.current == null || UI.BookScreen.IsAnyOpen)
                 return;
 
             var net = Network.GameNetManager.Instance;
@@ -1718,6 +1746,12 @@ namespace HommClone.Turns
                     ReturnStackToReserve(clickedStack);
                     return;
                 }
+
+                // Anybody else shows their page
+                var battleUI = FindFirstObjectByType<UI.BattleUIManager>();
+                Heroes.Hero clickedHero = hit.collider.GetComponentInParent<Heroes.Hero>();
+                if (battleUI != null && clickedStack != null) battleUI.ShowUnitInfoPanel(clickedStack);
+                else if (battleUI != null && clickedHero != null) battleUI.ShowHeroInfoPanel(clickedHero);
             }
 
             // Live Layer-3 hover preview + left-click placement for selected reserve stack

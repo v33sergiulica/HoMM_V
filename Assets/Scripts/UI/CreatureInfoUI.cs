@@ -19,7 +19,10 @@ namespace HommClone.UI
         public int Place;
         public CreatureData Creature;
         public string Count;
+        public string CountLabel = "Quantity";
+        public string Note;
         public HeroData Hero;
+        public CreatureStack Stack; // In battle: its present values are shown, whatever changed them
     }
 
     /// <summary>
@@ -46,7 +49,7 @@ namespace HommClone.UI
 
         private void Awake()
         {
-            BuildScreen(89); // Below the resource bar
+            BuildScreen();
             Wheel.Describe = DescribeButton;
             Wheel.Door.Clicked += Leave;
             Wheel.Previous.Clicked += () => ShowNeighbour(-1);
@@ -73,6 +76,15 @@ namespace HommClone.UI
             ShowTroop(index);
         }
 
+        /// <summary>
+        /// Closes the page without going back to where it was opened.
+        /// </summary>
+        public void HideWindow()
+        {
+            _closed = null;
+            if (IsOpen) Close();
+        }
+
         private void Leave()
         {
             Close();
@@ -92,7 +104,7 @@ namespace HommClone.UI
 
         private string DescribeButton(CommandWheelButton button)
         {
-            if (button == Wheel.Door) return $"{Bold("Close")}  {Muted("[Esc]")}\n{(_closed != null ? "Back to the hero." : "Back to the map.")}";
+            if (button == Wheel.Door) return $"{Bold("Close")}  {Muted("[Esc]")}\n{(_closed != null ? "Back to the hero." : $"Back to the {PlaceBehind}.")}";
             if (button == Wheel.LowerRight) return _closed != null ? $"{Bold("Hero")}\nBack to the hero." : null;
             if (button == Wheel.LowerLeft) return null;
             return _troops.Count > 1 ? Bold(button == Wheel.Previous ? "Previous troop" : "Next troop") : $"{Bold("Other troops")}\nThere is no other troop to show.";
@@ -110,7 +122,8 @@ namespace HommClone.UI
             AddAttributes(troop);
 
             List<CreatureSpellEntry> spells = BestiaryUI.ResolveCreatureSpellEntries(troop.Creature);
-            const float abilitiesY = SecondSection + 206f;
+            float abilitiesY = SecondSection + 206f;
+            if (troop.Stack != null) abilitiesY += AddStatus(troop.Stack, abilitiesY);
             const float spellsHeight = 146f;
             float abilitiesHeight = PageBottom - abilitiesY - (spells.Count > 0 ? spellsHeight + 10f : 0f);
             AddAbilities(troop.Creature, abilitiesY, abilitiesHeight);
@@ -131,31 +144,68 @@ namespace HommClone.UI
             Line(14f, $"<b>{creature.CreatureName}</b>", 25f);
             Line(46f, rank > 0 ? $"Tier {creature.Tier}, upgraded" : $"Tier {creature.Tier}", 21f);
             Line(76f, $"Town: {creature.FactionType}", 21f);
-            Line(152f, $"Quantity: <color=#FFFFFF><b>{troop.Count}</b></color>", 21f);
+            if (troop.Note != null) BookParts.FitLine(BookParts.Text(section, "Note", 203f, 112f, SectionWidth - 219f, 28f, troop.Note, 18f, BookParts.Label, TextAlignmentOptions.MidlineLeft));
+            Line(152f, $"{troop.CountLabel}: <color=#FFFFFF><b>{troop.Count}</b></color>", 21f);
         }
 
         /// <summary>
-        /// Values that the hero raises are green, as in battle.
+        /// Values that something raises, such as the hero or a spell, are green, and red if they are lower than usual.
         /// </summary>
         private void AddAttributes(TroopEntry troop)
         {
             CreatureData creature = troop.Creature;
+            CreatureStack stack = troop.Stack;
             HeroBattleModifiers bonus = HeroBattleModifiers.FromHero(troop.Hero);
             RectTransform section = AddSection("Attributes", SecondSection, 196f);
             BookParts.Title(section, "Attributes");
-            void Row(int column, int row, Sprite icon, string label, string value, int gain = 0) =>
-                BookParts.Row(section, column == 0 ? 18f : 262f, 44f + row * 28f, 216f, icon, label, value, gain > 0 ? BookParts.Better : gain < 0 ? BookParts.Worse : Color.white);
+            void Row(int column, int row, Sprite icon, string label, string value, float gain = 0f) =>
+                BookParts.Row(section, column == 0 ? 18f : 262f, 44f + row * 28f, 216f, icon, label, value, gain > 0.05f ? BookParts.Better : gain < -0.05f ? BookParts.Worse : Color.white);
+            void Stat(int column, int row, Sprite icon, string label, float value, float usual) => Row(column, row, icon, label, value.ToString("0.#"), value - usual);
 
-            Row(0, 0, MedievalUITheme.IconStatAttack, "Attack", (creature.Attack + bonus.attackBonus).ToString(), bonus.attackBonus);
-            Row(0, 1, MedievalUITheme.IconStatDefense, "Defense", (creature.Defense + bonus.defenseBonus).ToString(), bonus.defenseBonus);
-            Row(0, 2, CommandWheelArt.GetIcon(CommandWheelIcon.Swords, true), "Damage", creature.MinDamage == creature.MaxDamage ? creature.MinDamage.ToString() : $"{creature.MinDamage} - {creature.MaxDamage}");
-            Row(0, 3, BookArt.Heart, "Hit points", creature.MaxHealth.ToString());
-            Row(0, 4, BookArt.Arrows, "Shots", creature.IsRanged ? creature.MaxAmmo.ToString() : "None");
-            Row(1, 0, MedievalUITheme.IconStatMorale, "Morale", bonus.moraleBonus.ToString(), bonus.moraleBonus);
-            Row(1, 1, MedievalUITheme.IconStatLuck, "Luck", bonus.luckBonus.ToString(), bonus.luckBonus);
-            Row(1, 2, MedievalUITheme.IconMovement, "Speed", creature.Speed.ToString());
-            Row(1, 3, CommandWheelArt.GetIcon(CommandWheelIcon.Hourglass, true), "Initiative", creature.Initiative.ToString());
-            Row(1, 4, MedievalUITheme.IconGems, "Mana", creature.MaxMana > 0 ? creature.MaxMana.ToString() : "None");
+            Stat(0, 0, MedievalUITheme.IconStatAttack, "Attack", stack != null ? stack.Attack : creature.Attack + bonus.attackBonus, creature.Attack);
+            Stat(0, 1, MedievalUITheme.IconStatDefense, "Defense", stack != null ? stack.Defense : creature.Defense + bonus.defenseBonus, creature.Defense);
+            int minDamage = stack != null ? stack.CurrentMinDamage : creature.MinDamage;
+            int maxDamage = stack != null ? stack.CurrentMaxDamage : creature.MaxDamage;
+            Row(0, 2, CommandWheelArt.GetIcon(CommandWheelIcon.Swords, true), "Damage", minDamage == maxDamage ? minDamage.ToString() : $"{minDamage} - {maxDamage}",
+                minDamage + maxDamage - creature.MinDamage - creature.MaxDamage);
+            if (stack != null) Row(0, 3, BookArt.Heart, "Hit points", $"{stack.CurrentHealth} / {stack.MaxHealth}", stack.CurrentHealth < stack.MaxHealth ? -1f : stack.MaxHealth - creature.MaxHealth);
+            else Row(0, 3, BookArt.Heart, "Hit points", creature.MaxHealth.ToString());
+            string shots = !creature.IsRanged ? "None" : stack == null ? creature.MaxAmmo.ToString() : $"{stack.CurrentAmmo} / {creature.MaxAmmo}";
+            Row(0, 4, BookArt.Arrows, "Shots", shots, stack != null && creature.IsRanged && stack.CurrentAmmo == 0 ? -1f : 0f);
+
+            Stat(1, 0, MedievalUITheme.IconStatMorale, "Morale", stack != null ? stack.Morale : bonus.moraleBonus, 0f);
+            Stat(1, 1, MedievalUITheme.IconStatLuck, "Luck", stack != null ? stack.Luck : bonus.luckBonus, 0f);
+            Stat(1, 2, MedievalUITheme.IconMovement, "Speed", stack != null ? stack.Speed : creature.Speed, creature.Speed);
+            Stat(1, 3, CommandWheelArt.GetIcon(CommandWheelIcon.Hourglass, true), "Initiative", stack != null ? stack.Initiative : creature.Initiative, creature.Initiative);
+            string mana = creature.MaxMana <= 0 ? "None" : stack == null ? creature.MaxMana.ToString() : $"{stack.CurrentMana} / {stack.MaxMana}";
+            Row(1, 4, MedievalUITheme.IconGems, "Mana", mana);
+        }
+
+        /// <summary>
+        /// What is going on with a stack in battle: magic, wounds and what it did this round. Returns the height it took.
+        /// </summary>
+        private float AddStatus(CreatureStack stack, float y)
+        {
+            var parts = new List<string>();
+            foreach (ActiveStatusEffect effect in stack.ActiveEffects)
+            {
+                if (!string.IsNullOrEmpty(effect.effectName)) parts.Add($"<color={MedievalUITheme.HexAzure}>{effect.effectName}{effect.DescribeStrength()}</color> ({effect.TimeLeft})");
+            }
+            if (stack.LastAction == CreatureStack.StackLastActionType.Defend) parts.Add("Defending");
+            if (stack.HasRetaliatedThisRound) parts.Add("Has retaliated");
+            if (stack.Data.IsRanged && stack.IsBlocked()) parts.Add("Cannot shoot, an enemy is too close");
+            if (parts.Count == 0) return 0f;
+
+            const float width = SectionWidth - 40f;
+            TextMeshProUGUI label = BookParts.Text(Page, "Text", 0f, 0f, width, 0f, string.Join(",  ", parts), 18f, MedievalUITheme.IvoryLight, TextAlignmentOptions.TopLeft);
+            label.textWrappingMode = TextWrappingModes.Normal;
+            float textHeight = label.GetPreferredValues(label.text, width, 0f).y;
+            float height = textHeight + 56f;
+            RectTransform section = AddSection("Status", y, height);
+            BookParts.Title(section, "Current Status");
+            label.transform.SetParent(section, false);
+            BookParts.Place(label.rectTransform, 20f, 42f, width, textHeight);
+            return height + 10f;
         }
 
         private void AddAbilities(CreatureData creature, float y, float height)

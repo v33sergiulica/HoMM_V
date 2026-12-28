@@ -23,6 +23,8 @@ namespace HommClone.UI
         private const float PageWidth = 560f;
         private const float PageHeight = 935f;
         private const float TipWidth = 380f;
+        private const int UsualOrder = 89; // Below the resource bar of the map
+        private const int TownOrder = 96;
 
         private Canvas _canvas;
         private RawImage _view;
@@ -39,6 +41,20 @@ namespace HommClone.UI
         public bool IsOpen => _canvas != null && _canvas.gameObject.activeSelf;
 
         /// <summary>
+        /// Whether one of these screens covers the map, the town or the battle.
+        /// </summary>
+        public static bool IsAnyOpen =>
+            (CreatureInfoUI.Instance != null && CreatureInfoUI.Instance.IsOpen) ||
+            (World.HeroCharacterSheetUI.Instance != null && World.HeroCharacterSheetUI.Instance.IsOpen);
+
+        private static bool IsInTown => Towns.UI.TownScreenUI.Instance != null && Towns.UI.TownScreenUI.Instance.IsOpen;
+
+        /// <summary>
+        /// What is behind the screen, to go back to.
+        /// </summary>
+        protected static string PlaceBehind => IsInTown ? "town" : World.WorldMapManager.Instance != null ? "map" : "battle";
+
+        /// <summary>
         /// True in the frame the screen came up, when the key that opened it is still being pressed.
         /// </summary>
         protected bool HasJustOpened => _openedFrame == Time.frameCount;
@@ -46,13 +62,13 @@ namespace HommClone.UI
         protected abstract CommandWheelIcon LowerLeftIcon { get; }
         protected abstract CommandWheelIcon LowerRightIcon { get; }
 
-        protected void BuildScreen(int sortingOrder)
+        protected void BuildScreen()
         {
             var canvasObject = new GameObject($"{GetType().Name}_Canvas", typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
             canvasObject.transform.SetParent(transform, false);
             _canvas = canvasObject.GetComponent<Canvas>();
             _canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-            _canvas.sortingOrder = sortingOrder;
+            _canvas.sortingOrder = UsualOrder;
             MedievalUITheme.ConfigureCanvasScaler(canvasObject.GetComponent<CanvasScaler>());
 
             _view = new GameObject("Meadow", typeof(RectTransform)).AddComponent<RawImage>();
@@ -82,6 +98,7 @@ namespace HommClone.UI
             if (!IsOpen) _openedFrame = Time.frameCount;
             _canvas.gameObject.SetActive(true);
             _canvas.enabled = true;
+            _canvas.sortingOrder = IsInTown ? TownOrder : UsualOrder;
             Wheel.SetDay(World.TurnLogic.TurnEconomyRules.GetDayOfWeek(World.GameDataManager.GetOrCreateInstance().currentDay));
         }
 

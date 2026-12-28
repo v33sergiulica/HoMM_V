@@ -25,7 +25,7 @@ namespace HommClone.UI
         /// <summary>
         /// Whether a window covers the battlefield, so that clicks and keys are not meant for it.
         /// </summary>
-        public bool IsModalOpen => IsSpellBookOpen || _dialog != null;
+        public bool IsModalOpen => IsSpellBookOpen || _dialog != null || BookScreen.IsAnyOpen;
 
         /// <summary>
         /// True while the pointer is on the button that uses the active stack's ability.
@@ -181,7 +181,7 @@ namespace HommClone.UI
             string header = problem == null && CombatRules.GetAbilityTarget(creature.Ability) == AbilityTarget.Nothing
                 ? BattleInteractionManager.DescribeAbility(creature, creature.PreviewAbility(null, creature.GridPosition))
                 : $"<color={MedievalUITheme.HexGold}><b>{creature.AbilityName}</b></color>";
-            string text = $"{header}\n{ResolveAbilityDescription(null, creature.AbilityName)}";
+            string text = $"{header}\n{MedievalUITheme.SanitizeAscii(creature.Data.ActivatedAbilitySource.Description)}";
             if (creature.AbilityUsesLeft != CombatRules.UnlimitedUses) text += $"\nUses left: <b>{creature.AbilityUsesLeft}</b>";
             return problem == null ? text : $"{text}\n<color={MedievalUITheme.HexCrimson}>{problem}</color>";
         }

@@ -36,6 +36,9 @@ namespace HommClone.World
         private HeroData _heroOnStage;
         private HeroPage _page;
         private bool _isEnemy;
+        private bool _isSecretive;    // An enemy whose belongings and skills nobody knows
+        private List<Hero> _fighters; // In battle: the heroes who take part
+        private Hero _fighter;        // The one on the page
         private bool _wasTreeOpen;
 
         protected override CommandWheelIcon LowerLeftIcon => CommandWheelIcon.Horse;
@@ -82,7 +85,7 @@ namespace HommClone.World
                 return;
             }
             Instance = this;
-            BuildScreen(89); // Below the resource bar
+            BuildScreen();
             Wheel.Describe = DescribeButton;
             Wheel.Door.Clicked += HideWindow;
             Wheel.Previous.Clicked += () => ShowNeighbour(-1);
@@ -128,10 +131,19 @@ namespace HommClone.World
 
         public void ShowWindow(HeroData hero) => ShowWindow(hero, HeroPage.Army);
 
+        /// <summary>
+        /// Shows a hero in battle, with their present mana and what is left of their army. Nothing can be changed there.
+        /// </summary>
+        public void ShowInBattle(List<Hero> fighters, Hero hero)
+        {
+            _fighters = fighters.FindAll(fighter => fighter.Data != null);
+            ShowWindow(hero.Data);
+        }
+
         public void ShowWindow(HeroData hero, HeroPage page)
         {
             if (hero == null) return;
-            if (hero.army == null || hero.army.Count == 0) GameDataManager.GetOrCreateInstance().InitializeStarterArmies();
+            if (_fighters == null && (hero.army == null || hero.army.Count == 0)) GameDataManager.GetOrCreateInstance().InitializeStarterArmies();
             _hero = hero;
             CollectHeroes();
             Open();
@@ -143,10 +155,12 @@ namespace HommClone.World
             }
             Wheel.Previous.SetUsable(_heroes.Count > 1);
             Wheel.Next.SetUsable(_heroes.Count > 1);
-            Wheel.LowerLeft.SetUsable(!_isEnemy);
-            _tabs[HeroPage.Inventory].gameObject.SetActive(!_isEnemy);
-            _tabs[HeroPage.Perks].gameObject.SetActive(!_isEnemy);
-            ShowPage(_isEnemy && (page == HeroPage.Inventory || page == HeroPage.Perks) ? HeroPage.Army : page);
+            Wheel.LowerLeft.SetUsable(!_isEnemy && _fighter == null);
+            Wheel.LowerRight.SetUsable(_fighter == null);
+            _isSecretive = _isEnemy && (_fighter == null || !BattleUIManager.IsFighting); // Once they fight there is nothing left to hide
+            _tabs[HeroPage.Inventory].gameObject.SetActive(!_isSecretive);
+            _tabs[HeroPage.Perks].gameObject.SetActive(!_isSecretive);
+            ShowPage(_isSecretive && (page == HeroPage.Inventory || page == HeroPage.Perks) ? HeroPage.Army : page);
         }
 
         public void HideWindow()
@@ -163,11 +177,20 @@ namespace HommClone.World
         }
 
         /// <summary>
-        /// The arrows go through the heroes of the player; everyone else's hero is an enemy.
+        /// The arrows go through the heroes of the player, or those in the battle; everyone else's hero is an enemy.
         /// </summary>
         private void CollectHeroes()
         {
             _heroes.Clear();
+            _fighter = _fighters?.Find(fighter => fighter.Data == _hero);
+            if (_fighter != null)
+            {
+                int viewer = BattleUIManager.Viewer;
+                _heroes.AddRange(_fighters.ConvertAll(fighter => fighter.Data));
+                _isEnemy = _fighter.PlayerIndex != viewer;
+                CollectTroops(_fighters.Find(fighter => fighter.PlayerIndex == viewer)?.Data);
+                return;
+            }
             HeroData active = GameDataManager.GetOrCreateInstance().GetActiveHero();
             if (WorldMapManager.Instance != null) _heroes.AddRange(WorldMapManager.Instance.GetOwnHeroes());
             else if (active != null) _heroes.Add(active);
@@ -183,6 +206,11 @@ namespace HommClone.World
         private void CollectTroops(HeroData observer)
         {
             _troops.Clear();
+            if (_fighter != null && BattleUIManager.IsFighting)
+            {
+                _troops.AddRange(BattleUIManager.CollectTroops(_fighter.PlayerIndex));
+                return;
+            }
             if (_hero.army == null) return;
             bool isBlurred = _isEnemy && (observer == null || !observer.HasScouting());
             bool isDisguised = isBlurred && _hero.HasStealth();
@@ -248,7 +276,8 @@ namespace HommClone.World
 
         private string DescribeButton(CommandWheelButton button)
         {
-            if (button == Wheel.Door) return $"{Bold("Close")}  {Muted("[H]")}\nBack to the map.";
+            if (button == Wheel.Door) return $"{Bold("Close")}  {Muted(_fighter != null ? "[Esc]" : "[H]")}\nBack to the {PlaceBehind}.";
+            if (_fighter != null && (button == Wheel.LowerRight || button == Wheel.LowerLeft)) return null;
             if (button == Wheel.LowerRight) return $"{Bold("Find on the map")}\nCloses the page and looks at the hero.";
             if (button == Wheel.LowerLeft)
             {
@@ -263,7 +292,7 @@ namespace HommClone.World
         private void ShowPage(HeroPage page)
         {
             _page = page;
-            Wheel.LowerLeft.SetBadge(!_isEnemy && _hero.adventureSkillTokens > 0 ? _hero.adventureSkillTokens.ToString() : null);
+            Wheel.LowerLeft.SetBadge(!_isEnemy && _fighter == null && _hero.adventureSkillTokens > 0 ? _hero.adventureSkillTokens.ToString() : null);
             foreach ((HeroPage tabPage, string title) in Tabs)
             {
                 bool isSelected = tabPage == page;

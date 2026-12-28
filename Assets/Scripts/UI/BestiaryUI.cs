@@ -1907,20 +1907,10 @@ namespace HommClone.UI
             var lines = new List<string>();
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-            if (creature.IsRanged)
+            if (creature.IsRanged) // Also without an ability of that name
             {
                 seen.Add("Shooter");
-                lines.Add($"<color={MedievalUITheme.HexGold}><b>Shooter:</b></color> Attacks from afar ({creature.MaxAmmo} shots).");
-            }
-            if (creature.IsFlying)
-            {
-                seen.Add("Flying");
-                lines.Add($"<color={MedievalUITheme.HexGold}><b>Flying:</b></color> Flies over obstacles and units.");
-            }
-            if (creature.IsLarge)
-            {
-                seen.Add("Large Creature");
-                lines.Add($"<color={MedievalUITheme.HexGold}><b>Large Creature:</b></color> Occupies a 2x2 tile footprint.");
+                lines.Add($"<color={MedievalUITheme.HexGold}><b>Shooter:</b></color> Attacks from afar while it has shots left and no enemy stands next to it.");
             }
 
             if (creature.Abilities != null)
