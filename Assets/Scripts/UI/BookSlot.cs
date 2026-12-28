@@ -152,6 +152,7 @@ namespace HommClone.UI
             frame.type = Image.Type.Sliced;
             var leather = Group(frame.transform, "Leather", edge, edge, width - edge * 2f, height - edge * 2f).gameObject.AddComponent<RawImage>();
             leather.texture = ParchmentArt.Leather.texture;
+            leather.texture.wrapMode = TextureWrapMode.Repeat; // Large parts are wider than the picture
             leather.uvRect = new Rect(x / ParchmentArt.FillingSize, 0f, width / ParchmentArt.FillingSize, height / ParchmentArt.FillingSize);
             leather.raycastTarget = false;
             return frame.rectTransform;
