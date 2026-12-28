@@ -13,4 +13,4 @@ MonoBehaviour:
   m_Name: Immune_to_Frenzy
   m_EditorClassIdentifier: 
   abilityName: Immune to Frenzy
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Cannot be driven into Frenzy.

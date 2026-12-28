@@ -13,4 +13,4 @@ MonoBehaviour:
   m_Name: Incinerate
   m_EditorClassIdentifier: 
   abilityName: Incinerate
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Attacks on adjacent enemies deal 50% more damage and cannot be retaliated.

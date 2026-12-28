@@ -13,4 +13,4 @@ MonoBehaviour:
   m_Name: Energy_Channel
   m_EditorClassIdentifier: 
   abilityName: Energy Channel
-  description: Stub ability auto-created during CreatureData batch import.
+  description: While this creature is alive, its hero pays 25% less mana for spells.

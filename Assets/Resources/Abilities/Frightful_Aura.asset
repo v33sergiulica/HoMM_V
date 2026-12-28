@@ -13,4 +13,4 @@ MonoBehaviour:
   m_Name: Frightful_Aura
   m_EditorClassIdentifier: 
   abilityName: Frightful Aura
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Adjacent enemy stacks get -3 Morale.

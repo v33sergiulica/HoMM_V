@@ -13,4 +13,4 @@ MonoBehaviour:
   m_Name: Double_Attack
   m_EditorClassIdentifier: 
   abilityName: Double Attack
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Strikes twice. The second strike comes after the enemy's retaliation.

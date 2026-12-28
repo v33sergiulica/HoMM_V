@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: Death_Wail
   m_EditorClassIdentifier: 
   abilityName: Death Wail
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Damages all living enemies within 3 tiles, more the lower their Morale.
+    The damage halves with every tile of distance.

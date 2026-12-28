@@ -13,4 +13,4 @@ MonoBehaviour:
   m_Name: Enraged
   m_EditorClassIdentifier: 
   abilityName: Enraged
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Gains Attack for the rest of the battle whenever a friendly stack dies.

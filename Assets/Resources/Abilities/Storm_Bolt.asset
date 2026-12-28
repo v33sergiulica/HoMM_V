@@ -13,4 +13,4 @@ MonoBehaviour:
   m_Name: Storm_Bolt
   m_EditorClassIdentifier: 
   abilityName: Storm Bolt
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Once per battle, hurls a Storm Strike at any enemy on the field.

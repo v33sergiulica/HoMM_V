@@ -13,4 +13,4 @@ MonoBehaviour:
   m_Name: Immune_to_Water
   m_EditorClassIdentifier: 
   abilityName: Immune to Water
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Damaging Water spells cannot harm this creature.

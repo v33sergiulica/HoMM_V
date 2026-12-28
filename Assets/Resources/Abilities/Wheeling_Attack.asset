@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: Wheeling_Attack
   m_EditorClassIdentifier: 
   abilityName: Wheeling Attack
-  description: Stub ability auto-created during CreatureData batch import.
+  description: On its way to the target, deals 25% damage to all enemies it passes.
+    They cannot retaliate.

@@ -13,4 +13,4 @@ MonoBehaviour:
   m_Name: Sabotage
   m_EditorClassIdentifier: 
   abilityName: Sabotage
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Damages enemy machines. This has no effect in the game yet.

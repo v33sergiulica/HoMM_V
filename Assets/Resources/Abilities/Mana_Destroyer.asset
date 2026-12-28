@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: Mana_Destroyer
   m_EditorClassIdentifier: 
   abilityName: Mana Destroyer
-  description: Stub ability auto-created during CreatureData batch import.
+  description: On its first turn, destroys enemy hero mana equal to a quarter of the
+    stack size.

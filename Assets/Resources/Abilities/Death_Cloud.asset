@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: Death_Cloud
   m_EditorClassIdentifier: 
   abilityName: Death Cloud
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Shots also deal 50% damage to all stacks next to the target, friend
+    or foe, except Undead.

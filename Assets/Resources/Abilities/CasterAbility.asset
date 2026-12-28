@@ -13,7 +13,7 @@ MonoBehaviour:
   m_Name: CasterAbility
   m_EditorClassIdentifier: 
   abilityName: Caster
-  description: The creature has the ability to cast spells.
+  description: Casts the spells it knows and pays for them with its own mana.
   spells:
   - {fileID: 11400000, guid: bf56b2b062218464db6b848bac656d0b, type: 2}
   - {fileID: 11400000, guid: 9bcff22cf8bf5534cbd820b7dec6abf8, type: 2}

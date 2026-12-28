@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: Teleport_Other
   m_EditorClassIdentifier: 
   abilityName: Teleport Other
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Brings any stack within reach, friend or foe, to the closest free place
+    next to this creature.

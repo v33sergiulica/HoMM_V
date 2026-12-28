@@ -13,4 +13,4 @@ MonoBehaviour:
   m_Name: Precise_Shot
   m_EditorClassIdentifier: 
   abilityName: Precise Shot
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Ignores the target's Defense when shooting from less than 3 tiles away.

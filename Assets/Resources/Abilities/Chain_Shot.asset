@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: Chain_Shot
   m_EditorClassIdentifier: 
   abilityName: Chain Shot
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Shots jump to the 3 nearest other stacks, friend or foe, losing half
+    their damage every time. Demons are not affected.

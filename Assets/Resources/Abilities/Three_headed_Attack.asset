@@ -13,4 +13,4 @@ MonoBehaviour:
   m_Name: Three_headed_Attack
   m_EditorClassIdentifier: 
   abilityName: Three-headed Attack
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Attacks also hit enemies on the tiles next to the target.

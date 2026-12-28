@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: Fire_Breath
   m_EditorClassIdentifier: 
   abilityName: Fire Breath
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Attacks also hit whoever stands directly behind the target, friend
+    or foe.

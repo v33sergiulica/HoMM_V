@@ -13,4 +13,4 @@ MonoBehaviour:
   m_Name: Immune_to_Air
   m_EditorClassIdentifier: 
   abilityName: Immune to Air
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Damaging Air spells cannot harm this creature.

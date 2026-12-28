@@ -13,4 +13,4 @@ MonoBehaviour:
   m_Name: Immune_to_Blind
   m_EditorClassIdentifier: 
   abilityName: Immune to Blind
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Cannot be blinded by spells or creature abilities.

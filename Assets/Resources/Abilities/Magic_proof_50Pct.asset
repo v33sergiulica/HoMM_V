@@ -13,4 +13,4 @@ MonoBehaviour:
   m_Name: Magic_proof_50Pct
   m_EditorClassIdentifier: 
   abilityName: Magic-proof 50%
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Takes 50% less damage from spells.

@@ -13,4 +13,4 @@ MonoBehaviour:
   m_Name: Demonic
   m_EditorClassIdentifier: 
   abilityName: Demonic
-  description: Stub ability auto-created during CreatureData batch import.
+  description: A demon. Chain Shot does not harm it, and neither does unholy magic.

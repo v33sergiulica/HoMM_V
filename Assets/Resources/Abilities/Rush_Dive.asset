@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: Rush_Dive
   m_EditorClassIdentifier: 
   abilityName: Rush Dive
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Once per battle, 5 or more creatures disappear for a turn, then strike
+    all enemies in a chosen line for 75% damage. Nobody can retaliate.

@@ -13,4 +13,4 @@ MonoBehaviour:
   m_Name: Fire_Proof_50Pct
   m_EditorClassIdentifier: 
   abilityName: Fire Proof 50%
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Takes 50% less damage from Fire spells.

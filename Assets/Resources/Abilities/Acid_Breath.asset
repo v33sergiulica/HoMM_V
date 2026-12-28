@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: Acid_Breath
   m_EditorClassIdentifier: 
   abilityName: Acid Breath
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Attacks also hit whoever stands directly behind the target, friend
+    or foe.

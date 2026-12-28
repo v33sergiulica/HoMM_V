@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: Explosion
   m_EditorClassIdentifier: 
   abilityName: Explosion
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Once per battle, burns all adjacent stacks, friend or foe, with Fire
+    damage that depends on its Spell Power.

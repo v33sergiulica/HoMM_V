@@ -13,4 +13,6 @@ MonoBehaviour:
   m_Name: Bear_Roar
   m_EditorClassIdentifier: 
   abilityName: Bear Roar
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Attacks may frighten each enemy in front, resetting its ATB. If any
+    is frightened, the target cannot retaliate and this creature gets +1 Morale and
+    10% extra health for 2 turns.

@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: Taxpayer
   m_EditorClassIdentifier: 
   abilityName: Taxpayer
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Pays taxes, a little Gold every day. This has no effect in the game
+    yet.

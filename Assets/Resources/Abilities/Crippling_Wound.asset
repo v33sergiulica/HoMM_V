@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: Crippling_Wound
   m_EditorClassIdentifier: 
   abilityName: Crippling Wound
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Hits have a chance to reduce the target's Speed by 40% and Initiative
+    by 20% for 2 turns.

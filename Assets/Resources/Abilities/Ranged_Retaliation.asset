@@ -13,4 +13,4 @@ MonoBehaviour:
   m_Name: Ranged_Retaliation
   m_EditorClassIdentifier: 
   abilityName: Ranged Retaliation
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Shoots back at enemy shooters.

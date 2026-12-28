@@ -13,4 +13,4 @@ MonoBehaviour:
   m_Name: FlyingAbility
   m_EditorClassIdentifier: 
   abilityName: Flying
-  description: The creature flies over any type of terrain within its range.
+  description: Flies over obstacles and other creatures.

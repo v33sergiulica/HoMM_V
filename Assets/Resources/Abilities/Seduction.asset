@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: Seduction
   m_EditorClassIdentifier: 
   abilityName: Seduction
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Wins over an enemy stack, which then fights for this side for a while.
+    This has no effect in the game yet.

@@ -13,4 +13,4 @@ MonoBehaviour:
   m_Name: Harpoon_Strike
   m_EditorClassIdentifier: 
   abilityName: Harpoon Strike
-  description: Stub ability auto-created during CreatureData batch import.
+  description: A shot that deals normal damage and drags the target 1 tile closer.

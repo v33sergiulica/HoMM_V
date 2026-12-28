@@ -13,4 +13,4 @@ MonoBehaviour:
   m_Name: Strike_and_Return
   m_EditorClassIdentifier: 
   abilityName: Strike and Return
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Returns to its starting tile after attacking.

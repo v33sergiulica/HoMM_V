@@ -13,4 +13,4 @@ MonoBehaviour:
   m_Name: Enchanted_Armor
   m_EditorClassIdentifier: 
   abilityName: Enchanted Armor
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Its armour is protected by magic. This has no effect in the game yet.

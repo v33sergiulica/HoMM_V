@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: Unlimited_Retaliation
   m_EditorClassIdentifier: 
   abilityName: Unlimited Retaliation
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Retaliates against every melee attack, not only the first one in a
+    round.

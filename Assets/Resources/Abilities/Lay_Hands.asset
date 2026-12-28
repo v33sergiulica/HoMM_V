@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: Lay_Hands
   m_EditorClassIdentifier: 
   abilityName: Lay Hands
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Completely heals one creature in a friendly stack within reach and
+    dispels all harmful magic on it.

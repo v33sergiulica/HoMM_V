@@ -13,4 +13,4 @@ MonoBehaviour:
   m_Name: Giant_Slayer
   m_EditorClassIdentifier: 
   abilityName: Giant Slayer
-  description: Stub ability auto-created during CreatureData batch import.
+  description: +4 Attack and +4 Defense when fighting a Large Creature.

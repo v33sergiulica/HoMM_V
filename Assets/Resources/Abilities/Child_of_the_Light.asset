@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: Child_of_the_Light
   m_EditorClassIdentifier: 
   abilityName: Child of the Light
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Shares, as if an Expert had cast it, in every Light Magic spell that
+    anybody casts, friend or foe, except those that deal damage and Teleportation.

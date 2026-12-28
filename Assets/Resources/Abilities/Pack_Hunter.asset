@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: Pack_Hunter
   m_EditorClassIdentifier: 
   abilityName: Pack Hunter
-  description: Stub ability auto-created during CreatureData batch import.
+  description: When this creature attacks, all other friendly stacks of its kind next
+    to the target attack too.

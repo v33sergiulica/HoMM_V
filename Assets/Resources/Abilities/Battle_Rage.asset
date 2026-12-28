@@ -13,4 +13,4 @@ MonoBehaviour:
   m_Name: Battle_Rage
   m_EditorClassIdentifier: 
   abilityName: Battle Rage
-  description: Stub ability auto-created during CreatureData batch import.
+  description: 'After taking damage: +5 Attack and +2 Initiative for 2 turns.'

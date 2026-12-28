@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: Shield_Wall
   m_EditorClassIdentifier: 
   abilityName: Shield Wall
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Takes 10% less melee damage for every tile the attacker walked, up
+    to 90%.

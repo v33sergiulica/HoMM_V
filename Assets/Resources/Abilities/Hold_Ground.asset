@@ -13,4 +13,4 @@ MonoBehaviour:
   m_Name: Hold_Ground
   m_EditorClassIdentifier: 
   abilityName: Hold Ground
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Cannot be forced off its starting tile by enemies.

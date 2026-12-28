@@ -13,4 +13,6 @@ MonoBehaviour:
   m_Name: Invisibility
   m_EditorClassIdentifier: 
   abilityName: Invisibility
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Once per battle, becomes invisible for 3 turns, or until it attacks,
+    stops next to an enemy or is run into. Enemies cannot target it or retaliate against
+    its attack.

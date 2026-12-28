@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: Purge
   m_EditorClassIdentifier: 
   abilityName: Purge
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Attacks have a chance to remove one random helpful magical effect from
+    the target.

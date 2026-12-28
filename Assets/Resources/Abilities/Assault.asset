@@ -13,4 +13,4 @@ MonoBehaviour:
   m_Name: Assault
   m_EditorClassIdentifier: 
   abilityName: Assault
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Has a chance to strike a second time after the enemy's retaliation.

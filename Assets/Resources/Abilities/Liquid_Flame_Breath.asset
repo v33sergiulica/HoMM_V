@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: Liquid_Flame_Breath
   m_EditorClassIdentifier: 
   abilityName: Liquid Flame Breath
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Sets the target's tiles on fire for 2 turns. Whoever ends a turn there
+    takes 10 Fire damage per creature in this stack.

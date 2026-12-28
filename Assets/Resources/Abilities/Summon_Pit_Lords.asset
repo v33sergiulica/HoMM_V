@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: Summon_Pit_Lords
   m_EditorClassIdentifier: 
   abilityName: Summon Pit Lords
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Calls Pit Lords to the battlefield. This has no effect in the game
+    yet.

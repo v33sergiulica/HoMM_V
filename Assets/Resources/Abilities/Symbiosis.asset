@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: Symbiosis
   m_EditorClassIdentifier: 
   abilityName: Symbiosis
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Lives in harmony with the treants of the forest. This has no effect
+    in the game yet.

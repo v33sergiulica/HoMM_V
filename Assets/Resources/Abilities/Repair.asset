@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: Repair
   m_EditorClassIdentifier: 
   abilityName: Repair
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Once per battle, repairs 5 health per creature in this stack on a damaged
+    Mechanical stack. Does not restore the destroyed.

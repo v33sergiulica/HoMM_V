@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: Searing_Aura
   m_EditorClassIdentifier: 
   abilityName: Searing Aura
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Adjacent enemies take 10 Fire damage per creature in this stack at
+    the start of their turn.

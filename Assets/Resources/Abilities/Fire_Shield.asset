@@ -13,4 +13,4 @@ MonoBehaviour:
   m_Name: Fire_Shield
   m_EditorClassIdentifier: 
   abilityName: Fire Shield
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Melee attackers take 20% of the damage they deal back as Fire damage.

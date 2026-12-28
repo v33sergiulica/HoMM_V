@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: Acid_Blood
   m_EditorClassIdentifier: 
   abilityName: Acid Blood
-  description: Stub ability auto-created during CreatureData batch import.
+  description: When attacked, splashes the 4 tiles on the attacker's side, dealing
+    25% of its normal damage to enemies there.

@@ -13,4 +13,6 @@ MonoBehaviour:
   m_Name: Fear_Attack
   m_EditorClassIdentifier: 
   abilityName: Fear Attack
-  description: Stub ability auto-created during CreatureData batch import.
+  description: 'Attacks have a chance to make the target panic: its ATB drops to 0,
+    it cannot retaliate and it runs as far away as it can. The chance grows with this
+    creature''s tier. Creatures immune to Mind Control are not affected.'

@@ -13,4 +13,4 @@ MonoBehaviour:
   m_Name: Six_headed_Attack
   m_EditorClassIdentifier: 
   abilityName: Six-headed Attack
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Attacks hit all adjacent enemies at once.

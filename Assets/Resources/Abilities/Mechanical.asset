@@ -13,4 +13,6 @@ MonoBehaviour:
   m_Name: Mechanical
   m_EditorClassIdentifier: 
   abilityName: Mechanical
-  description: Stub ability auto-created during CreatureData batch import.
+  description: 'A machine: its Morale is always neutral, it cannot be stunned by Bash,
+    and poison, Blindness, Frenzy and similar magic do not work on it. It cannot be
+    resurrected, only repaired.'

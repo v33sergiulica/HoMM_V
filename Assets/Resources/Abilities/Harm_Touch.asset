@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: Harm_Touch
   m_EditorClassIdentifier: 
   abilityName: Harm Touch
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Kills one creature in an enemy stack within reach and dispels all helpful
+    magic on it.

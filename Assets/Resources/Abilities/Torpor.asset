@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: Torpor
   m_EditorClassIdentifier: 
   abilityName: Torpor
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Attacks have a chance to put a living target to sleep for 2 turns.
+    Damage wakes it, but it cannot retaliate against that hit.

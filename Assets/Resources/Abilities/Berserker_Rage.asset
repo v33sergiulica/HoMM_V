@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: Berserker_Rage
   m_EditorClassIdentifier: 
   abilityName: Berserker Rage
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Turns all Defense into Attack until its next turn and attacks the nearest
+    enemy in reach, or a friend if there is none. The victim cannot retaliate.

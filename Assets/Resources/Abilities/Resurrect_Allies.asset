@@ -13,4 +13,6 @@ MonoBehaviour:
   m_Name: Resurrect_Allies
   m_EditorClassIdentifier: 
   abilityName: Resurrect Allies
-  description: Stub ability auto-created during CreatureData batch import.
+  description: 'Once per battle: restores 100 health per creature to an allied stack
+    that still has survivors, reviving its fallen. Does not work on Mechanical or
+    Elemental creatures.'

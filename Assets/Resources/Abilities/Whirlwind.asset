@@ -13,4 +13,4 @@ MonoBehaviour:
   m_Name: Whirlwind
   m_EditorClassIdentifier: 
   abilityName: Whirlwind
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Attacks hit all enemies on the 6 tiles in front of this creature.

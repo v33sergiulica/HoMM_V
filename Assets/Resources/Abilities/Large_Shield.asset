@@ -13,4 +13,4 @@ MonoBehaviour:
   m_Name: Large_Shield
   m_EditorClassIdentifier: 
   abilityName: Large Shield
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Takes 50% less damage from non-magical shooting attacks.

@@ -13,4 +13,4 @@ MonoBehaviour:
   m_Name: Immune_to_Magic
   m_EditorClassIdentifier: 
   abilityName: Immune to Magic
-  description: Stub ability auto-created during CreatureData batch import.
+  description: No spell affects this creature, not even a helpful one.

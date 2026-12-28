@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: Siphon_Mana
   m_EditorClassIdentifier: 
   abilityName: Siphon Mana
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Drains mana from the enemy hero, an eighth of a point per creature
+    in this stack, and shares it among friendly casters.

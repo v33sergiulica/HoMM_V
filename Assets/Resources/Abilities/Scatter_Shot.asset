@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: Scatter_Shot
   m_EditorClassIdentifier: 
   abilityName: Scatter Shot
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Shoots at an area of 3x3 tiles, dealing 50% damage to all stacks there,
+    friend or foe.

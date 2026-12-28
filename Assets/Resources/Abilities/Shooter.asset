@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: Shooter
   m_EditorClassIdentifier: 
   abilityName: Shooter
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Attacks from afar while it has shots left and no enemy stands next
+    to it.

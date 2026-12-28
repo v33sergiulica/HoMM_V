@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: Festering_Aura
   m_EditorClassIdentifier: 
   abilityName: Festering Aura
-  description: Stub ability auto-created during CreatureData batch import.
+  description: All adjacent stacks except Undead, friend or foe, get -3 Attack, -2
+    Defense and -1 Morale.

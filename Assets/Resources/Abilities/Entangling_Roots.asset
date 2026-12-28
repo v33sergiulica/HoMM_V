@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: Entangling_Roots
   m_EditorClassIdentifier: 
   abilityName: Entangling Roots
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Melee hits hold the target in place for as long as the two stacks touch.
+    While it holds an enemy, the stack cannot be pushed aside.

@@ -13,4 +13,4 @@ MonoBehaviour:
   m_Name: Immune_to_Weakness
   m_EditorClassIdentifier: 
   abilityName: Immune to Weakness
-  description: Stub ability auto-created during CreatureData batch import.
+  description: The spell Weakness has no effect on this creature.

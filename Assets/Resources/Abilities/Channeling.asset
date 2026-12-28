@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: Channeling
   m_EditorClassIdentifier: 
   abilityName: Channeling
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Raises its hero's Spell Power by its own, up to the hero's Knowledge,
+    for as long as the stack lives. Several channeling stacks do not add up.

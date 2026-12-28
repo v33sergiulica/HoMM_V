@@ -13,4 +13,4 @@ MonoBehaviour:
   m_Name: Blade_of_Slaughter
   m_EditorClassIdentifier: 
   abilityName: Blade of Slaughter
-  description: Stub ability auto-created during CreatureData batch import.
+  description: +2 damage for every creature in the enemy stack.

@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: Aura_of_Bravery
   m_EditorClassIdentifier: 
   abilityName: Aura of Bravery
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Morale of this creature and adjacent friendly stacks is never below
+    +1.

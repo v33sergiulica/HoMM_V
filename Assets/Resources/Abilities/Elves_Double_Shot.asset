@@ -13,4 +13,4 @@ MonoBehaviour:
   m_Name: Elves_Double_Shot
   m_EditorClassIdentifier: 
   abilityName: Elves Double Shot
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Shoots twice with every ranged attack.

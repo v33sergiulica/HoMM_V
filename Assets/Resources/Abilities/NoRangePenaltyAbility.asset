@@ -13,5 +13,4 @@ MonoBehaviour:
   m_Name: NoRangePenaltyAbility
   m_EditorClassIdentifier: 
   abilityName: No Range Penalty
-  description: The shooter no longer suffers the range penalty, delivering 100% of
-    the damage to the target at any distance.
+  description: Deals full damage with shots at any distance.

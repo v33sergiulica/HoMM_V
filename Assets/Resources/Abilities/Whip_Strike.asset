@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: Whip_Strike
   m_EditorClassIdentifier: 
   abilityName: Whip Strike
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Melee attacks have a chance to cast Slow, Weakness or Frenzy on a living
+    target.

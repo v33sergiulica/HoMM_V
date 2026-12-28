@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: Elemental
   m_EditorClassIdentifier: 
   abilityName: Elemental
-  description: Stub ability auto-created during CreatureData batch import.
+  description: 'Not a living being: poison, Blindness, Frenzy and similar magic do
+    not work on it. It cannot be resurrected.'

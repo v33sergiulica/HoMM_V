@@ -13,4 +13,4 @@ MonoBehaviour:
   m_Name: Magnetism
   m_EditorClassIdentifier: 
   abilityName: Magnetism
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Draws hostile magic to itself. This has no effect in the game yet.

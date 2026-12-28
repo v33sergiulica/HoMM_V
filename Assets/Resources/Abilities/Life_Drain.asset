@@ -13,4 +13,5 @@ MonoBehaviour:
   m_Name: Life_Drain
   m_EditorClassIdentifier: 
   abilityName: Life Drain
-  description: Stub ability auto-created during CreatureData batch import.
+  description: Heals and revives this stack for half of the damage it deals, up to
+    its starting size.
