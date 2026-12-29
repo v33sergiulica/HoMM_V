@@ -3,7 +3,7 @@
 [![Unity Version](https://img.shields.io/badge/Unity-6000.1.11f1%20(Unity%206%20URP)-blue.svg)](https://unity.com/)
 [![Language](https://img.shields.io/badge/Language-C%23-green.svg)](https://learn.microsoft.com/en-us/dotnet/csharp/)
 [![Architecture](https://img.shields.io/badge/Architecture-Data--Driven%20%7C%20Event--Driven-purple.svg)]()
-[![Playable Demo](https://img.shields.io/badge/Playable%20Demo-v1.0.0%20Release-brightgreen.svg)](https://github.com/v33sergiulica/HoMM_V/releases)
+[![Playable Demo](https://img.shields.io/badge/Playable%20Demo-v1.1.0%20Release-brightgreen.svg)](https://github.com/v33sergiulica/HoMM_V/releases)
 
 A 3D Tactical Turn-Based Strategy & RPG Engine built in **Unity 6 (URP, C#)** inspired by *Heroes of Might and Magic V: Tribes of the East*.
 
@@ -15,21 +15,19 @@ The project implements a complete multi-mode strategy loop across **7 playable f
 
 ## Screenshots
 
-> Drop screenshots into `docs/screenshots/` using the filenames below (or update the paths) to populate the gallery.
-
 | Main Menu & 3D Citadel Diorama | Scalable World Map & Fog of War |
 | :---: | :---: |
-| ![Main Menu](docs/screenshots/main_menu.png) | ![World Map](docs/screenshots/world_map.png) |
+| ![Main Menu](Docs/screenshots/main_menu.png) | ![World Map](Docs/screenshots/world_map.png) |
 | *Weathered parchment menu over a live 3D Inferno citadel diorama* | *Zone-Graph RMG, 3x3 faction castles, minimap & road network* |
 
 | Tactical Grid Combat & Directional Cursors | Town 5x6 Building Tree & Recruitment |
 | :---: | :---: |
-| ![Tactical Combat](docs/screenshots/tactical_combat.png) | ![Town Screen](docs/screenshots/town_screen.png) |
+| ![Tactical Combat](Docs/screenshots/tactical_combat.png) | ![Town Screen](Docs/screenshots/town_screen.png) |
 | *ATB timeline, outlined hover previews, 8-way sword cursors & spells* | *HoMM V 5x6 parchment tech tree & dual-upgrade troop recruitment* |
 
 | JSON-Driven Challenges Draft | Interactive 3D Bestiary |
 | :---: | :---: |
-| ![Challenges Mode](docs/screenshots/challenges_draft.png) | ![3D Bestiary](docs/screenshots/bestiary.png) |
+| ![Challenges Mode](Docs/screenshots/challenges_draft.png) | ![3D Bestiary](Docs/screenshots/bestiary.png) |
 | *Budget drafting for troops, spells, artifacts & perks with best-cost records* | *On-demand 3D turntable showcasing all 157 creatures across all factions* |
 
 ---
@@ -57,8 +55,9 @@ The project implements a complete multi-mode strategy loop across **7 playable f
 
 - **Adventure / Hotseat Campaign**: Full strategic World Map + Tactical Combat loop across 7 playable factions (`Haven`, `Necropolis`, `Inferno`, `Sylvan`, `Dungeon`, `Academy`, `Fortress`) with selectable map sizes, templates, seeds, and Saved Maps library.
 - **Quick Duel Arena**: Jump directly into tactical combat (`DuelLauncher`, `DuelLobbyUI`, `QuickDuelCatalog`) with pre-built or custom army matchups.
-- **Challenges Mode**: No-code JSON-driven tactical puzzles (`Assets/StreamingAssets/Challenges/*.json`) where players draft armies, spells, artifacts, and perks within a currency budget against unled neutral boss armies, tracking completion and lowest currency spent.
-- **Online LAN/WAN Multiplayer**: Custom TCP Host/Client networking with synchronized world movement, combat actions, scene handshakes, and real-time in-game chat.
+- **Challenges Mode**: No-code JSON-driven tactical puzzles (`Assets/StreamingAssets/Challenges/*.json`) where players draft armies, spells, artifacts, and perks within a currency budget against neutral boss armies that have no hero, tracking completion and lowest currency spent.
+- **Online Duels (LAN/WAN)**: Two players connect over a custom TCP Host/Client link, set up their armies in a shared lobby with chat, and fight a synchronized battle.
+- **Online Adventure (experimental)**: Shared World Map with synchronized hero movement. Still in progress: fights against neutral monsters can get stuck online.
 
 ---
 
@@ -76,7 +75,7 @@ The project implements a complete multi-mode strategy loop across **7 playable f
 ### 2. Time-To-Act (ATB) Combat, Abilities & Tactical UX
 - **Continuous ATB Timeline** ([`TurnManager.cs`](Assets/Scripts/Turns/TurnManager.cs), [`ITimelineParticipant.cs`](Assets/Scripts/Turns/ITimelineParticipant.cs)):
   - Advances stacks continuously by initiative ($\Delta t = \frac{100 - \text{ATB}}{\text{Initiative}}$) with deterministic forward simulation (`PredictFutureTimeline`) powering the HUD turn-order strip.
-  - Supports **Wait** (ATB to 50), **Defend** (+5 Defense), **Morale** (extra turn / turn delay), **Luck** (double/half damage), deterministic RNG ([`BattleRng.cs`](Assets/Scripts/Combat/BattleRng.cs)), and sync checksums ([`BattleChecksum.cs`](Assets/Scripts/Turns/BattleChecksum.cs)).
+  - Supports **Wait** (ATB to 50), **Defend** (+5 Defense), **Morale** (extra turn / turn delay), **Luck** (double/half damage), deterministic RNG ([`BattleRng.cs`](Assets/Scripts/Combat/Sync/BattleRng.cs)), and sync checksums ([`BattleChecksum.cs`](Assets/Scripts/Turns/BattleChecksum.cs)).
 - **Tactical Grid & 2x2 Large Units** ([`GridManager.cs`](Assets/Scripts/Grid/GridManager.cs), [`BattleArenaEnvironment.cs`](Assets/Scripts/Grid/BattleArenaEnvironment.cs)):
   - BFS flood-fill movement, unobstructed flying traversal, 2x2 multi-tile collision footprints, and non-linear piecewise Attack vs. Defense damage scaling.
 - **Modular Creature Abilities & Combat Rules** (`Assets/Scripts/Creatures/CombatRules.*.cs`, `Assets/Scripts/Creatures/Abilities/`):
@@ -136,7 +135,7 @@ The project implements a complete multi-mode strategy loop across **7 playable f
   - Unified HoMM V parchment & dark-iron UI theme ([`MedievalUITheme.cs`](Assets/Scripts/UI/MedievalUITheme.cs)) with custom PNG override hooks.
 
 ### 9. Custom TCP Socket Multiplayer Engine
-- **Dedicated Client/Server TCP Layer** ([`GameNetManager.cs`](Assets/Scripts/Network/GameNetManager.cs), [`NetPacketFramer.cs`](Assets/Scripts/Network/NetPacketFramer.cs), [`SceneHandshakeStateMachine.cs`](Assets/Scripts/Network/SceneHandshakeStateMachine.cs), [`HeroMoveCodec.cs`](Assets/Scripts/Network/HeroMoveCodec.cs)):
+- **Dedicated Client/Server TCP Layer** ([`GameNetManager.cs`](Assets/Scripts/Network/GameNetManager.cs), [`NetPacketFramer.cs`](Assets/Scripts/Network/Framing/NetPacketFramer.cs), [`SceneHandshakeStateMachine.cs`](Assets/Scripts/Network/Sync/SceneHandshakeStateMachine.cs), [`HeroMoveCodec.cs`](Assets/Scripts/Network/Sync/HeroMoveCodec.cs)):
   - Raw `System.Net.Sockets` (`TcpListener` / `TcpClient`) with length-prefixed packet framing, background reader thread, main-thread `ConcurrentQueue` dispatch, scene handshakes, combat action sync, and [`MultiplayerChatUI.cs`](Assets/Scripts/UI/MultiplayerChatUI.cs).
 
 ### 10. Save/Load System, Map Blueprints & Audio
@@ -210,11 +209,14 @@ Assets/
 - **World Map**:
   - `Left Click`: Move hero along 8-way A* path / interact with towns, mines, landmarks, shrines, and monsters.
   - `Right Click`: Inspect monster stack card or world object details.
-  - `WASD` / `Arrow Keys`: Pan camera; `Mouse Scroll`: Zoom in/out.
-  - `Space`: End Day / Advance Turn; `Escape`: In-game menu (Save / Load / Save Map / Settings).
+  - `Hold Right Click + Drag`: Rotate camera; `Mouse to Screen Edge`: Pan camera; `Mouse Scroll`: Zoom in/out.
+  - `Space` / `F`: Center the camera on the hero; `C`: Continue the hero's journey.
+  - `E`: End turn; `H`: Hero; `B`: Hero skills; `T`: Next town; `K`: Kingdom report.
+  - `F5` / `F9`: Quick save / quick load; `Escape`: In-game menu (Save / Load / Save Map / Settings).
 - **Tactical Combat**:
   - `Left Click`: Move unit / directional melee attack / ranged shot / cast selected spell.
   - `Right Click`: Cancel active spell targeting, or inspect a unit's full stat sheet and scrollable abilities.
-  - `Hold Right Click + Drag`: Orbit 3D combat camera.
+  - `Hold Right Click + Drag`: Orbit 3D combat camera; `WASD` / `Arrow Keys`: Pan camera; `Mouse Scroll`: Zoom in/out.
   - `Shift` (held while hovering enemy with a shooter): Force melee attack preview/execution.
-  - `W` / `D` / `S` / `Escape`: Wait / Defend / Spellbook / Cancel spell or close panel.
+  - `Command Wheel` (on screen): Wait, Defend, Spellbook and the other battle commands.
+  - `R` (while placing a wall spell): Rotate the wall; `Escape`: Cancel spell or close panel.
