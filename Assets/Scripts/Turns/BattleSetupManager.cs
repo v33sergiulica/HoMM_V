@@ -61,6 +61,9 @@ namespace HommClone.Turns
         private Heroes.Hero _sidelineHeroP1;
         private Heroes.Hero _sidelineHeroP2;
 
+        private bool _isWaitingForOpponent; // Online: this player's troops stand, the other's are not known yet
+        private Network.NetDeploymentSyncData _remoteDeployment;
+
         public SetupState CurrentState => _currentState;
         public bool IsPVP => _isPVP;
         public bool IsDraftMode => _isDraftMode;
@@ -128,7 +131,7 @@ namespace HommClone.Turns
             {
                 isChallengeMode = gameData.battleLaunchMode == GameDataManager.BattleLaunchMode.Challenge
                     || gameData.gameMode == GameDataManager.GameMode.Challenge;
-                bool isQuickDuelVsAI = !isLanConnected &&
+                bool isQuickDuelVsAI = !isLanConnected && World.DuelLauncher.Kind == World.DuelKind.AgainstComputer &&
                     (gameData.battleLaunchMode == GameDataManager.BattleLaunchMode.QuickDuel || gameData.gameMode == GameDataManager.GameMode.QuickDuel);
                 if (isQuickDuelVsAI || isChallengeMode)
                 {
@@ -136,6 +139,8 @@ namespace HommClone.Turns
                 }
                 _isPVP = gameData.isPvPBattle;
             }
+
+            if (net != null && net.IsDuelSession) UI.DuelBattleUI.Create();
 
             SpawnSidelineHeroes();
 
@@ -825,30 +830,16 @@ namespace HommClone.Turns
             var net = Network.GameNetManager.Instance;
             if (net != null && net.IsConnected)
             {
-                if (net.LocalPlayerIndex == 1)
-                {
-                    // Player 1 (Host) deploys first
-                    _currentState = SetupState.Player1Deployment;
-                    SelectFirstAvailableReserveIndex();
-                    SetFactionVisibility(1, true);
-                    SetFactionVisibility(2, false);
-                    _deploymentTitleText.text = "<b><color=#00D2FF>PLAYER 1 DEPLOYMENT PHASE (Your Turn)</color></b>";
-                    RefreshDeploymentTray();
-                    SetReadyButtonInteractable(true);
-                    if (camController != null) camController.SetDeploymentCameraView(isPlayer2: false, instant: true);
-                }
-                else
-                {
-                    // Player 2 (Client) waits for Player 1 to deploy, viewing from Player 2's side
-                    _currentState = SetupState.Player1Deployment;
-                    _selectedReserveIndex = -1;
-                    SetFactionVisibility(1, false);
-                    SetFactionVisibility(2, false);
-                    _deploymentTitleText.text = "<b><color=#FFB703>WAITING FOR PLAYER 1 TO DEPLOY...</color></b>";
-                    ClearDeploymentTrayUI();
-                    SetReadyButtonInteractable(false);
-                    if (camController != null) camController.SetDeploymentCameraView(isPlayer2: true, instant: true);
-                }
+                // Both place their troops at the same time and see the other's once both are ready
+                bool isSecond = _isPVP && net.LocalPlayerIndex == 2;
+                _currentState = isSecond ? SetupState.Player2Deployment : SetupState.Player1Deployment;
+                SelectFirstAvailableReserveIndex();
+                SetFactionVisibility(1, !isSecond);
+                SetFactionVisibility(2, isSecond);
+                _deploymentTitleText.text = "<b>PLACE YOUR TROOPS</b>";
+                RefreshDeploymentTray();
+                SetReadyButtonInteractable(true);
+                if (camController != null) camController.SetDeploymentCameraView(isPlayer2: isSecond, instant: true);
             }
             else
             {
@@ -1336,176 +1327,115 @@ namespace HommClone.Turns
 
         private void OnPlayerReady()
         {
-            int placedStacksCount = (_currentState == SetupState.Player1Deployment) ? _p1Placed.Count : _p2Placed.Count;
-            if (placedStacksCount == 0)
+            if (_isWaitingForOpponent) return;
+            bool isSecond = _currentState == SetupState.Player2Deployment;
+            List<CreatureStack> placed = isSecond ? _p2Placed : _p1Placed;
+            if (placed.Count == 0)
             {
                 Debug.LogWarning("You must place at least one unit before confirming!");
                 return;
             }
 
             var net = Network.GameNetManager.Instance;
-
-            if (_currentState == SetupState.Player1Deployment)
+            if (net != null && net.IsConnected)
             {
-                if (net != null && net.IsConnected)
-                {
-                    // Broadcast Player 1's placed units to Client (Player 2)
-                    var sync = new Network.NetDeploymentSyncData { deployingPlayerIndex = 1 };
-                    foreach (var stack in _p1Placed)
-                    {
-                        if (stack != null && stack.Data != null)
-                        {
-                            sync.placedUnits.Add(new Network.NetPlacedUnit
-                            {
-                                creatureName = stack.Data.CreatureName,
-                                count = stack.Count,
-                                posX = stack.GridPosition.x,
-                                posY = stack.GridPosition.y,
-                                playerIndex = 1
-                            });
-                        }
-                    }
-                    net.BroadcastDeploymentSync(sync);
-
-                    // Host now waits for Player 2
-                    _currentState = SetupState.Player2Deployment;
-                    _selectedReserveIndex = -1;
-                    SetFactionVisibility(1, true);
-                    SetFactionVisibility(2, false);
-                    if (_deploymentTitleText != null)
-                    {
-                        _deploymentTitleText.text = "<b><color=#FFB703>WAITING FOR PLAYER 2 TO DEPLOY...</color></b>";
-                    }
-                    ClearDeploymentTrayUI();
-                    SetReadyButtonInteractable(false);
-                    return;
-                }
-
-                // Transition to Player 2 (Hotseat / PvE)
-                _currentState = SetupState.Player2Deployment;
-                _selectedReserveIndex = -1;
-
-                // Fog of War: Hide Player 1 units, show Player 2 starting highlights
-                SetFactionVisibility(1, false);
-                SetFactionVisibility(2, true);
-
-                if (!_isPVP)
-                {
-                    DeployBotAI();
-                    OnPlayerReady();
-                }
-                else
-                {
-                    SelectFirstAvailableReserveIndex();
-                    _deploymentTitleText.text = "<b>PLAYER 2 DEPLOYMENT PHASE</b>";
-                    RefreshDeploymentTray();
-                    var camController = FindFirstObjectByType<CameraControl.BattleCameraController>();
-                    if (camController != null) camController.SetDeploymentCameraView(isPlayer2: true);
-                }
+                ConfirmPlacementOnline(net, placed);
+                return;
             }
-            else if (_currentState == SetupState.Player2Deployment)
+            if (isSecond)
             {
-                if (net != null && net.IsConnected)
-                {
-                    // Broadcast Player 2's placed units to Host (Player 1)
-                    var sync = new Network.NetDeploymentSyncData { deployingPlayerIndex = 2 };
-                    foreach (var stack in _p2Placed)
-                    {
-                        if (stack != null && stack.Data != null)
-                        {
-                            sync.placedUnits.Add(new Network.NetPlacedUnit
-                            {
-                                creatureName = stack.Data.CreatureName,
-                                count = stack.Count,
-                                posX = stack.GridPosition.x,
-                                posY = stack.GridPosition.y,
-                                playerIndex = 2
-                            });
-                        }
-                    }
-                    net.BroadcastDeploymentSync(sync);
-
-                    // Start Combat on Client (Player 2)
-                    StartCombatPhase();
-                    return;
-                }
-
-                // Hotseat / PvE combat start
                 StartCombatPhase();
+                return;
             }
+
+            // Transition to Player 2 (Hotseat / PvE)
+            _currentState = SetupState.Player2Deployment;
+            _selectedReserveIndex = -1;
+
+            // Fog of War: Hide Player 1 units, show Player 2 starting highlights
+            SetFactionVisibility(1, false);
+            SetFactionVisibility(2, true);
+
+            if (!_isPVP)
+            {
+                DeployBotAI();
+                OnPlayerReady();
+                return;
+            }
+            SelectFirstAvailableReserveIndex();
+            _deploymentTitleText.text = "<b>PLAYER 2 DEPLOYMENT PHASE</b>";
+            RefreshDeploymentTray();
+            var camController = FindFirstObjectByType<CameraControl.BattleCameraController>();
+            if (camController != null) camController.SetDeploymentCameraView(isPlayer2: true);
         }
 
+        /// <summary>
+        /// Tells the other player where the troops stand. The battle starts when theirs are known too.
+        /// </summary>
+        private void ConfirmPlacementOnline(Network.GameNetManager net, List<CreatureStack> placed)
+        {
+            var sync = new Network.NetDeploymentSyncData { deployingPlayerIndex = net.LocalPlayerIndex };
+            foreach (CreatureStack stack in placed)
+            {
+                if (stack == null || stack.Data == null) continue;
+                sync.placedUnits.Add(new Network.NetPlacedUnit
+                {
+                    creatureName = stack.Data.CreatureName,
+                    count = stack.Count,
+                    posX = stack.GridPosition.x,
+                    posY = stack.GridPosition.y,
+                    playerIndex = net.LocalPlayerIndex
+                });
+            }
+            net.BroadcastDeploymentSync(sync);
+
+            _isWaitingForOpponent = true;
+            _selectedReserveIndex = -1;
+            ClearDeploymentHighlights();
+            if (_deploymentTitleText != null) _deploymentTitleText.text = $"<b><color=#FFB703>WAITING FOR {net.PeerDisplayName.ToUpperInvariant()}...</color></b>";
+            ClearDeploymentTrayUI();
+            SetReadyButtonInteractable(false);
+            if (_remoteDeployment != null) StartWithRemoteTroops();
+        }
+
+        /// <summary>
+        /// The other player is ready. Their troops stay secret until this one is ready too.
+        /// </summary>
         public void ApplyRemoteDeployment(Network.NetDeploymentSyncData sync)
         {
-            if (sync == null) return;
-            Debug.Log($"[BattleSetupManager] Applying Remote Deployment for Player {sync.deployingPlayerIndex} ({sync.placedUnits.Count} units).");
+            var net = Network.GameNetManager.Instance;
+            if (sync == null || net == null || sync.deployingPlayerIndex == net.LocalPlayerIndex || _currentState == SetupState.Combat) return;
+            _remoteDeployment = sync;
+            if (_isWaitingForOpponent) StartWithRemoteTroops();
+            else if (_deploymentTitleText != null) _deploymentTitleText.text = $"<b>PLACE YOUR TROOPS</b>  <size=70%><color=#FFB703>{net.PeerDisplayName} is ready</color></size>";
+        }
 
-            var allCreatures = World.SaveSystem.GetAllCreatures();
-
-            if (sync.deployingPlayerIndex == 1)
+        private void StartWithRemoteTroops()
+        {
+            int player = _remoteDeployment.deployingPlayerIndex;
+            List<CreatureStack> placed = player == 1 ? _p1Placed : _p2Placed;
+            foreach (CreatureStack stack in placed)
             {
-                // Client (P2) receives P1's placement!
-                foreach (var st in _p1Placed)
-                {
-                    if (st != null) Destroy(st.gameObject);
-                }
-                _p1Placed.Clear();
-
-                foreach (var unit in sync.placedUnits)
-                {
-                    var cData = allCreatures.Find(c => c != null && c.CreatureName == unit.creatureName);
-                    if (cData != null)
-                    {
-                        SpawnStackAt(cData, unit.count, 1, new Vector2Int(unit.posX, unit.posY));
-                    }
-                }
-
-                // Guarantee Player 2 has units in reserve tray
-                if (_p2DraftedTypes.Count == 0)
-                {
-                    var necroT1 = allCreatures.Find(c => c != null && (c.FactionType == HommClone.Creatures.Faction.Necropolis || c.CreatureName.ToLower().Contains("skeleton"))) ?? (allCreatures.Count > 0 ? allCreatures[0] : null);
-                    if (necroT1 != null)
-                    {
-                        _p2DraftedTypes.Add(necroT1);
-                        _p2DraftedCounts.Add(20);
-                    }
-                }
-
-                // Now it is Player 2's turn to deploy!
-                _currentState = SetupState.Player2Deployment;
-                SelectFirstAvailableReserveIndex();
-                SetFactionVisibility(1, false);
-                SetFactionVisibility(2, true);
-                if (_deploymentTitleText != null)
-                {
-                    _deploymentTitleText.text = "<b><color=#FF0055>PLAYER 2 DEPLOYMENT PHASE (Your Turn)</color></b>";
-                }
-                RefreshDeploymentTray();
-                SetReadyButtonInteractable(true);
-                var camController = FindFirstObjectByType<CameraControl.BattleCameraController>();
-                if (camController != null) camController.SetDeploymentCameraView(isPlayer2: true);
+                if (stack != null) Destroy(stack.gameObject);
             }
-            else if (sync.deployingPlayerIndex == 2)
+            placed.Clear();
+
+            List<CreatureData> types = player == 1 ? _p1DraftedTypes : _p2DraftedTypes;
+            List<int> counts = player == 1 ? _p1DraftedCounts : _p2DraftedCounts;
+            foreach (Network.NetPlacedUnit unit in _remoteDeployment.placedUnits)
             {
-                // Host (P1) receives P2's placement!
-                foreach (var st in _p2Placed)
+                var position = new Vector2Int(unit.posX, unit.posY);
+                int reserve = types.FindIndex(type => type != null && type.CreatureName == unit.creatureName);
+                if (reserve < 0 || unit.count <= 0 || unit.count > counts[reserve] || !CanPlaceDuringSetup(position, player, types[reserve].IsLarge))
                 {
-                    if (st != null) Destroy(st.gameObject);
+                    Network.GameNetManager.Instance.ReportOutOfSync($"{unit.count} {unit.creatureName} cannot stand at {position}.");
+                    return;
                 }
-                _p2Placed.Clear();
-
-                foreach (var unit in sync.placedUnits)
-                {
-                    var cData = allCreatures.Find(c => c != null && c.CreatureName == unit.creatureName);
-                    if (cData != null)
-                    {
-                        SpawnStackAt(cData, unit.count, 2, new Vector2Int(unit.posX, unit.posY));
-                    }
-                }
-
-                // Both players are now deployed -> Commence Combat!
-                StartCombatPhase();
+                counts[reserve] -= unit.count;
+                SpawnStackAt(types[reserve], unit.count, player, position);
             }
+            _remoteDeployment = null;
+            StartCombatPhase();
         }
 
         private void StartCombatPhase()
@@ -1716,14 +1646,7 @@ namespace HommClone.Turns
 
             var net = Network.GameNetManager.Instance;
             int activePlayer = (_currentState == SetupState.Player1Deployment) ? 1 : 2;
-            if (net != null && net.IsConnected)
-            {
-                if (net.LocalPlayerIndex != activePlayer)
-                {
-                    // Block placement/interaction during opponent's deployment in Multiplayer
-                    return;
-                }
-            }
+            if (_isWaitingForOpponent || (net != null && net.IsConnected && net.LocalPlayerIndex != activePlayer)) return;
 
             // Highlight valid starting zone on Layer 1 (and clear stale Layer 3 focus)
             HighlightValidStartingColumns();
@@ -1907,18 +1830,7 @@ namespace HommClone.Turns
             int width = _gridManager.Width;
             int height = _gridManager.Height;
 
-            // Clear all grid colors first (cached tiles avoid per-frame scene scans)
-            if (_cachedDeployTiles == null || _cachedDeployTiles.Length == 0)
-            {
-                _cachedDeployTiles = FindObjectsByType<Grid.Tile>(FindObjectsSortMode.None);
-            }
-            for (int i = 0; i < _cachedDeployTiles.Length; i++)
-            {
-                if (_cachedDeployTiles[i] != null)
-                {
-                    _cachedDeployTiles[i].ResetColor();
-                }
-            }
+            ClearDeploymentHighlights();
 
             Color deploymentHighlightColor = new Color(0.2f, 0.6f, 1f, 0.4f);
 
@@ -1932,6 +1844,22 @@ namespace HommClone.Turns
                         var t = _gridManager.GetTileAt(pos);
                         if (t != null && !t.IsObstacle) t.SetColor(deploymentHighlightColor);
                     }
+                }
+            }
+        }
+
+        private void ClearDeploymentHighlights()
+        {
+            // Cached tiles avoid per-frame scene scans
+            if (_cachedDeployTiles == null || _cachedDeployTiles.Length == 0)
+            {
+                _cachedDeployTiles = FindObjectsByType<Grid.Tile>(FindObjectsSortMode.None);
+            }
+            for (int i = 0; i < _cachedDeployTiles.Length; i++)
+            {
+                if (_cachedDeployTiles[i] != null)
+                {
+                    _cachedDeployTiles[i].ResetColor();
                 }
             }
         }

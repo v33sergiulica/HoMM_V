@@ -1,195 +1,220 @@
-# ⚔️ Heroes of Might & Magic 3D - Tactical RPG & Strategy Engine
+# Heroes of Might & Magic 3D - Tactical RPG & Strategy Engine
 
-[![Unity Version](https://img.shields.io/badge/Unity-2022.3%2B-blue.svg)](https://unity.com/)
+[![Unity Version](https://img.shields.io/badge/Unity-6000.1.11f1%20(Unity%206%20URP)-blue.svg)](https://unity.com/)
 [![Language](https://img.shields.io/badge/Language-C%23-green.svg)](https://learn.microsoft.com/en-us/dotnet/csharp/)
 [![Architecture](https://img.shields.io/badge/Architecture-Data--Driven%20%7C%20Event--Driven-purple.svg)]()
 [![Playable Demo](https://img.shields.io/badge/Playable%20Demo-v1.0.0%20Release-brightgreen.svg)](https://github.com/v33sergiulica/HoMM_V/releases)
 
-A feature-rich 3D Tactical Turn-Based Strategy & RPG Engine built in **Unity (C#)** inspired by the mechanics of *Heroes of Might and Magic V: Tribes of the East*.
+A 3D Tactical Turn-Based Strategy & RPG Engine built in **Unity 6 (URP, C#)** inspired by *Heroes of Might and Magic V: Tribes of the East*.
 
-The project implements a complete dual-layer gameplay loop:
-1. **Strategic World Map Exploration & Kingdom Economy Layer**: Procedural multi-biome generation, A* pathfinding with terrain-cost weights and monster avoidance heuristics, conquerable resource mines, town construction trees, dwelling recruitments, Fog of War, and hero RPG progression.
-2. **Tactical Grid-Based Combat Layer**: Non-linear Time-To-Act (ATB) continuous timeline initiative queue, multi-depth Iterative Deepening Minimax AI with Alpha-Beta pruning running asynchronously on background worker threads, 2x2 multi-tile unit collision footprints, directional melee angling, tactical spellcasting, and dynamic cinematic strike cameras.
-3. **Multiplayer Networking Engine**: Custom thread-safe TCP socket client/server networking layer supporting Host/Client LAN/WAN play, Hotseat mode, state synchronization, length-prefixed packet streams, and in-game real-time chat.
+The project implements a complete multi-mode strategy loop across **7 playable factions**, **157 creatures (Tiers 1-8 with dual alternate upgrades)**, **47 spells across 4 magic schools**, **146 creature abilities**, a **chunked Zone-Graph Random Map Generator**, an **asynchronous Minimax + Neural-Net AI engine**, a **JSON-driven Challenges mode**, and a **custom TCP socket multiplayer layer**.
 
-> 📦 **Playable Prototype**: Download the latest build from the [GitHub Releases Page](https://github.com/v33sergiulica/HoMM_V/releases).
+> **Playable Prototype**: Download the latest build from the [GitHub Releases Page](https://github.com/v33sergiulica/HoMM_V/releases).
 
 ---
 
-## 📑 Table of Contents
-- [Core Systems & Algorithmic Highlights](#-core-systems--algorithmic-highlights)
-  - [1. AI Decision Engine (Asynchronous Minimax & Heuristics)](#1-ai-decision-engine-asynchronous-minimax--heuristics)
-  - [2. Time-To-Act (TTA / ATB) Combat Initiative System](#2-time-to-act-tta--atb-combat-initiative-system)
-  - [3. Tactical Combat Grid & Spatial Pathfinding](#3-tactical-combat-grid--spatial-pathfinding)
-  - [4. Procedural Adventure Map Generator & Biomes](#4-procedural-adventure-map-generator--biomes)
-  - [5. Hero RPG Progression, Directed Acyclic Graph (DAG) Skill Trees & Artifact Sets](#5-hero-rpg-progression-directed-acyclic-graph-dag-skill-trees--artifact-sets)
-  - [6. Town Management, Construction DAG & Recruitment Economy](#6-town-management-construction-dag--recruitment-economy)
-  - [7. Fog of War & Line-of-Sight Revelation](#7-fog-of-war--line-of-sight-revelation)
-  - [8. Custom TCP Socket Multiplayer Engine](#8-custom-tcp-socket-multiplayer-engine)
-  - [9. Complete State Serialization & Save/Load System](#9-complete-state-serialization--saveload-system)
-  - [10. Dynamic Camera & Audio Engine](#10-dynamic-camera--audio-engine)
-- [Software Architecture & Design Patterns](#-software-architecture--design-patterns)
-- [Tech Stack](#-tech-stack)
-- [Getting Started](#-getting-started)
+## Screenshots
+
+> Drop screenshots into `docs/screenshots/` using the filenames below (or update the paths) to populate the gallery.
+
+| Main Menu & 3D Citadel Diorama | Scalable World Map & Fog of War |
+| :---: | :---: |
+| ![Main Menu](docs/screenshots/main_menu.png) | ![World Map](docs/screenshots/world_map.png) |
+| *Weathered parchment menu over a live 3D Inferno citadel diorama* | *Zone-Graph RMG, 3x3 faction castles, minimap & road network* |
+
+| Tactical Grid Combat & Directional Cursors | Town 5x6 Building Tree & Recruitment |
+| :---: | :---: |
+| ![Tactical Combat](docs/screenshots/tactical_combat.png) | ![Town Screen](docs/screenshots/town_screen.png) |
+| *ATB timeline, outlined hover previews, 8-way sword cursors & spells* | *HoMM V 5x6 parchment tech tree & dual-upgrade troop recruitment* |
+
+| JSON-Driven Challenges Draft | Interactive 3D Bestiary |
+| :---: | :---: |
+| ![Challenges Mode](docs/screenshots/challenges_draft.png) | ![3D Bestiary](docs/screenshots/bestiary.png) |
+| *Budget drafting for troops, spells, artifacts & perks with best-cost records* | *On-demand 3D turntable showcasing all 157 creatures across all factions* |
 
 ---
 
-## 🌟 Core Systems & Algorithmic Highlights
-
-### 1. AI Decision Engine (Asynchronous Minimax & Heuristics)
-- **Iterative Deepening Minimax with Alpha-Beta Pruning** ([`MinimaxSearchEngine.cs`](Assets/Scripts/AI/MinimaxSearchEngine.cs)):
-  - Explores move-and-attack, ranged attack, kiting/positioning, and defend actions up to 6 plies deep within a configurable time budget.
-  - Alpha-Beta branch cutoff significantly minimizes state space exploration.
-- **Multithreaded Non-Blocking Execution**:
-  - Evaluates simulations off the Unity main thread via `System.Threading.Tasks.Task.Run` using pure C# state representations ([`VirtualBattleState.cs`](Assets/Scripts/AI/VirtualBattleState.cs) & [`VirtualStackState.cs`](Assets/Scripts/AI/VirtualBattleState.cs)).
-  - Eliminates main-thread hitches, keeping camera rotation and UI interactions silky smooth at 60 FPS while the AI calculates decisions.
-- **Heuristic Scoring Functions**:
-  - **Dynamic Power Ratio Normalization**: Army power ratios calculated using balanced design formulas factoring creature tier, stats, abilities, and count.
-  - **Shooter Neutralization & Danger Zone Penalties**: Heuristic reward bonuses for pinning enemy ranged stacks in melee; positional threat penalties for lingering in enemy line-of-fire.
-  - **Retaliation & Casualty Evaluation**: Accurate pre-calculation of mutual counterattack casualties to avoid suicidal trades.
-
-### 2. Time-To-Act (TTA / ATB) Combat Initiative System
-- **Continuous ATB Tick Algorithm** ([`TurnManager.cs`](Assets/Scripts/Turns/TurnManager.cs)):
-  - Eliminates rigid alternating team rounds. Each stack advances on a continuous timeline where tick time to next turn is $\Delta t = \frac{100 - \text{ATB}}{\text{Initiative}}$.
-  - The participant with the smallest required ticks reaches 100 ATB, advancing all participants proportionally.
-- **Deterministic Lookahead Simulator** (`PredictFutureTimeline`):
-  - Clones current timeline states and executes a forward simulation over $N$ steps to populate the visual dynamic turn order queue on the HUD.
-- **Actions & Morale Mechanics**:
-  - **Wait**: Postpones stack action to later in the current cycle by resetting ATB to 50 instead of 0.
-  - **Defend**: Resets ATB to 0 while granting a +5 Defense stat bonus until the next turn.
-  - **Morale Rolls**: High morale stacks roll for extra actions (ATB reset to 50 after standard action); low morale rolls cause turn skipping.
-  - **Luck Rolls**: Double damage on positive luck procs; halved damage on negative luck procs.
-
-### 3. Tactical Combat Grid & Spatial Pathfinding
-- **Dual Pathfinding Architecture**:
-  - **Combat Grid BFS Flood-Fill** ([`GridManager.cs`](Assets/Scripts/Grid/GridManager.cs)): Calculates exact reachable tiles for ground units navigating around obstacles and other stacks in 4 cardinal directions.
-  - **Unrestricted Flight Traversal**: Flying units ignore terrain obstacles, computing reachable destinations based on Manhattan distance.
-  - **2x2 Multi-Tile Unit Footprints** ([`LargeCreatureAbility.cs`](Assets/Scripts/Creatures/Abilities/LargeCreatureAbility.cs)): Spatial collision logic verifying 4-tile clearance (`(x,y)`, `(x+1,y)`, `(x,y+1)`, `(x+1,y+1)`).
-- **Directional Melee Angling** ([`BattleInteractionManager.cs`](Assets/Scripts/Interaction/BattleInteractionManager.cs)):
-  - Computes the optimal approach vector from mouse hover coordinates relative to the target's center, directing the attacker to strike from North, South, East, or West.
-- **Piecewise Damage Formula**:
-  - Authentic non-linear Attack vs. Defense multiplier curve mapping $(D - A)$ differences from $-120$ to $+100$ to prevent stat inflation exploits.
-
-### 4. Procedural Adventure Map Generator & Biomes
-- **Seeded Procedural Generation** ([`WorldMapGenerator.cs`](Assets/Scripts/World/WorldMapGenerator.cs)):
-  - Generates balanced adventure maps across 3 presets: **Small (18x18)**, **Medium (26x26)**, and **Large (36x36)** with reproducible seed control.
-- **Biome Partitioning & Cellular Noise**:
-  - Generates Haven Grassland and Necropolis Wasteland biomes partitioned by distance fields.
-  - Perlin noise drives procedural water/river contours and natural mountain border placement.
-- **Road Network & Structure Placement**:
-  - Procedurally carves road networks connecting player starting castles to a central crossroad ring.
-  - Places balanced points of interest: Mines (Gold, Sawmill, Ore Pit, Crystal Cavern), Adventure Dwellings, Spell Shrines, Treasure Chests, and Resource Pickables.
-  - **Chokepoint Monster Protection**: Spawns neutral monster stacks protecting resource hubs; approaching guarded nodes dynamically initiates combat encounters.
-
-### 5. Hero RPG Progression, Directed Acyclic Graph (DAG) Skill Trees & Artifact Sets
-- **Sideline Hero Integration** ([`Hero.cs`](Assets/Scripts/Heroes/Hero.cs)):
-  - Heroes command battles from the sidelines, providing dynamic Attack, Defense, Morale, and Luck bonuses to all friendly stacks ([`HeroBattleModifiers.cs`](Assets/Scripts/Heroes/HeroBattleModifiers.cs)).
-  - Direct Hero Strikes and spellcasting with Expert Mastery scaling.
-- **Skill & Perk Directed Acyclic Graph (DAG)** ([`HeroPerk.cs`](Assets/Scripts/Heroes/HeroPerk.cs), [`HeroPerkDatabase.cs`](Assets/Scripts/Heroes/HeroPerkDatabase.cs)):
-  - Primary skills (Logistics, Leadership, Luck, Offense, Armorer, Light/Dark/Destructive Magic) with Basic, Advanced, and Expert ranks.
-  - Multi-tier perks linked through prerequisite graphs supporting `AllOf` and `AnyOf` dependency requirements.
-  - Perks alter combat rules: *Retribution* (bonus attack per positive morale), *Vanguard Valor* (+33 ATB on retaliation morale roll), *Fervent Strike* (+3 Attack on good morale), *Rallying Defense* (+6 Defense on defend), and *Fear* (enemy morale reduction).
-- **10-Slot Paperdoll Equipment & Artifact Sets** ([`ArtifactData.cs`](Assets/Scripts/Artifacts/ArtifactData.cs), [`ArtifactCatalog.cs`](Assets/Scripts/Artifacts/ArtifactCatalog.cs)):
-  - Equipment slots: Head, Neck, Body, Main Hand, Off Hand, Left Ring, Right Ring, Feet, Cape, and Pocket.
-  - **Set Bonus Engine** ([`ArtifactSetData.cs`](Assets/Scripts/Artifacts/ArtifactSetData.cs)): Partial and full set completion bonuses (e.g. *Lionheart Pride Set* granting cascading bonuses at 2/3 and 3/3 pieces equipped).
-
-### 6. Town Management, Construction DAG & Recruitment Economy
-- **Town Building Construction Tree** ([`TownBuildingDatabase.cs`](Assets/Scripts/Towns/TownBuildingDatabase.cs)):
-  - Faction-specific building DAGs for Haven and Necropolis across 5 categories:
-    - **Economy**: Village Hall $\rightarrow$ Town Hall $\rightarrow$ City Hall $\rightarrow$ Capitol (+500 to +4,000 gold/day).
-    - **Fortifications**: Fort $\rightarrow$ Citadel $\rightarrow$ Castle (+50% to +100% creature growth bonuses, arrow towers).
-    - **Magic Guild**: Levels 1 through 5, unlocking progressively higher-tier spells for heroes.
-    - **Utility**: Tavern (morale & hero recruitment), Blacksmith, Marketplace, Shipyard.
-    - **Creature Dwellings**: Tiers 1 through 7 with upgrade paths.
-- **Recruitment & Garrison Transfer** ([`TownScreenUI.cs`](Assets/Scripts/Towns/UI/TownScreenUI.cs)):
-  - Weekly dwelling population growth with accumulation.
-  - Full garrison army management and two-way army slot swapping between town defense and visiting hero armies.
-
-### 7. Fog of War & Line-of-Sight Revelation
-- **Dual-Player Line-of-Sight Engine** ([`WorldFogOfWarManager.cs`](Assets/Scripts/World/WorldFogOfWarManager.cs)):
-  - Independent exploration tracking for Player 1 and Player 2.
-  - 3-tier visibility states: `Unexplored` (shrouded in darkness), `Explored` (terrain visible, dynamic entities hidden), and `Visible` (fully lit in active line-of-sight).
-  - Vision sources include Heroes (scaled by Scouting / Logistics skill rank), Friendly Towns, and Controlled Mines.
-  - Conceals opponent heroes, wandering monsters, and unclaimed resource piles when outside active visual range.
-
-### 8. Custom TCP Socket Multiplayer Engine
-- **Dedicated Client/Server TCP Networking** ([`GameNetManager.cs`](Assets/Scripts/Network/GameNetManager.cs)):
-  - Built from the ground up using raw C# `System.Net.Sockets` (`TcpListener` and `TcpClient`).
-  - Supports **Host (Server)**, **Client**, and local **Hotseat** modes.
-- **Length-Prefixed Framing Protocol**:
-  - Handles packet fragmentation and coalescing over TCP streams using a custom binary packet header (`NetPacketType`).
-  - Safe background reader thread paired with a thread-safe `ConcurrentQueue<Action>` dispatcher ensuring all state changes execute on Unity's main thread.
-- **Full Multiplayer Synchronization**:
-  - Synchronizes world map turns, hero path movements, pre-battle army draft configurations, full GameState JSON payloads, combat actions (Move, Melee, Ranged, Spell, Wait, Defend), match results, and live in-game multiplayer chat ([`MultiplayerChatUI.cs`](Assets/Scripts/UI/MultiplayerChatUI.cs)).
-
-### 9. Complete State Serialization & Save/Load System
-- **Comprehensive JSON Game State Snapshots** ([`SaveSystem.cs`](Assets/Scripts/World/SaveSystem.cs)):
-  - Serializes calendar tracking (Day, Week, Month), active player turn, player resources, hero statistics, inventories, equipped artifacts, unlocked DAG perks, known spells, and secondary skills.
-  - Serializes town building trees, dwelling reserves, garrisons, controlled mines, defeated monster coordinates, collected treasure chests, and compressed Fog of War exploration bitstrings.
-- **Metadata Indexing & Save Browser**:
-  - Instant save metadata scanning for quick browsing, loading, and autosaving/quicksaving directly from the in-game escape menu or main menu.
-
-### 10. Dynamic Camera & Audio Engine
-- **Dynamic Orbiting & Cinematic Action Camera** ([`BattleCameraController.cs`](Assets/Scripts/Camera/BattleCameraController.cs)):
-  - Keyboard pan (WASD), mouse orbit rotation, and zoom controls with smooth interpolation (`Vector3.Lerp` & `Mathf.LerpAngle`).
-  - **Cinematic Strike Mode**: Automatically zooms into an over-the-shoulder action perspective during melee and ranged attack sequences, smoothly restoring to the strategic vantage point after impact.
-- **Soundtrack Crossfader & Spatial SFX** ([`AudioManager.cs`](Assets/Scripts/Audio/AudioManager.cs)):
-  - Dynamic dual-channel BGM crossfading playlists between World Map exploration and Combat scenes.
-  - Dedicated sound effects for melee clashes, ranged arrow releases, magic spells, footsteps, morale/luck procs, and victory/defeat fanfares.
+## Table of Contents
+- [Game Modes](#game-modes)
+- [Core Systems & Algorithmic Highlights](#core-systems--algorithmic-highlights)
+  - [1. AI Decision Engine (Asynchronous Minimax, Playouts & Neural Eval)](#1-ai-decision-engine-asynchronous-minimax-playouts--neural-eval)
+  - [2. Time-To-Act (ATB) Combat, Abilities & Tactical UX](#2-time-to-act-atb-combat-abilities--tactical-ux)
+  - [3. Magic System (4 Schools, 47 Spells & Creature Casters)](#3-magic-system-4-schools-47-spells--creature-casters)
+  - [4. Scalable World Map Engine & Zone-Graph RMG](#4-scalable-world-map-engine--zone-graph-rmg)
+  - [5. 7 Playable Factions, Town 5x6 Trees & Recruitment](#5-7-playable-factions-town-5x6-trees--recruitment)
+  - [6. Hero RPG Progression, Skill Trees & Artifact Sets](#6-hero-rpg-progression-skill-trees--artifact-sets)
+  - [7. JSON-Driven Challenges Mode](#7-json-driven-challenges-mode)
+  - [8. 3D Visuals, Animation Driver & Bestiary](#8-3d-visuals-animation-driver--bestiary)
+  - [9. Custom TCP Socket Multiplayer Engine](#9-custom-tcp-socket-multiplayer-engine)
+  - [10. Save/Load System, Map Blueprints & Audio](#10-saveload-system-map-blueprints--audio)
+- [Project Structure & Testing](#project-structure--testing)
+- [Tech Stack](#tech-stack)
+- [Getting Started & Controls](#getting-started--controls)
 
 ---
 
-## 🛠️ Software Architecture & Design Patterns
+## Game Modes
 
-The codebase is built adhering to SOLID principles and industry-standard game programming patterns:
-- **Data-Driven Architecture**: Separation of static definitions (`CreatureData`, `Spell`, `HeroPerk`, `ArtifactData`) using `ScriptableObject` templates from runtime state instances (`CreatureStack`, `HeroData`, `WorldTown`).
-- **Strategy Pattern**: Modular unit abilities (`CasterAbility`, `FlyingAbility`, `LargeCreatureAbility`, `NoRangePenaltyAbility`) implement polymorphic behaviors modifying pathfinding, AI value calculations, and combat rules.
-- **Observer Pattern**: Extensive use of C# events (`Action`, `OnTurnChanged`, `OnResourceChanged`) decoupling gameplay state changes from UI views and networking broadcasts.
-- **Interface Segregation**: `ITimelineParticipant` abstracts both `CreatureStack` and `Hero` entities under a unified timeline interface for the TTA engine.
-- **Thread-Safe Producer-Consumer**: TCP socket background reader feeds incoming network packets into a `ConcurrentQueue<Action>` executed on the Unity main thread lifecycle (`LateUpdate` / `Update`).
-- **Object Pooling & Performance Optimizations**: `MaterialPropertyBlock` applied for grid highlights to avoid runtime material instance allocations; pure C# struct/class snapshots for Minimax AI search to eliminate garbage collection pressure.
+- **Adventure / Hotseat Campaign**: Full strategic World Map + Tactical Combat loop across 7 playable factions (`Haven`, `Necropolis`, `Inferno`, `Sylvan`, `Dungeon`, `Academy`, `Fortress`) with selectable map sizes, templates, seeds, and Saved Maps library.
+- **Quick Duel Arena**: Jump directly into tactical combat (`DuelLauncher`, `DuelLobbyUI`, `QuickDuelCatalog`) with pre-built or custom army matchups.
+- **Challenges Mode**: No-code JSON-driven tactical puzzles (`Assets/StreamingAssets/Challenges/*.json`) where players draft armies, spells, artifacts, and perks within a currency budget against unled neutral boss armies, tracking completion and lowest currency spent.
+- **Online LAN/WAN Multiplayer**: Custom TCP Host/Client networking with synchronized world movement, combat actions, scene handshakes, and real-time in-game chat.
 
 ---
 
-## 💻 Tech Stack
-- **Engine**: Unity 2022.3+ (Universal Render Pipeline / Built-in Pipeline compatible)
-- **Programming Language**: C# (.NET Standard 2.1)
-- **Input System**: Unity New Input System (`UnityEngine.InputSystem`)
-- **UI Framework**: Unity TextMeshPro, Canvas UI
-- **Networking**: C# Native Sockets (`System.Net.Sockets.TcpClient`, `TcpListener`)
-- **Data Serialization**: JSON (`JsonUtility`) with custom schema mappers
+## Core Systems & Algorithmic Highlights
+
+### 1. AI Decision Engine (Asynchronous Minimax, Playouts & Neural Eval)
+- **Iterative Deepening Minimax with Alpha-Beta Pruning** ([`MinimaxSearchEngine.cs`](Assets/Scripts/AI/MinimaxSearchEngine.cs), `MinimaxSearchEngine.Abilities.cs`, `MinimaxSearchEngine.Playouts.cs`):
+  - Explores move-and-attack, ranged shots, kiting/positioning, spellcasting, creature abilities, and defend actions within a configurable thinking budget.
+- **Neural Evaluation & Playouts** ([`BattleNet.cs`](Assets/Scripts/AI/BattleNet.cs), [`BattleNet.Weights.cs`](Assets/Scripts/AI/BattleNet.Weights.cs), [`CreatureWorth.cs`](Assets/Scripts/AI/CreatureWorth.cs)):
+  - Combines handcrafted tactical heuristics (shooter pinning, danger zones, retaliation trade analysis) with lightweight neural board evaluation.
+- **Multithreaded Non-Blocking Simulation** ([`VirtualBattleState.cs`](Assets/Scripts/AI/VirtualBattleState.cs) + partials for Abilities, Casting, Light/Dark Magic, Spells, and Summoning):
+  - Runs off the Unity main thread via `Task.Run` over pure-C# state snapshots so camera movement and UI stay responsive at 60 FPS.
+  - Supports **Player 1 Auto-Combat** toggleable mid-battle.
+
+### 2. Time-To-Act (ATB) Combat, Abilities & Tactical UX
+- **Continuous ATB Timeline** ([`TurnManager.cs`](Assets/Scripts/Turns/TurnManager.cs), [`ITimelineParticipant.cs`](Assets/Scripts/Turns/ITimelineParticipant.cs)):
+  - Advances stacks continuously by initiative ($\Delta t = \frac{100 - \text{ATB}}{\text{Initiative}}$) with deterministic forward simulation (`PredictFutureTimeline`) powering the HUD turn-order strip.
+  - Supports **Wait** (ATB to 50), **Defend** (+5 Defense), **Morale** (extra turn / turn delay), **Luck** (double/half damage), deterministic RNG ([`BattleRng.cs`](Assets/Scripts/Combat/BattleRng.cs)), and sync checksums ([`BattleChecksum.cs`](Assets/Scripts/Turns/BattleChecksum.cs)).
+- **Tactical Grid & 2x2 Large Units** ([`GridManager.cs`](Assets/Scripts/Grid/GridManager.cs), [`BattleArenaEnvironment.cs`](Assets/Scripts/Grid/BattleArenaEnvironment.cs)):
+  - BFS flood-fill movement, unobstructed flying traversal, 2x2 multi-tile collision footprints, and non-linear piecewise Attack vs. Defense damage scaling.
+- **Modular Creature Abilities & Combat Rules** (`Assets/Scripts/Creatures/CombatRules.*.cs`, `Assets/Scripts/Creatures/Abilities/`):
+  - **146 ability assets** and modular `CreatureAbility` subclasses including `FlyingAbility`, `LargeCreatureAbility`, `NoRangePenaltyAbility`, `CasterAbility`, `DeathStareAbility` (-1 enemy morale aura while alive), `UndeadAbility` (neutral 0 morale lock + Mind immunity), `ImmuneToMagicAbility` (hostile & friendly spell immunity + AoE immunity), `UnlimitedRetaliationAbility` (respecting `INoEnemyRetaliationAbility`), and `FearAttackAbility` (100% at Tier 8: cancels retaliation, resets ATB to 0, forces target to flee toward arena edge).
+- **HoMM V Combat Hover Feedback & Procedural Cursors** ([`BattleCursorManager.cs`](Assets/Scripts/Interaction/BattleCursorManager.cs), [`BattleInteractionManager.cs`](Assets/Scripts/Interaction/BattleInteractionManager.cs), [`BattleUIManager.cs`](Assets/Scripts/UI/BattleUIManager.cs)):
+  - Boxless bold outlined floating hover text (`Kills` & `Retaliation`) plus live min-max damage previews in the bottom combat log bar.
+  - Procedurally generated 32x32 RGBA32 cursors with angular hysteresis: **8-way directional melee swords**, classic diagonal **archery arrow**, and **movement marker**.
+  - Interactive `BattleCommandWheel`, scrollable right-click Creature Info sheet, and Right-Click/Escape spell cancel.
+
+### 3. Magic System (4 Schools, 47 Spells & Creature Casters)
+- **Canonical Spell Registry** ([`SpellCatalog.cs`](Assets/Scripts/Spells/SpellCatalog.cs)):
+  - **47 spell assets** across **Destructive** (`DamageSpell`, `FireballSpell`, `IceBoltSpell`), **Light** (`LightSpell`, `HasteSpell`), **Dark** (`DarkSpell`, `SlowSpell`), and **Summoning** (`SummoningSpell`, `ConjuredCreatures`) with `SpellBurstVfx`.
+- **Free-Placement AoE & Friendly Fire**:
+  - Area-of-effect spells (such as `Fireball`) can target any tile on the grid, damaging all overlapping allies and enemies (deduplicating 2x2 Large stacks) while respecting `ImmuneToMagic`.
+- **Hero & Creature Casting**:
+  - Heroes learn spells via **5-level Mage Guilds** and **World Spell Shrines**, scaling power with per-school mastery (`Basic`, `Advanced`, `Expert`).
+  - Caster creatures support configurable `CreatureData.InnateSpells` plus thematic faction fallbacks and mana pools.
+
+### 4. Scalable World Map Engine & Zone-Graph RMG
+- **Chunked Rendering & Data-Only Grid** ([`WorldGridManager.cs`](Assets/Scripts/World/WorldGridManager.cs), [`WorldTerrainChunk.cs`](Assets/Scripts/World/WorldTerrainChunk.cs), [`WorldEntityRegistry.cs`](Assets/Scripts/World/WorldEntityRegistry.cs)):
+  - Divides large maps into **16x16 terrain chunks** with lazy world-space ground textures, combined multi-submesh static obstacles per chunk, pooled path previews ([`WorldPathPreviewVisual.cs`](Assets/Scripts/World/WorldPathPreviewVisual.cs)), and 8-way admissible A* pathfinding with strict no-corner-cutting and stop-in-front interaction.
+- **HoMM V Land-Only Zone-Graph RMG** ([`WorldZoneGraphGenerator.cs`](Assets/Scripts/World/WorldZoneGraphGenerator.cs)):
+  - **Unlocked Map Sizes**: Tiny (`72x72`), Small (`96x96`), Medium (`136x136`), Large (`176x176`) (with XL/H/I roadmap tiers).
+  - **Templates**: `Bordered Lands` (organic mountain/forest borders with 1-tile guarded chokepoint passes) and `Free Roam` (open passes).
+  - **Symmetric Opposite-Corner Homelands**: Guaranteed Sawmill (Wood), Ore Pit (Ore), Gems Mine, and Gold Mine inside every player's homeland, organic A* road networks, per-zone biome ground tinting, and **Atomic Guarded Clusters** (zero random wandering monsters; every guard protects a carved alcove or pass).
+- **Adventure Landmarks, Fog of War & Minimap**:
+  - Unified [`WorldAdventureLandmark.cs`](Assets/Scripts/World/WorldAdventureLandmark.cs) (Campfire, Mercenary Camp, Marletto Tower, Star Axis, Garden of Revelation, Learning Stone, Stables), plus Mines, Spell Shrines, Dwellings, Treasure Chests, and Artifact Pickables.
+  - Dual-player **Fog of War** ([`WorldFogOfWarManager.cs`](Assets/Scripts/World/WorldFogOfWarManager.cs)) and interactive [`WorldMinimapUI.cs`](Assets/Scripts/UI/WorldMinimapUI.cs).
+
+### 5. 7 Playable Factions, Town 5x6 Trees & Recruitment
+- **Complete 7-Faction Roster** ([`TownBuildingDatabase.cs`](Assets/Scripts/Towns/TownBuildingDatabase.cs)):
+  - Authentic **5-column x 6-row parchment building trees** ([`TownBuildingTreeUI.cs`](Assets/Scripts/Towns/UI/TownBuildingTreeUI.cs)) for **Haven, Necropolis, Inferno, Sylvan, Dungeon, Academy, and Fortress** with Town Level gates, vertical prerequisite arrows, single-square in-place upgradable **Mage Guild (L1-L5)**, and in-place upgradable **Dwellings (T1-T7)**.
+- **Dual-Upgrade Recruitment & 3x3 World Castles** ([`TownRecruitmentUI.cs`](Assets/Scripts/Towns/UI/TownRecruitmentUI.cs), [`WorldPropVisuals.Towns.cs`](Assets/Scripts/World/WorldPropVisuals.Towns.cs)):
+  - Recruit Base, Upgrade B, and Upgrade C variants from weekly dwelling reserves with full garrison transfer and 3x3 procedural 3D World Map castles for all 7 factions.
+
+### 6. Hero RPG Progression, Skill Trees & Artifact Sets
+- **Skill & Perk DAG** ([`AdventureSkillTree.cs`](Assets/Scripts/Heroes/AdventureSkillTree.cs), [`HeroPerkDatabase.cs`](Assets/Scripts/Heroes/HeroPerkDatabase.cs), [`HeroBattleModifiers.cs`](Assets/Scripts/Heroes/HeroBattleModifiers.cs)):
+  - Primary skills (Offense, Leadership, Logistics, Luck, Armorer, Light/Dark/Destructive Magic) across Basic, Advanced, and Expert ranks with multi-tier perks (`Retribution`, `Vanguard Valor`, `Fervent Strike`, `Rallying Defense`, `Fear`, `Frenzy`, `Archery`, `Sharpshooter`, `Tactics`, etc.).
+- **10-Slot Equipment & Artifact Sets** ([`ArtifactCatalog.cs`](Assets/Scripts/Artifacts/ArtifactCatalog.cs), [`ArtifactSetData.cs`](Assets/Scripts/Artifacts/ArtifactSetData.cs), [`HeroEquipmentUI.cs`](Assets/Scripts/UI/HeroEquipmentUI.cs)):
+  - Full paperdoll equipment slots with partial/complete set bonuses (e.g., *Lionheart Pride Set*).
+
+### 7. JSON-Driven Challenges Mode
+- **No-Code Challenge Definitions** ([`ChallengeDefinition.cs`](Assets/Scripts/Challenges/ChallengeDefinition.cs), [`ChallengeCatalogLoader.cs`](Assets/Scripts/Challenges/ChallengeCatalogLoader.cs)):
+  - Automatically loads all `*.json` files from `Assets/StreamingAssets/Challenges/` (including starter [`strigoi_challenge.json`](Assets/StreamingAssets/Challenges/strigoi_challenge.json)), resolving creature, spell, artifact, and perk IDs case-insensitively.
+- **Drafting, Perk-to-Skill Rule & Persistence** ([`ChallengesUI.cs`](Assets/Scripts/UI/ChallengesUI.cs), [`ChallengeProgressStore.cs`](Assets/Scripts/Challenges/ChallengeProgressStore.cs)):
+  - Draft troops, spells, artifacts, and perks within a challenge budget against pure neutral monster stacks (no enemy hero).
+  - Buying a perk automatically grants `+1` rank to its parent primary skill (capped at Expert) and cleanly refunds on deselect.
+  - Persists completion badges and lowest currency spent per challenge in `Application.persistentDataPath/challenge_progress.json`.
+
+### 8. 3D Visuals, Animation Driver & Bestiary
+- **100% 3D Coverage Across All 157 Creatures**:
+  - Custom prefab priority -> `ProceduralCreatureVisualBuilder` partials (Haven, Necropolis, Inferno, Sylvan, Dungeon, Academy, Fortress, Neutrals, Summoning) -> styled fallback.
+  - [`UnitAnimationDriver.cs`](Assets/Scripts/Creatures/UnitAnimationDriver.cs) drives rigged Humanoid `Animator` controllers (`IsMoving`, `Attack`, `Cast`, `Hit`, `Die`) with automatic fallback to procedural `TroopAnimator` / classic lunge animations for unrigged units.
+  - Editor tool **`Tools/HoMM/Setup Strigoi Animator`** ([`StrigoiAnimatorSetup.cs`](Assets/Editor/StrigoiAnimatorSetup.cs)) automates Mixamo Humanoid retargeting and `AnimatorController` generation.
+- **3D Bestiary & Portrait Studio** ([`BestiaryUI.cs`](Assets/Scripts/UI/BestiaryUI.cs), [`RuntimePortraitStudio.cs`](Assets/Scripts/UI/RuntimePortraitStudio.cs), [`MainMenuDiorama.cs`](Assets/Scripts/UI/MainMenuDiorama.cs)):
+  - Zero-lag on-demand off-screen 3D turntable for inspecting every creature (Base / Upgrade B / Upgrade C) with orbit, zoom, auto-spin, and model-source badges.
+  - Unified HoMM V parchment & dark-iron UI theme ([`MedievalUITheme.cs`](Assets/Scripts/UI/MedievalUITheme.cs)) with custom PNG override hooks.
+
+### 9. Custom TCP Socket Multiplayer Engine
+- **Dedicated Client/Server TCP Layer** ([`GameNetManager.cs`](Assets/Scripts/Network/GameNetManager.cs), [`NetPacketFramer.cs`](Assets/Scripts/Network/NetPacketFramer.cs), [`SceneHandshakeStateMachine.cs`](Assets/Scripts/Network/SceneHandshakeStateMachine.cs), [`HeroMoveCodec.cs`](Assets/Scripts/Network/HeroMoveCodec.cs)):
+  - Raw `System.Net.Sockets` (`TcpListener` / `TcpClient`) with length-prefixed packet framing, background reader thread, main-thread `ConcurrentQueue` dispatch, scene handshakes, combat action sync, and [`MultiplayerChatUI.cs`](Assets/Scripts/UI/MultiplayerChatUI.cs).
+
+### 10. Save/Load System, Map Blueprints & Audio
+- **State Persistence** ([`SaveSystem.cs`](Assets/Scripts/World/SaveSystem.cs), [`WorldMapBlueprint.cs`](Assets/Scripts/World/WorldMapBlueprint.cs), [`SavedMapLibrary.cs`](Assets/Scripts/World/SavedMapLibrary.cs)):
+  - Full JSON game saves with RLE/base64 terrain, zone, and Fog of War compression, fast Battle-return state restoration, and a Saved Maps library (`Save / Play / Delete`).
+- **Audio & Camera** ([`AudioManager.cs`](Assets/Scripts/Audio/AudioManager.cs), [`BattleCameraController.cs`](Assets/Scripts/Camera/BattleCameraController.cs), [`WorldCameraController.cs`](Assets/Scripts/World/WorldCameraController.cs)):
+  - Crossfading BGM for World Map, Combat, and dedicated **Challenge Combat** (`Assets/Resources/Audio/Music/ChallengeCombat.mp3`), spatial SFX, and over-the-shoulder cinematic strike cameras.
 
 ---
 
-## 🚀 Getting Started
+## Project Structure & Testing
 
-### Prerequisites
-- Unity **2022.3 LTS** or newer.
+```text
+Assets/
+  Editor/                   # Batch creature importer & Mixamo Humanoid Animator setup tool
+  Resources/
+    Abilities/              # 146 CreatureAbility ScriptableObject assets
+    Audio/                  # Music (World, Combat, ChallengeCombat, Win/Lose) & SFX
+    Creatures/              # 157 CreatureData assets across 7 factions, Neutrals & Challenges
+    Spells/                 # 47 Spell assets across Destructive, Light, Dark & Summoning
+  Scenes/
+    MainMenuScene.unity     # Main Menu, 3D Diorama, New Game, Load, Quick Duel, Challenges, Bestiary
+    WorldMapScene.unity     # Chunked Adventure World Map, Towns, Fog of War & Minimap
+    SampleScene.unity       # Tactical Grid Combat Arena & Deployment
+  Scripts/
+    AI/                     # Minimax, Playouts, Neural Eval (BattleNet) & VirtualBattleState
+    Artifacts/              # 10-slot artifacts & set bonus catalog
+    Audio/                  # Crossfading BGM & SFX manager
+    Camera/                 # Orbit & cinematic strike combat camera
+    Challenges/             # JSON challenge loader, draft state & progress store
+    Combat/                 # Action state machine & deterministic RNG
+    Creatures/              # CreatureData, CreatureStack, CombatRules, Abilities, Visuals & AnimatorDriver
+    Grid/                   # Tactical grid, tiles & battle arena environment
+    Heroes/                 # Sideline Hero, Skill/Perk DAG & battle modifiers
+    Interaction/            # Combat interaction, spell targeting & procedural cursors
+    Network/                # Custom TCP networking, packet framing & scene handshakes
+    Spells/                 # Spell base, schools, catalog & burst VFX
+    Towns/                  # 7-faction 5x6 building trees, recruitment & 3D WorldTown
+    Turns/                  # ATB TurnManager, BattleSetupManager & checksums
+    UI/                     # Parchment/Dark-Iron UI, Bestiary, Challenges, Command Wheel & HUD
+    World/                  # Zone-Graph RMG, terrain chunks, Fog of War, landmarks & SaveSystem
+  StreamingAssets/
+    Challenges/             # No-code JSON challenge definitions (e.g. strigoi_challenge.json)
+  Tests/                    # EditMode unit tests (CombatSync, NetPacketFramer, SaveSerialization,
+                            # TurnEconomyRules, WorldBattleSync, WorldZoneGraph)
+```
 
-### Installation & Running
-1. Clone the repository:
+---
+
+## Tech Stack
+- **Engine**: Unity 6 (`6000.1.11f1`, Universal Render Pipeline)
+- **Language**: C# (.NET Standard 2.1)
+- **Input**: Unity New Input System (`UnityEngine.InputSystem`)
+- **UI**: Unity uGUI & TextMeshPro (programmatic medieval parchment/iron theme)
+- **Networking**: Native C# TCP Sockets (`System.Net.Sockets`)
+- **Serialization**: JSON (`JsonUtility`) with custom RLE/base64 map & fog codecs
+
+---
+
+## Getting Started & Controls
+
+### Prerequisites & Running
+1. Install **Unity 6 (`6000.1.11f1`)** via Unity Hub.
+2. Clone the repository and open the folder in Unity Hub:
    ```bash
    git clone https://github.com/v33sergiulica/HoMM_V.git
    ```
-2. Open **Unity Hub**, click **Add project from disk**, and select the cloned project folder.
-3. Open the project in Unity.
-4. Launch from:
-   - **`Assets/Scenes/MainMenuScene.unity`** for the full experience (Campaign, Custom Skirmish with map size/seed selector, Hotseat, or LAN/WAN Multiplayer Host/Client).
-   - Or start directly in **`Assets/Scenes/WorldMapScene.unity`** / **`Assets/Scenes/BattleScene.unity`**.
+3. Open **`Assets/Scenes/MainMenuScene.unity`** and press **Play** to access Campaign/Hotseat, Online Multiplayer, Quick Duel Arena, Challenges, Load Game, and the 3D Bestiary.
 
 ### Controls
 - **World Map**:
-  - `Left Click`: Move Hero along A* path / Interact with towns, mines, resources, shrines, and monsters.
-  - `Right Click`: Inspect monster stack threat level / Inspect world interactables.
-  - `WASD` / `Arrow Keys`: Pan camera.
-  - `Mouse Scroll`: Zoom in / out.
-  - `Space`: Skip Day / Advance Turn.
-  - `Escape`: Open in-game Menu (Save / Load / Settings).
+  - `Left Click`: Move hero along 8-way A* path / interact with towns, mines, landmarks, shrines, and monsters.
+  - `Right Click`: Inspect monster stack card or world object details.
+  - `WASD` / `Arrow Keys`: Pan camera; `Mouse Scroll`: Zoom in/out.
+  - `Space`: End Day / Advance Turn; `Escape`: In-game menu (Save / Load / Save Map / Settings).
 - **Tactical Combat**:
-  - `Left Click`: Move unit / Execute directional melee attack / Shoot ranged target / Cast selected spell.
-  - `Right Click`: Inspect unit full stat sheet (Attack, Defense, Health, Initiative, Abilities).
+  - `Left Click`: Move unit / directional melee attack / ranged shot / cast selected spell.
+  - `Right Click`: Cancel active spell targeting, or inspect a unit's full stat sheet and scrollable abilities.
   - `Hold Right Click + Drag`: Orbit 3D combat camera.
-  - `W` / `Wait Button`: Delay turn (ATB $\rightarrow$ 50).
-  - `D` / `Defend Button`: Fortify position (+5 Defense, ATB $\rightarrow$ 0).
-  - `S` / `Spells Button`: Open Hero / Caster Spellbook.
-
+  - `Shift` (held while hovering enemy with a shooter): Force melee attack preview/execution.
+  - `W` / `D` / `S` / `Escape`: Wait / Defend / Spellbook / Cancel spell or close panel.
