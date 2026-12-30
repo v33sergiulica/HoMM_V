@@ -247,6 +247,8 @@ namespace HommClone.World
 
         }
 
+#if UNITY_EDITOR
+        // Test keys: each one replaces the current map, so players must not have them
         private void Update()
         {
             if (UnityEngine.InputSystem.Keyboard.current == null) return;
@@ -268,6 +270,7 @@ namespace HommClone.World
                 GenerateMap(defaultPreset, seed: UnityEngine.Random.Range(1000, 999999));
             }
         }
+#endif
 
         private void GenerateMapWithTier(WorldMapPreset preset, WorldMapSizeTier tier)
         {
